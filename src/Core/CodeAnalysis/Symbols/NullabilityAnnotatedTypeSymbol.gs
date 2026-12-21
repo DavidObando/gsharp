@@ -477,10 +477,8 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             return total
         }
         if current is ConstructedMetadataTypeSymbol con {
-            if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                con.Definition,
-                "System.Nullable`1"
-            ) {
+            if con.TypeArguments.Length == 1 &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
                 return CountNullabilityWidthBounded(con.TypeArguments[0], maxCount, depth + 1, &memo)
             }
             var total = 1

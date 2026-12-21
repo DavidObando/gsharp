@@ -263,15 +263,16 @@ internal class BlittableDetector {
                 if callback && (field.IsStatic || field.IsConst) {
                     continue
                 }
-                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(
-                    KnownAttributes.GetFieldMarshallingAttributes(field)
-                ) != nil {
+                if !unmanaged &&
+                    !callback &&
+                    KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field)) != nil {
                     return false
                 }
-                if callback && MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(
-                    field,
-                    KnownAttributes.GetSourceStructCharSet(structSym)
-                ) is {} result {
+                if callback &&
+                    MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(
+                        field,
+                        KnownAttributes.GetSourceStructCharSet(structSym)
+                    ) is {} result {
                     if !result {
                         return false
                     }
@@ -288,9 +289,12 @@ internal class BlittableDetector {
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
                         let backingField = property.BackingField
-                        if !unmanaged && !callback && backingField != nil && KnownAttributes.FindMarshalAs(
-                            KnownAttributes.GetFieldMarshallingAttributes(backingField)
-                        ) != nil {
+                        if !unmanaged &&
+                            !callback &&
+                            backingField != nil &&
+                            KnownAttributes.FindMarshalAs(
+                                KnownAttributes.GetFieldMarshallingAttributes(backingField)
+                            ) != nil {
                             return false
                         }
                         let classification = if backingField != nil {
@@ -466,10 +470,8 @@ internal class BlittableDetector {
                 (type is MetadataTypeSymbol metaType && metaType.Kinds.IsValueType) ||
                 (type is ConstructedMetadataTypeSymbol constructed && constructed.Definition.Kinds.IsValueType) ||
                 (
-                    type is not StructSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                        type,
-                        out var pointeeClr
-                    ) &&
+                    type is not StructSymbol &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var pointeeClr) &&
                         pointeeClr.IsValueType
                 )
             if !isValueStruct {

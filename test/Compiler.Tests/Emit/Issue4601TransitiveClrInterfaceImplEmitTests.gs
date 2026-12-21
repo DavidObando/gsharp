@@ -174,7 +174,8 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
@@ -589,10 +590,11 @@ class W2 : IF2[Shape] {
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

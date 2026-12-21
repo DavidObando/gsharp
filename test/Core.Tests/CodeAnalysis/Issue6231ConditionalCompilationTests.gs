@@ -102,10 +102,8 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func OrdinaryCalls_CheckConditionalStateOnceWithoutSymbolQueries(count int32) {
-        let source = "func Keep(value int32) {}\nfunc Run() {\n" + string.Join(
-            "\n",
-            Enumerable.Repeat("Keep(1)", count)
-        ) +
+        let source = "func Keep(value int32) {}\nfunc Run() {\n" +
+            string.Join("\n", Enumerable.Repeat("Keep(1)", count)) +
             "\n}"
         let compilation = Compilation(SyntaxTree.Parse(source)){IsLibrary = true}
         using let measurements = CompilationMeasurements.Start("test")
@@ -118,10 +116,8 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func ScopedDefinitionMaps_AllocateOnlyForValidDefinitions(count int32) {
-        let source = "func Run() {\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, count).Select((i int32) -> "let value" + i.ToString() + " = 1")
-        ) +
+        let source = "func Run() {\n" +
+            string.Join("\n", Enumerable.Range(0, count).Select((i int32) -> "let value" + i.ToString() + " = 1")) +
             "\n}"
         let activity = ConditionalCompilationMap(nil)
         let diagnostics = DiagnosticBag()
@@ -138,10 +134,11 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func NarrowedPlainAccessors_DoNotCaptureConditionalRollbackSnapshots(count int32) {
-        let source = "class C { var Value int32 }\nfunc Read(value C?) int32 {\nif value != nil {\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, count).Select((i int32) -> "let field" + i.ToString() + " = value.Value")
-        ) +
+        let source = "class C { var Value int32 }\nfunc Read(value C?) int32 {\nif value != nil {\n" +
+            string.Join(
+                "\n",
+                Enumerable.Range(0, count).Select((i int32) -> "let field" + i.ToString() + " = value.Value")
+            ) +
             "\nreturn value.Value\n}\nreturn 0\n}"
         let compilation = Compilation(SyntaxTree.Parse(source)){IsLibrary = true}
         using let measurements = CompilationMeasurements.Start("test")
@@ -534,15 +531,16 @@ class Child : Parent {
     @InlineData(`shared { @If(ENABLED) public var Saved int32 }`, false)
     @InlineData(`shared { @If(ENABLED) public var Saved int32 }`, true)
     func ProtocolShapeRestrictions_InspectOnlyActiveMembers(member string, enabled bool) {
-        let source = "protocol P { " + member.Replace(
-            "ENABLED",
-            if enabled {
-                "true"
-            } else {
-                "false"
-            },
-            StringComparison.Ordinal
-        ) +
+        let source = "protocol P { " +
+            member.Replace(
+                "ENABLED",
+                if enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                StringComparison.Ordinal
+            ) +
             " }"
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics.Where((d Diagnostic) -> d.IsError))
@@ -835,10 +833,11 @@ class Child : Parent {
     @InlineData(false, 1)
     @InlineData(true, 3)
     func OrdinaryAttributes_DoNotCreateConditionalLookupRegions(conditional bool, expectedRegions int32) {
-        let source = "import System\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, 40).Select((i int32) -> "@Obsolete func F" + i.ToString() + "() {}")
-        ) +
+        let source = "import System\n" +
+            string.Join(
+                "\n",
+                Enumerable.Range(0, 40).Select((i int32) -> "@Obsolete func F" + i.ToString() + "() {}")
+            ) +
             if conditional {
             "\n@If(false) @Obsolete func Hidden() { Missing() }\n" +
                 `@DefineSymbol("A") @Obsolete func Scoped() bool -> @defined("A")`
@@ -1290,7 +1289,7 @@ func Read() bool {
         let tree = SyntaxTree.Parse(SourceText.From(source, "scoped-script.gs"))
         let compilation = Compilation(tree)
         let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations)
-        let AssertQuery = func (result PrefixBindResult, name string, expected bool) {
+        let AssertQuery = func(result PrefixBindResult, name string, expected bool) {
             let declaration = result
                 .SyntaxTree
                 .Root

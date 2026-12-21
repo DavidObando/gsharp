@@ -64,10 +64,11 @@ class Issue4731InheritedClrInterfaceConversionTests {
             case "null-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, default(TypeSymbol?))
             case "error-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, TypeSymbol.Error)
             case "short-vector": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String)
-            case "missing-unrelated-slot" or "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol?](
-                default(TypeSymbol?),
-                contextSymbol
-            )
+            case "missing-unrelated-slot" or
+                "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol?](
+                    default(TypeSymbol?),
+                    contextSymbol
+                )
             default: throw ArgumentOutOfRangeException("symbolicArguments")
         }
         let target TypeSymbol? = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(

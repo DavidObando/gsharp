@@ -357,10 +357,8 @@ let copy = CALL_EXPR
 `.Replace("CALL_EXPR", callExpr), "RejectParams6061", executable: true, "/r:" + contract)
         Assert.True(code != 0, diagnostics)
         Assert.True(
-            diagnostics.Contains("error GS0267", StringComparison.Ordinal) || diagnostics.Contains(
-                "error GS0155",
-                StringComparison.Ordinal
-            ),
+            diagnostics.Contains("error GS0267", StringComparison.Ordinal) ||
+                diagnostics.Contains("error GS0155", StringComparison.Ordinal),
             diagnostics
         )
     }
@@ -406,14 +404,13 @@ Console.WriteLine(obliviousNil.Tag)
         IlVerifier.Verify(dll, []string{contract, obliviousContract})
         let native = fixture.CompileCSharpExecutable(`using System;
 using System.Collections.Generic;
-` + ContractSource.Replace("using System.Collections.Generic;\nnamespace Contracts6055;", "") +
-                ExtraContractSource +
-                "\n" +
-                ObliviousContractSource
+` + ContractSource.Replace(
+                    "using System.Collections.Generic;\nnamespace Contracts6055;",
+                    ""
+                ) + ExtraContractSource + "\n" + ObliviousContractSource
                     .Replace("#nullable disable", "")
                     .Replace("using System.Collections.Generic;", "")
-                    .Replace("namespace Contracts6055;", "") +
-                `
+                    .Replace("namespace Contracts6055;", "") + `
 enum Failure { Suspension }
 class BoxRef {
     public string Name;
@@ -471,10 +468,8 @@ enum Failure { Suspension }
 ` + body, "RejectNullableCtorCase6059", executable: false, "/r:" + contract)
         Assert.True(code != 0, diagnostics)
         Assert.True(
-            diagnostics.Contains("error GS0155", StringComparison.Ordinal) || diagnostics.Contains(
-                "error GS0267",
-                StringComparison.Ordinal
-            ),
+            diagnostics.Contains("error GS0155", StringComparison.Ordinal) ||
+                diagnostics.Contains("error GS0267", StringComparison.Ordinal),
             diagnostics
         )
     }

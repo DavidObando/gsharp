@@ -249,10 +249,8 @@ class StructValue {
             }
             let result = CreateDefault()
             for field in symbol.Fields {
-                if fields.TryGetValue(field.Name, out var runtimeField) && value.Fields.TryGetValue(
-                    field.Name,
-                    out var fieldValue
-                ) {
+                if fields.TryGetValue(field.Name, out var runtimeField) &&
+                    value.Fields.TryGetValue(field.Name, out var fieldValue) {
                     runtimeField.SetValue(result, ToRuntimeValue(field.Type, runtimeField.FieldType, fieldValue))
                 }
             }
@@ -354,7 +352,8 @@ class StructValue {
                 if type.Assembly.IsCollectible {
                     return true
                 }
-                if type.HasElementType && type.GetElementType() is {} elementType &&
+                if type.HasElementType &&
+                    type.GetElementType() is {} elementType &&
                     NeedsCollectibleModule(elementType) {
                     return true
                 }

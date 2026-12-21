@@ -337,10 +337,8 @@ internal shared class MetadataPatternShapes {
         }
         let getEnumSig = getEnumerator.GetSubstitutedSignature(set, context: context)
         let enumeratorType = MetadataModifiers.Strip(getEnumSig.ReturnType)
-        if enumeratorType is MissingTypeSymbol || MetadataTypeSubstitution.TryGetSpecialType(
-            set,
-            enumeratorType
-        ) == SpecialType.Void {
+        if enumeratorType is MissingTypeSymbol ||
+            MetadataTypeSubstitution.TryGetSpecialType(set, enumeratorType) == SpecialType.Void {
             return false
         }
         let moveNext = FindPublicInstanceMethodIncludingInterfaces(set, enumeratorType, "MoveNext", 0, context)
@@ -458,10 +456,8 @@ internal shared class MetadataPatternShapes {
             let enumeratorType = MetadataModifiers.Strip(
                 getAsyncEnumerator.GetSubstitutedSignature(set, context: context).ReturnType
             )
-            if enumeratorType is MissingTypeSymbol || MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                enumeratorType
-            ) == SpecialType.Void {
+            if enumeratorType is MissingTypeSymbol ||
+                MetadataTypeSubstitution.TryGetSpecialType(set, enumeratorType) == SpecialType.Void {
                 return false
             }
             moveNextAsync = FindPublicInstanceMethodIncludingInterfaces(
@@ -552,10 +548,8 @@ internal shared class MetadataPatternShapes {
             return false
         }
         let awaiterType = MetadataModifiers.Strip(getAwaiter.GetSubstitutedSignature(set, context: context).ReturnType)
-        if awaiterType is MissingTypeSymbol || MetadataTypeSubstitution.TryGetSpecialType(
-            set,
-            awaiterType
-        ) == SpecialType.Void {
+        if awaiterType is MissingTypeSymbol ||
+            MetadataTypeSubstitution.TryGetSpecialType(set, awaiterType) == SpecialType.Void {
             return false
         }
         if !TryFindPublicInstancePropertyIncludingInterfaces(
@@ -572,10 +566,8 @@ internal shared class MetadataPatternShapes {
             isCompletedType == nil {
             return false
         }
-        if isCompletedProp.Getter.IsNil || MetadataTypeSubstitution.TryGetSpecialType(
-            set,
-            MetadataModifiers.Strip(isCompletedType)
-        ) !=
+        if isCompletedProp.Getter.IsNil ||
+            MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(isCompletedType)) !=
         SpecialType.Boolean {
             return false
         }
@@ -809,14 +801,10 @@ internal shared class MetadataPatternShapes {
                 continue
             }
             let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
-            if sig.Parameters.Length >= 2 && MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                MetadataModifiers.Strip(sig.Parameters[0].Type)
-            ) ==
-            SpecialType.Int32 && MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                MetadataModifiers.Strip(sig.Parameters[1].Type)
-            ) ==
+            if sig.Parameters.Length >= 2 &&
+                MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.Parameters[0].Type)) ==
+            SpecialType.Int32 &&
+                MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.Parameters[1].Type)) ==
             SpecialType.Int32 {
                 ctors.Add(MetadataMethodInType(peeled, method))
             }
@@ -850,14 +838,14 @@ internal shared class MetadataPatternShapes {
                             set,
                             MetadataModifiers.Strip(sig.ReturnType)
                         )
-                        if sig.Parameters.Length == 1 && MetadataTypeSubstitution.TryGetSpecialType(
-                            set,
-                            MetadataModifiers.Strip(sig.Parameters[0].Type)
-                        ) == SpecialType.String &&
+                        if sig.Parameters.Length == 1 &&
+                            MetadataTypeSubstitution.TryGetSpecialType(
+                                set,
+                                MetadataModifiers.Strip(sig.Parameters[0].Type)
+                            ) == SpecialType.String &&
                             (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                            if (flags & MethodAttributes.Virtual) != 0 && !seenLiteralSlots.Add(
-                                MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)
-                            ) {
+                            if (flags & MethodAttributes.Virtual) != 0 &&
+                                !seenLiteralSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)) {
                                 continue
                             }
                             let paramTypes = ImmutableArray.Create(sig.Parameters[0].Type)
@@ -884,9 +872,8 @@ internal shared class MetadataPatternShapes {
                     if sig.Parameters.Length >= 1 &&
                         sig.Parameters.Length <= 3 &&
                         (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                        if (flags & MethodAttributes.Virtual) != 0 && !seenFormattedSlots.Add(
-                            MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)
-                        ) {
+                        if (flags & MethodAttributes.Virtual) != 0 &&
+                            !seenFormattedSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)) {
                             continue
                         }
                         let paramBuilder = ImmutableArray.CreateBuilder[TypeSymbol](sig.Parameters.Length)
@@ -945,20 +932,22 @@ internal shared class MetadataPatternShapes {
         // Interface path: IDisposable.
         if FindMatchingInterface(set, normType, IDisposableFullName, context) is {} dispIface {
             let disposeMethod = FindPublicInstanceMethodOnTypeOnly(set, dispIface, "Dispose", 0, context)
-            if disposeMethod != nil && MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                MetadataModifiers.Strip(disposeMethod.GetSubstitutedSignature(set, context: context).ReturnType)
-            ) == SpecialType.Void {
+            if disposeMethod != nil &&
+                MetadataTypeSubstitution.TryGetSpecialType(
+                    set,
+                    MetadataModifiers.Strip(disposeMethod.GetSubstitutedSignature(set, context: context).ReturnType)
+                ) == SpecialType.Void {
                 shape = MetadataDisposableShape(normType, disposeMethod, isAsync: false, isPatternBased: false)
                 return true
             }
         }
         // Pattern-based fallback (ref struct / duck-typed Dispose() returning void).
         let patternDispose = FindPublicInstanceMethodIncludingInterfaces(set, normType, "Dispose", 0, context)
-        if patternDispose != nil && MetadataTypeSubstitution.TryGetSpecialType(
-            set,
-            MetadataModifiers.Strip(patternDispose.GetSubstitutedSignature(set, context: context).ReturnType)
-        ) == SpecialType.Void {
+        if patternDispose != nil &&
+            MetadataTypeSubstitution.TryGetSpecialType(
+                set,
+                MetadataModifiers.Strip(patternDispose.GetSubstitutedSignature(set, context: context).ReturnType)
+            ) == SpecialType.Void {
             shape = MetadataDisposableShape(normType, patternDispose, isAsync: false, isPatternBased: true)
             return true
         }
@@ -1128,11 +1117,8 @@ internal shared class MetadataPatternShapes {
                 return (AsyncMethodBuilderKind.GenericTask, constructed, retArgs[0])
             }
             if (
-                string.Equals(retDef.FullName, IAsyncEnumerableFullName, StringComparison.Ordinal) || string.Equals(
-                    retDef.FullName,
-                    IAsyncEnumeratorFullName,
-                    StringComparison.Ordinal
-                )
+                string.Equals(retDef.FullName, IAsyncEnumerableFullName, StringComparison.Ordinal) ||
+                    string.Equals(retDef.FullName, IAsyncEnumeratorFullName, StringComparison.Ordinal)
             ) &&
                 retArgs.Length == 1 {
                 let iterBuilder = ResolveWellKnownTypeSymbol(set, AsyncIteratorBuilderFullName)
@@ -1241,10 +1227,8 @@ internal shared class MetadataPatternShapes {
         )
         let hasResultArg = kind == AsyncMethodBuilderKind.GenericTask ||
             (
-                kind == AsyncMethodBuilderKind.Custom && MetadataTypeSubstitution.TryGetSpecialType(
-                    set,
-                    resultType
-                ) != SpecialType.Void
+                kind == AsyncMethodBuilderKind.Custom &&
+                    MetadataTypeSubstitution.TryGetSpecialType(set, resultType) != SpecialType.Void
             )
         let setResult = if hasResultArg {
             FindSingleParamMethodMatchingType(set, builderType, "SetResult", resultType, context)
@@ -1331,11 +1315,9 @@ internal shared class MetadataPatternShapes {
             } else if stripped is ConstructedMetadataTypeSymbol constructed {
                 attrDef = constructed.Definition
             }
-            if attrDef != nil && attrDef.EnclosingType == nil && string.Equals(
-                attrDef.Name,
-                expectedName,
-                StringComparison.Ordinal
-            ) &&
+            if attrDef != nil &&
+                attrDef.EnclosingType == nil &&
+                string.Equals(attrDef.Name, expectedName, StringComparison.Ordinal) &&
                 string.Equals(attrDef.Namespace, expectedNamespace, StringComparison.Ordinal) {
                 found = attribute
                 return true
@@ -1743,10 +1725,11 @@ internal shared class MetadataPatternShapes {
     ) MetadataMethodInType? {
         if MetadataAssignability.IsValueType(set, enumeratorType) {
             let ownDispose = FindPublicInstanceMethodInHierarchy(set, enumeratorType, "Dispose", 0, context)
-            if ownDispose != nil && MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                MetadataModifiers.Strip(ownDispose.GetSubstitutedSignature(set, context: context).ReturnType)
-            ) == SpecialType.Void {
+            if ownDispose != nil &&
+                MetadataTypeSubstitution.TryGetSpecialType(
+                    set,
+                    MetadataModifiers.Strip(ownDispose.GetSubstitutedSignature(set, context: context).ReturnType)
+                ) == SpecialType.Void {
                 return ownDispose
             }
         }
@@ -1849,7 +1832,8 @@ internal shared class MetadataPatternShapes {
             if (flags & MethodAttributes.Static) == 0 &&
                 (flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                 method.GenericParameters.Parameters.Length == 0 &&
-                string.Equals(method.Name, name, StringComparison.Ordinal) && method.Signature.Parameters.Length == 0 {
+                string.Equals(method.Name, name, StringComparison.Ordinal) &&
+                method.Signature.Parameters.Length == 0 {
                 candidates.Add(method)
             }
         }

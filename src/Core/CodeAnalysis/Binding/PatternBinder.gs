@@ -154,7 +154,8 @@ internal class PatternBinder {
         bindingContext PatternBindingContext,
         preferTypeNames bool
     ) BoundPattern {
-        if currentPatternInput is {} parent && NativeProtocolOperations.GetProtocol(discriminantType) is {} protocol &&
+        if currentPatternInput is {} parent &&
+            NativeProtocolOperations.GetProtocol(discriminantType) is {} protocol &&
             NativeProtocolOperations.GetProtocol(parent) != protocol {
             Diagnostics.ReportNativeProtocol(
                 syntax.Location,
@@ -320,9 +321,8 @@ internal class PatternBinder {
         // Non-nullable CLR values cannot match nil, so `not nil` is a total
         // boolean pattern. Keep switch diagnostics unchanged.
         // Imported C# 15 struct unions can contain a null `Value`, so `not nil` is not total (#6366).
-        if bindingContext == PatternBindingContext.IsExpression && Binder.IsNonNullableValueTypeForConstraint(
-            discriminantType
-        ) &&
+        if bindingContext == PatternBindingContext.IsExpression &&
+            Binder.IsNonNullableValueTypeForConstraint(discriminantType) &&
             !UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) &&
             IsNilPattern(syntax.Pattern) {
             return BoundDiscardPattern(syntax, discriminantType)
@@ -386,9 +386,8 @@ internal class PatternBinder {
             ) {
                 // Preserve value-type runtime comparison types when matching against a broader non-string reference case
                 // (such as `object` or `IComparable`) so emission and async spilling apply BoxedFloatEquals / ObjectEquals (#6366).
-                let compareTarget = if matchedCaseType != TypeSymbol.String && !UnionTypeOperations.IsValueTypeCase(
-                    matchedCaseType
-                ) &&
+                let compareTarget = if matchedCaseType != TypeSymbol.String &&
+                    !UnionTypeOperations.IsValueTypeCase(matchedCaseType) &&
                     UnionTypeOperations.IsValueTypeCase(adaptedConstant.Type) {
                     TypeSymbol.Object
                 } else {
@@ -399,10 +398,8 @@ internal class PatternBinder {
                 } else {
                     conversions.BindConversion(syntax.Expression.Location, adaptedConstant, compareTarget)
                 }
-                if caseValue is BoundConversionExpression inputConversion && !object.ReferenceEquals(
-                    caseValue,
-                    adaptedConstant
-                ) {
+                if caseValue is BoundConversionExpression inputConversion &&
+                    !object.ReferenceEquals(caseValue, adaptedConstant) {
                     inputConversion.IsPatternInputConversion = true
                 }
                 let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(
@@ -872,11 +869,12 @@ internal class PatternBinder {
                 }
             }
             let importedBase = TypeMemberModel.GetNearestImportedBase(structType)
-            if importedBase != nil && BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-                importedBase,
-                binderCtx.References,
-                out var importedBaseClr
-            ) &&
+            if importedBase != nil &&
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                    importedBase,
+                    binderCtx.References,
+                    out var importedBaseClr
+                ) &&
                 TryBindClrPropertyPatternMember(
                     importedBase,
                     importedBaseClr,
@@ -1059,21 +1057,16 @@ internal class PatternBinder {
         if operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken {
             return BindRelationalEqualityPatternCore(syntax, discriminantType, allowUnionUnwrap)
         }
-        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
-            discriminantType,
-            out _,
-            out _,
-            out _,
-            out _,
-            binderCtx.References
-        ) {
+        if allowUnionUnwrap &&
+            UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _, binderCtx.References) {
             let probeValue = bindExpression(syntax.Expression)
-            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
-                discriminantType,
-                probeValue,
-                operatorKind,
-                out var matchedCaseType
-            ) {
+            if probeValue.Type != TypeSymbol.Error &&
+                UnionTypeOperations.TryResolveCaseTypeForRelational(
+                    discriminantType,
+                    probeValue,
+                    operatorKind,
+                    out var matchedCaseType
+                ) {
                 let innerPattern = BindRelationalPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
                 if innerPattern is BoundRelationalPattern innerRel {
                     innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
@@ -1145,22 +1138,17 @@ internal class PatternBinder {
         discriminantType TypeSymbol,
         allowUnionUnwrap bool
     ) BoundPattern {
-        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
-            discriminantType,
-            out _,
-            out _,
-            out _,
-            out _,
-            binderCtx.References
-        ) {
+        if allowUnionUnwrap &&
+            UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _, binderCtx.References) {
             let probeMark = Diagnostics.Count
             let probeValue = bindExpression(syntax.Expression)
-            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
-                discriminantType,
-                probeValue,
-                syntax.OperatorToken.Kind,
-                out var matchedCaseType
-            ) {
+            if probeValue.Type != TypeSymbol.Error &&
+                UnionTypeOperations.TryResolveCaseTypeForRelational(
+                    discriminantType,
+                    probeValue,
+                    syntax.OperatorToken.Kind,
+                    out var matchedCaseType
+                ) {
                 // Skip union dispatch when binding the selected payload comparison so a recursive union
                 // declaring U(U) cannot re-enter union resolution infinitely (#6366).
                 let innerPattern = BindRelationalEqualityPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
@@ -1184,11 +1172,8 @@ internal class PatternBinder {
             value = conversions.BindConversion(syntax.Expression.Location, value, discriminantType)
         }
         let kind = syntax.OperatorToken.Kind
-        let op = BoundBinaryOperator.Bind(kind, discriminantType, discriminantType) ?? BoundBinaryOperator.Bind(
-            kind,
-            TypeSymbol.Bool,
-            TypeSymbol.Bool
-        ) ??
+        let op = BoundBinaryOperator.Bind(kind, discriminantType, discriminantType) ??
+            BoundBinaryOperator.Bind(kind, TypeSymbol.Bool, TypeSymbol.Bool) ??
             throw InvalidOperationException("Boolean equality operators must be available.")
         // A non-returning value has nothing to compare; the emitter evaluates the input and then the value.
         if discriminantType == TypeSymbol.Error || value.Type == TypeSymbol.Error || value.Type == TypeSymbol.Never {
@@ -1255,7 +1240,8 @@ internal class PatternBinder {
                 .GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(
                     (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} indexParams &&
-                        indexParams[0].ParameterType.IsSameAs(typeof(int32)) && p.GetGetMethod(nonPublic: false) != nil
+                        indexParams[0].ParameterType.IsSameAs(typeof(int32)) &&
+                        p.GetGetMethod(nonPublic: false) != nil
                 )
             if length != nil && indexer != nil {
                 elementType = if NativeSliceTypes.TryGetElement(discriminantType, out var nativeElement, out _) {
@@ -1467,10 +1453,9 @@ internal class PatternBinder {
         isExpressionBinding bool
     ) LocalVariableSymbol {
         let retriedVariables = binderCtx.RetriedValueVariables
-        if declaringSyntax != nil && retriedVariables != nil && retriedVariables.TryGetValue(
-            declaringSyntax,
-            out var existing
-        ) &&
+        if declaringSyntax != nil &&
+            retriedVariables != nil &&
+            retriedVariables.TryGetValue(declaringSyntax, out var existing) &&
             existing is LocalVariableSymbol existingLocal &&
             (existingLocal is PatternVariableSymbol) == isExpressionBinding &&
             existingLocal.Name == name &&
@@ -1548,9 +1533,8 @@ internal class PatternBinder {
         // deliberately excluded — only literal labels participate in adaptation.
         private func TryGetConstantIntegerLiteralValue(expression BoundExpression, out value object) bool {
             switch expression {
-                case lit is BoundLiteralExpression when lit.Value != nil && ExpressionBinder.IsIntegerLiteralValue(
-                    lit.Value
-                ) {
+                case lit is BoundLiteralExpression when lit.Value != nil &&
+                    ExpressionBinder.IsIntegerLiteralValue(lit.Value) {
                     value = lit.Value
                     return true
                 }
@@ -1630,9 +1614,9 @@ internal class PatternBinder {
             let property PropertyInfo? = type
                 .GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(
-                    (p PropertyInfo) -> p.Name == name && p.GetIndexParameters().Length == 0 && p.PropertyType.IsSameAs(
-                        typeof(int32)
-                    )
+                    (p PropertyInfo) -> p.Name == name &&
+                        p.GetIndexParameters().Length == 0 &&
+                        p.PropertyType.IsSameAs(typeof(int32))
                 )
             return if property?.GetGetMethod(nonPublic: false) != nil {
                 property

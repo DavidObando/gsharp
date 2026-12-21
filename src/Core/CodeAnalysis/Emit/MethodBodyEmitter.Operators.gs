@@ -146,9 +146,9 @@ internal partial class MethodBodyEmitter {
         }
         // Issue #2544: predefined unary operators over Nullable<T> are lifted.
         // Identity preserves the wrapper; other operators branch on HasValue.
-        if u.Operand.Type.IsStatedNullable && u.Type.IsStatedNullable && NullableLifting.IsValueTypeNullable(
-            u.Operand.Type
-        ) {
+        if u.Operand.Type.IsStatedNullable &&
+            u.Type.IsStatedNullable &&
+            NullableLifting.IsValueTypeNullable(u.Operand.Type) {
             if u.Op.Kind == BoundUnaryOperatorKind.Identity {
                 this.EmitExpression(u.Operand)
                 return
@@ -318,9 +318,8 @@ internal partial class MethodBodyEmitter {
             // underlying `T`); both shapes leave a verifiable stack
             // matching the operator's declared result type.
             if b.Left.Type.TryGetStatedNullableUnderlying(out var leftNullableUnderlying) &&
-                !NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) && MethodBodyHandleQueries.IsValueType(
-                leftNullableUnderlying
-            ) {
+                !NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) &&
+                MethodBodyHandleQueries.IsValueType(leftNullableUnderlying) {
                 if !this.nullableCoalesceSpillSlots.TryGetValue(b, out var slot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
@@ -343,9 +342,8 @@ internal partial class MethodBodyEmitter {
                     this.il.Token(this.ResolveNullableGetValueOrDefaultToken(b.Left.Type))
                     if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, leftNullableUnderlying) {
                         if b.Type.TryGetStatedNullableUnderlying(out var resultUnderlying) &&
-                            NullableLifting.IsValueTypeNullable(b.Type) && MethodBodyHandleQueries.IsValueType(
-                            resultUnderlying
-                        ) {
+                            NullableLifting.IsValueTypeNullable(b.Type) &&
+                            MethodBodyHandleQueries.IsValueType(resultUnderlying) {
                             this.TryEmitNumericConversion(leftNullableUnderlying, resultUnderlying)
                             this.il.OpCode(ILOpCode.Newobj)
                             this.il.Token(this.ResolveNullableCtorToken(b.Type))
@@ -1840,21 +1838,15 @@ internal partial class MethodBodyEmitter {
         } else {
             op.Right.Type
         }
-        if !ManagedReferenceTypes.TryGetElement(owner, out _, out _) && ManagedReferenceTypes.TryGetElement(
-            rightOwner,
-            out _,
-            out _
-        ) {
+        if !ManagedReferenceTypes.TryGetElement(owner, out _, out _) &&
+            ManagedReferenceTypes.TryGetElement(rightOwner, out _, out _) {
             owner = rightOwner
         }
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(
             if (
-                NativeSliceTypes.IsDefinition(method.DeclaringType, out _) && NativeSliceTypes.TryGetElement(
-                    owner,
-                    out _,
-                    out _
-                )
+                NativeSliceTypes.IsDefinition(method.DeclaringType, out _) &&
+                    NativeSliceTypes.TryGetElement(owner, out _, out _)
             ) ||
                 (
                     ManagedReferenceTypes.IsDefinition(method.DeclaringType, out _) &&

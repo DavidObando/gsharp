@@ -122,10 +122,8 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
             let translatedPath = Path.Combine(directory, "Consumer.dll")
             let callerPath = Path.Combine(directory, "NativeConsumer.dll")
             CompileCSharp(contractsPath, Contracts)
-            let qualifiedType = if type.StartsWith("Issue4679.", StringComparison.Ordinal) || type.StartsWith(
-                "System.",
-                StringComparison.Ordinal
-            ) {
+            let qualifiedType = if type.StartsWith("Issue4679.", StringComparison.Ordinal) ||
+                type.StartsWith("System.", StringComparison.Ordinal) {
                 "global::" + type
             } else {
                 "global::Issue4679.Contracts." + type

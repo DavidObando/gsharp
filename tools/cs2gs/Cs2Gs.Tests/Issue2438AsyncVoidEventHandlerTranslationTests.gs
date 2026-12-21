@@ -745,10 +745,8 @@ Printed:
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "Support assembly should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "Support assembly should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let workDir = Path.Combine(AppContext.BaseDirectory, "issue-2438-e2e", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(workDir)
@@ -758,10 +756,8 @@ Printed:
                 let emitResult = project.Compilation.Emit(stream)
                 Assert.True(
                     emitResult.Success,
-                    "Support assembly must emit with zero errors: " + string.Join(
-                        Environment.NewLine,
-                        emitResult.Diagnostics
-                    )
+                    "Support assembly must emit with zero errors: " +
+                        string.Join(Environment.NewLine, emitResult.Diagnostics)
                 )
             }
             return dllPath

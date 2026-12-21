@@ -420,7 +420,8 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 return program
             }
             let finalFunctions = functions?.ToImmutable() ?? program.Functions
-            let statement = if program.EntryPoint is {} entry && program.Functions.TryGetValue(entry, out var body) &&
+            let statement = if program.EntryPoint is {} entry &&
+                program.Functions.TryGetValue(entry, out var body) &&
                 object.ReferenceEquals(body, program.Statement) {
                 finalFunctions[entry]
             } else {

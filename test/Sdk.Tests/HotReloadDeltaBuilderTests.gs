@@ -444,7 +444,7 @@ func Value() int32 { return Math.Abs(-1) }`)
                 )
                 .Where((method(Name string, Row int32)) -> names.Contains(method.Item1))
                 .ToDictionary(
-                    func (method(Name string, Row int32)) string {
+                    func(method(Name string, Row int32)) string {
                         return method.Item1
                     },
                     (method(Name string, Row int32)) -> method.Item2,

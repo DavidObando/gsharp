@@ -956,7 +956,7 @@ index
             for name in names {
                 let method = Assert.Single(
                     assembly.GetTypes().SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                         }
                     ),

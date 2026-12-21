@@ -160,11 +160,9 @@ internal partial class DeclarationBinder {
             return ImmutableArray[TypeParameterSymbol].Empty
         }
         let identifier SyntaxToken? = syntax.Identifier
-        if identifier == nil || syntax.TypeArguments is not{} typeArguments || !$scope.TryLookupTypeAlias(
-            identifier.ValueText,
-            typeArguments.Count,
-            out var candidate
-        ) ||
+        if identifier == nil ||
+            syntax.TypeArguments is not{} typeArguments ||
+            !$scope.TryLookupTypeAlias(identifier.ValueText, typeArguments.Count, out var candidate) ||
             candidate is not StructSymbol candidateStruct {
             return ImmutableArray[TypeParameterSymbol].Empty
         }
@@ -329,9 +327,8 @@ internal partial class DeclarationBinder {
             // void-returning, single-parameter method that mutates the
             // receiver in place, so it must round-trip through the ordinary
             // instance-method path below — only `IsSpecialName` is added.
-            if methodName.StartsWith("op_", StringComparison.Ordinal) && !OperatorNames.IsCompoundAssignmentName(
-                methodName
-            ) {
+            if methodName.StartsWith("op_", StringComparison.Ordinal) &&
+                !OperatorNames.IsCompoundAssignmentName(methodName) {
                 function = FunctionSymbol(
                     methodName,
                     parameters.ToImmutable(),
@@ -435,10 +432,9 @@ internal partial class DeclarationBinder {
         function.TypeParameters = typeParameters
         function.IsAsync = syntax.IsAsync ||
             (
-                isAsyncIteratorReturnType(type) && syntax.Body is {} body && IteratorDetection.ContainsActiveYield(
-                    body,
-                    $scope.ConditionalCompilation
-                )
+                isAsyncIteratorReturnType(type) &&
+                    syntax.Body is {} body &&
+                    IteratorDetection.ContainsActiveYield(body, $scope.ConditionalCompilation)
             )
         function.IsAsyncVoid = isAsyncVoid
         function.SuspendingKind = if syntax.IsSuspend {
@@ -496,9 +492,8 @@ internal partial class DeclarationBinder {
                     receiverType ?? TypeSymbol.Error,
                     BuildTypeParameterSubstitution(function.TypeParameters, candidate.TypeParameters)
                 )
-                if candidate.Declaration is {Identifier: {IsMissing: false}} && !$scope.TryDeclareExtensionFunction(
-                    candidate
-                ) {
+                if candidate.Declaration is {Identifier: {IsMissing: false}} &&
+                    !$scope.TryDeclareExtensionFunction(candidate) {
                     Diagnostics.ReportDuplicateOverloadSignature(
                         syntax.Identifier.Location,
                         candidate.Name,
@@ -638,11 +633,9 @@ internal partial class DeclarationBinder {
             } else {
                 receiverType
             }
-            if isOperator && ownerType is StructSymbol receiverStruct && string.Equals(
-                receiverStruct.PackageName,
-                $package.Name,
-                StringComparison.Ordinal
-            ) {
+            if isOperator &&
+                ownerType is StructSymbol receiverStruct &&
+                string.Equals(receiverStruct.PackageName, $package.Name, StringComparison.Ordinal) {
                 methodReceiverStruct = receiverStruct.Definition ?? receiverStruct
             }
         }
@@ -1084,10 +1077,8 @@ internal partial class DeclarationBinder {
         let targetOwner = TryGetSamePackageOwner(targetType, $package)
         let owner StructSymbol? = if declaringDefinition != nil {
             (
-                if object.ReferenceEquals(sourceOwner, declaringDefinition) || object.ReferenceEquals(
-                    targetOwner,
-                    declaringDefinition
-                ) {
+                if object.ReferenceEquals(sourceOwner, declaringDefinition) ||
+                    object.ReferenceEquals(targetOwner, declaringDefinition) {
                     declaringDefinition
                 } else {
                     default(StructSymbol?)
@@ -1167,7 +1158,8 @@ internal partial class DeclarationBinder {
             }
         }
         let retriedTypeParameters = binderCtx.RetriedTypeParameters
-        if retriedTypeParameters != nil && retriedTypeParameters.TryGetValue(syntax, out var existingSymbols) &&
+        if retriedTypeParameters != nil &&
+            retriedTypeParameters.TryGetValue(syntax, out var existingSymbols) &&
             existingSymbols.Length == count {
             for symbol in existingSymbols {
                 symbol.Constraint = TypeParameterConstraint.Any
@@ -1456,11 +1448,7 @@ internal partial class DeclarationBinder {
         // Both speculative binds below roll back identically, so the rollback
         // lives in one place. Two copies of a predicate in one method is how
         // #4124 started.
-        let RollbackSpeculativeBind = func (
-            diagnosticCount int32,
-            pendingCheckCount int32,
-            pendingNullableCount int32
-        ) {
+        let RollbackSpeculativeBind = func(diagnosticCount int32, pendingCheckCount int32, pendingNullableCount int32) {
             Diagnostics.TruncateTo(diagnosticCount)
             if pendingConstraintChecks.Count > pendingCheckCount {
                 pendingConstraintChecks.RemoveRange(
@@ -1673,9 +1661,8 @@ internal partial class DeclarationBinder {
         // the two-phase pipeline; such a shape falls back to `object` here — a
         // `let v = object { ... }` local binding (unaffected by this method)
         // still gets full access to a field-only shape.
-        let isRich = anon.HasBaseType || anon.Members.Any(
-            (m SyntaxNode) -> m is FunctionDeclarationSyntax || m is EventDeclarationSyntax
-        )
+        let isRich = anon.HasBaseType ||
+            anon.Members.Any((m SyntaxNode) -> m is FunctionDeclarationSyntax || m is EventDeclarationSyntax)
         if isRich && $scope.GetRichAnonymousClassMap().TryGetValue(anon, out var richType) && richType != nil {
             if richType.IsGenericDefinition && binderCtx.CurrentTypeParameters != nil {
                 let typeArguments = richType
@@ -2158,10 +2145,10 @@ internal partial class DeclarationBinder {
             (function!!.IsTopLevelEntryPoint && object.ReferenceEquals($scope, binderCtx.InitialScope))
         let retriedVariables = binderCtx.RetriedValueVariables
         var variable VariableSymbol
-        if !inTopLevelContext && declare && retriedVariables != nil && retriedVariables.TryGetValue(
-            identifier,
-            out var existing
-        ) &&
+        if !inTopLevelContext &&
+            declare &&
+            retriedVariables != nil &&
+            retriedVariables.TryGetValue(identifier, out var existing) &&
             existing is LocalVariableSymbol existingLocal &&
             existingLocal.Name == name &&
             existingLocal.IsReadOnly == isReadOnly &&
@@ -2170,7 +2157,8 @@ internal partial class DeclarationBinder {
         } else if inTopLevelContext &&
             declare &&
             binderCtx.PreexistingTopLevelGlobals is {} preexistingGlobals &&
-            preexistingGlobals.TryGetValue(identifier, out var existingGlobal) && existingGlobal.Name == name {
+            preexistingGlobals.TryGetValue(identifier, out var existingGlobal) &&
+            existingGlobal.Name == name {
             variable = existingGlobal
         } else {
             variable = if inTopLevelContext {
@@ -2236,11 +2224,9 @@ internal partial class DeclarationBinder {
         /// @param package The owning package.
         /// @returns The owning struct definition, or `null`.
         private func TryGetSamePackageOwner(type TypeSymbol, $package PackageSymbol?) StructSymbol? {
-            if type.StripToBareShape() is StructSymbol structSymbol && $package != nil && string.Equals(
-                structSymbol.PackageName,
-                $package.Name,
-                StringComparison.Ordinal
-            ) {
+            if type.StripToBareShape() is StructSymbol structSymbol &&
+                $package != nil &&
+                string.Equals(structSymbol.PackageName, $package.Name, StringComparison.Ordinal) {
                 return structSymbol.Definition ?? structSymbol
             }
             return nil
@@ -3158,10 +3144,8 @@ internal partial class DeclarationBinder {
             baseType TypeSymbol,
             overrideType TypeSymbol
         ) bool {
-            if object.ReferenceEquals(baseType, TypeSymbol.Error) || object.ReferenceEquals(
-                overrideType,
-                TypeSymbol.Error
-            ) {
+            if object.ReferenceEquals(baseType, TypeSymbol.Error) ||
+                object.ReferenceEquals(overrideType, TypeSymbol.Error) {
                 // The type already failed to bind and has its own diagnostic.
                 return true
             }
@@ -3393,23 +3377,15 @@ internal partial class DeclarationBinder {
                     }
                     if chSet != nil {
                         let chCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(chSet, a)
-                        let projA = if a is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
-                            chSet,
-                            a,
-                            out var pa,
-                            chCtx
-                        ) &&
+                        let projA = if a is ChannelTypeSymbol &&
+                            MetadataTypeSubstitution.TryProjectToMetadataShape(chSet, a, out var pa, chCtx) &&
                             pa != nil {
                             pa
                         } else {
                             a
                         }
-                        let projB = if b is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
-                            chSet,
-                            b,
-                            out var pb,
-                            chCtx
-                        ) &&
+                        let projB = if b is ChannelTypeSymbol &&
+                            MetadataTypeSubstitution.TryProjectToMetadataShape(chSet, b, out var pb, chCtx) &&
                             pb != nil {
                             pb
                         } else {
@@ -3570,10 +3546,10 @@ internal partial class DeclarationBinder {
                 }
                 // Otherwise (both sides expressed as plain closed CLR types)
                 // fall back to a closed-type comparison.
-                if !TypeSymbol.ContainsTypeParameter(pa) && !TypeSymbol.ContainsTypeParameter(pb) &&
-                    !TypeSymbol.ContainsSameCompilationUserType(pa) && !TypeSymbol.ContainsSameCompilationUserType(
-                    pb
-                ) &&
+                if !TypeSymbol.ContainsTypeParameter(pa) &&
+                    !TypeSymbol.ContainsTypeParameter(pb) &&
+                    !TypeSymbol.ContainsSameCompilationUserType(pa) &&
+                    !TypeSymbol.ContainsSameCompilationUserType(pb) &&
                     paClr?.ContainsGenericParameters != true &&
                     pbClr?.ContainsGenericParameters != true &&
                     (
@@ -3597,10 +3573,8 @@ internal partial class DeclarationBinder {
                 return ca.Direction == cb.Direction &&
                     TypeSignaturesEquivalent(ca.ElementType, cb.ElementType, typeParamMap)
             }
-            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out _) || MetadataTypeSymbolQueries.TryGetOwnerImageSet(
-                b,
-                out _
-            ) {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out _) ||
+                MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out _) {
                 if !TypeSymbol.ContainsTypeParameter(a) && !TypeSymbol.ContainsTypeParameter(b) {
                     return DeclarationBinderHandleQueries.AreSameImportedType(a, b)
                 }
@@ -3686,20 +3660,17 @@ internal partial class DeclarationBinder {
                 elementType = metaArr.ElementType
                 return true
             }
-            if type.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                type,
-                out var annotatedArrayClr
-            ) &&
+            if type.HasNullabilityAnnotation &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var annotatedArrayClr) &&
                 annotatedArrayClr is {IsArray: true, IsSZArray: false} &&
-                annotatedArrayClr.GetArrayRank() == 1 && annotatedArrayClr.GetElementType() is {} annotatedClrElement &&
+                annotatedArrayClr.GetArrayRank() == 1 &&
+                annotatedArrayClr.GetElementType() is {} annotatedClrElement &&
                 type.TryGetAnnotatedTypeArgumentForClrType(annotatedClrElement, out var annotatedArg) {
                 elementType = ByRefStorageMatching.PreserveReferenceTupleIdentity(annotatedClrElement, annotatedArg)
                 return true
             }
-            if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                imported,
-                out var arrayClr
-            ) &&
+            if type is ImportedTypeSymbol imported &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var arrayClr) &&
                 arrayClr is {IsArray: true, IsSZArray: false} &&
                 arrayClr.GetArrayRank() == 1 {
                 if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
@@ -3821,11 +3792,8 @@ internal partial class DeclarationBinder {
                 clrType
             }
             let baseType Type? = definition.BaseType
-            if baseType == nil || !string.Equals(
-                baseType.FullName,
-                "System.MulticastDelegate",
-                StringComparison.Ordinal
-            ) ||
+            if baseType == nil ||
+                !string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) ||
                 !string.Equals(definition.Assembly.FullName, baseType.Assembly.FullName, StringComparison.Ordinal) {
                 return false
             }

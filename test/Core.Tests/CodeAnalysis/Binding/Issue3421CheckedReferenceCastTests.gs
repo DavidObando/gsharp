@@ -100,7 +100,7 @@ Cast3421(value)`)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),
@@ -123,7 +123,7 @@ Construct3421("payload")`)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),
@@ -165,7 +165,7 @@ try {
         Assert.Equal(0, result.ExitCode)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),

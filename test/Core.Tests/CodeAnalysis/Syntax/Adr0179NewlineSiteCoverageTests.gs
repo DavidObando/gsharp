@@ -23,7 +23,7 @@ class Adr0179NewlineSiteCoverageTests {
             .SourceFilesMatching("Parser*", SearchOption.TopDirectoryOnly, "src/Core/CodeAnalysis/Syntax")
             .Where((path string) -> Path.GetFileNameWithoutExtension(path) != "Parser")
             .SelectMany(
-                func (path string) IEnumerable[string] {
+                func(path string) IEnumerable[string] {
                     return (
                         if TestSource.IsGSharp {
                             GSharpSites(path)

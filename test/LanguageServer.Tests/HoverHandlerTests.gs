@@ -237,7 +237,7 @@ var x = add(1, 2)
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.Throws[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return HoverComputer.ComputeHover(
                     content,
                     LanguageServerTestHelpers.PositionOf(source, "add"),
@@ -1338,7 +1338,7 @@ class Box {
 
     shared {
         private func CreateReferencePackResolver() ReferenceResolver {
-            let TryParseVersion = func (s string) Version? {
+            let TryParseVersion = func(s string) Version? {
                 return if Version.TryParse(s, out var v) {
                     v
                 } else {

@@ -299,10 +299,8 @@ partial class Adr0186PlatformTypeBindingTests {
         Assert.False(compiled.Success, site + ": " + Describe(compiled))
         Assert.Contains(
             compiled.Diagnostics,
-            (d DiagnosticLine) -> d.Id == "GS0473" && d.Message.Contains(
-                "nullability-oblivious",
-                StringComparison.Ordinal
-            )
+            (d DiagnosticLine) -> d.Id == "GS0473" &&
+                d.Message.Contains("nullability-oblivious", StringComparison.Ordinal)
         )
     }
 
@@ -438,7 +436,7 @@ partial class Adr0186PlatformTypeBindingTests {
     func Section4_TheCheck_Throws_An_Attributable_NullReferenceException(body string, site string) {
         using let world = World()
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, extraDeclarations: NilHelpers)
             }
         )
@@ -497,13 +495,13 @@ partial class Adr0186PlatformTypeBindingTests {
         const body = "    let s string = Ob.Nil()\n    Console.WriteLine(s.Length)"
         using let world = World()
         let withChecks = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, extraDeclarations: NilHelpers)
             }
         )
         Assert.Contains("nullability-oblivious", withChecks.Message, StringComparison.Ordinal)
         let withoutChecks = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(
                     body,
                     NullabilityMode.PlatformTypes,
@@ -1269,7 +1267,7 @@ func G(s string?, tag string = "") string {
         let compiled = world.Compile(body, NullabilityMode.PlatformTypes)
         Assert.True(compiled.Success, site + ": " + Describe(compiled))
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes)
             }
         )
@@ -1452,7 +1450,8 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, body)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(member, StringComparison.Ordinal) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains(member, StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
@@ -1505,7 +1504,8 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, body)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(member, StringComparison.Ordinal) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains(member, StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
@@ -1528,7 +1528,8 @@ func G(s string?, tag string = "") string {
             Assert.False(projected.Success, Describe(projected))
             Assert.Contains(
                 projected.Diagnostics,
-                (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains("Id", StringComparison.Ordinal) &&
+                (d DiagnosticLine) -> d.Id == "GS0158" &&
+                    d.Message.Contains("Id", StringComparison.Ordinal) &&
                     d.Message.Contains("may be nil", StringComparison.Ordinal)
             )
             Assert.Equal("7", world.Run(entryRemedy, mode, extraDeclarations: EntryDeclaration).Trim())
@@ -1589,10 +1590,8 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, chain)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(
-                        "Capacity",
-                        StringComparison.Ordinal
-                    ) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains("Capacity", StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
@@ -1618,7 +1617,7 @@ func G(s string?, tag string = "") string {
         Assert.Equal(1, world.CountPlatformChecks(body))
         Assert.Equal("1", world.Run(body, NullabilityMode.PlatformTypes).Trim())
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(nilBody, NullabilityMode.PlatformTypes)
             }
         )

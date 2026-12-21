@@ -114,7 +114,7 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
         }
         let offenders = []string{"test", "tools", "src"}
             .SelectMany(
-                func (d string) IEnumerable[string] {
+                func(d string) IEnumerable[string] {
                     return Directory.EnumerateFiles(Path.Combine(repo, d), "*.*", SearchOption.AllDirectories)
                 }
             )
@@ -122,9 +122,8 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
                 (f string) -> (
                     f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".gs", StringComparison.Ordinal)
                 ) &&
-                    !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(
-                    Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar
-                )
+                    !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) &&
+                    !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)
             )
             .Where((f string) -> !allowed.Contains(RepoRelativeWithoutExtension(repo, f)))
             .Where((f string) -> literal.IsMatch(File.ReadAllText(f)))

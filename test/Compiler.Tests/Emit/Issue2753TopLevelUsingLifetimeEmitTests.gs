@@ -248,7 +248,7 @@ inner.Ping()`
                         .Contains("<Main>$$", StringComparison.Ordinal)
                 )
                 .SelectMany(
-                    func (type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                    func(type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
                         return type.GetMethods()
                     }
                 )

@@ -224,9 +224,9 @@ internal class IndependentBodyClassifier {
                 if accessor.IsNullConditional ||
                     accessor.LeftPart is not NameExpressionSyntax owner ||
                     accessor.RightPart is not NameExpressionSyntax member ||
-                    locals.ContainsKey(owner.IdentifierToken.ValueText) || scope_ == nil || scope_.TryLookupSymbol(
-                    owner.IdentifierToken.ValueText
-                ) is VariableSymbol {
+                    locals.ContainsKey(owner.IdentifierToken.ValueText) ||
+                    scope_ == nil ||
+                    scope_.TryLookupSymbol(owner.IdentifierToken.ValueText) is VariableSymbol {
                     return nil
                 }
                 if currentFunction?.StaticOwnerType is StructSymbol ownerType &&

@@ -514,10 +514,10 @@ internal class ConversionClassifier {
             result = PreserveFailedConversionOperand(conversionError, expression)
         }
         // Preserve the requested static contract after identity conversions and runtime-equivalent function adapters.
-        if type != nil && result.Type is {} resultType && resultType != TypeSymbol.Error && !object.ReferenceEquals(
-            resultType,
-            type
-        ) &&
+        if type != nil &&
+            result.Type is {} resultType &&
+            resultType != TypeSymbol.Error &&
+            !object.ReferenceEquals(resultType, type) &&
             FunctionTypeSymbol.ContainsOptionalContract(resultType) &&
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, type) {
             result = BoundConversionExpression(nil, type, result, binderCtx.IsCheckedContext)
@@ -752,9 +752,8 @@ internal class ConversionClassifier {
                 allowExplicit
             )
         }
-        if expression is BoundTupleLiteralExpression literal && ExpressionBinder.GetTargetTupleType(
-            target
-        ) is {} targetTuple &&
+        if expression is BoundTupleLiteralExpression literal &&
+            ExpressionBinder.GetTargetTupleType(target) is {} targetTuple &&
             literal.TupleType.Arity == targetTuple.Arity &&
             (
                 Conversion.Classify(literal.TupleType, targetTuple).IsImplicit ||
@@ -828,7 +827,9 @@ internal class ConversionClassifier {
         newResultVar = nil
         var changed = false
         for stmt in statements {
-            if !changed && stmt is BoundVariableDeclaration decl && object.ReferenceEquals(decl.Variable, resultVar) &&
+            if !changed &&
+                stmt is BoundVariableDeclaration decl &&
+                object.ReferenceEquals(decl.Variable, resultVar) &&
                 decl.Initializer is {} initializer {
                 let recoveredInit = ResolveNarrowedValue(
                     diagnosticLocation,
@@ -919,7 +920,8 @@ internal class ConversionClassifier {
         if (callParameter == nil || callParameter.RefKind == RefKind.None) && type is PointerTypeSymbol {
             binderCtx.RecordPointerEscapedArgument(expression)
         }
-        if type != nil && NativeProtocolOperations.GetProtocol(type) != nil &&
+        if type != nil &&
+            NativeProtocolOperations.GetProtocol(type) != nil &&
             expression.Type != type &&
             expression.Type != TypeSymbol.Error {
             return bindNativeProtocolConversion(diagnosticLocation, expression, type)
@@ -966,15 +968,16 @@ internal class ConversionClassifier {
         if expression.Type == TypeSymbol.Never {
             return expression
         }
-        if type != nil && type != TypeSymbol.Error && type != TypeSymbol.Void && !TypeSymbol.ContainsNeverType(type) &&
+        if type != nil &&
+            type != TypeSymbol.Error &&
+            type != TypeSymbol.Void &&
+            !TypeSymbol.ContainsNeverType(type) &&
             TypeSymbol.ContainsNeverType(expression.Type) {
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out _) &&
                 !(type.StripToBareShape() is TupleTypeSymbol) {
                 let materialized = TypeSymbol.MaterializeNeverFunctionReturns(expression.Type)
-                if !object.ReferenceEquals(materialized, expression.Type) && !object.ReferenceEquals(
-                    materialized,
-                    type
-                ) {
+                if !object.ReferenceEquals(materialized, expression.Type) &&
+                    !object.ReferenceEquals(materialized, type) {
                     expression = BindConversion(
                         diagnosticLocation,
                         expression,
@@ -998,9 +1001,9 @@ internal class ConversionClassifier {
                     trackNarrowing
                 )
             }
-            if expression.Type is TupleTypeSymbol && type != nil && type.TryGetStatedNullableUnderlying(
-                out var typeUnderlying
-            ) &&
+            if expression.Type is TupleTypeSymbol &&
+                type != nil &&
+                type.TryGetStatedNullableUnderlying(out var typeUnderlying) &&
                 typeUnderlying is TupleTypeSymbol targetTuple {
                 let convertedTuple = BindConversion(
                     diagnosticLocation,
@@ -1120,10 +1123,10 @@ internal class ConversionClassifier {
                 )
             }
         }
-        if type != nil && type != TypeSymbol.Error && type != TypeSymbol.Void && !object.ReferenceEquals(
-            expression.Type,
-            type
-        ) &&
+        if type != nil &&
+            type != TypeSymbol.Error &&
+            type != TypeSymbol.Void &&
+            !object.ReferenceEquals(expression.Type, type) &&
             (
                 (
                     expression.Type.StripToBareShape() is FunctionTypeSymbol &&
@@ -1538,12 +1541,8 @@ internal class ConversionClassifier {
         // through the explicit-only path below and remain an error unless an
         // explicit cast is requested. Identity/already-implicit (widening)
         // conversions are left untouched so existing behaviour is preserved.
-        if !conversion.IsImplicit && ExpressionBinder.TryAdaptConstantInteger(
-            expression,
-            type,
-            out var adaptedConstant,
-            out var integerType
-        ) {
+        if !conversion.IsImplicit &&
+            ExpressionBinder.TryAdaptConstantInteger(expression, type, out var adaptedConstant, out var integerType) {
             // Adapt the constant before the ordinary value-nullable lift (#5414).
             return BindConversion(
                 diagnosticLocation,
@@ -1606,11 +1605,12 @@ internal class ConversionClassifier {
             // CLR branch below would pick the erased `<object>` operator.
             if TryResolveSymbolicImportedConversion(expression.Type, type, out var symbolicConvMethod, allowExplicit) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type!!,
-                        symbolicConvMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type!!,
+                            symbolicConvMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, symbolicConvMethod, type!!)
             }
@@ -1621,28 +1621,32 @@ internal class ConversionClassifier {
                 out var metaConvMethod
             ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type!!,
-                        metaConvMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type!!,
+                            metaConvMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, metaConvMethod, type!!)
             }
-            if type != nil && MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
-                MetadataTypeSymbolQueries.HasLegacyClrType(type) && ClrOperatorResolution.TryResolveConversionForTypes(
-                expression.Type,
-                type,
-                allowExplicit,
-                out var convMethod,
-                out var isExplicit
-            ) &&
+            if type != nil &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(type) &&
+                ClrOperatorResolution.TryResolveConversionForTypes(
+                    expression.Type,
+                    type,
+                    allowExplicit,
+                    out var convMethod,
+                    out var isExplicit
+                ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type,
-                        convMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type,
+                            convMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, convMethod, type)
             }
@@ -1694,10 +1698,8 @@ internal class ConversionClassifier {
                 type is {} targetType &&
                 sourceType != TypeSymbol.Error &&
                 targetType != TypeSymbol.Error {
-                if !conversion.IsInvariantArgumentMismatch && !Conversion.HasIncompatibleCheckedDowncastView(
-                    sourceType,
-                    targetType
-                ) &&
+                if !conversion.IsInvariantArgumentMismatch &&
+                    !Conversion.HasIncompatibleCheckedDowncastView(sourceType, targetType) &&
                     !StructuralProjectionPlanner.TryCreate(
                         sourceType,
                         targetType,
@@ -1759,11 +1761,9 @@ internal class ConversionClassifier {
                     for var i = 0; i < identitySourceTuple.Arity; i++ {
                         let sourceName string? = identitySourceTuple.ElementNames[i]
                         let targetName string? = identityTargetTuple.ElementNames[i]
-                        if sourceName != nil && targetName != nil && !string.Equals(
-                            sourceName,
-                            targetName,
-                            StringComparison.Ordinal
-                        ) {
+                        if sourceName != nil &&
+                            targetName != nil &&
+                            !string.Equals(sourceName, targetName, StringComparison.Ordinal) {
                             Diagnostics.ReportTupleElementNameMismatch(diagnosticLocation, sourceName, targetName)
                         }
                     }
@@ -1838,11 +1838,12 @@ internal class ConversionClassifier {
                 allowExplicit
             ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type!!,
-                        projectionSymbolicConvMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type!!,
+                            projectionSymbolicConvMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionSymbolicConvMethod, type!!)
             }
@@ -1853,28 +1854,32 @@ internal class ConversionClassifier {
                 out var projectionMetaConvMethod
             ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type!!,
-                        projectionMetaConvMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type!!,
+                            projectionMetaConvMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionMetaConvMethod, type!!)
             }
-            if type != nil && MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
-                MetadataTypeSymbolQueries.HasLegacyClrType(type) && ClrOperatorResolution.TryResolveConversionForTypes(
-                expression.Type,
-                type,
-                allowExplicit,
-                out var projectionConvMethod,
-                out _
-            ) &&
+            if type != nil &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(type) &&
+                ClrOperatorResolution.TryResolveConversionForTypes(
+                    expression.Type,
+                    type,
+                    allowExplicit,
+                    out var projectionConvMethod,
+                    out _
+                ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        expression.Type,
-                        type,
-                        projectionConvMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            expression.Type,
+                            type,
+                            projectionConvMethod
+                        )
                 ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionConvMethod, type)
             }
@@ -1913,9 +1918,8 @@ internal class ConversionClassifier {
             // ADR-0186: a platform target (`Person!`, routine for a slot
             // declared in an ADR-0186 §9 oblivious scope) is unwrapped the
             // same way — the projected value is never nil.
-            let projectionTargetType = if type != nil && type.TryGetStatedNullableUnderlying(
-                out var projectionNullableUnderlying
-            ) &&
+            let projectionTargetType = if type != nil &&
+                type.TryGetStatedNullableUnderlying(out var projectionNullableUnderlying) &&
                 Conversion.IsReferenceLikeTarget(projectionNullableUnderlying) {
                 projectionNullableUnderlying
             } else {
@@ -1961,9 +1965,9 @@ internal class ConversionClassifier {
         // the CLR forbids. The `(string)span` form is excluded: it lowers to a
         // `ToString()` call rather than a box. Identity conversions (ref struct to
         // the same ref struct) already returned above.
-        if TypeSymbol.IsByRefLike(expression.Type) && type != TypeSymbol.String && Conversion.IsReferenceLikeTarget(
-            type!!
-        ) &&
+        if TypeSymbol.IsByRefLike(expression.Type) &&
+            type != TypeSymbol.String &&
+            Conversion.IsReferenceLikeTarget(type!!) &&
             expression.Type != TypeSymbol.Error {
             Diagnostics.ReportByRefLikeEscape(
                 diagnosticLocation,
@@ -2062,7 +2066,8 @@ internal class ConversionClassifier {
             if type is TupleTypeSymbol targetTuple && sourceTuple.Arity == targetTuple.Arity {
                 return BindTupleConversion(diagnosticLocation, expression, sourceTuple, targetTuple, allowExplicit)
             }
-            if type != nil && type.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) &&
+            if type != nil &&
+                type.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) &&
                 nullableTargetUnderlying is TupleTypeSymbol innerTargetTuple &&
                 innerTargetTuple.Arity == sourceTuple.Arity &&
                 (
@@ -2083,7 +2088,8 @@ internal class ConversionClassifier {
                     return expression
                 }
             } else if sourceTuple.HasNilElement {
-                let targetTuple = if type != nil && type.TryGetStatedNullableUnderlying(out var innerTargetCandidate) &&
+                let targetTuple = if type != nil &&
+                    type.TryGetStatedNullableUnderlying(out var innerTargetCandidate) &&
                     innerTargetCandidate is TupleTypeSymbol innerTarget &&
                     innerTarget.Arity == sourceTuple.Arity {
                     innerTarget
@@ -2241,10 +2247,8 @@ internal class ConversionClassifier {
                     // slot shape uniformly for ref and value instantiations.
                     var overrideDefaultTarget TypeSymbol? = nil
                     let defSubstituted TypeSymbol? = (
-                        if parameterTypeOverrides != nil && parameterTypeOverrides.TryGetValue(
-                            paramIndex,
-                            out overrideDefaultTarget
-                        ) {
+                        if parameterTypeOverrides != nil &&
+                            parameterTypeOverrides.TryGetValue(paramIndex, out overrideDefaultTarget) {
                             overrideDefaultTarget
                         } else {
                             nil
@@ -2262,10 +2266,8 @@ internal class ConversionClassifier {
                     if defTargetType != nil && defTargetType != TypeSymbol.Error {
                         rebound = BoundDefaultExpression(argument.Syntax, defTargetType)
                     }
-                } else if !parameterType.IsByRef && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
-                    argument,
-                    out _
-                ) {
+                } else if !parameterType.IsByRef &&
+                    ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) {
                     // Issue #6480: re-bind a deferred branchy argument (`if`/`else`,
                     // `?:`, `switch`, `if let`, `??`) against the resolved receiver-
                     // aware symbolic parameter type.
@@ -2367,13 +2369,8 @@ internal class ConversionClassifier {
                                 argument
                             )
                     )
-                    if byRefPointee != TypeSymbol.Error && !ByRefStorageMatching.AreSameStorageType(
-                        storageType,
-                        byRefPointee,
-                        out _,
-                        out _,
-                        out _
-                    ) {
+                    if byRefPointee != TypeSymbol.Error &&
+                        !ByRefStorageMatching.AreSameStorageType(storageType, byRefPointee, out _, out _, out _) {
                         let sourceIndex = i - receiverArgCount
                         let location = if !parameterArgumentLocations.IsDefault &&
                             paramIndex < parameterArgumentLocations.Length &&
@@ -2398,9 +2395,8 @@ internal class ConversionClassifier {
                     }
                 } else if !parameterType.IsByRef &&
                     (
-                        argument.Type != TypeSymbol.Error || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(
-                            argument
-                        )
+                        argument.Type != TypeSymbol.Error ||
+                            ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
                     ) {
                     // ADR-0087 §3 R5 / issue #765: when the call dispatches
                     // through a constructed CLR generic whose type arguments
@@ -2570,12 +2566,13 @@ internal class ConversionClassifier {
                     // the real slot so the argument converts against
                     // `ChannelReader[Pair]` and the view is emitted, exactly as
                     // it already is for a `chan[int32]` where nothing erased.
-                    if substituted == nil && ChannelTypeSymbol.TryGetChannelShape(
-                        argument.Type,
-                        out var channelArgumentElement,
-                        out _,
-                        out _
-                    ) &&
+                    if substituted == nil &&
+                        ChannelTypeSymbol.TryGetChannelShape(
+                            argument.Type,
+                            out var channelArgumentElement,
+                            out _,
+                            out _
+                        ) &&
                         (
                             TypeSymbol.ContainsTypeParameter(channelArgumentElement) ||
                                 TypeSymbol.ContainsSameCompilationUserType(channelArgumentElement)
@@ -2671,9 +2668,8 @@ internal class ConversionClassifier {
                         (
                             TypeSymbol.ContainsNullLiteralType(argument.Type) ||
                                 (
-                                    argument.Type.IsStatedNullable && ExpressionBinder.IsSynthesizedCollectionAddCall(
-                                        call
-                                    )
+                                    argument.Type.IsStatedNullable &&
+                                        ExpressionBinder.IsSynthesizedCollectionAddCall(call)
                                 )
                         ) &&
                         MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
@@ -2797,7 +2793,8 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if substituted != nil && TypeSymbol.ContainsNullLiteralType(argument.Type) &&
+                    if substituted != nil &&
+                        TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                         argument is BoundTupleLiteralExpression &&
                         targetType is TupleTypeSymbol {
                         let sourceIndex = i - receiverArgCount
@@ -3083,18 +3080,18 @@ internal class ConversionClassifier {
             ) {
             return true
         }
-        if argument.Type != TypeSymbol.Error && ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
-            argument.Type,
-            expectedType,
-            allowExplicit: false,
-            out var metaArgConv
-        ) &&
+        if argument.Type != TypeSymbol.Error &&
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                argument.Type,
+                expectedType,
+                allowExplicit: false,
+                out var metaArgConv
+            ) &&
             !metaArgConv.FailsNullabilityContract {
             return true
         }
-        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) && MetadataTypeSymbolQueries.HasLegacyClrType(
-            expectedType
-        ) &&
+        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) &&
+            MetadataTypeSymbolQueries.HasLegacyClrType(expectedType) &&
             argument.Type != TypeSymbol.Error &&
             ClrOperatorResolution.TryResolveConversionForTypes(
                 argument.Type,
@@ -3182,9 +3179,8 @@ internal class ConversionClassifier {
             recordConvertedArgument?(argument, converted)
             return true
         }
-        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) && MetadataTypeSymbolQueries.HasLegacyClrType(
-            expectedType
-        ) &&
+        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) &&
+            MetadataTypeSymbolQueries.HasLegacyClrType(expectedType) &&
             argument.Type != TypeSymbol.Error &&
             ClrOperatorResolution.TryResolveConversionForTypes(
                 argument.Type,
@@ -3373,10 +3369,8 @@ internal class ConversionClassifier {
                 )
                 return BoundErrorExpression(nil)
             }
-        } else if targetType != nil && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-            targetType,
-            out var symbolicTargetFn
-        ) &&
+        } else if targetType != nil &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var symbolicTargetFn) &&
             symbolicTargetFn != nil {
             // Synthesized by-ref function types `(ref int32) -> R` and user-declared
             // G# delegates have `ClrType == nil`; project their symbolic signature to
@@ -3524,12 +3518,13 @@ internal class ConversionClassifier {
                 if if targetParameterRefKinds[i] != RefKind.None {
                     !deferGenericParameterChecks && !candidateParameterType.IsSameAs(invokeParameterTypes[i])
                 } else {
-                    !deferGenericParameterChecks && ClrOverloadResolution.ClassifyImplicit(
-                        candidateParameterType,
-                        invokeParameterTypes[i]
-                    ) == ClrOverloadResolution
-                        .ImplicitConversionKind
-                        .None
+                    !deferGenericParameterChecks &&
+                        ClrOverloadResolution.ClassifyImplicit(
+                            candidateParameterType,
+                            invokeParameterTypes[i]
+                        ) == ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None
                 } {
                     if targetParameterRefKinds[i] == RefKind.None &&
                         missingCandidateArgRef == nil &&
@@ -3618,7 +3613,7 @@ internal class ConversionClassifier {
             } else {
                 0
             }
-            let BuildEffectiveMethodArgs = func (
+            let BuildEffectiveMethodArgs = func(
                 closedMethod MethodInfo,
                 candidateSymbolicArgs ImmutableArray[TypeSymbol?]
             ) ImmutableArray[TypeSymbol?] {
@@ -3641,10 +3636,10 @@ internal class ConversionClassifier {
                 }
                 return effectiveMethodArgsBuilder.MoveToImmutable()
             }
-            let IsSlotConversionSafe = func (source TypeSymbol, target TypeSymbol) bool {
+            let IsSlotConversionSafe = func(source TypeSymbol, target TypeSymbol) bool {
                 return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(source, target)
             }
-            let IsSymbolicInputSlotCompatible = func (
+            let IsSymbolicInputSlotCompatible = func(
                 closedCandidate MethodInfo,
                 argIndex int32,
                 candidateSymbolicArgs ImmutableArray[TypeSymbol?]
@@ -3842,10 +3837,8 @@ internal class ConversionClassifier {
                 }
             }
             let canAccessInternals = (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly)
-            let canAccessProtected = (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
-                t,
-                group.Receiver
-            ) == true
+            let canAccessProtected = (t Type?) -> t != nil &&
+                isFamilyAccessibleClrMember?.Invoke(t, group.Receiver) == true
             let methodGroupReceiverClr Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
                 group.Receiver?.Type,
                 binderCtx.References,
@@ -3858,20 +3851,21 @@ internal class ConversionClassifier {
             }
             if resolvedMethod != nil {
                 if !closesExtensionReceiver {
-                    if group.DeclaringType != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
-                        group.DeclaringType,
-                        group.MethodName,
-                        isStatic: resolvedMethod.IsStatic,
-                        binderCtx.References,
-                        out var missingGroupRef,
-                        canAccessInternalsOf: canAccessInternals,
-                        canAccessProtectedOf: canAccessProtected,
-                        callArgCount: invokeParameterTypes.Length,
-                        checkHierarchy: false,
-                        maxLevel: resolvedMethod.DeclaringType,
-                        exactArityOnly: true,
-                        includeDataMembers: true
-                    ) {
+                    if group.DeclaringType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                            group.DeclaringType,
+                            group.MethodName,
+                            isStatic: resolvedMethod.IsStatic,
+                            binderCtx.References,
+                            out var missingGroupRef,
+                            canAccessInternalsOf: canAccessInternals,
+                            canAccessProtectedOf: canAccessProtected,
+                            callArgCount: invokeParameterTypes.Length,
+                            checkHierarchy: false,
+                            maxLevel: resolvedMethod.DeclaringType,
+                            exactArityOnly: true,
+                            includeDataMembers: true
+                        ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,
                             missingGroupRef.TypeName,
@@ -3880,19 +3874,20 @@ internal class ConversionClassifier {
                         return BoundErrorExpression(nil)
                     }
                 } else {
-                    if methodGroupReceiverClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
-                        methodGroupReceiverClr,
-                        group.MethodName,
-                        isStatic: false,
-                        binderCtx.References,
-                        out var missingExtInstanceRef,
-                        canAccessInternalsOf: canAccessInternals,
-                        canAccessProtectedOf: canAccessProtected,
-                        callArgCount: invokeParameterTypes.Length,
-                        checkHierarchy: true,
-                        exactArityOnly: true,
-                        includeDataMembers: true
-                    ) {
+                    if methodGroupReceiverClr != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                            methodGroupReceiverClr,
+                            group.MethodName,
+                            isStatic: false,
+                            binderCtx.References,
+                            out var missingExtInstanceRef,
+                            canAccessInternalsOf: canAccessInternals,
+                            canAccessProtectedOf: canAccessProtected,
+                            callArgCount: invokeParameterTypes.Length,
+                            checkHierarchy: true,
+                            exactArityOnly: true,
+                            includeDataMembers: true
+                        ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,
                             missingExtInstanceRef.TypeName,
@@ -3981,18 +3976,19 @@ internal class ConversionClassifier {
                 }
             }
             let failedGroupOwnerClr Type? = group.DeclaringType ?? methodGroupReceiverClr
-            if failedGroupOwnerClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
-                failedGroupOwnerClr,
-                group.MethodName,
-                isStatic: group.Receiver == nil,
-                binderCtx.References,
-                out var missingFailedGroupRef,
-                canAccessInternalsOf: canAccessInternals,
-                canAccessProtectedOf: canAccessProtected,
-                callArgCount: invokeParameterTypes.Length,
-                checkHierarchy: true,
-                exactArityOnly: true
-            ) {
+            if failedGroupOwnerClr != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                    failedGroupOwnerClr,
+                    group.MethodName,
+                    isStatic: group.Receiver == nil,
+                    binderCtx.References,
+                    out var missingFailedGroupRef,
+                    canAccessInternalsOf: canAccessInternals,
+                    canAccessProtectedOf: canAccessProtected,
+                    callArgCount: invokeParameterTypes.Length,
+                    checkHierarchy: true,
+                    exactArityOnly: true
+                ) {
                 Diagnostics.ReportMissingAssemblyReference(
                     diagnosticLocation,
                     missingFailedGroupRef.TypeName,
@@ -4000,14 +3996,15 @@ internal class ConversionClassifier {
                 )
                 return BoundErrorExpression(nil)
             }
-            if group.Receiver != nil && memberLookup.TryFindMissingImportedExtensionMethod(
-                methodGroupReceiverClr,
-                group.MethodName,
-                invokeParameterTypes.Length,
-                explicitTypeArgCount: 0,
-                out var missingFailedExtGroupRef,
-                exactArityOnly: true
-            ) {
+            if group.Receiver != nil &&
+                memberLookup.TryFindMissingImportedExtensionMethod(
+                    methodGroupReceiverClr,
+                    group.MethodName,
+                    invokeParameterTypes.Length,
+                    explicitTypeArgCount: 0,
+                    out var missingFailedExtGroupRef,
+                    exactArityOnly: true
+                ) {
                 Diagnostics.ReportMissingAssemblyReference(
                     diagnosticLocation,
                     missingFailedExtGroupRef.TypeName,
@@ -4155,10 +4152,9 @@ internal class ConversionClassifier {
                     } else {
                         default(StructSymbol?)
                     }
-                    if pickDefinition != nil && candidateDefinition != nil && !object.ReferenceEquals(
-                        pickDefinition,
-                        candidateDefinition
-                    ) {
+                    if pickDefinition != nil &&
+                        candidateDefinition != nil &&
+                        !object.ReferenceEquals(pickDefinition, candidateDefinition) {
                         continue
                     }
                     Diagnostics.ReportCannotConvertMethodGroup(
@@ -4190,12 +4186,13 @@ internal class ConversionClassifier {
         if MethodGroupDiagnostics.ReportUnsupportedLocalRefReturn(Diagnostics, pick, diagnosticLocation) {
             return BoundErrorExpression(group.Syntax)
         }
-        if group.Receiver != nil && MetadataTypeSymbolQueries.TryGetReflectionType(
-            group.Receiver.Type,
-            binderCtx.References,
-            out var userExtRecvClr,
-            allowSymbolicErasure: true
-        ) &&
+        if group.Receiver != nil &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                group.Receiver.Type,
+                binderCtx.References,
+                out var userExtRecvClr,
+                allowSymbolicErasure: true
+            ) &&
             MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
                 userExtRecvClr,
                 groupName,
@@ -4203,10 +4200,8 @@ internal class ConversionClassifier {
                 binderCtx.References,
                 out var missingUserExtRef,
                 canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
-                canAccessProtectedOf: (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
-                    t,
-                    group.Receiver
-                ) == true,
+                canAccessProtectedOf: (t Type?) -> t != nil &&
+                    isFamilyAccessibleClrMember?.Invoke(t, group.Receiver) == true,
                 callArgCount: targetParameterTypes.Length,
                 checkHierarchy: true,
                 exactArityOnly: true,
@@ -4707,7 +4702,7 @@ internal class ConversionClassifier {
         parameterType TypeSymbol,
         storageType TypeSymbol
     ) {
-        let IsValueNullableOf = func (nullable TypeSymbol, other TypeSymbol) bool {
+        let IsValueNullableOf = func(nullable TypeSymbol, other TypeSymbol) bool {
             return nullable.TryGetValueNullableUnderlying(out var valueUnderlying) &&
                 !other.IsStatedNullable &&
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(valueUnderlying, other)
@@ -4740,9 +4735,9 @@ internal class ConversionClassifier {
         @NotNullWhen(true) out rebound BoundExpression?
     ) bool {
         rebound = nil
-        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(
-            targetType
-        ) {
+        if targetType == TypeSymbol.Error ||
+            targetType == TypeSymbol.Void ||
+            TypeSymbol.ContainsTypeParameter(targetType) {
             return false
         }
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
@@ -4831,10 +4826,8 @@ internal class ConversionClassifier {
     /// @param parameterType The parameter pointee type.
     /// @returns The readonly address-of expression.
     func CreateImplicitInReference(value BoundExpression, parameterType TypeSymbol) BoundExpression {
-        if RefCapabilities.IsDirectlyAddressableForImplicitIn(value) && DeclarationBinder.TypeSignaturesEquivalent(
-            value.Type,
-            parameterType
-        ) {
+        if RefCapabilities.IsDirectlyAddressableForImplicitIn(value) &&
+            DeclarationBinder.TypeSignaturesEquivalent(value.Type, parameterType) {
             return BoundAddressOfExpression(value.Syntax, value, unmanaged: false, isReadOnly: true)
         }
         return CreateImplicitInTemporary(
@@ -5481,9 +5474,8 @@ internal class ConversionClassifier {
     private func SymbolMatchesOrImplementsClrInterface(candidate TypeSymbol, targetInterface Type) bool {
         if ConversionMetadataHelpers.TryGetOwnerImageSet(candidate, out var set) &&
             targetInterface.FullName is {} targetFullName &&
-            set.TryResolveName(targetFullName) is {} resolvedTarget && set.GetTypeSymbol(
-            resolvedTarget
-        ) is {} targetMetaDef {
+            set.TryResolveName(targetFullName) is {} resolvedTarget &&
+            set.GetTypeSymbol(resolvedTarget) is {} targetMetaDef {
             if MetadataAssignability.IsAssignableTo(
                 set,
                 candidate,
@@ -5510,10 +5502,8 @@ internal class ConversionClassifier {
     }
 
     private func ClrMatchesOrImplementsInterface(candidate Type, targetInterface Type) bool ->
-    ClrTypeUtilities.AreSame(candidate, targetInterface) || ClrTypeUtilities.ImplementsInterfaceByName(
-        candidate,
-        targetInterface
-    )
+    ClrTypeUtilities.AreSame(candidate, targetInterface) ||
+        ClrTypeUtilities.ImplementsInterfaceByName(candidate, targetInterface)
 
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an
     /// explicitly supplied argument location.
@@ -5679,10 +5669,9 @@ internal class ConversionClassifier {
         }
         let syntax = literal.Syntax as LambdaExpressionSyntax
         let sourceFunction = literal.FunctionType as FunctionTypeSymbol
-        if syntax == nil || sourceFunction == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-            targetType,
-            out var targetFunction
-        ) ||
+        if syntax == nil ||
+            sourceFunction == nil ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(targetType, out var targetFunction) ||
             targetFunction == nil {
             return false
         }
@@ -6002,10 +5991,11 @@ internal class ConversionClassifier {
                         }
                         let elementTargetsLambda = ContainsNestedLambdaSyntax(unwrappedSyntax) &&
                             (
-                                !allowExplicit || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                                    targetTuple.ElementTypes[i],
-                                    out _
-                                )
+                                !allowExplicit ||
+                                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                                        targetTuple.ElementTypes[i],
+                                        out _
+                                    )
                             )
                         if earlierElementChangedNarrowing {
                             Diagnostics.RemoveDiagnosticsIn(unwrappedSyntax.Location)
@@ -6016,10 +6006,8 @@ internal class ConversionClassifier {
                             } else {
                                 bindExpression(unwrappedSyntax)
                             }
-                        } else if elementTargetsLambda && !object.ReferenceEquals(
-                            element.Type,
-                            targetTuple.ElementTypes[i]
-                        ) {
+                        } else if elementTargetsLambda &&
+                            !object.ReferenceEquals(element.Type, targetTuple.ElementTypes[i]) {
                             Diagnostics.RemoveDiagnosticsIn(unwrappedSyntax.Location)
                             element = bindExpressionWithTargetType(unwrappedSyntax, targetTuple.ElementTypes[i])
                         }
@@ -6212,7 +6200,9 @@ internal class ConversionClassifier {
         newResultVar = nil
         var changed = false
         for stmt in statements {
-            if !changed && stmt is BoundVariableDeclaration decl && object.ReferenceEquals(decl.Variable, resultVar) &&
+            if !changed &&
+                stmt is BoundVariableDeclaration decl &&
+                object.ReferenceEquals(decl.Variable, resultVar) &&
                 decl.Initializer is {} initializer {
                 let updatedVar = LocalVariableSymbol(resultVar.Name, resultVar.IsReadOnly, type)
                 newResultVar = updatedVar
@@ -6342,25 +6332,27 @@ internal class ConversionClassifier {
         let usesPrimaryZero = ownsDataInitialization ||
             usesPrimaryConstruction &&
             constructionSyntax is StructLiteralExpressionSyntax
-        if ownsDataInitialization && !BoundStructLiteralExpression.ValidateDataConstructor(
-            resolvedPlan.Construction.UserType!!,
-            Diagnostics,
-            constructionSyntax ?? expression.Syntax,
-            getCurrentFunction(),
-            MetadataTypeSymbolQueries.TryGetReflectionType(
+        if ownsDataInitialization &&
+            !BoundStructLiteralExpression.ValidateDataConstructor(
                 resolvedPlan.Construction.UserType!!,
-                binderCtx.References,
-                out var constructorType,
-                allowSymbolicErasure: true
-            ) &&
-                binderCtx.CanAccessInternalMembers(constructorType.Assembly),
-            suppliedPrimaryInputs: resolvedPlan
-                .ConstructorSlots
-                .Where(
-                    (slot StructuralProjectionSlot) -> slot.Source != nil || explicitNames?.Contains(slot.Name) == true
-                )
-                .Select((slot StructuralProjectionSlot) -> slot.Name)
-        ) {
+                Diagnostics,
+                constructionSyntax ?? expression.Syntax,
+                getCurrentFunction(),
+                MetadataTypeSymbolQueries.TryGetReflectionType(
+                    resolvedPlan.Construction.UserType!!,
+                    binderCtx.References,
+                    out var constructorType,
+                    allowSymbolicErasure: true
+                ) &&
+                    binderCtx.CanAccessInternalMembers(constructorType.Assembly),
+                suppliedPrimaryInputs: resolvedPlan
+                    .ConstructorSlots
+                    .Where(
+                        (slot StructuralProjectionSlot) -> slot.Source != nil ||
+                            explicitNames?.Contains(slot.Name) == true
+                    )
+                    .Select((slot StructuralProjectionSlot) -> slot.Name)
+            ) {
             return CreateFailedStructuralProjectionError(expression, explicitValues, explicitOrder)
         }
         let sourceTemp = LocalVariableSymbol(
@@ -6377,9 +6369,8 @@ internal class ConversionClassifier {
                 if !explicitValues.TryGetValue(name, out var value) || explicitReads!!.ContainsKey(name) {
                     continue
                 }
-                if usesPrimaryConstruction && !plan!!.ConstructorSlots.Any(
-                    (slot StructuralProjectionSlot) -> slot.Name == name
-                ) {
+                if usesPrimaryConstruction &&
+                    !plan!!.ConstructorSlots.Any((slot StructuralProjectionSlot) -> slot.Name == name) {
                     explicitReads!!.Add(name, value)
                     continue
                 }
@@ -6394,7 +6385,9 @@ internal class ConversionClassifier {
         }
         let constructorArguments = ImmutableArray.CreateBuilder[BoundExpression](plan!!.ConstructorSlots.Length)
         for slot in plan!!.ConstructorSlots {
-            if usesPrimaryZero && slot.Source == nil && explicitNames?.Contains(slot.Name) != true &&
+            if usesPrimaryZero &&
+                slot.Source == nil &&
+                explicitNames?.Contains(slot.Name) != true &&
                 resolvedPlan.Construction.UserType!!.PrimaryConstructorParameters.FirstOrDefault(
                     (parameter ParameterSymbol) -> parameter.Name == slot.Name
                 ) is {} parameter {
@@ -6583,12 +6576,13 @@ internal class ConversionClassifier {
             )
             default: throw InvalidOperationException("Unsupported structural projection construction.")
         }
-        if construction is BoundDefaultExpression zero && MetadataTypeSymbolQueries.TryGetReflectionType(
-            targetType,
-            binderCtx.References,
-            out var projectedClrType,
-            allowSymbolicErasure: true
-        ) {
+        if construction is BoundDefaultExpression zero &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                targetType,
+                binderCtx.References,
+                out var projectedClrType,
+                allowSymbolicErasure: true
+            ) {
             zero.RequiredMemberConstructionType = projectedClrType
         }
         RequiredMembersMetadata.RecordProjectionAssignments(construction, initializerSlots)
@@ -7328,11 +7322,12 @@ internal class ConversionClassifier {
                 return nil
             }
             var current Type = openType
-            if current.IsGenericType && string.Equals(
-                current.GetGenericTypeDefinition().FullName,
-                "System.Nullable`1",
-                StringComparison.Ordinal
-            ) {
+            if current.IsGenericType &&
+                string.Equals(
+                    current.GetGenericTypeDefinition().FullName,
+                    "System.Nullable`1",
+                    StringComparison.Ordinal
+                ) {
                 let nullableArgs = current.GetGenericArguments()
                 if nullableArgs.Length == 1 {
                     current = nullableArgs[0]
@@ -7405,10 +7400,8 @@ internal class ConversionClassifier {
                 sourceReturn == TypeSymbol.Error ||
                 targetReturn == TypeSymbol.Void ||
                 targetReturn == TypeSymbol.Error ||
-                ConversionMetadataHelpers.ContainsOpenGenericParameters(targetReturn) || object.ReferenceEquals(
-                sourceReturn,
-                targetReturn
-            ) ||
+                ConversionMetadataHelpers.ContainsOpenGenericParameters(targetReturn) ||
+                object.ReferenceEquals(sourceReturn, targetReturn) ||
                 sourceReturn.IsValueTypeNullable ||
                 targetReturn.IsValueTypeNullable ||
                 targetReturn.IsStatedNullable ||
@@ -7497,9 +7490,8 @@ internal class ConversionClassifier {
             ) {
                 return metaConvRejection.FailsNullabilityContract
             }
-            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) && MetadataTypeSymbolQueries.HasLegacyClrType(
-                targetType
-            ) &&
+            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(targetType) &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                     sourceType,
                     targetType,
@@ -7512,7 +7504,7 @@ internal class ConversionClassifier {
 
         private func HasRejectedUserDefinedSymbolImplicitConversion(sourceType TypeSymbol, targetType TypeSymbol) bool {
             var foundNullabilityRejection = false
-            let InspectOwner = func (owner StructSymbol?) bool {
+            let InspectOwner = func(owner StructSymbol?) bool {
                 if owner == nil || owner.StaticMethods.IsDefaultOrEmpty {
                     return false
                 }
@@ -7546,10 +7538,8 @@ internal class ConversionClassifier {
                                 !platformImplicit
                         ) ||
                         (
-                            targetConversion.IsExplicit && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                resultType!!,
-                                targetType
-                            ) &&
+                            targetConversion.IsExplicit &&
+                                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType!!, targetType) &&
                                 !resultType!!.IsValueTypeNullable
                         ) {
                         foundNullabilityRejection = true
@@ -7634,11 +7624,12 @@ internal class ConversionClassifier {
             }
             if TryResolveSymbolicImportedConversion(sourceType, targetType, out var symbolicMethod, allowExplicit) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        sourceType,
-                        targetType,
-                        symbolicMethod
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                            sourceType,
+                            targetType,
+                            symbolicMethod
+                        )
                 ) {
                 return true
             }
@@ -7651,9 +7642,8 @@ internal class ConversionClassifier {
                 (allowExplicit || !metaOperatorResolution.FailsNullabilityContract) {
                 return true
             }
-            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) && MetadataTypeSymbolQueries.HasLegacyClrType(
-                targetType
-            ) &&
+            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(targetType) &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                     sourceType,
                     targetType,
@@ -7662,11 +7652,8 @@ internal class ConversionClassifier {
                     out _
                 ) &&
                 (
-                    allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
-                        sourceType,
-                        targetType,
-                        method
-                    )
+                    allowExplicit ||
+                        BoundClrConversionCallExpression.CanApplyImplicitClrConversion(sourceType, targetType, method)
                 )
         }
 
@@ -7757,13 +7744,14 @@ internal class ConversionClassifier {
             // Issue #4738: source classes inherit the same symbolic imported slots.
             // Project through the actual declaring owner, not the receiver's
             // argument order (an imported base may reorder or nest those arguments).
-            if method == nil || receiverType == nil || MemberLookup.GetProjectionReceiverImportedType(
-                receiverType
-            ) is not ImportedTypeSymbol imported ||
+            if method == nil ||
+                receiverType == nil ||
+                MemberLookup.GetProjectionReceiverImportedType(receiverType) is not ImportedTypeSymbol imported ||
                 imported.TypeArguments.IsDefaultOrEmpty ||
                 !imported.TypeArguments.Any(
                     (argument TypeSymbol) -> TypeSymbol.RequiresSymbolicProjection(argument) ||
-                        TypeSymbol.ContainsFixedLengthArray(argument) || argument is TupleTypeSymbol
+                        TypeSymbol.ContainsFixedLengthArray(argument) ||
+                        argument is TupleTypeSymbol
                 ) {
                 return nil
             }
@@ -7853,7 +7841,8 @@ internal class ConversionClassifier {
                 (
                     TypeSymbol.RequiresSymbolicProjection(mapped) ||
                         mapped is TupleTypeSymbol ||
-                        TypeSymbol.ContainsFixedLengthArray(mapped) || TypeSymbol.ContainsNamedTupleElements(mapped)
+                        TypeSymbol.ContainsFixedLengthArray(mapped) ||
+                        TypeSymbol.ContainsNamedTupleElements(mapped)
                 ) {
                 mapped
             } else {
@@ -7994,7 +7983,7 @@ internal class ConversionClassifier {
             // Whether an open CLR type mentions a TYPE-level generic parameter
             // anywhere in its shape (directly, or nested through arrays, by-ref,
             // pointers and constructed generics).
-            let MentionsTypeGenericParameter = func (type Type?) bool {
+            let MentionsTypeGenericParameter = func(type Type?) bool {
                 if type == nil {
                     return false
                 }
@@ -8181,9 +8170,8 @@ internal class ConversionClassifier {
             // method group supplies that type only to CLR inference. Preserve the
             // symbolic slots and fill unresolved ones from the selected closure.
             var effectiveMethodTypeArgs = methodTypeArgs
-            if !method.IsGenericMethodDefinition && methodTypeArgs.Any(
-                (type TypeSymbol?) -> type == nil || type == TypeSymbol.Error
-            ) {
+            if !method.IsGenericMethodDefinition &&
+                methodTypeArgs.Any((type TypeSymbol?) -> type == nil || type == TypeSymbol.Error) {
                 let closedTypeArgs = method.GetGenericArguments()
                 let merged = ImmutableArray.CreateBuilder[TypeSymbol?](methodTypeArgs.Length)
                 for var i = 0; i < methodTypeArgs.Length; i++ {
@@ -8217,8 +8205,10 @@ internal class ConversionClassifier {
             return if mapped != nil &&
                 mapped != TypeSymbol.Error &&
                 (
-                    allowConcreteSymbolic || TypeSymbol.ContainsTypeParameter(mapped) ||
-                        TypeSymbol.ContainsSameCompilationUserType(mapped) || TypeSymbol.ContainsFunctionPointer(mapped)
+                    allowConcreteSymbolic ||
+                        TypeSymbol.ContainsTypeParameter(mapped) ||
+                        TypeSymbol.ContainsSameCompilationUserType(mapped) ||
+                        TypeSymbol.ContainsFunctionPointer(mapped)
                 ) {
                 mapped
             } else {
@@ -8244,7 +8234,8 @@ internal class ConversionClassifier {
             parameter ParameterInfo
         ) bool -> IsImplicitInClrParameter(parameter) &&
             (
-                IsPlainValueArgument(argument) || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) ||
+                IsPlainValueArgument(argument) ||
+                    ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) ||
                     ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
             )
 
@@ -8307,7 +8298,9 @@ internal class ConversionClassifier {
             // Each of these readers already peels the by-ref slot and returns the
             // (nullability-annotated) pointee — `in string?` stays `string?`, and
             // an `in int*` pointee stays a pointer — so none is re-peeled here.
-            if method != nil && argument != nil && TypeSymbol.ContainsNullLiteralType(argument.Type) &&
+            if method != nil &&
+                argument != nil &&
+                TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                 MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
                     receiverType,
                     method,
@@ -8401,12 +8394,13 @@ internal class ConversionClassifier {
                     ) {
                         return ownClr
                     }
-                    if current.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.TryGetReflectionType(
-                        importedBase,
-                        references,
-                        out var baseClr,
-                        allowSymbolicErasure: true
-                    ) {
+                    if current.ImportedBaseType is {} importedBase &&
+                        MetadataTypeSymbolQueries.TryGetReflectionType(
+                            importedBase,
+                            references,
+                            out var baseClr,
+                            allowSymbolicErasure: true
+                        ) {
                         return baseClr
                     }
                 }
@@ -8469,7 +8463,8 @@ internal class ConversionClassifier {
             var resolvedOwner StructSymbol? = nil
             let matched = BoundClrConversionCallExpression.CanLiftTo(target) &&
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(target)) &&
-                !TypeSymbol.IsByRefLike(source) && !TypeSymbol.IsByRefLike(target) &&
+                !TypeSymbol.IsByRefLike(source) &&
+                !TypeSymbol.IsByRefLike(target) &&
                 (
                     TryResolveUserDefinedSymbolConversion(
                         sourceUnderlying,
@@ -8749,9 +8744,8 @@ internal class ConversionClassifier {
         // primitives and the conversion classified implicit (i.e. directional
         // widening — narrowing and signed/unsigned same-width pairs are excluded).
         private func IsNumericReturnWideningCore(source TypeSymbol, target TypeSymbol) bool {
-            if ConversionMetadataHelpers.IsValueTypeNullable(source) || ConversionMetadataHelpers.IsValueTypeNullable(
-                target
-            ) {
+            if ConversionMetadataHelpers.IsValueTypeNullable(source) ||
+                ConversionMetadataHelpers.IsValueTypeNullable(target) {
                 return false
             }
             if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out _) ||
@@ -8770,16 +8764,10 @@ internal class ConversionClassifier {
         // (non-void) return is identity / implicitly reference- or value-convertible
         // (by name, MetadataLoadContext-safe) to the delegate's (non-void) return.
         private func IsMethodGroupReturnCompatible(methodReturn Type?, invokeReturn Type?) bool {
-            let invokeVoid = invokeReturn == nil || string.Equals(
-                invokeReturn.FullName,
-                "System.Void",
-                StringComparison.Ordinal
-            )
-            let methodVoid = methodReturn == nil || string.Equals(
-                methodReturn.FullName,
-                "System.Void",
-                StringComparison.Ordinal
-            )
+            let invokeVoid = invokeReturn == nil ||
+                string.Equals(invokeReturn.FullName, "System.Void", StringComparison.Ordinal)
+            let methodVoid = methodReturn == nil ||
+                string.Equals(methodReturn.FullName, "System.Void", StringComparison.Ordinal)
             if invokeVoid || methodVoid {
                 return invokeVoid && methodVoid
             }
@@ -8966,10 +8954,9 @@ internal class ConversionClassifier {
             }
             let syntax = literal.Syntax as LambdaExpressionSyntax
             let sourceFunction = literal.FunctionType as FunctionTypeSymbol
-            if syntax == nil || sourceFunction == nil || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                targetType,
-                out var targetFunction
-            ) ||
+            if syntax == nil ||
+                sourceFunction == nil ||
+                !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var targetFunction) ||
                 targetFunction == nil ||
                 !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunction) {
                 return false
@@ -9337,9 +9324,8 @@ internal class ConversionClassifier {
             reason = nil
             let expressionType = bound.Type
             let projected = ProjectValueNullableConversions(bound)
-            if (!expressionType.IsStatedNullable || parameterType.IsStatedNullable) && ExpressionBinder.IsIntegerType(
-                projected.Type
-            ) &&
+            if (!expressionType.IsStatedNullable || parameterType.IsStatedNullable) &&
+                ExpressionBinder.IsIntegerType(projected.Type) &&
                 (
                     ExpressionBinder.TryGetConstantIntegerValue(projected, out var integerValue) ||
                         (
@@ -9415,10 +9401,8 @@ internal class ConversionClassifier {
                 if inner is BoundDefaultExpression innerDef && DefaultTypeMatchesParameter(innerDef.Type, targetType) {
                     return innerDef
                 }
-                if object.ReferenceEquals(inner, conversion.Expression) && object.ReferenceEquals(
-                    targetType,
-                    conversion.Type
-                ) {
+                if object.ReferenceEquals(inner, conversion.Expression) &&
+                    object.ReferenceEquals(targetType, conversion.Type) {
                     return conversion
                 }
                 return BoundConversionExpression(conversion.Syntax, targetType, inner, conversion.IsChecked)
@@ -9444,10 +9428,11 @@ internal class ConversionClassifier {
             if ConversionMetadataHelpers.TryGetEnumUnderlyingType(target, out var enumUnderlying) {
                 target = enumUnderlying
             }
-            if target is MetadataTypeSymbol metaTarget && ConversionMetadataHelpers.TryGetBuiltInSymbolForSpecialType(
-                MetadataTypeSubstitution.TryGetSpecialType(metaTarget.Module.Set, metaTarget),
-                out var builtInTarget
-            ) {
+            if target is MetadataTypeSymbol metaTarget &&
+                ConversionMetadataHelpers.TryGetBuiltInSymbolForSpecialType(
+                    MetadataTypeSubstitution.TryGetSpecialType(metaTarget.Module.Set, metaTarget),
+                    out var builtInTarget
+                ) {
                 target = builtInTarget
             }
             // ECMA-335 has no native-int Constant element type; match Roslyn's
@@ -9622,9 +9607,8 @@ internal class ConversionClassifier {
             if object.ReferenceEquals(defType, paramType) || object.Equals(defType, paramType) {
                 return true
             }
-            if ConversionMetadataHelpers.IsHandleBackedType(defType) || ConversionMetadataHelpers.IsHandleBackedType(
-                paramType
-            ) {
+            if ConversionMetadataHelpers.IsHandleBackedType(defType) ||
+                ConversionMetadataHelpers.IsHandleBackedType(paramType) {
                 return ConversionMetadataHelpers.AreSameTypeIdentity(defType, paramType)
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(defType, out var defClr) &&
@@ -9697,9 +9681,8 @@ internal class ConversionClassifier {
                 return false
             }
             for typeArgument in imported.TypeArguments {
-                if TypeSymbol.ContainsTypeParameter(typeArgument) || TypeSymbol.RequiresSymbolicProjection(
-                    typeArgument
-                ) {
+                if TypeSymbol.ContainsTypeParameter(typeArgument) ||
+                    TypeSymbol.RequiresSymbolicProjection(typeArgument) {
                     return true
                 }
             }
@@ -9786,9 +9769,8 @@ internal class ConversionClassifier {
                 }
                 return true
             }
-            if ConversionMetadataHelpers.IsHandleBackedType(mapped) || ConversionMetadataHelpers.IsHandleBackedType(
-                expected
-            ) {
+            if ConversionMetadataHelpers.IsHandleBackedType(mapped) ||
+                ConversionMetadataHelpers.IsHandleBackedType(expected) {
                 return ConversionMetadataHelpers.AreSameTypeIdentity(mapped, expected)
             }
             if mapped is not ImportedTypeSymbol mappedImported || expected is not ImportedTypeSymbol expectedImported {

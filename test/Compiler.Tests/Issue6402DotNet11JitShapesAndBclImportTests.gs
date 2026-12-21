@@ -766,11 +766,12 @@ public func Main() int32 {
 
         private func LocateNet11DotnetHost() string {
             let processPath = Environment.ProcessPath
-            if !string.IsNullOrEmpty(processPath) && string.Equals(
-                Path.GetFileNameWithoutExtension(processPath),
-                "dotnet",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !string.IsNullOrEmpty(processPath) &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(processPath),
+                    "dotnet",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 return processPath
             }
             return "dotnet"

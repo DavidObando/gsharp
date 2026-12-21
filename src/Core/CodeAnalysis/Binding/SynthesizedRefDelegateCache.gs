@@ -262,7 +262,7 @@ internal class SynthesizedRefDelegateCache {
             parameters ImmutableArray[ParameterSymbol],
             returnType TypeSymbol
         ) bool {
-            let IsValidGenericSlot = func (t TypeSymbol) bool {
+            let IsValidGenericSlot = func(t TypeSymbol) bool {
                 return !TypeSymbol.IsByRefLike(t) &&
                     !(t is PointerTypeSymbol or FunctionPointerTypeSymbol or ByRefTypeSymbol)
             }

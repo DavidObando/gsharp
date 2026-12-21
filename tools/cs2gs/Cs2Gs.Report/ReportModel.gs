@@ -261,7 +261,7 @@ class ReportModel {
                 .Where((s StageResult) -> s.Stage != nil)
                 .GroupBy((s StageResult) -> s.Stage, StringComparer.Ordinal)
                 .ToDictionary(
-                    func (g IGrouping[string, StageResult]) string {
+                    func(g IGrouping[string, StageResult]) string {
                         return g.Key
                     },
                     (g IGrouping[string, StageResult]) -> g.First(),
@@ -285,9 +285,8 @@ class ReportModel {
             // (such as `--translate-only` or `--stop-after`) is unverified, not green.
             let unverified = app.Unverified ||
                 (
-                    app.Succeeded && stages.Any(
-                        (s StageResult) -> string.Equals(s.Status, "skipped", StringComparison.Ordinal)
-                    )
+                    app.Succeeded &&
+                        stages.Any((s StageResult) -> string.Equals(s.Status, "skipped", StringComparison.Ordinal))
                 )
             return AppReport{
                 AppId: app.AppId,

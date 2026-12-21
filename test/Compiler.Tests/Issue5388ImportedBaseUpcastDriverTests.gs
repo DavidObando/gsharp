@@ -2035,10 +2035,10 @@ namespace MultiControl {
         output.WriteLine("argv: dotnet " + string.Join(" ", arguments))
         output.WriteLine("cwd: " + Environment.CurrentDirectory)
         for name in start.Environment.Keys.OrderBy((name string) -> name, StringComparer.Ordinal) {
-            if name == "PATH" || name == "HOME" || name == "TMPDIR" || name.StartsWith(
-                "DOTNET_",
-                StringComparison.Ordinal
-            ) ||
+            if name == "PATH" ||
+                name == "HOME" ||
+                name == "TMPDIR" ||
+                name.StartsWith("DOTNET_", StringComparison.Ordinal) ||
                 name.StartsWith("GSHARP_", StringComparison.Ordinal) {
                 output.WriteLine("env " + name + "=" + start.Environment[name])
             }
@@ -2055,7 +2055,10 @@ namespace MultiControl {
         read.GetAwaiter().GetResult()
         let stderr = error.GetAwaiter().GetResult()
         output.WriteLine(
-            "exit: " + process.ExitCode.ToString() + "; stdout hex: " + Convert.ToHexString(stdout.ToArray()) +
+            "exit: " +
+                process.ExitCode.ToString() +
+                "; stdout hex: " +
+                Convert.ToHexString(stdout.ToArray()) +
                 "; stderr: " +
                 stderr
         )

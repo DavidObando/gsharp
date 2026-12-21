@@ -55,9 +55,8 @@ internal partial class ExpressionBinder {
                     sourceOwner = level
                     return true
                 }
-                if level.TryGetField(name, out _) || level.Properties.Any(
-                    (candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name
-                ) {
+                if level.TryGetField(name, out _) ||
+                    level.Properties.Any((candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name) {
                     return false
                 }
             }
@@ -180,9 +179,9 @@ internal partial class ExpressionBinder {
             }
         )
         var hidden EventInfo? = nil
-        for var level Type? = receiverClrType; level != nil && hidden == nil; level = ClrTypeUtilities.SafeGetBaseType(
-            level
-        ) {
+        for var level Type? = receiverClrType;
+            level != nil && hidden == nil;
+            level = ClrTypeUtilities.SafeGetBaseType(level) {
             hidden = ClrTypeUtilities.SafeGetEvent(level, name, declared)
         }
         if hidden == nil {
@@ -437,14 +436,15 @@ internal partial class ExpressionBinder {
         let staticLeftName NameExpressionSyntax? = accessor.LeftPart as NameExpressionSyntax
         var staticSourceType TypeSymbol? = nil
         var staticImportedOverride ImportedClassSymbol? = nil
-        if staticLeftName != nil && binderCtx.TryLookupSourceType(
-            $scope,
-            staticLeftName.IdentifierToken.ValueText,
-            preferredArity: 0,
-            getCurrentFunction(),
-            out staticSourceType,
-            out _
-        ) {
+        if staticLeftName != nil &&
+            binderCtx.TryLookupSourceType(
+                $scope,
+                staticLeftName.IdentifierToken.ValueText,
+                preferredArity: 0,
+                getCurrentFunction(),
+                out staticSourceType,
+                out _
+            ) {
             let _ = TryResolveImportedTypeOverride(
                 staticLeftName.IdentifierToken.ValueText,
                 staticSourceType,
@@ -543,11 +543,12 @@ internal partial class ExpressionBinder {
         } else if staticLeftName != nil &&
             EventReceiverNameCanBindAsType(staticLeftName, eventNameSyntax) &&
             (
-                staticImportedOverride != nil || $scope.TryLookupImportedClass(
-                    staticLeftName.IdentifierToken.ValueText,
-                    staticLeftName,
-                    out staticImportedOverride
-                )
+                staticImportedOverride != nil ||
+                    $scope.TryLookupImportedClass(
+                        staticLeftName.IdentifierToken.ValueText,
+                        staticLeftName,
+                        out staticImportedOverride
+                    )
             ) {
             receiverClrType = staticImportedOverride.ClassType
             flags = BindingFlags.Public | BindingFlags.Static
@@ -616,11 +617,12 @@ internal partial class ExpressionBinder {
                 ctorCompound is {} resolvedCtorCompound {
                 return resolvedCtorCompound
             }
-            if ctorStruct != nil && BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-                TypeMemberModel.GetNearestImportedBase(ctorStruct),
-                binderCtx.References,
-                out var constructedImportedBase
-            ) {
+            if ctorStruct != nil &&
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                    TypeMemberModel.GetNearestImportedBase(ctorStruct),
+                    binderCtx.References,
+                    out var constructedImportedBase
+                ) {
                 receiverClrType = constructedImportedBase
                 flags = BindingFlags.Public | BindingFlags.Static
             } else if ctorImported != nil {
@@ -717,12 +719,9 @@ internal partial class ExpressionBinder {
             //   construction's type arguments (`g.Got += h` on a `GB[string]`
             //   takes an `EventHandler[string]`, not `EventHandler[T]`), and
             //   the emitted add/remove reference is parented at it.
-            if isEventCapableOperator && boundReceiver.Type is StructSymbol userStruct && TypeMemberModel.TryGetEvent(
-                userStruct,
-                eventName,
-                out var ev,
-                out var eventOwner
-            ) {
+            if isEventCapableOperator &&
+                boundReceiver.Type is StructSymbol userStruct &&
+                TypeMemberModel.TryGetEvent(userStruct, eventName, out var ev, out var eventOwner) {
                 if ReportInaccessibleSourceEvent(ev, eventOwner, eventNameSyntax, syntax.Value) {
                     return BoundErrorExpression(nil)
                 }
@@ -785,11 +784,9 @@ internal partial class ExpressionBinder {
             // (EmitUserEventSubscription resolves it through
             // ResolveUserInterfaceInstanceMethodToken, which also parents the
             // token at the constructed TypeSpec for a generic interface).
-            if isEventCapableOperator && boundReceiver.Type is InterfaceSymbol userIface && TypeMemberModel.TryGetEvent(
-                userIface,
-                eventName,
-                out var ifaceEv
-            ) {
+            if isEventCapableOperator &&
+                boundReceiver.Type is InterfaceSymbol userIface &&
+                TypeMemberModel.TryGetEvent(userIface, eventName, out var ifaceEv) {
                 let ifaceHandler = BindEventSubscriptionHandler(syntax.Value, ifaceEv.Type)
                 return BoundEventSubscriptionExpression(nil, boundReceiver, userIface, ifaceEv, ifaceHandler, isAdd)
             }
@@ -1442,17 +1439,13 @@ internal partial class ExpressionBinder {
         let requiresWritable = outerText == "ref" || outerText == "out" || outerText == "&"
         if requiresWritable {
             let ownReceiver = function?.ThisParameter
-            if RefCapabilities.IsReadOnlyStorage(whenTrue) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                whenTrue,
-                ownReceiver
-            ) {
+            if RefCapabilities.IsReadOnlyStorage(whenTrue) ||
+                RefCapabilities.IsCapturedValueTypeReceiverStorage(whenTrue, ownReceiver) {
                 Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.ToString())
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
-            if RefCapabilities.IsReadOnlyStorage(whenFalse) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                whenFalse,
-                ownReceiver
-            ) {
+            if RefCapabilities.IsReadOnlyStorage(whenFalse) ||
+                RefCapabilities.IsCapturedValueTypeReceiverStorage(whenFalse, ownReceiver) {
                 Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.ToString())
                 return FailedConditional(condition, whenTrue, whenFalse)
             }
@@ -1531,9 +1524,8 @@ internal partial class ExpressionBinder {
         // because binding the bare name is exactly what GS0569 forbids — and
         // before the async check, because a plain caller is coloured suspending
         // by this very read, the same way a suspending call colours it.
-        if syntax.Expression is NameExpressionSyntax name && $scope.TryLookupSymbol(
-            name.IdentifierToken.ValueText
-        ) is AsyncLetVariableSymbol binding {
+        if syntax.Expression is NameExpressionSyntax name &&
+            $scope.TryLookupSymbol(name.IdentifierToken.ValueText) is AsyncLetVariableSymbol binding {
             binding.WasAwaited = true
             if !EnsureChannelRuntime(syntax.AwaitKeyword.Location) {
                 return BoundErrorExpression(nil)
@@ -1708,9 +1700,8 @@ internal partial class ExpressionBinder {
         /// @param targetDelegateType The event's declared delegate type.
         /// @returns The conversion target for the handler.
         private func NilTolerantHandlerTarget(handler BoundExpression, targetDelegateType TypeSymbol) TypeSymbol {
-            if targetDelegateType.IsStatedNullable || NullableTypeSymbol.GetEffectiveClrType(targetDelegateType) is {
-                IsValueType: true
-            } {
+            if targetDelegateType.IsStatedNullable ||
+                NullableTypeSymbol.GetEffectiveClrType(targetDelegateType) is {IsValueType: true} {
                 // Already nilable, or not a managed reference at all: leave the
                 // target exactly as the caller computed it.
                 return targetDelegateType

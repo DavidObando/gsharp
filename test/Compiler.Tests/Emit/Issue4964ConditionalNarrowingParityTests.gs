@@ -1504,7 +1504,7 @@ func f() int32 {
 
     @Fact
     func Left_Associated_Arithmetic_Chain_In_Narrowed_Arm_Scales_Linearly() {
-        let buildChainSource = func (terms int32) string {
+        let buildChainSource = func(terms int32) string {
             let chain = string.Join(" + ", Enumerable.Repeat("F()", terms))
             var nested = "1"
             let nestedDepth = terms / 2

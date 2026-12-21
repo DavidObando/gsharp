@@ -240,7 +240,7 @@ class Caller {
                 .ToArray()
             Assert.Equal(2, methods.Length)
             for parameter in methods.SelectMany(
-                func (method MethodDefinition) IEnumerable[ParameterHandle] {
+                func(method MethodDefinition) IEnumerable[ParameterHandle] {
                     return method.GetParameters()
                 }
             )

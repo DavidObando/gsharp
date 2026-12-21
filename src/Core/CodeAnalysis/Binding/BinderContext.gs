@@ -423,9 +423,9 @@ internal class BinderContext {
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             if nullableUnderlying is TypeParameterSymbol parameter {
-                if inputs != nil && !inputs.Contains(TypeSymbol.Null) && inputs.Any(
-                    (input TypeSymbol) -> ContainsNullableParameter(input, parameter)
-                ) {
+                if inputs != nil &&
+                    !inputs.Contains(TypeSymbol.Null) &&
+                    inputs.Any((input TypeSymbol) -> ContainsNullableParameter(input, parameter)) {
                     return true
                 }
                 return ValidateSourceNullable(location, parameter, isOperator: true)
@@ -459,10 +459,8 @@ internal class BinderContext {
     }
 
     private func ContainsNullableParameter(type TypeSymbol, parameter TypeParameterSymbol) bool {
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && object.ReferenceEquals(
-            nullableUnderlying,
-            parameter
-        ) {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            object.ReferenceEquals(nullableUnderlying, parameter) {
             return true
         }
         return TypeSymbol.GetWrappedTypes(type).Any((inner TypeSymbol) -> ContainsNullableParameter(inner, parameter))
@@ -762,7 +760,7 @@ internal class BinderContext {
         if retriedBindingTransactionDepth > 0 {
             let existed = cache.TryGetValue(key, out var previous)
             retriedBindingUndo.Add(
-                func () void {
+                func() void {
                     if existed {
                         cache[key] = previous
                     } else {
@@ -957,12 +955,8 @@ internal class BinderContext {
             currentFunction?.ReceiverType ??
             currentFunction?.StaticOwnerType ??
             currentFunction?.LexicalEnclosingType
-        if currentContainingType != nil && $scope.TryLookupLexicalNestedTypeAlias(
-            currentContainingType,
-            name,
-            preferredArity,
-            out type
-        ) &&
+        if currentContainingType != nil &&
+            $scope.TryLookupLexicalNestedTypeAlias(currentContainingType, name, preferredArity, out type) &&
             (allowUnclosedEnclosingTypeParameters || !HasUnclosedEnclosingTypeParameters(type, currentFunction)) {
             ambiguousAcrossImportedPackages = false
             return true
@@ -1099,7 +1093,8 @@ internal class BinderContext {
     }
 
     private func IsTypeParameterInScope(typeParameter TypeParameterSymbol, containingType TypeSymbol?) bool {
-        if CurrentTypeParameters != nil && CurrentTypeParameters!!.TryGetValue(typeParameter.Name, out var inScopeTp) &&
+        if CurrentTypeParameters != nil &&
+            CurrentTypeParameters!!.TryGetValue(typeParameter.Name, out var inScopeTp) &&
             object.ReferenceEquals(inScopeTp, typeParameter) {
             return true
         }
@@ -1148,7 +1143,7 @@ internal class BinderContext {
         currentFunction FunctionSymbol?,
         importedType Type?
     ) bool {
-        let ContainingType = func (type TypeSymbol?) TypeSymbol? {
+        let ContainingType = func(type TypeSymbol?) TypeSymbol? {
             return switch type {
                 case s is StructSymbol: s.ContainingType
                 case e is EnumSymbol: e.ContainingType
@@ -1157,7 +1152,7 @@ internal class BinderContext {
                 default: default(TypeSymbol?)
             }
         }
-        let Definition = func (type TypeSymbol) TypeSymbol {
+        let Definition = func(type TypeSymbol) TypeSymbol {
             return switch type {
                 case s is StructSymbol: cast[TypeSymbol](s.Definition!!)
                 case e is EnumSymbol: cast[TypeSymbol](e.Definition!!)
@@ -1166,7 +1161,7 @@ internal class BinderContext {
                 default: type
             }
         }
-        let TypeAccessibility = func (type TypeSymbol) Accessibility {
+        let TypeAccessibility = func(type TypeSymbol) Accessibility {
             return switch type {
                 case s is StructSymbol: s.Accessibility
                 case e is EnumSymbol: e.Accessibility
@@ -1175,7 +1170,7 @@ internal class BinderContext {
                 default: Accessibility.Private
             }
         }
-        let Arity = func (type TypeSymbol) int32 {
+        let Arity = func(type TypeSymbol) int32 {
             return switch type {
                 case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
                 case i is InterfaceSymbol when i.IsGenericDefinition: i.TypeParameters.Length
@@ -1277,7 +1272,7 @@ internal class BinderContext {
         // Issue #1201: whether the fully-qualified import `target` names the user
         // type `s` — its package-qualified name (`PackageName.Name`), or its bare
         // simple name for a default-package type imported as `import TypeName`.
-        let ImportTargetNamesType = func (target string, s StructSymbol) bool {
+        let ImportTargetNamesType = func(target string, s StructSymbol) bool {
             if string.IsNullOrEmpty(target) || string.IsNullOrEmpty(s.Name) {
                 return false
             }
@@ -1296,11 +1291,13 @@ internal class BinderContext {
         let imports = RootScope.GetDeclaredImports()
         let structs = RootScope.GetDeclaredStructs()
         let services = Services
-        if services.HasCachedStaticImportTypes && services.CachedStaticImportImports.SequenceEqual(imports) &&
-            services.CachedStaticImportStructs.Equals(structs) && object.ReferenceEquals(
-            services.CachedStaticImportSyntaxTree,
-            RootScope.GetCurrentReferencingSyntaxTreeForCache()
-        ) {
+        if services.HasCachedStaticImportTypes &&
+            services.CachedStaticImportImports.SequenceEqual(imports) &&
+            services.CachedStaticImportStructs.Equals(structs) &&
+            object.ReferenceEquals(
+                services.CachedStaticImportSyntaxTree,
+                RootScope.GetCurrentReferencingSyntaxTreeForCache()
+            ) {
             return services.CachedStaticImportTypes
         }
         var builder ImmutableArray[StructSymbol].Builder? = nil
@@ -1695,9 +1692,8 @@ internal class BinderContext {
                     .Any(
                         (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
                             (
-                                member.PropertyType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(
-                                    member.PropertyType
-                                )
+                                member.PropertyType.IsFunctionPointer ||
+                                    ClrTypeUtilities.IsDelegateType(member.PropertyType)
                             )
                     ) ||
                 ClrTypeUtilities
@@ -1724,20 +1720,16 @@ internal class BinderContext {
             if TypeMemberModel.TryGetStaticFieldIncludingInherited(type, name, out var field, out _) &&
                 field != nil &&
                 (
-                    field.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                        field.Type,
-                        out _
-                    )
+                    field.Type is FunctionPointerTypeSymbol ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(field.Type, out _)
                 ) {
                 return true
             }
             if TypeMemberModel.TryGetStaticPropertyIncludingInherited(type, name, out var propSym, out _) &&
                 propSym != nil &&
                 (
-                    propSym.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                        propSym.Type,
-                        out _
-                    )
+                    propSym.Type is FunctionPointerTypeSymbol ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(propSym.Type, out _)
                 ) {
                 return true
             }

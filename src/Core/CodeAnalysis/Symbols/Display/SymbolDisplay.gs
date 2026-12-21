@@ -223,9 +223,8 @@ shared class SymbolDisplay {
     ) ||
         RequiresSignatureProjection(symbol.Type) ||
         (
-            !symbol.SignatureMethodTypeArguments.IsDefaultOrEmpty && symbol.SignatureMethodTypeArguments.Any(
-                RequiresSignatureProjection
-            )
+            !symbol.SignatureMethodTypeArguments.IsDefaultOrEmpty &&
+                symbol.SignatureMethodTypeArguments.Any(RequiresSignatureProjection)
         )
 
     /// Renders [`symbol`](paramref) to classified display parts under [`format`](paramref).
@@ -847,12 +846,13 @@ shared class SymbolDisplay {
         parameters ImmutableArray[MetadataParameter]
     ) {
         let reader = method.Owner.Module.Reader
-        let isAsync = format.IncludeModifiers && MetadataAttributes.HasAttribute(
-            reader,
-            method.Handle,
-            MetadataAttributes.CompilerServicesNamespace,
-            "AsyncStateMachineAttribute"
-        )
+        let isAsync = format.IncludeModifiers &&
+            MetadataAttributes.HasAttribute(
+                reader,
+                method.Handle,
+                MetadataAttributes.CompilerServicesNamespace,
+                "AsyncStateMachineAttribute"
+            )
         if isAsync {
             builder.Keyword("async")
             builder.Space()
@@ -868,12 +868,8 @@ shared class SymbolDisplay {
         builder.Add(SymbolDisplayPartKind.MethodName, method.Name)
         builder.Punctuation("(")
         var logicalCount = parameters.Length
-        if logicalCount > 0 && MetadataAttributes.HasAttribute(
-            reader,
-            method.Handle,
-            "Gsharp.Concurrency",
-            "SuspendingAttribute"
-        ) {
+        if logicalCount > 0 &&
+            MetadataAttributes.HasAttribute(reader, method.Handle, "Gsharp.Concurrency", "SuspendingAttribute") {
             let lastParam = parameters[logicalCount - 1]
             let lastType = MetadataMemberLookup.StripModifiers(
                 MetadataMemberLookup.StripModifiers(lastParam.Type).StripTopLevelReferenceNullability()
@@ -1034,7 +1030,8 @@ shared class SymbolDisplay {
 
     private func RequiresSignatureProjection(type TypeSymbol?) bool -> type != nil &&
         (
-            TypeSymbol.RequiresSymbolicProjection(type) || TypeSymbol.ContainsFixedLengthArray(type) ||
+            TypeSymbol.RequiresSymbolicProjection(type) ||
+                TypeSymbol.ContainsFixedLengthArray(type) ||
                 TypeSymbol.ContainsNamedTupleElement(type)
         )
 
@@ -1102,10 +1099,8 @@ shared class SymbolDisplay {
         }
         builder.Punctuation(")")
         if returnTypeOverride != nil && RequiresSignatureProjection(returnTypeOverride) {
-            let symbolicReturn = if isAsync && AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
-                returnTypeOverride,
-                out var awaitedReturn
-            ) {
+            let symbolicReturn = if isAsync &&
+                AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(returnTypeOverride, out var awaitedReturn) {
                 awaitedReturn
             } else {
                 returnTypeOverride
@@ -1162,16 +1157,14 @@ shared class SymbolDisplay {
             } else {
                 "System.Object"
             }
-            if reflectionType.FullName == expectedPlaceholderName && MetadataTypeKeys.IsCoreLibrary(
-                reflectionType.Assembly
-            ) &&
+            if reflectionType.FullName == expectedPlaceholderName &&
+                MetadataTypeKeys.IsCoreLibrary(reflectionType.Assembly) &&
                 TypeSymbol.RequiresSymbolicProjection(current) {
                 return true
             }
         }
-        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && MetadataTypeSymbolQueries.IsValueType(
-            nullableUnderlying
-        ) {
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            MetadataTypeSymbolQueries.IsValueType(nullableUnderlying) {
             if !reflectionType.IsGenericType ||
                 reflectionType.IsGenericTypeDefinition ||
                 reflectionType.GetGenericTypeDefinition().FullName != "System.Nullable`1" ||
@@ -1228,7 +1221,8 @@ shared class SymbolDisplay {
             return true
         }
         if current is MetadataArrayTypeSymbol metadataArray {
-            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+            return reflectionType.IsArray &&
+                reflectionType.GetArrayRank() == 1 &&
                 reflectionType.IsSZArray == metadataArray.IsVector &&
                 MatchesProjectedReflectionType(
                     metadataArray.ElementType,
@@ -1239,7 +1233,8 @@ shared class SymbolDisplay {
                 )
         }
         if current is RectangularArrayTypeSymbol rectArray {
-            return reflectionType.IsArray && reflectionType.GetArrayRank() == rectArray.Rank &&
+            return reflectionType.IsArray &&
+                reflectionType.GetArrayRank() == rectArray.Rank &&
                 MatchesProjectedReflectionType(
                     rectArray.ElementType,
                     reflectionType.GetElementType(),
@@ -1521,16 +1516,17 @@ shared class SymbolDisplay {
             case tuple is TupleTypeSymbol {
                 // ADR-0172: render declared element names name-first,
                 // matching the source spelling `(line int32, column int32)`.
-                return "(" + string.Join(
-                    ", ",
-                    tuple.ElementTypes.Select(
-                        (t TypeSymbol, i int32) -> if tuple.HasNames && tuple.ElementNames[i] is {} elementName {
-                            "$elementName ${FormatType(t, qualifyNames, includeAnnotatedNullability)}"
-                        } else {
-                            FormatType(t, qualifyNames, includeAnnotatedNullability)
-                        }
-                    )
-                ) +
+                return "(" +
+                    string.Join(
+                        ", ",
+                        tuple.ElementTypes.Select(
+                            (t TypeSymbol, i int32) -> if tuple.HasNames && tuple.ElementNames[i] is {} elementName {
+                                "$elementName ${FormatType(t, qualifyNames, includeAnnotatedNullability)}"
+                            } else {
+                                FormatType(t, qualifyNames, includeAnnotatedNullability)
+                            }
+                        )
+                    ) +
                     ")"
             }
             case aggregate is StructSymbol when IsAnonymousClassType(aggregate) {
@@ -1739,10 +1735,10 @@ shared class SymbolDisplay {
     ) bool {
         element = nil
         prefix = string.Empty
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && MetadataMemberLookup.StripModifiers(
-            annotatedBase
-        ) is MetadataArrayTypeSymbol annotatedMetaArray &&
-            type.TryGetAnnotatedElementPositions(out var annotatedPositions) && annotatedPositions.Length == 1 {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            MetadataMemberLookup.StripModifiers(annotatedBase) is MetadataArrayTypeSymbol annotatedMetaArray &&
+            type.TryGetAnnotatedElementPositions(out var annotatedPositions) &&
+            annotatedPositions.Length == 1 {
             element = annotatedPositions[0]
             prefix = if annotatedMetaArray.IsVector {
                 "[]"
@@ -1876,10 +1872,8 @@ shared class SymbolDisplay {
     /// flag through every (cref:StructSymbol) constructor overload.
     /// @param type The struct symbol to check.
     /// @returns `true` if [`type`](paramref) is a synthesized anonymous-class type.
-    private func IsAnonymousClassType(type StructSymbol) bool -> type.Declaration == nil && type.Name.StartsWith(
-        "<>AnonymousType",
-        StringComparison.Ordinal
-    )
+    private func IsAnonymousClassType(type StructSymbol) bool -> type.Declaration == nil &&
+        type.Name.StartsWith("<>AnonymousType", StringComparison.Ordinal)
 
     private func FormatSourceType(
         name string,
@@ -2083,7 +2077,8 @@ shared class SymbolDisplay {
     ) string {
         let legacyClr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(imported)
         if !imported.TypeArguments.IsDefaultOrEmpty {
-            if legacyClr is {IsArray: true, IsSZArray: false} nonSzClr && nonSzClr.GetArrayRank() == 1 &&
+            if legacyClr is {IsArray: true, IsSZArray: false} nonSzClr &&
+                nonSzClr.GetArrayRank() == 1 &&
                 imported.TypeArguments.Length == 1 {
                 return "[*]${FormatType(imported.TypeArguments[0], qualifyNames, includeAnnotatedNullability)}"
             }

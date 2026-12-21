@@ -1023,7 +1023,8 @@ public async func Work(x int32) int32 {
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
 
@@ -1384,11 +1385,12 @@ public async func Work(x int32) int32 {
 
         private func LocateNet11DotnetHost() string {
             let processPath = Environment.ProcessPath
-            if !string.IsNullOrEmpty(processPath) && string.Equals(
-                Path.GetFileNameWithoutExtension(processPath),
-                "dotnet",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !string.IsNullOrEmpty(processPath) &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(processPath),
+                    "dotnet",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 return processPath
             }
             return "dotnet"

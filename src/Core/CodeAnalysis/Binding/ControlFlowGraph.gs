@@ -45,7 +45,7 @@ class ControlFlowGraph {
     /// Writes the current control flow graph to the specified writer.
     /// @param writer The writer.
     func WriteTo(writer TextWriter) {
-        let Quote = func (text string) string {
+        let Quote = func(text string) string {
             return "\"" + text.TrimEnd().Replace("\"", "\\\"").Replace(Environment.NewLine, "\\l") + "\""
         }
         writer.WriteLine("digraph G {")
@@ -401,10 +401,8 @@ class ControlFlowGraph {
                 for externalLabel in externalEntryLabels {
                     if blockFromLabel.TryGetValue(externalLabel, out var targetBlock) && reachable.Add(targetBlock) {
                         queue.Enqueue(targetBlock)
-                    } else if preserveCompoundGotoTargets && nestedLabelToBlock.TryGetValue(
-                        externalLabel,
-                        out var nestedBlock
-                    ) &&
+                    } else if preserveCompoundGotoTargets &&
+                        nestedLabelToBlock.TryGetValue(externalLabel, out var nestedBlock) &&
                         reachable.Add(nestedBlock) {
                         queue.Enqueue(nestedBlock)
                     }
@@ -420,33 +418,30 @@ class ControlFlowGraph {
                 if preserveCompoundGotoTargets {
                     for stmt in block.Statements {
                         if stmt is BoundGotoStatement gs {
-                            if nestedLabelToBlock.TryGetValue(gs.Label, out var nestedBlock) && reachable.Add(
-                                nestedBlock
-                            ) {
+                            if nestedLabelToBlock.TryGetValue(gs.Label, out var nestedBlock) &&
+                                reachable.Add(nestedBlock) {
                                 queue.Enqueue(nestedBlock)
                             }
                         } else if stmt is BoundConditionalGotoStatement cgs {
-                            if nestedLabelToBlock.TryGetValue(cgs.Label, out var nestedBlock) && reachable.Add(
-                                nestedBlock
-                            ) {
+                            if nestedLabelToBlock.TryGetValue(cgs.Label, out var nestedBlock) &&
+                                reachable.Add(nestedBlock) {
                                 queue.Enqueue(nestedBlock)
                             }
                         }
                         for targetLabel in CollectNestedGotoTargets(stmt) {
-                            if blockFromLabel.TryGetValue(targetLabel, out var targetBlock) && reachable.Add(
-                                targetBlock
-                            ) {
+                            if blockFromLabel.TryGetValue(targetLabel, out var targetBlock) &&
+                                reachable.Add(targetBlock) {
                                 queue.Enqueue(targetBlock)
-                            } else if nestedLabelToBlock.TryGetValue(targetLabel, out var nestedBlock) && reachable.Add(
-                                nestedBlock
-                            ) {
+                            } else if nestedLabelToBlock.TryGetValue(targetLabel, out var nestedBlock) &&
+                                reachable.Add(nestedBlock) {
                                 queue.Enqueue(nestedBlock)
                             }
                         }
                         if stmt is BoundReturnStatement or
                             BoundThrowStatement or
                             BoundRethrowStatement ||
-                            ControlFlowGraph.StatementDefinitelyReturns(stmt) || ControlFlowGraph.HasNeverValue(stmt) {
+                            ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
+                            ControlFlowGraph.HasNeverValue(stmt) {
                             break
                         }
                     }
@@ -817,9 +812,9 @@ class ControlFlowGraph {
             var CloneWithFreshLabels((BoundStatement) -> BoundStatement)? = nil
             var NewLabel((string) -> BoundLabel)? = nil
             var NewChoice(() -> BoundExpression)? = nil
-            CollectLabels = func (root BoundStatement) HashSet[BoundLabel] {
+            CollectLabels = func(root BoundStatement) HashSet[BoundLabel] {
                 let labels = HashSet[BoundLabel]()
-                let Collect = func (current BoundStatement) {
+                let Collect = func(current BoundStatement) {
                     switch current {
                         case label is BoundLabelStatement {
                             labels.Add(label.Label)
@@ -851,26 +846,26 @@ class ControlFlowGraph {
                 Collect(root)
                 return labels
             }
-            CloneWithFreshLabels = func (root BoundStatement) BoundStatement {
+            CloneWithFreshLabels = func(root BoundStatement) BoundStatement {
                 return DefiniteReturnLabelRewriter(
                     CollectLabels!!(root),
                     () -> NewLabel!!("finallyBody")
                 ).RewriteStatement(root)
             }
             var labelOrdinal = 0
-            NewLabel = func (name string) BoundLabel {
+            NewLabel = func(name string) BoundLabel {
                 return BoundLabel("<>definiteReturn_${name}_${labelOrdinal++}")
             }
             var choiceOrdinal = 0
             // Keep this non-literal so GraphBuilder preserves both synthetic alternatives.
-            NewChoice = func () BoundExpression {
+            NewChoice = func() BoundExpression {
                 return BoundVariableExpression(
                     nil,
                     LocalVariableSymbol("<>definiteReturnChoice${choiceOrdinal++}", isReadOnly: true, TypeSymbol.Bool)
                 )
             }
             let builder = ImmutableArray.CreateBuilder[BoundStatement]()
-            AddPatternSwitch = func (
+            AddPatternSwitch = func(
                 switchStatement BoundPatternSwitchStatement,
                 routeTransfer((BoundStatement) -> void)?
             ) {
@@ -920,7 +915,7 @@ class ControlFlowGraph {
                 }
                 builder.Add(BoundLabelStatement(nil, endLabel))
             }
-            AddTry = func (tryStatement BoundTryStatement, outerRoute((BoundStatement) -> void)?) {
+            AddTry = func(tryStatement BoundTryStatement, outerRoute((BoundStatement) -> void)?) {
                 let endLabel = NewLabel!!("tryEnd")
                 let finallyBlock BoundStatement? = tryStatement.FinallyBlock
                 let exceptionLabel BoundLabel? = if finallyBlock == nil {
@@ -958,7 +953,7 @@ class ControlFlowGraph {
                         continue
                     }
                     let bodyLabels = CollectLabels!!(body)
-                    let RouteThroughFinally = func (transfer BoundStatement) {
+                    let RouteThroughFinally = func(transfer BoundStatement) {
                         // Issue #3061: loop and switch lowering emits gotos whose
                         // targets remain inside the try body; they do not leave the
                         // protected region and therefore must not run finally.
@@ -989,7 +984,7 @@ class ControlFlowGraph {
             }
             var methodExitLabel BoundLabel? = nil
             var methodExitReturn BoundReturnStatement? = nil
-            Add = func (current BoundStatement, routeTransfer((BoundStatement) -> void)? = nil) {
+            Add = func(current BoundStatement, routeTransfer((BoundStatement) -> void)? = nil) {
                 switch current {
                     case block is BoundBlockStatement {
                         for nested in block.Statements {
@@ -1016,10 +1011,8 @@ class ControlFlowGraph {
                         returnStatement,
                         methodExitReturn
                     ) { }
-                    case gotoStatement is BoundGotoStatement when methodExitLabel != nil && object.ReferenceEquals(
-                        gotoStatement.Label,
-                        methodExitLabel
-                    ) {
+                    case gotoStatement is BoundGotoStatement when methodExitLabel != nil &&
+                        object.ReferenceEquals(gotoStatement.Label, methodExitLabel) {
                         if methodExitReturn != nil {
                             Add!!(BoundReturnStatement(nil, methodExitReturn.Expression), routeTransfer)
                         }

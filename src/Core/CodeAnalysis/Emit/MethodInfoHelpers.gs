@@ -38,15 +38,13 @@ internal shared class MethodInfoHelpers {
         let methods = HashSet[FunctionSymbol]()
         let propertyAccessors = HashSet[(Property PropertySymbol, IsGetter bool)]()
         for implementer in program.Structs {
-            let AddMethod = func (method FunctionSymbol?) {
-                if method?.ReceiverType is StructSymbol owner && !object.ReferenceEquals(
-                    owner.Definition ?? owner,
-                    implementer.Definition ?? implementer
-                ) {
+            let AddMethod = func(method FunctionSymbol?) {
+                if method?.ReceiverType is StructSymbol owner &&
+                    !object.ReferenceEquals(owner.Definition ?? owner, implementer.Definition ?? implementer) {
                     methods.Add(method)
                 }
             }
-            let AddProperty = func (property PropertySymbol?, needsGetter bool, needsSetter bool) {
+            let AddProperty = func(property PropertySymbol?, needsGetter bool, needsSetter bool) {
                 if property == nil {
                     return
                 }
@@ -212,7 +210,8 @@ internal shared class MethodInfoHelpers {
     func IsCovariantPropertyGetter(
         function FunctionSymbol
     ) bool -> function.AssociatedSymbol is PropertySymbol property &&
-        object.ReferenceEquals(property.GetterSymbol, function) && IsCovariantPropertyGetter(property)
+        object.ReferenceEquals(property.GetterSymbol, function) &&
+        IsCovariantPropertyGetter(property)
 
     /// Issue #5765: returns true when an override of an imported CLR base
     /// method narrows the return type covariantly and therefore requires
@@ -285,33 +284,25 @@ internal shared class MethodInfoHelpers {
         }
         for property in receiverStruct.Properties {
             if (
-                object.ReferenceEquals(property.GetterSymbol, function) || object.ReferenceEquals(
-                    property.SetterSymbol,
-                    function
-                )
+                object.ReferenceEquals(property.GetterSymbol, function) ||
+                    object.ReferenceEquals(property.SetterSymbol, function)
             ) &&
                 (
-                    property.HasExplicitInterfaceClause || MemberDefEmitter.PropertyImplicitlyImplementsInterface(
-                        receiverStruct,
-                        property
-                    )
+                    property.HasExplicitInterfaceClause ||
+                        MemberDefEmitter.PropertyImplicitlyImplementsInterface(receiverStruct, property)
                 ) {
                 return true
             }
         }
         for ev in receiverStruct.Events {
             if (
-                object.ReferenceEquals(ev.AddMethodSymbol, function) || object.ReferenceEquals(
-                    ev.RemoveMethodSymbol,
-                    function
-                ) ||
+                object.ReferenceEquals(ev.AddMethodSymbol, function) ||
+                    object.ReferenceEquals(ev.RemoveMethodSymbol, function) ||
                     object.ReferenceEquals(ev.RaiseMethodSymbol, function)
             ) &&
                 (
-                    ev.HasExplicitInterfaceClause || MemberDefEmitter.EventImplicitlyImplementsInterface(
-                        receiverStruct,
-                        ev
-                    )
+                    ev.HasExplicitInterfaceClause ||
+                        MemberDefEmitter.EventImplicitlyImplementsInterface(receiverStruct, ev)
                 ) {
                 return true
             }
@@ -584,10 +575,8 @@ internal shared class MethodInfoHelpers {
                 (!interfaceMethod.IsAsyncOrSuspending && object.ReferenceEquals(interfaceMethod.Type, TypeSymbol.Void))
             let implementationIsEffectivelyVoid = implementationMethod.IsAsyncVoid ||
                 (
-                    !implementationMethod.IsAsyncOrSuspending && object.ReferenceEquals(
-                        implementationMethod.Type,
-                        TypeSymbol.Void
-                    )
+                    !implementationMethod.IsAsyncOrSuspending &&
+                        object.ReferenceEquals(implementationMethod.Type, TypeSymbol.Void)
                 )
             return interfaceIsEffectivelyVoid && implementationIsEffectivelyVoid
         }
@@ -946,9 +935,8 @@ internal shared class MethodInfoHelpers {
             if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(effectiveSlotReturn, out var awaited) {
                 return MetadataTypeMatchesSourceType(set, awaited, sourceMethod.Type, context)
             }
-            if sourceMethod.Type == TypeSymbol.Void && MetadataSymbolEmitter.GetHandleBackedFullName(
-                effectiveSlotReturn.UnwrapAnyNullability()
-            ) ==
+            if sourceMethod.Type == TypeSymbol.Void &&
+                MetadataSymbolEmitter.GetHandleBackedFullName(effectiveSlotReturn.UnwrapAnyNullability()) ==
             "System.Threading.Tasks.Task" {
                 return true
             }
@@ -1095,16 +1083,12 @@ internal shared class MethodInfoHelpers {
             }
             return true
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            b,
-            out var clrB
-        ) {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            a,
-            out var clrA
-        ) {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var clrA) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         if MetadataAssignability.AreStructurallyEqual(set, a, b, context) {
@@ -1155,11 +1139,9 @@ internal shared class MethodInfoHelpers {
                 return true
             }
         }
-        if core is ConstructedMetadataTypeSymbol cmd && cmd.TypeArguments.Length == 1 && set.IsWellKnown(
-            cmd.Definition.Module,
-            cmd.Definition.Handle,
-            SpecialType.Nullable
-        ) {
+        if core is ConstructedMetadataTypeSymbol cmd &&
+            cmd.TypeArguments.Length == 1 &&
+            set.IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable) {
             underlying = cmd.TypeArguments[0]
             return true
         }

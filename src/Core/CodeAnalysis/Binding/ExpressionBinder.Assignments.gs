@@ -220,9 +220,8 @@ internal partial class ExpressionBinder {
             }
         }
         let convertedExpression = conversions.BindConversion(syntax.Expression.Location, boundExpression, variable.Type)
-        if variable is LocalVariableSymbol{RefKind: RefKind.None} local && ManagedReferenceOrigins.IsScopedHandle(
-            convertedExpression
-        ) {
+        if variable is LocalVariableSymbol{RefKind: RefKind.None} local &&
+            ManagedReferenceOrigins.IsScopedHandle(convertedExpression) {
             local.IsScoped = true
             local.HoldsScopedManagedReference = true
         }
@@ -360,7 +359,8 @@ internal partial class ExpressionBinder {
         receiver BoundExpression,
         location TextLocation
     ) {
-        if property.GetSetMethod(nonPublic: true) is {} setter && ImportedTypeSymbol.IsInitOnlySetter(setter) &&
+        if property.GetSetMethod(nonPublic: true) is {} setter &&
+            ImportedTypeSymbol.IsInitOnlySetter(setter) &&
             !IsInitOnlyAssignmentContext(receiver) {
             Diagnostics.ReportInitOnlyPropertyAssignment(location, property.Name)
         }
@@ -371,10 +371,9 @@ internal partial class ExpressionBinder {
         let inInitContext = fn != nil && (fn.Name == ".ctor" || fn.IsInitOnlySetter)
         let receiverIsThis = receiver == nil ||
             (
-                receiver is BoundVariableExpression bve && fn?.ThisParameter != nil && object.ReferenceEquals(
-                    bve.Variable,
-                    fn.ThisParameter
-                )
+                receiver is BoundVariableExpression bve &&
+                    fn?.ThisParameter != nil &&
+                    object.ReferenceEquals(bve.Variable, fn.ThisParameter)
             )
         return inInitContext && receiverIsThis
     }
@@ -457,10 +456,8 @@ internal partial class ExpressionBinder {
         }
         let receiverIsThis = receiver == nil ||
             (
-                receiver is BoundVariableExpression variableReceiver && object.ReferenceEquals(
-                    variableReceiver.Variable,
-                    fn.ThisParameter
-                )
+                receiver is BoundVariableExpression variableReceiver &&
+                    object.ReferenceEquals(variableReceiver.Variable, fn.ThisParameter)
             )
         if !receiverIsThis {
             return false
@@ -473,17 +470,16 @@ internal partial class ExpressionBinder {
         if fn.ReceiverType is not StructSymbol constructedType {
             return false
         }
-        if declaringType is StructSymbol declaringStruct && !object.ReferenceEquals(
-            declaringStruct.Definition ?? declaringStruct,
-            constructedType.Definition ?? constructedType
-        ) {
+        if declaringType is StructSymbol declaringStruct &&
+            !object.ReferenceEquals(
+                declaringStruct.Definition ?? declaringStruct,
+                constructedType.Definition ?? constructedType
+            ) {
             return false
         }
         for own in(constructedType.Definition ?? constructedType).Properties {
-            if object.ReferenceEquals(own, property) || object.ReferenceEquals(
-                own.BackingField,
-                property.BackingField
-            ) {
+            if object.ReferenceEquals(own, property) ||
+                object.ReferenceEquals(own.BackingField, property.BackingField) {
                 return true
             }
         }
@@ -1245,7 +1241,7 @@ internal partial class ExpressionBinder {
         // initializer already gets. The first conversion site below binds it
         // (exactly once); non-target-typed forms still bind context-free.
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -2167,7 +2163,8 @@ internal partial class ExpressionBinder {
             rhsLocation,
             out _
         )
-        if fallback != nil && !object.ReferenceEquals(left, leftRead) &&
+        if fallback != nil &&
+            !object.ReferenceEquals(left, leftRead) &&
             boundRhs.Syntax is ExpressionSyntax rawRhsSyntax {
             var rhsSyntax = rawRhsSyntax
             while rhsSyntax.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax {
@@ -4363,11 +4360,8 @@ internal partial class ExpressionBinder {
             }
             // Synthesize the local. `out _` gets a fresh anonymous name; `out var`/`out let`
             // honour the user-given identifier.
-            let isReadOnly = syntax.DeclarationKeyword != nil && string.Equals(
-                syntax.DeclarationKeyword.Text,
-                "let",
-                StringComparison.Ordinal
-            )
+            let isReadOnly = syntax.DeclarationKeyword != nil &&
+                string.Equals(syntax.DeclarationKeyword.Text, "let", StringComparison.Ordinal)
             var localName string? = nil
             if syntax.DiscardToken != nil {
                 localName = "<>out_discard_${binderCtx.OutDiscardCounter}"
@@ -4381,10 +4375,9 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             let retriedVariables = binderCtx.RetriedValueVariables
-            let local = if syntax.DiscardToken == nil && retriedVariables != nil && retriedVariables.TryGetValue(
-                syntax,
-                out var existingRetried
-            ) &&
+            let local = if syntax.DiscardToken == nil &&
+                retriedVariables != nil &&
+                retriedVariables.TryGetValue(syntax, out var existingRetried) &&
                 existingRetried is LocalVariableSymbol reusedLocal &&
                 reusedLocal.Name == localName &&
                 reusedLocal.IsReadOnly == isReadOnly &&
@@ -4400,10 +4393,8 @@ internal partial class ExpressionBinder {
                 if syntax.DeclarationIdentifier is not{} resolvedDeclarationIdentifier {
                     return BoundErrorExpression(nil)
                 }
-                if $scope.TryLookupSymbol(localName) is LocalVariableSymbol existing && object.ReferenceEquals(
-                    existing.DeclaringSyntax,
-                    syntax
-                ) {
+                if $scope.TryLookupSymbol(localName) is LocalVariableSymbol existing &&
+                    object.ReferenceEquals(existing.DeclaringSyntax, syntax) {
                     existing.Type = declaredType
                     return BoundAddressOfExpression(syntax, BoundVariableExpression(syntax, existing))
                 }
@@ -4465,10 +4456,8 @@ internal partial class ExpressionBinder {
         // Constructor-owned readonly fields retain their initialization permissions.
         if syntax.RefKindModifier.Text != "in" &&
             (
-                RefCapabilities.IsReadOnlyStorage(operand) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                    operand,
-                    this.function?.ThisParameter
-                )
+                RefCapabilities.IsReadOnlyStorage(operand) ||
+                    RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, this.function?.ThisParameter)
             ) &&
             !(operand is BoundFieldAccessExpression && IsWritableStructFieldReceiver(operand)) {
             Diagnostics.ReportCannotTakeAddressOfConstant(
@@ -5020,7 +5009,7 @@ internal partial class ExpressionBinder {
         }
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -5784,12 +5773,8 @@ internal partial class ExpressionBinder {
         out declaredStructOwner StructSymbol?,
         out declaredInterfaceOwner InterfaceSymbol?
     ) bool {
-        if declaredType is StructSymbol structType && TypeMemberModel.TryGetProperty(
-            structType,
-            selectedProperty.Name,
-            out var property,
-            out var owner
-        ) &&
+        if declaredType is StructSymbol structType &&
+            TypeMemberModel.TryGetProperty(structType, selectedProperty.Name, out var property, out var owner) &&
             SamePropertySlot(selectedProperty, property, MemberOperation.Write, receiverType) &&
             object.Equals(property.Type, selectedProperty.Type) {
             declaredProperty = property
@@ -5797,12 +5782,13 @@ internal partial class ExpressionBinder {
             declaredInterfaceOwner = nil
             return true
         }
-        if declaredType is InterfaceSymbol interfaceType && TypeMemberModel.TryGetPropertyWithOwner(
-            interfaceType,
-            selectedProperty.Name,
-            out var interfaceProperty,
-            out var declaredOwner
-        ) &&
+        if declaredType is InterfaceSymbol interfaceType &&
+            TypeMemberModel.TryGetPropertyWithOwner(
+                interfaceType,
+                selectedProperty.Name,
+                out var interfaceProperty,
+                out var declaredOwner
+            ) &&
             declaredOwner is InterfaceSymbol interfaceOwner &&
             SamePropertySlot(selectedProperty, interfaceProperty, MemberOperation.Write, receiverType, interfaceOwner) {
             declaredProperty = interfaceProperty
@@ -5882,7 +5868,7 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -6127,14 +6113,12 @@ internal partial class ExpressionBinder {
         // yields the element's previous value.
         var deferredCompoundClrOutcome = ClrIndexerResolutionOutcome.NoneFound
         var deferredCompoundBoundArgs = default(ImmutableArray[BoundExpression])
-        if rectangular == nil && SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-            syntax.OperatorToken.Kind,
-            out var userBaseOperator
-        ) {
+        if rectangular == nil &&
+            SyntaxFacts.TryGetCompoundAssignmentBaseOperator(syntax.OperatorToken.Kind, out var userBaseOperator) {
             let userAssignment BoundExpression? = TryBindMultiIndexUserAssignment(
                 target,
                 syntax.Target.Indices,
-                func (elementType TypeSymbol, readCurrent() -> BoundExpression) BoundExpression {
+                func(elementType TypeSymbol, readCurrent() -> BoundExpression) BoundExpression {
                     let current = readCurrent()
                     let rhs = BindExpression(syntax.Value)
                     if rhs is BoundErrorExpression || rhs.Type == TypeSymbol.Error {
@@ -6460,7 +6444,7 @@ internal partial class ExpressionBinder {
             storage,
             storage.Syntax,
             statements,
-            func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+            func(role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
                 let local = LocalVariableSymbol(
                     "$$postfix$$$role$$${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}",
                     isReadOnly,
@@ -6545,9 +6529,8 @@ internal partial class ExpressionBinder {
                 if level.Events.Any((candidate EventSymbol) -> candidate.Name == name) {
                     return false
                 }
-                if level.TryGetField(name, out _) || level.Properties.Any(
-                    (candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name
-                ) {
+                if level.TryGetField(name, out _) ||
+                    level.Properties.Any((candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name) {
                     return true
                 }
             }

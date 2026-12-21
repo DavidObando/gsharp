@@ -165,7 +165,7 @@ namespace OahuServer6353
             cliProject.Compilation,
             serverProject.Compilation
         }
-        let TranslateOne = func (project LoadedCSharpProject, deps []CSharpCompilation) string {
+        let TranslateOne = func(project LoadedCSharpProject, deps []CSharpCompilation) string {
             let doc = Assert.Single(project.Documents)
             let context = TranslationContext(
                 project.Compilation,
@@ -663,10 +663,8 @@ namespace DownstreamConsumer6353
         let _ = CSharpToGSharpTranslator().TranslateDocument(consumerDoc, consumerCtx)
         Assert.Contains(
             consumerCtx.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "upstream oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("upstream oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true
         )
 
         // 2. Frozen external metadata interface + cached replay on every fresh TranslationContext.
@@ -733,18 +731,14 @@ namespace ImplFrozen6353
         for ctx in[]TranslationContext{firstCtx, secondCtx} {
             Assert.Contains(
                 ctx.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                    "oblivious event 'Changed'",
-                    StringComparison.Ordinal
-                ) == true &&
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                    d.Message?.Contains("oblivious event 'Changed'", StringComparison.Ordinal) == true &&
                     d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
             )
             Assert.Contains(
                 ctx.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                    "oblivious delegate parameter 'callback'",
-                    StringComparison.Ordinal
-                ) == true &&
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                    d.Message?.Contains("oblivious delegate parameter 'callback'", StringComparison.Ordinal) == true &&
                     d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
             )
         }
@@ -781,18 +775,14 @@ namespace Corpus.Issue6353MethodGroup
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             methodGroupDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("method-group", StringComparison.Ordinal) == true
         )
         Assert.Contains(
             methodGroupDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious event 'Changed'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious event 'Changed'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("method-group", StringComparison.Ordinal) == true
         )
 
@@ -824,10 +814,8 @@ namespace Corpus.Issue6353MixedCaller
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             mixedDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -909,10 +897,8 @@ namespace Corpus.Issue6353LongChain
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             chainDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "'f9'",
-                StringComparison.Ordinal
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("'f9'", StringComparison.Ordinal) == true
         )
 
         // 2. Read-only consumer with NO local nullable writes reading a dependency's promoted
@@ -1164,10 +1150,8 @@ namespace Corpus.Issue6353EchoDelegate
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             echoDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1196,10 +1180,8 @@ namespace Corpus.Issue6353ConditionalMixedCaller
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             conditionalArmDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1475,10 +1457,8 @@ namespace Corpus.Issue6353ParamArms
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             paramArmDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1509,10 +1489,8 @@ namespace Corpus.Issue6353CastFixed
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             castFixedDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1860,10 +1838,8 @@ namespace Corpus.Issue6353ExplicitDelegateCtor
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             delegateCtorDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1895,10 +1871,8 @@ namespace Corpus.Issue6353ImplicitDelegateConv
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             implicitDelegateConvDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -1997,10 +1971,11 @@ namespace Corpus.Issue6353NestedDelegateArray
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             nestedArrayDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "mixed fixed non-null and nullable delegate elements",
-                StringComparison.Ordinal
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains(
+                    "mixed fixed non-null and nullable delegate elements",
+                    StringComparison.Ordinal
+                ) == true
         )
 
         // 2. Conditional expression `Run(flag ? boxA : boxB)` whose whole result undergoes an enabled
@@ -2031,10 +2006,8 @@ namespace Corpus.Issue6353ConditionalImplicitConv
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             condConvDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
         )
 
@@ -2183,10 +2156,8 @@ namespace Corpus.Issue6353EchoMethodGroupInput
 `, nullable: NullableContextOptions.Disable)
         Assert.Contains(
             echoMethodGroupDiags,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "oblivious delegate parameter 'cb'",
-                StringComparison.Ordinal
-            ) == true &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("oblivious delegate parameter 'cb'", StringComparison.Ordinal) == true &&
                 d.Message?.Contains("requires a non-null parameter", StringComparison.Ordinal) == true
         )
     }
@@ -3070,10 +3041,8 @@ namespace MapClrType6409Round5
 `
         let rendered = Render(source, NullableContextOptions.Disable)
         Assert.True(
-            rendered.Contains("Unsafe.As[(string) -> string](cbEnabled", StringComparison.Ordinal) && rendered.Contains(
-                "Unsafe.As[(string) -> string](cbOblivious",
-                StringComparison.Ordinal
-            ) &&
+            rendered.Contains("Unsafe.As[(string) -> string](cbEnabled", StringComparison.Ordinal) &&
+                rendered.Contains("Unsafe.As[(string) -> string](cbOblivious", StringComparison.Ordinal) &&
                 rendered.Contains("Unsafe.As[(string?, string) -> string](cbTwo", StringComparison.Ordinal),
             "Unexpected rendered output:\n" + rendered
         )
@@ -3193,14 +3162,10 @@ namespace MapClrType6409Round6
 `
         let rendered = Render(source, NullableContextOptions.Disable)
         Assert.True(
-            rendered.Contains("Unsafe.As[(string) -> string]((cb)", StringComparison.Ordinal) && rendered.Contains(
-                "Unsafe.As[(string) -> object](cb",
-                StringComparison.Ordinal
-            ) &&
-                rendered.Contains("Unsafe.As[(string) -> string](cbObj", StringComparison.Ordinal) && rendered.Contains(
-                "Unsafe.As[(string) -> object]((cbObj)",
-                StringComparison.Ordinal
-            ),
+            rendered.Contains("Unsafe.As[(string) -> string]((cb)", StringComparison.Ordinal) &&
+                rendered.Contains("Unsafe.As[(string) -> object](cb", StringComparison.Ordinal) &&
+                rendered.Contains("Unsafe.As[(string) -> string](cbObj", StringComparison.Ordinal) &&
+                rendered.Contains("Unsafe.As[(string) -> object]((cbObj)", StringComparison.Ordinal),
             "Unexpected rendered output:\n" + rendered
         )
         let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-r6", Guid.NewGuid().ToString("N"))
@@ -3847,7 +3812,8 @@ namespace TupleReceiverSlot6415
             let result = TranslationTestValidation.AssertBinds(rendered)!!
             Assert.True(
                 result.Success,
-                "Translated G# must bind cleanly. Errors:\n" + string.Join("\n", result.Errors) +
+                "Translated G# must bind cleanly. Errors:\n" +
+                    string.Join("\n", result.Errors) +
                     "\n\nPrinted:\n" +
                     rendered
             )
@@ -3887,10 +3853,8 @@ namespace TupleReceiverSlot6415
             }
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }

@@ -241,12 +241,13 @@ internal shared class ExternalClrOverrideResolver {
         references ReferenceResolver? = nil
     ) ImmutableArray[UnimplementedAbstractMember] {
         let externalBase = FindDeclaredExternalBaseType(derivedType)
-        if externalBase != nil && StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            externalBase,
-            out var baseDef,
-            out _,
-            out var imageSet
-        ) {
+        if externalBase != nil &&
+            StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                externalBase,
+                out var baseDef,
+                out _,
+                out var imageSet
+            ) {
             if (baseDef.Attributes & TypeAttributes.Abstract) == 0 {
                 return ImmutableArray[UnimplementedAbstractMember].Empty
             }
@@ -355,16 +356,13 @@ internal shared class ExternalClrOverrideResolver {
                 if ClrTypeUtilities.SafeIsOverride(method) {
                     let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
                     let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
-                        !ClrTypeUtilities.IsTypeBuilderInstantiation(current) && !ClrTypeUtilities.IsUnfinishedEmitType(
-                        baseSlot.DeclaringType
-                    ) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(current) &&
+                        !ClrTypeUtilities.IsUnfinishedEmitType(baseSlot.DeclaringType) &&
                         !ClrTypeUtilities.IsTypeBuilderInstantiation(baseSlot.DeclaringType)
                     let resolvedBaseSlot = canCompareTokens &&
                         !(
-                            baseSlot.MetadataToken == method.MetadataToken && object.ReferenceEquals(
-                                baseSlot.Module,
-                                method.Module
-                            )
+                            baseSlot.MetadataToken == method.MetadataToken &&
+                                object.ReferenceEquals(baseSlot.Module, method.Module)
                         )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
@@ -421,9 +419,8 @@ internal shared class ExternalClrOverrideResolver {
                 continue
             }
             if !ClrTypeUtilities.IsUnfinishedEmitType(slot.Current.DeclaringType) &&
-                !ClrTypeUtilities.IsTypeBuilderInstantiation(slot.Current.DeclaringType) && !seenAbstract.Add(
-                (slot.Current.Module, slot.Current.MetadataToken)
-            ) {
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(slot.Current.DeclaringType) &&
+                !seenAbstract.Add((slot.Current.Module, slot.Current.MetadataToken)) {
                 continue
             }
             abstractSlots.Add(slot.Current)
@@ -455,9 +452,8 @@ internal shared class ExternalClrOverrideResolver {
                 slots[i] = (slots[i].PrimarySlot, newBody, linkedFrom)
                 let propagatedPrimary = slots[i].PrimarySlot
                 if !ClrTypeUtilities.IsUnfinishedEmitType(propagatedPrimary.DeclaringType) &&
-                    !ClrTypeUtilities.IsTypeBuilderInstantiation(propagatedPrimary.DeclaringType) && seen.Add(
-                    (propagatedPrimary.Module, propagatedPrimary.MetadataToken)
-                ) {
+                    !ClrTypeUtilities.IsTypeBuilderInstantiation(propagatedPrimary.DeclaringType) &&
+                    seen.Add((propagatedPrimary.Module, propagatedPrimary.MetadataToken)) {
                     queue.Enqueue(propagatedPrimary)
                 }
             }
@@ -492,9 +488,8 @@ internal shared class ExternalClrOverrideResolver {
         if object.ReferenceEquals(left, right) {
             return true
         }
-        if ClrTypeUtilities.IsUnfinishedEmitType(left.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            right.DeclaringType
-        ) {
+        if ClrTypeUtilities.IsUnfinishedEmitType(left.DeclaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(right.DeclaringType) {
             return false
         }
         return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
@@ -761,10 +756,8 @@ internal shared class ExternalClrOverrideResolver {
             return true
         }
         try {
-            return left.MetadataToken == right.MetadataToken && ClrTypeUtilities.AreSame(
-                left.DeclaringType,
-                right.DeclaringType
-            )
+            return left.MetadataToken == right.MetadataToken &&
+                ClrTypeUtilities.AreSame(left.DeclaringType, right.DeclaringType)
         } catch (Exception) {
             return false
         }
@@ -1151,9 +1144,8 @@ internal shared class ExternalClrOverrideResolver {
             return false
         }
         let clrReturnsByRef = clrReturnType.IsByRef
-        if (returnRefKind != RefKind.None) != clrReturnsByRef || RefCapabilities.GetReturnRefKind(
-            openMethodDefinition
-        ) != returnRefKind {
+        if (returnRefKind != RefKind.None) != clrReturnsByRef ||
+            RefCapabilities.GetReturnRefKind(openMethodDefinition) != returnRefKind {
             return false
         }
         if clrReturnsByRef {
@@ -1163,10 +1155,9 @@ internal shared class ExternalClrOverrideResolver {
             }
         }
         if isAsyncVoid {
-            return returnRefKind == RefKind.None && clrReturnType.IsSameAs(typeof(Void)) && object.ReferenceEquals(
-                returnType,
-                TypeSymbol.Void
-            )
+            return returnRefKind == RefKind.None &&
+                clrReturnType.IsSameAs(typeof(Void)) &&
+                object.ReferenceEquals(returnType, TypeSymbol.Void)
         }
         if isAsync && IsClrNonGenericAsyncReturnType(clrReturnType, isValueTask) {
             return returnRefKind == RefKind.None && returnType == TypeSymbol.Void
@@ -1446,12 +1437,8 @@ internal shared class ExternalClrOverrideResolver {
         } else {
             contractClr.GetGenericTypeDefinition()
         }
-        return if imported != nil && MemberLookup.TryGetSymbolicDeclaringContext(
-            imported,
-            definition,
-            out _,
-            out var arguments
-        ) {
+        return if imported != nil &&
+            MemberLookup.TryGetSymbolicDeclaringContext(imported, definition, out _, out var arguments) {
             arguments
         } else {
             implementation.GetElementPositions()
@@ -1498,10 +1485,9 @@ internal shared class ExternalClrOverrideResolver {
         }
         let derivedClrType Type? = NullableLifting.GetEffectiveClrType(derivedReturnType)
         if derivedClrType != nil {
-            return !baseReturnType.IsValueType && !derivedClrType.IsValueType && ClrTypeUtilities.IsAssignableByName(
-                baseReturnType,
-                derivedClrType
-            )
+            return !baseReturnType.IsValueType &&
+                !derivedClrType.IsValueType &&
+                ClrTypeUtilities.IsAssignableByName(baseReturnType, derivedClrType)
         }
         if derivedReturnType is StructSymbol derivedStruct && derivedStruct.IsClass {
             for current in GetStructHierarchy(derivedStruct) {
@@ -1527,10 +1513,11 @@ internal shared class ExternalClrOverrideResolver {
             return accessibility == Accessibility.Protected
         }
         if method.IsAssembly {
-            return accessibility == Accessibility.Internal && references.CanAccessInternalMembers(
-                method.DeclaringType?.Assembly,
-                consumerAssemblyName ?? references.CurrentAssemblyName
-            )
+            return accessibility == Accessibility.Internal &&
+                references.CanAccessInternalMembers(
+                    method.DeclaringType?.Assembly,
+                    consumerAssemblyName ?? references.CurrentAssemblyName
+                )
         }
         // FamANDAssem requires private-protected visibility. G# cannot emit
         // that combined accessibility, and Family would widen the override.

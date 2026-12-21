@@ -27,14 +27,19 @@ internal class Issue6365TargetingPackFixture : IDisposable {
         internal func WriteManifest(packRoot string, names IEnumerable[string], folder string) {
             Directory.CreateDirectory(Path.Combine(packRoot, "data"))
             let listed = names.Select(
-                (name string) -> "  <File Type=\"Managed\" Path=\"" + SecurityElement.Escape(folder) +
+                (name string) -> "  <File Type=\"Managed\" Path=\"" +
+                    SecurityElement.Escape(folder) +
                     "/" +
-                    SecurityElement.Escape(name) + ".dll\" AssemblyName=\"" + SecurityElement.Escape(name) + "\" />"
+                    SecurityElement.Escape(name) +
+                    ".dll\" AssemblyName=\"" +
+                    SecurityElement.Escape(name) +
+                    "\" />"
             )
             File.WriteAllText(
                 Path.Combine(packRoot, "data", "FrameworkList.xml"),
                 "<FileList TargetFrameworkIdentifier=\".NETCoreApp\" FrameworkName=\"Microsoft.NETCore.App\">\n" +
-                    string.Join("\n", listed) + "\n</FileList>\n"
+                    string.Join("\n", listed) +
+                    "\n</FileList>\n"
             )
         }
 

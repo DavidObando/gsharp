@@ -70,7 +70,7 @@ internal class RepositoryExcludedScope {
             let directories = List[string]()
             let compileFiles = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let fullSourceRoot = Path.GetFullPath(sourceRoot!!)
-            let AddFileWithinRoot = func (path string) {
+            let AddFileWithinRoot = func(path string) {
                 let relativePath = Path.GetRelativePath(fullSourceRoot, Path.GetFullPath(path)).Replace('\\', '/')
                 if !relativePath.StartsWith("..", StringComparison.Ordinal) {
                     compileFiles.Add(relativePath)
@@ -81,15 +81,15 @@ internal class RepositoryExcludedScope {
                 let projectDirectory string? = Path.GetDirectoryName(fullProjectPath)
                 AddFileWithinRoot(fullProjectPath)
                 let relativeDirectory = Path.GetRelativePath(fullSourceRoot, projectDirectory!!).Replace('\\', '/')
-                if relativeDirectory.Length > 0 && relativeDirectory != "." && !relativeDirectory.StartsWith(
-                    "..",
-                    StringComparison.Ordinal
-                ) {
+                if relativeDirectory.Length > 0 &&
+                    relativeDirectory != "." &&
+                    !relativeDirectory.StartsWith("..", StringComparison.Ordinal) {
                     directories.Add(relativeDirectory)
                 }
                 for item in DeclaredProjectItems.Read(projectPath, "Compile") {
                     let include string? = item.Element.Attribute(XName?("Include")!!)?.Value
-                    if string.IsNullOrEmpty(include) || DeclaredProjectItems.HasMsbuildExpressionInclude(item) ||
+                    if string.IsNullOrEmpty(include) ||
+                        DeclaredProjectItems.HasMsbuildExpressionInclude(item) ||
                         include.Contains('*', StringComparison.Ordinal) {
                         continue
                     }
@@ -104,10 +104,8 @@ internal class RepositoryExcludedScope {
                         compileFiles.Add(relativeInclude)
                     }
                 }
-                if evaluatedCompileSources != nil && evaluatedCompileSources.TryGetValue(
-                    fullProjectPath,
-                    out var evaluatedSources
-                ) {
+                if evaluatedCompileSources != nil &&
+                    evaluatedCompileSources.TryGetValue(fullProjectPath, out var evaluatedSources) {
                     for evaluatedSource in evaluatedSources {
                         AddFileWithinRoot(evaluatedSource)
                     }

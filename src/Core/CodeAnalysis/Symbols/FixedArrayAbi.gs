@@ -120,7 +120,8 @@ internal class FixedArrayAbi {
         let identity = definition.Module.Identity
         if identity.Name != NativeSliceTypes.AssemblyName ||
             identity.Version != ExpectedOwnerVersion ||
-            !string.IsNullOrEmpty(identity.CultureName) || !identity.PublicKeyToken.IsEmpty {
+            !string.IsNullOrEmpty(identity.CultureName) ||
+            !identity.PublicKeyToken.IsEmpty {
             return false
         }
         if ownerMvid == Guid.Empty {
@@ -353,7 +354,8 @@ internal class FixedArrayAbi {
                     return true
                 }
             }
-            return !hasWrapped && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var shape) &&
+            return !hasWrapped &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var shape) &&
                 ContainsCandidateCore(shape, depth, ref remainingNodes)
         }
 
@@ -377,10 +379,8 @@ internal class FixedArrayAbi {
             if def == nil || def.EnclosingType != nil || def.Namespace != "Gsharp.Values.FixedArrays.V1" {
                 return false
             }
-            return def.Name.StartsWith("Empty`", StringComparison.Ordinal) || def.Name.StartsWith(
-                "Leaf`",
-                StringComparison.Ordinal
-            ) ||
+            return def.Name.StartsWith("Empty`", StringComparison.Ordinal) ||
+                def.Name.StartsWith("Leaf`", StringComparison.Ordinal) ||
                 def.Name.StartsWith("Branch`", StringComparison.Ordinal)
         }
 
@@ -445,10 +445,8 @@ internal class FixedArrayAbi {
                 return current.GetElementPositions()
             }
             if current is ConstructedMetadataTypeSymbol con {
-                if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    con.Definition,
-                    "System.Nullable`1"
-                ) {
+                if con.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
                     return GetSignatureElementPositions(con.TypeArguments[0])
                 }
                 return con.TypeArguments
@@ -514,10 +512,8 @@ internal class FixedArrayAbi {
             if definition.IsNested || definition.Namespace != "Gsharp.Values.FixedArrays.V1" {
                 return false
             }
-            return definition.Name.StartsWith("Empty`", StringComparison.Ordinal) || definition.Name.StartsWith(
-                "Leaf`",
-                StringComparison.Ordinal
-            ) ||
+            return definition.Name.StartsWith("Empty`", StringComparison.Ordinal) ||
+                definition.Name.StartsWith("Leaf`", StringComparison.Ordinal) ||
                 definition.Name.StartsWith("Branch`", StringComparison.Ordinal)
         }
 
@@ -565,8 +561,13 @@ internal class FixedArrayAbi {
                 throw InvalidDataException("malformed fixed-array assembly metadata constructor")
             }
             var sig = reader.GetBlobReader(sigHandle)
-            if sig.RemainingBytes != 5 || sig.ReadByte() != 0x20 || sig.ReadCompressedInteger() != 2 ||
-                sig.ReadByte() != 0x01 || sig.ReadByte() != 0x0E || sig.ReadByte() != 0x0E || sig.RemainingBytes != 0 {
+            if sig.RemainingBytes != 5 ||
+                sig.ReadByte() != 0x20 ||
+                sig.ReadCompressedInteger() != 2 ||
+                sig.ReadByte() != 0x01 ||
+                sig.ReadByte() != 0x0E ||
+                sig.ReadByte() != 0x0E ||
+                sig.RemainingBytes != 0 {
                 throw InvalidDataException("malformed fixed-array assembly metadata constructor")
             }
         }
@@ -694,16 +695,12 @@ internal class FixedArrayAbi {
             }
             if typeHandle.Kind == HandleKind.TypeReference {
                 let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
-                return reader.StringComparer.Equals(tr.Name, expectedName) && reader.StringComparer.Equals(
-                    tr.Namespace,
-                    expectedNs
-                )
+                return reader.StringComparer.Equals(tr.Name, expectedName) &&
+                    reader.StringComparer.Equals(tr.Namespace, expectedNs)
             }
             let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
-            return reader.StringComparer.Equals(td.Name, expectedName) && reader.StringComparer.Equals(
-                td.Namespace,
-                expectedNs
-            )
+            return reader.StringComparer.Equals(td.Name, expectedName) &&
+                reader.StringComparer.Equals(td.Namespace, expectedNs)
         }
 
         internal func TryReadCustomAttributeTypeName(
@@ -874,7 +871,8 @@ internal class FixedArrayAbi {
 
         private func CheckElementSymbol(element TypeSymbol) {
             let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(element)
-            if bare == nil || MetadataTypeSymbolQueries.IsVoidType(bare) ||
+            if bare == nil ||
+                MetadataTypeSymbolQueries.IsVoidType(bare) ||
                 bare is ByRefTypeSymbol ||
                 bare is PointerTypeSymbol ||
                 bare is FunctionPointerTypeSymbol ||

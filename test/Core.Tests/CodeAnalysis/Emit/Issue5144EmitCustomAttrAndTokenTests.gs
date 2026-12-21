@@ -673,10 +673,9 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             )
         )
         Assert.True(
-            subMethodRet is MetadataArrayTypeSymbol arr && arr.IsVector && object.ReferenceEquals(
-                arr.ElementType,
-                srcStruct
-            )
+            subMethodRet is MetadataArrayTypeSymbol arr &&
+                arr.IsVector &&
+                object.ReferenceEquals(arr.ElementType, srcStruct)
         )
     }
 
@@ -1130,10 +1129,9 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.False(fieldIsProp)
         Assert.Equal("ItemsField", fieldMetaName)
         Assert.True(
-            resolvedFieldType is MetadataArrayTypeSymbol arrF && arrF.IsVector && object.ReferenceEquals(
-                arrF.ElementType,
-                sourceEnum
-            )
+            resolvedFieldType is MetadataArrayTypeSymbol arrF &&
+                arrF.IsVector &&
+                object.ReferenceEquals(arrF.ElementType, sourceEnum)
         )
 
         Assert.True(
@@ -1148,10 +1146,9 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.True(propIsProp)
         Assert.Equal("ItemsProp", propMetaName)
         Assert.True(
-            resolvedPropType is MetadataArrayTypeSymbol arrP && arrP.IsVector && object.ReferenceEquals(
-                arrP.ElementType,
-                sourceEnum
-            )
+            resolvedPropType is MetadataArrayTypeSymbol arrP &&
+                arrP.IsVector &&
+                object.ReferenceEquals(arrP.ElementType, sourceEnum)
         )
 
         let fieldBlob = BlobBuilder()

@@ -156,10 +156,8 @@ class Use {
             Assert.Null(image)
             Assert.Contains(
                 diagnostics,
-                (d Diagnostic) -> d.Id == "GS0546" && d.Message.Contains(
-                    "System.DateOnly.AddDays",
-                    StringComparison.Ordinal
-                )
+                (d Diagnostic) -> d.Id == "GS0546" &&
+                    d.Message.Contains("System.DateOnly.AddDays", StringComparison.Ordinal)
             )
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -194,10 +192,8 @@ class Probe {
             Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS9998")
             Assert.Contains(
                 diagnostics,
-                (d Diagnostic) -> d.Id == "GS0546" && d.Message.Contains(
-                    "System.Collections.Generic.Dictionary`2",
-                    StringComparison.Ordinal
-                )
+                (d Diagnostic) -> d.Id == "GS0546" &&
+                    d.Message.Contains("System.Collections.Generic.Dictionary`2", StringComparison.Ordinal)
             )
         } finally {
             Directory.Delete(directory, recursive: true)

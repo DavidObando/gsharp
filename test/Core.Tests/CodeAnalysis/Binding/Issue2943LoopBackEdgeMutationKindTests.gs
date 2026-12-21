@@ -28,10 +28,8 @@ open class Issue2943LoopBackEdgeMutationKindTests {
             // Plain variable assignment is handled by exact root identity.
             return name.EndsWith("CallExpression", StringComparison.Ordinal) ||
                 (
-                    kind != BoundNodeKind.AssignmentExpression && name.EndsWith(
-                        "AssignmentExpression",
-                        StringComparison.Ordinal
-                    )
+                    kind != BoundNodeKind.AssignmentExpression &&
+                        name.EndsWith("AssignmentExpression", StringComparison.Ordinal)
                 ) ||
                 name.EndsWith("InvocationExpression", StringComparison.Ordinal)
         }

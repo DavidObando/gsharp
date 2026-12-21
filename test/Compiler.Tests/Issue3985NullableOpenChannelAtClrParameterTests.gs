@@ -435,10 +435,11 @@ Console.WriteLine(bad(chan[int32](1)))`, "GS0154"}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

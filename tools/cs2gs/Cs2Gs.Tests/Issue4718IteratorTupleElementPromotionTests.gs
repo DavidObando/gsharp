@@ -1176,10 +1176,8 @@ public static class Obj {
         let declarations = printed
             .Split(Environment.NewLine)
             .Where(
-                (line string) -> line.Contains("Value", StringComparison.Ordinal) && line.Contains(
-                    "(Text ",
-                    StringComparison.Ordinal
-                )
+                (line string) -> line.Contains("Value", StringComparison.Ordinal) &&
+                    line.Contains("(Text ", StringComparison.Ordinal)
             )
             .ToArray()
         Assert.Equal(2, declarations.Length)

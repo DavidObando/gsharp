@@ -206,7 +206,8 @@ open class Issue5185ChildSourceOrderTests {
     /// The walk runs on a thread with a small stack, where recursion over 20,000 levels fails.
     @Fact
     func DeepPostfixChain_ListsChildrenAndSpansWithoutRecursion() {
-        let source = "package p\nfunc F(x int32?) int32 { return x" + string.Concat(Enumerable.Repeat("!!", 20000)) +
+        let source = "package p\nfunc F(x int32?) int32 { return x" +
+            string.Concat(Enumerable.Repeat("!!", 20000)) +
             " }\n"
         let tree = SyntaxTree.Parse(source)
         let negatedSource = "package p\nfunc F(a object) bool { return a" + " !is Dog" + " }\n"

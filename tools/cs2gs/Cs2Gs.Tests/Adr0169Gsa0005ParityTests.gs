@@ -156,13 +156,14 @@ class Adr0169Gsa0005ParityTests : IDisposable {
             let result = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "TranslatedGsa0005")
             Assert.True(
                 result.Success,
-                "Translated GSA0005 should compile:\n" + string.Join(
-                    "\n",
-                    result
-                        .Diagnostics
-                        .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-                        .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                )
+                "Translated GSA0005 should compile:\n" +
+                    string.Join(
+                        "\n",
+                        result
+                            .Diagnostics
+                            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                            .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                    )
             )
         }
         return dllPath

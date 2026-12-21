@@ -895,11 +895,8 @@ internal class DataStructSynthesizer {
         cloneToken = default(EntityHandle)
         let baseClass StructSymbol? = structSym.GetDataCloneAncestor()
         if baseClass == nil {
-            if structSym.ImportedBaseType is {} importedBase && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-                importedBase,
-                out var mdBaseDef,
-                out _
-            ) {
+            if structSym.ImportedBaseType is {} importedBase &&
+                MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBase, out var mdBaseDef, out _) {
                 return this.TryResolveMetadataBaseCloneToken(importedBase, mdBaseDef, out cloneToken)
             }
             return false
@@ -954,11 +951,8 @@ internal class DataStructSynthesizer {
         let set = initialDef.Module.Set
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         var current TypeSymbol? = importedBase
-        while current != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-            current,
-            out var def,
-            out var typeArgs
-        ) {
+        while current != nil &&
+            MetadataSymbolEmitter.TryGetHandleBackedDefinition(current, out var def, out var typeArgs) {
             if !visited.Add(def) {
                 break
             }
@@ -1068,12 +1062,13 @@ internal class DataStructSynthesizer {
                         } else {
                             ctor.Signature
                         }
-                        if sig.Parameters.Length == 1 && MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                            set,
-                            sig.Parameters[0].Type,
-                            importedBase,
-                            this.emitCtx.ImportContext
-                        ) {
+                        if sig.Parameters.Length == 1 &&
+                            MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                set,
+                                sig.Parameters[0].Type,
+                                importedBase,
+                                this.emitCtx.ImportContext
+                            ) {
                             copyConstructorToken = this.RequireSymbolEmitter(set).GetMethodReference(ctor, importedBase)
                             return true
                         }
@@ -1813,9 +1808,8 @@ internal class DataStructSynthesizer {
         this.EmitAppendLiteral(il, loadBuilder, label)
         loadBuilder()
         let type = member.Type
-        let printsThroughAddress = !IsPointerOrFunctionPointer(type) && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            type
-        ) &&
+        let printsThroughAddress = !IsPointerOrFunctionPointer(type) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(type) &&
             !type.IsStatedNullable
         if member.Field is {} field {
             // A readonly field is copied before ToString runs, as C# does: taking
@@ -1934,7 +1928,7 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Newobj)
             il.Token(this.wellKnown.GetStringBuilderCtorReference())
             il.StoreLocal(0)
-            let LoadBuilder = func () {
+            let LoadBuilder = func() {
                 il.LoadLocal(0)
             }
             if structSym.IsAnonymousLiteral {
@@ -2165,9 +2159,8 @@ internal class DataStructSynthesizer {
                     if (members[i] is PropertySymbol and {ReturnRefKind: not RefKind.None}) {
                         this.EmitDeconstructRefDereference(il, memberType)
                     }
-                } else if members[i] is PropertySymbol inheritedProperty && !structSym.Properties.Contains(
-                    inheritedProperty
-                ) &&
+                } else if members[i] is PropertySymbol inheritedProperty &&
+                    !structSym.Properties.Contains(inheritedProperty) &&
                     TypeMemberModel.TryGetProperty(
                         structSym,
                         inheritedProperty.Name,
@@ -2418,9 +2411,9 @@ internal class DataStructSynthesizer {
             let declaredFields = (structSym.Definition ?? structSym).Fields
             builder.AddRange(structSym.Fields)
             for property in structSym.Properties {
-                if property.BackingField != nil && property.OwnsBackingField(structSym) && !builder.Contains(
-                    property.BackingField!!
-                ) &&
+                if property.BackingField != nil &&
+                    property.OwnsBackingField(structSym) &&
+                    !builder.Contains(property.BackingField!!) &&
                     !declaredFields.Contains(property.BackingField!!) {
                     builder.Add(property.BackingField!!)
                 }
@@ -2455,9 +2448,8 @@ internal class DataStructSynthesizer {
         /// @param structSym The data class/struct symbol to check.
         /// @returns `true` when a compatible user-declared ToString is present.
         func HasUserToStringOverride(structSym StructSymbol) bool {
-            return !structSym.Methods.IsDefaultOrEmpty && structSym.Methods.Any(
-                (m FunctionSymbol) -> m.Name == "ToString"
-            )
+            return !structSym.Methods.IsDefaultOrEmpty &&
+                structSym.Methods.Any((m FunctionSymbol) -> m.Name == "ToString")
         }
 
         /// Returns the (cref:MethodAttributes) for a synthesized
@@ -2546,9 +2538,8 @@ internal class DataStructSynthesizer {
             field FieldSymbol
         ) bool -> switch member {
             case FieldSymbol: structSym.Fields.Contains(field)
-            case property is PropertySymbol: structSym.Properties.Contains(property) && property.OwnsBackingField(
-                structSym
-            )
+            case property is PropertySymbol: structSym.Properties.Contains(property) &&
+                property.OwnsBackingField(structSym)
             default: false
         }
 

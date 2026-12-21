@@ -697,9 +697,8 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
             let effectiveSet = ownerSet ?? TryFindOwnerImageSet(statedInner!!)
             let (innerName, innerAsm) = FormatClrElementParts(statedInner!!, effectiveSet)
-            let nullableAsm = if effectiveSet != nil && effectiveSet.GetTypeSymbol(
-                effectiveSet.WellKnown.Get(SpecialType.Nullable)
-            ) is {} nullableDef {
+            let nullableAsm = if effectiveSet != nil &&
+                effectiveSet.GetTypeSymbol(effectiveSet.WellKnown.Get(SpecialType.Nullable)) is {} nullableDef {
                 nullableDef.Module.Identity.ToString()
             } else {
                 innerAsm
@@ -713,9 +712,9 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         // Resolve built-in primitives against the owning target ReferenceImageSet rather than host ClrType.
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
-        if builtInSpecial != SpecialType.None && ownerSet != nil && ownerSet.GetTypeSymbol(
-            ownerSet.WellKnown.Get(builtInSpecial)
-        ) is {} wellKnownDef {
+        if builtInSpecial != SpecialType.None &&
+            ownerSet != nil &&
+            ownerSet.GetTypeSymbol(ownerSet.WellKnown.Get(builtInSpecial)) is {} wellKnownDef {
             return (wellKnownDef.FullName, wellKnownDef.Module.Identity.ToString())
         }
         if type is MetadataTypeSymbol md {

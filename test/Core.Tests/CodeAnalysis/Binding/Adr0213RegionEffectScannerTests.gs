@@ -389,7 +389,7 @@ open class Adr0213RegionEffectScannerTests {
         // The contract table: rule, probe, the loop, the record.
         private func Rows() IEnumerable[[]object] {
             let rows = List[[]object]()
-            let Add = func (rule string, probe string, loop string, expected string) {
+            let Add = func(rule string, probe string, loop string, expected string) {
                 rows.Add([]object{rule, probe, loop, expected})
             }
             // W1: scope-aware names.

@@ -43,10 +43,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         }
         Assert.True(
             offenders.Count == 0,
-            "ADR-0209 PR 6i regression: found ${offenders.Count} `.ClrType` code reference(s):\n" + string.Join(
-                "\n",
-                offenders
-            )
+            "ADR-0209 PR 6i regression: found ${offenders.Count} `.ClrType` code reference(s):\n" +
+                string.Join("\n", offenders)
         )
     }
 

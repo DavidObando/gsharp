@@ -680,10 +680,11 @@ Console.WriteLine(Seq[int32](map[string, int32]{"a": 1}).Tag)`, "GS0267"}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

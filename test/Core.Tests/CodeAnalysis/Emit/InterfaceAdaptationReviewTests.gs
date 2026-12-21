@@ -65,7 +65,7 @@ func Second(source IBoth) ISecond { return adapt[ISecond](source) }`)
             .Structs
             .Where((type StructSymbol) -> type.Name.StartsWith("<>Adapter", StringComparison.Ordinal))
             .SelectMany(
-                func (type StructSymbol) IEnumerable[FunctionSymbol] {
+                func(type StructSymbol) IEnumerable[FunctionSymbol] {
                     return type.Methods
                 }
             )
@@ -196,7 +196,7 @@ func Build() Reader {
                 program
                     .Diagnostics
                     .Select(
-                        func (diagnostic Diagnostic) string {
+                        func(diagnostic Diagnostic) string {
                             Assert.Equal("GS0100", diagnostic.Id)
                             return diagnostic.Location.Text!!.ToString(diagnostic.Location.Span)
                         }
@@ -248,7 +248,7 @@ public func Run() int32 {
                 .ToArray()
             Assert.Equal(2, adapters.Length)
             let methods = adapters.SelectMany(
-                func (type StructSymbol) IEnumerable[FunctionSymbol] {
+                func(type StructSymbol) IEnumerable[FunctionSymbol] {
                     return type.Methods
                 }
             )
@@ -351,7 +351,7 @@ public func BuildOther() Reader { return adapt[Reader](Source(3)) }`, "other.gs"
                 .ToArray()
             Assert.Equal(2, syntheticTypes.Length)
             for method in syntheticTypes.SelectMany(
-                func (type StructSymbol) IEnumerable[FunctionSymbol] {
+                func(type StructSymbol) IEnumerable[FunctionSymbol] {
                     return type.Methods
                 }
             ) {

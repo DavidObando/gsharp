@@ -158,9 +158,9 @@ open class Issue5960GenericLocalStorageTests {
                 Assert.Equal("True" + Environment.NewLine + "0" + Environment.NewLine, expected)
             } else if shape == "repeated-arguments" {
                 Assert.Equal(
-                    "False:False" + Environment.NewLine + string.Concat(
-                        Enumerable.Repeat("True:True" + Environment.NewLine, 3)
-                    ),
+                    "False:False" +
+                        Environment.NewLine +
+                        string.Concat(Enumerable.Repeat("True:True" + Environment.NewLine, 3)),
                     expected
                 )
             } else if shape == "assignment-result" {
@@ -355,7 +355,9 @@ open class Issue5960GenericLocalStorageTests {
             let source = "#nullable enable\npublic static class P {\n" +
                 "static string IsNull<T>(T value) => (value is null).ToString();\n" +
                 "public static string Run<T>(T replacement) where T : class {\n" +
-                declarations.ToString() + "System.Func<string> observe = () => {\n" + observations.ToString() +
+                declarations.ToString() +
+                "System.Func<string> observe = () => {\n" +
+                observations.ToString() +
                 "return result;\n};\nreturn observe();\n} }"
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Scale.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
@@ -399,7 +401,9 @@ open class Issue5960GenericLocalStorageTests {
             let source = "#nullable enable\npublic static class P {\n" +
                 "static string Id<U>(U value) => (value is null).ToString();\n" +
                 "public static string Run<T>(T replacement, bool flag) where T : class {\n" +
-                declarations.ToString() + observations.ToString() + "return result;\n} }"
+                declarations.ToString() +
+                observations.ToString() +
+                "return result;\n} }"
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("AliasChain.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)
@@ -435,7 +439,8 @@ open class Issue5960GenericLocalStorageTests {
             declarations.AppendLine("x0 = x$count;")
             let source = "#nullable enable\npublic static class P {\n" +
                 "public static T Run<T>(bool flag) where T : class {\n" +
-                declarations.ToString() + "return value;\n} }"
+                declarations.ToString() +
+                "return value;\n} }"
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("CyclicBranch.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)

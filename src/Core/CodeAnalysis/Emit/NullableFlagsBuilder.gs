@@ -178,7 +178,7 @@ internal shared class NullableFlagsBuilder {
         layoutType Type,
         declarationFlags ImmutableArray[uint8]
     ) TypeSymbol {
-        let ApplyRootAnnotation = func (projected TypeSymbol, flag uint8) TypeSymbol {
+        let ApplyRootAnnotation = func(projected TypeSymbol, flag uint8) TypeSymbol {
             // Issue #3705 family 2: ask the single #1354 predicate rather than
             // open-coding `flag != Annotated`. The two differ on the oblivious
             // byte `0`, which csc emits explicitly for a `#nullable disable`
@@ -228,16 +228,16 @@ internal shared class NullableFlagsBuilder {
         // `T?`" — and the default expansion cannot tell those apart.
         let literalFlags = ClrNullability.ExpandNullableFlags(layoutType, declarationFlags, absentFill: Oblivious)
         var position = 0
-        let ReadConcretePosition = func (layout Type) TypeSymbol {
+        let ReadConcretePosition = func(layout Type) TypeSymbol {
             let merged = ClrNullability.SymbolFromFlagsOffset(layout, declaredFlags, position)
             position += ClrNullability.CountNullabilityBytes(layout)
             return merged
         }
-        let SkipChildren = func (projected TypeSymbol, childLayout Type) TypeSymbol {
+        let SkipChildren = func(projected TypeSymbol, childLayout Type) TypeSymbol {
             position += ClrNullability.CountNullabilityBytes(childLayout)
             return projected
         }
-        let Merge = func (projected TypeSymbol, layout Type) TypeSymbol {
+        let Merge = func(projected TypeSymbol, layout Type) TypeSymbol {
             if NullableLifting.GetValueTypeNullableUnderlyingClr(layout) is {} nullableUnderlying {
                 return Merge(projected, nullableUnderlying)
             }
@@ -764,7 +764,8 @@ internal shared class NullableFlagsBuilder {
             let start = builder.Count
             builder.Add(NotAnnotated)
             AppendGenericArguments(function, builder)
-            if isRoot && !MetadataTypeSymbolQueries.HasLegacyClrType(function) &&
+            if isRoot &&
+                !MetadataTypeSymbolQueries.HasLegacyClrType(function) &&
                 builder.Skip(start).All((flag uint8) -> flag == NotAnnotated) {
                 // A scalar applies to the entire root type, preserving the
                 // existing symbolic-delegate context-selection encoding.
@@ -1403,9 +1404,8 @@ internal shared class NullableFlagsBuilder {
         if core is MetadataFunctionPointerTypeSymbol {
             return true
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(core, out var coreClr) && ClrTypeUtilities.SafeIsValueType(
-            coreClr
-        ) {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(core, out var coreClr) &&
+            ClrTypeUtilities.SafeIsValueType(coreClr) {
             return true
         }
         if core is StructSymbol s && !s.IsClass {

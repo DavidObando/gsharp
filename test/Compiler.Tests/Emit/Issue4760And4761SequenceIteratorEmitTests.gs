@@ -206,7 +206,7 @@ Console.WriteLine(RunAsync().GetAwaiter().GetResult())
             var decodedReturn TypeSymbol? = nil
             let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
             let thrown = CountFirstChanceExceptions(
-                func () {
+                func() {
                     mappedDef = ClrTypeUtilities.FindMetadataDefinition(hostOpenEnumerable, mappedMethod, flags)
                     unmappedDef = ClrTypeUtilities.FindMetadataDefinition(hostOpenEnumerable, rawUnmappedMethod, flags)
                     decodedReturn = ClrNullability.GetReturnTypeSymbol(mappedMethod)
@@ -585,7 +585,7 @@ for item in AsSequence(roundTrip) {
         private func CountFirstChanceExceptions(probe Action) List[string] {
             let thrown = List[string]()
             let thread = Environment.CurrentManagedThreadId
-            let handler = func (sender object?, args FirstChanceExceptionEventArgs) {
+            let handler = func(sender object?, args FirstChanceExceptionEventArgs) {
                 if Environment.CurrentManagedThreadId == thread {
                     thrown.Add(args.Exception.GetType().Name)
                 }

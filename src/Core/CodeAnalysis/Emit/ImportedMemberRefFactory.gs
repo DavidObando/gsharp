@@ -173,9 +173,8 @@ internal class ImportedMemberRefFactory {
         if element.TryGetPlatformUnderlying(out var platformElement) {
             return this.GetExactTypeToken(platformElement)
         }
-        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
-            element.UnwrapAnyNullability()
-        ) is MetadataFunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol ||
+            MetadataModifiers.Strip(element.UnwrapAnyNullability()) is MetadataFunctionPointerTypeSymbol {
             let sigBlob = BlobBuilder()
             this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -257,9 +256,8 @@ internal class ImportedMemberRefFactory {
         // (unmanaged[CC] () -> R)?` silently yielded nil and `x is …` false.
         // Only the opcodes that name a type's identity (array elements,
         // `typeof`) need the exact FNPTR type; they use GetExactTypeToken.
-        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
-            element
-        ) is MetadataFunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol ||
+            MetadataModifiers.Strip(element) is MetadataFunctionPointerTypeSymbol {
             return this.GetElementTypeToken(TypeSymbol.NInt)
         }
         if MetadataSymbolEmitter.IsHandleBackedImportedType(element) {
@@ -310,7 +308,8 @@ internal class ImportedMemberRefFactory {
         // class's own type parameters. Without this branch, boxing a
         // `(int32, T)` to `object` from inside a state-machine method
         // body throws GS9998 from the EnumSymbol/throw tail below.
-        if element is TupleTypeSymbol symbolicTuple && !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicTuple) &&
+        if element is TupleTypeSymbol symbolicTuple &&
+            !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicTuple) &&
             symbolicTuple.Arity >= 2 {
             return this.GetTupleTypeSpec(symbolicTuple)
         }
@@ -326,9 +325,8 @@ internal class ImportedMemberRefFactory {
         }
         if element is FunctionTypeSymbol fnElement &&
             (
-                !MetadataTypeSymbolQueries.HasLegacyClrType(fnElement) || TypeSymbol.RequiresSymbolicProjection(
-                    fnElement
-                )
+                !MetadataTypeSymbolQueries.HasLegacyClrType(fnElement) ||
+                    TypeSymbol.RequiresSymbolicProjection(fnElement)
             ) {
             // ADR-0087 §3 R6: an open-bearing function type
             // (e.g. `(T) -> U`) tokenises as a TypeSpec for the
@@ -450,10 +448,8 @@ internal class ImportedMemberRefFactory {
                 this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), type)
                 return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
             }
-            if !NullableLifting.RequiresSymbolicNullableGetValue(type) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                nullableUnderlying,
-                out var valueClr
-            ) &&
+            if !NullableLifting.RequiresSymbolicNullableGetValue(type) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(nullableUnderlying, out var valueClr) &&
                 valueClr.IsValueType {
                 // Issue #571: see GetElementTypeToken for rationale.
                 if !NullableLifting.TryConstructNullable(this.emitCtx.References, valueClr, out var nullableType) {
@@ -471,10 +467,8 @@ internal class ImportedMemberRefFactory {
         // (`Slot<!0>`) names VAR slots that have no binding in this scope, so
         // the emitted PE failed to load with BadImageFormatException the
         // moment the `typeof` ran.
-        if TryGetOpenGenericDefinition(type, out var definition) && this.TryGetUserTypeDef(
-            definition,
-            out var definitionHandle
-        ) {
+        if TryGetOpenGenericDefinition(type, out var definition) &&
+            this.TryGetUserTypeDef(definition, out var definitionHandle) {
             return definitionHandle
         }
         return this.GetExactTypeToken(type)
@@ -790,9 +784,8 @@ internal class ImportedMemberRefFactory {
         // bypassed the cache entirely, producing duplicate MethodSpec rows when
         // the same generic method was referenced multiple times with the same
         // user-type generic args.
-        let hasSymbolArgs = !typeArgSymbols.IsDefaultOrEmpty && typeArgSymbols.Any(
-            (symbol TypeSymbol?) -> symbol != nil && TypeSymbol.RequiresSymbolicProjection(symbol)
-        )
+        let hasSymbolArgs = !typeArgSymbols.IsDefaultOrEmpty &&
+            typeArgSymbols.Any((symbol TypeSymbol?) -> symbol != nil && TypeSymbol.RequiresSymbolicProjection(symbol))
         if !hasSymbolArgs {
             if this.cache.MethodSpecs.TryGetValue(method, out var existing) {
                 return existing
@@ -1224,7 +1217,8 @@ internal class ImportedMemberRefFactory {
     /// struct-constrained type parameter.
     /// @returns The `get_Value()` MemberRef.
     internal func GetNullableGetValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+        if nullableOfUserVt == nil ||
+            !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
             !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetValueMemberRefForUserValueType requires Nullable<symbolic value type>."
@@ -1269,7 +1263,8 @@ internal class ImportedMemberRefFactory {
     /// @param nullableOfUserVt A `Nullable<T>` over a user value type (enum or value struct).
     /// @returns The `get_HasValue()` MemberRef.
     internal func GetNullableGetHasValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+        if nullableOfUserVt == nil ||
+            !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
             !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetHasValueMemberRefForUserValueType requires Nullable<symbolic value type>."
@@ -2506,9 +2501,8 @@ internal class ImportedMemberRefFactory {
                     return true
                 }
                 case map_ is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(map_) ||
-                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) || TypeSymbol.RequiresSymbolicProjection(
-                    map_.ValueType
-                ) {
+                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) ||
+                    TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
                     openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(map_, out var mapClr) &&
                         mapClr.IsGenericType {
                         mapClr.GetGenericTypeDefinition()
@@ -2519,9 +2513,8 @@ internal class ImportedMemberRefFactory {
                     return true
                 }
                 default {
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetStatedNullableUnderlying(
-                        out var nullableUnderlying
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                         if NullableLifting.RequiresSymbolicNullableGetValue(containingTypeSymbol) {
                             openDefinition = typeof(System.Nullable[_])
                             typeArguments = ImmutableArray.Create[TypeSymbol](nullableUnderlying)
@@ -2536,9 +2529,8 @@ internal class ImportedMemberRefFactory {
                             )
                         }
                     }
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetPlatformUnderlying(
-                        out var platformUnderlying
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetPlatformUnderlying(out var platformUnderlying) {
                         return TryNormalizeToSymbolicContainer(
                             platformUnderlying,
                             out openDefinition,
@@ -2546,9 +2538,8 @@ internal class ImportedMemberRefFactory {
                             references
                         )
                     }
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetNullabilityAnnotationBase(
-                        out var annotatedBase
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                         return TryNormalizeToSymbolicContainer(
                             annotatedBase,
                             out openDefinition,

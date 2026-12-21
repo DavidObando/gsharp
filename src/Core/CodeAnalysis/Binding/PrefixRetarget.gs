@@ -205,9 +205,9 @@ internal shared class PrefixRetarget {
         // With the cut in the top-level statements of KeepDeclarations, a later top-level global can hide a
         // simple-name call in a member or function body unless it resolved to a variable or package function
         // (#6229).
-        if !cut.LaterOverloadsPossible && kind == PrefixCallKind.Name && PrefixBindingContext.LaterGlobalCanHide(
-            syntax
-        ) &&
+        if !cut.LaterOverloadsPossible &&
+            kind == PrefixCallKind.Name &&
+            PrefixBindingContext.LaterGlobalCanHide(syntax) &&
             CanBeShadowedByLaterGlobal(syntax, node) {
             return true
         }
@@ -221,7 +221,8 @@ internal shared class PrefixRetarget {
                 node is BoundImportedCallExpression ||
                     node is BoundClrStaticCallExpression ||
                     (
-                        cut.LaterDeclarationsPossible && PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
+                        cut.LaterDeclarationsPossible &&
+                            PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
                             IsSimpleNameConversionCall(syntax, node)
                     )
             ) {
@@ -315,11 +316,8 @@ internal shared class PrefixRetarget {
             node is BoundTypeParameterConstructionExpression {
             return false
         }
-        if node is BoundImportedInstanceCallExpression invoke && string.Equals(
-            invoke.Method.Name,
-            "Invoke",
-            StringComparison.Ordinal
-        ) &&
+        if node is BoundImportedInstanceCallExpression invoke &&
+            string.Equals(invoke.Method.Name, "Invoke", StringComparison.Ordinal) &&
             MemberLookupHandleQueries.IsImportedDelegateType(invoke.Receiver.Type) &&
             IsNonShadowableDelegateReceiver(invoke.Receiver) {
             return false
@@ -478,9 +476,8 @@ internal shared class PrefixRetarget {
         }
         for var i = 0; i < parameters.Length; i++ {
             let argumentSyntax = call.Arguments[i]
-            if argumentSyntax is NamedArgumentExpressionSyntax || PrefixBindingContext.IsTypedByCandidate(
-                argumentSyntax
-            ) ||
+            if argumentSyntax is NamedArgumentExpressionSyntax ||
+                PrefixBindingContext.IsTypedByCandidate(argumentSyntax) ||
                 parameters[i].IsVariadic {
                 return false
             }

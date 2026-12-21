@@ -59,7 +59,8 @@ class Issue4802RecursiveHelperActivationTests {
   </PropertyGroup>
   <ItemGroup><Compile Include="Activation.cs" /></ItemGroup>
 </Project>`)
-            let intermediate = "/p:BaseIntermediateOutputPath=" + Path.Combine(directory, "obj") +
+            let intermediate = "/p:BaseIntermediateOutputPath=" +
+                Path.Combine(directory, "obj") +
                 Path.DirectorySeparatorChar
             this.Run(
                 directory,

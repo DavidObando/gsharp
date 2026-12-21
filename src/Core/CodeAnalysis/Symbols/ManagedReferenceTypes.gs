@@ -156,11 +156,8 @@ internal shared class ManagedReferenceTypes {
                 out var openDef
             ) &&
             openDef.IsGenericTypeDefinition {
-            let placeholder = if references != nil && references.TryResolveType(
-                "System.Object",
-                requireExternalVisibility: false,
-                out var refObj
-            ) {
+            let placeholder = if references != nil &&
+                references.TryResolveType("System.Object", requireExternalVisibility: false, out var refObj) {
                 refObj
             } else {
                 typeof(object)
@@ -408,7 +405,8 @@ internal shared class ManagedReferenceTypes {
         method.IsStatic == isStatic &&
         IsOrdinaryMethod(method) &&
         HasUnmodifiedReturn(method) &&
-        ClrTypeUtilities.AreSame(method.ReturnType, result) && ParametersMatch(method, parameters)
+        ClrTypeUtilities.AreSame(method.ReturnType, result) &&
+        ParametersMatch(method, parameters)
 
     private func IsOrdinaryMethod(method MethodInfo) bool -> !method.IsGenericMethod &&
         (method.CallingConvention & CallingConventions.VarArgs) == 0

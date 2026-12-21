@@ -63,11 +63,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         if arguments.Length >= 2 {
             let formattedSource = SymbolDisplay.FormatTypeWithInnerNullability(sourceType)
             let formattedTarget = SymbolDisplay.FormatTypeWithInnerNullability(targetType)
-            if !string.Equals(formattedSource, arguments[0], StringComparison.Ordinal) || !string.Equals(
-                formattedTarget,
-                arguments[1],
-                StringComparison.Ordinal
-            ) {
+            if !string.Equals(formattedSource, arguments[0], StringComparison.Ordinal) ||
+                !string.Equals(formattedTarget, arguments[1], StringComparison.Ordinal) {
                 return
             }
         }
@@ -943,9 +940,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             prefix = "${parentText}."
         } else if !string.IsNullOrEmpty(declaringPackage) &&
             (
-                !string.Equals(declaringPackage, currentPackage, StringComparison.Ordinal) || shadowedNames.Contains(
-                    rawName
-                )
+                !string.Equals(declaringPackage, currentPackage, StringComparison.Ordinal) ||
+                    shadowedNames.Contains(rawName)
             ) {
             if !TryEscapeQualifiedNamespace(declaringPackage, out var escapedPkg) {
                 return false
@@ -1150,7 +1146,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     }
 
     private func IsSpecialUnusableType(type TypeSymbol) bool -> object.ReferenceEquals(type, TypeSymbol.Error) ||
-        object.ReferenceEquals(type, TypeSymbol.Null) || object.ReferenceEquals(type, TypeSymbol.Void) ||
+        object.ReferenceEquals(type, TypeSymbol.Null) ||
+        object.ReferenceEquals(type, TypeSymbol.Void) ||
         object.ReferenceEquals(type, TypeSymbol.Never)
 
     private func ResolveTargetType(expression ExpressionSyntax, model SemanticModel, ct CancellationToken) TypeSymbol? {
@@ -1216,10 +1213,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             case RefArgumentExpressionSyntax: true
             case ConditionalRefArgumentExpressionSyntax: true
             case unary is UnaryExpressionSyntax: unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
-            case varDecl is VariableDeclarationSyntax: varDecl.HasRefKindModifier && object.ReferenceEquals(
-                varDecl.Initializer,
-                current
-            )
+            case varDecl is VariableDeclarationSyntax: varDecl.HasRefKindModifier &&
+                object.ReferenceEquals(varDecl.Initializer, current)
             case ret is ReturnStatementSyntax: (ret.IsRefReturn || IsEnclosingCallableRefReturn(ret)) &&
                 object.ReferenceEquals(ret.Expression, current)
             case fixedStmt is FixedStatementSyntax: object.ReferenceEquals(fixedStmt.PinnedSource, current)

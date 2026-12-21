@@ -1111,9 +1111,9 @@ open class Program {
             // other error stops the output, because only then does gsc write an executable without an entry point.
             // A severity override changes only the display: the executable is never kept, as for other errors.
             var missingEntryPoint = false
-            if args.Target == OutputTarget.Exe && result.Success && !effectiveDiagnostics.Any(
-                (d Diagnostic) -> d.IsError
-            ) {
+            if args.Target == OutputTarget.Exe &&
+                result.Success &&
+                !effectiveDiagnostics.Any((d Diagnostic) -> d.IsError) {
                 let entryPointDiagnostics = compilation.GetMissingEntryPointDiagnostics()
                 missingEntryPoint = !entryPointDiagnostics.IsEmpty
                 effectiveDiagnostics = effectiveDiagnostics
@@ -1124,9 +1124,9 @@ open class Program {
             if effectiveDiagnostics.Any() {
                 DiagnosticWriter.WriteDiagnostics(Console.Out, effectiveDiagnostics)
             }
-            let hasErrors = !result.Success || missingEntryPoint || effectiveDiagnostics.Any(
-                (d Diagnostic) -> d.IsError
-            )
+            let hasErrors = !result.Success ||
+                missingEntryPoint ||
+                effectiveDiagnostics.Any((d Diagnostic) -> d.IsError)
             if hasErrors {
                 TryDelete(outputPath)
                 if !string.IsNullOrEmpty(refOutputPath) {
@@ -1379,11 +1379,12 @@ open class Program {
         /// fallback when the host is not the dotnet muxer.
         private func ResolveLaunchHost() string {
             let processPath = Environment.ProcessPath
-            if !string.IsNullOrEmpty(processPath) && string.Equals(
-                Path.GetFileNameWithoutExtension(processPath),
-                "dotnet",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !string.IsNullOrEmpty(processPath) &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(processPath),
+                    "dotnet",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 return processPath
             }
             return "dotnet"
@@ -1398,10 +1399,9 @@ open class Program {
             // missing version loads an older runtime (#5765). Other target frameworks use .NET 10.
             let prefix = ".NETCoreApp,Version=v"
             let moniker = GetTargetFrameworkMoniker(tfm)
-            if moniker != nil && moniker.StartsWith(prefix, StringComparison.Ordinal) && System.Version.TryParse(
-                moniker.Substring(prefix.Length),
-                out var version
-            ) {
+            if moniker != nil &&
+                moniker.StartsWith(prefix, StringComparison.Ordinal) &&
+                System.Version.TryParse(moniker.Substring(prefix.Length), out var version) {
                 return ("Microsoft.NETCore.App", "${version.Major}.${version.Minor}.0")
             }
             return ("Microsoft.NETCore.App", "10.0.0")
@@ -1522,11 +1522,8 @@ open class Program {
                     if string.IsNullOrWhiteSpace(resourcePath) || string.IsNullOrWhiteSpace(resourceName) {
                         throw CommandLineException("/resource requires a non-empty path and name.")
                     }
-                    if !string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase) && !string.Equals(
-                        resourceAccess,
-                        "private",
-                        StringComparison.OrdinalIgnoreCase
-                    ) {
+                    if !string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(resourceAccess, "private", StringComparison.OrdinalIgnoreCase) {
                         throw CommandLineException("/resource access must be 'public' or 'private'.")
                     }
                     if result.Resources.Any(

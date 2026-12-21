@@ -352,7 +352,7 @@ class Enabled {
     @Fact
     func An_Oblivious_Member_Flowing_Into_Enabled_Code_Is_Checked() {
         let failure = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(`@Oblivious
 class Source {
     var Name string
@@ -606,7 +606,7 @@ nil received
     @Fact
     func A_Two_Value_Receive_From_A_Nil_Oblivious_Channel_Is_Checked() {
         let failure = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(`@Oblivious
 class Source {
     var Channel chan[int32]
@@ -673,7 +673,7 @@ True
     @InlineData("Console.WriteLine(Numbers{}.Awaits().Result)", "an awaited operand")
     func Nil_Enumerators_And_Nil_Awaited_Tasks_Are_Checked(body string, boundary string) {
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return Run((`class Counter {
     var Current int32
     func MoveNext() bool { return false }
@@ -869,7 +869,7 @@ Console.WriteLine(run())`)
     @Fact
     func A_Select_Await_Of_A_Nil_Oblivious_Task_Is_Checked() {
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return Run(`@Oblivious
 class Source {
     func Pending() Task[int32] { return nil }
@@ -1044,7 +1044,7 @@ import System.Collections.Generic
             let scope_ = Compile(declarations, mode).GlobalScope
             AssertNoErrors(scope_.Diagnostics)
             return scope_.Structs.ToDictionary(
-                func (s StructSymbol) string {
+                func(s StructSymbol) string {
                     return s.Name
                 },
                 StringComparer.Ordinal

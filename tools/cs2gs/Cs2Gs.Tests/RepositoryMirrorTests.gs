@@ -152,7 +152,7 @@ class RepositoryMirrorTests {
         File.WriteAllText(Path.Combine(source, "Program.cs"), "class Program {}")
         File.WriteAllText(Path.Combine(source, "Program.gs"), "func main() {}")
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return RepositoryMirror.Prepare(source, destination)
             }
         )

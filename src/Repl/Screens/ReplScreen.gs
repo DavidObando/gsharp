@@ -94,7 +94,7 @@ class ReplScreen : ITabScreen, IDisposable {
             let diag = engine
                 .Cells
                 .SelectMany(
-                    func (c GSharp.Repl.Engine.Cell) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
+                    func(c GSharp.Repl.Engine.Cell) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
                         return c.Diagnostics
                     }
                 )

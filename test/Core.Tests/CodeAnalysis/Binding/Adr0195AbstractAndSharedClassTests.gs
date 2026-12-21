@@ -44,7 +44,7 @@ class Outer {
             .Members
             .OfType[StructDeclarationSyntax]()
             .ToDictionary(
-                func (d StructDeclarationSyntax) string {
+                func(d StructDeclarationSyntax) string {
                     return d.Identifier.Text
                 }
             )
@@ -63,7 +63,7 @@ class Outer {
             .NestedTypes
             .OfType[StructDeclarationSyntax]()
             .ToDictionary(
-                func (d StructDeclarationSyntax) string {
+                func(d StructDeclarationSyntax) string {
                     return d.Identifier.Text
                 }
             )

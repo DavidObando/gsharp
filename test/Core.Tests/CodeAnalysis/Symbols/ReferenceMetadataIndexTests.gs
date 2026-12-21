@@ -263,7 +263,7 @@ name=Sample
         let identities = ImmutableArray.Create("A", "B")
         let names = ImmutableArray.Create(ImmutableArray[string].Empty)
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return ReferenceMetadataIndex.Create(identities, names)
             }
         )

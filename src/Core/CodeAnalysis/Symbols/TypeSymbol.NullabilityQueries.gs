@@ -73,7 +73,8 @@ open partial class TypeSymbol : Symbol {
             if object.ReferenceEquals(this, Null) {
                 return ReferenceNullabilityKind.Nullable
             }
-            if object.ReferenceEquals(this, Error) || object.ReferenceEquals(this, TypeSymbol.Void) ||
+            if object.ReferenceEquals(this, Error) ||
+                object.ReferenceEquals(this, TypeSymbol.Void) ||
                 object.ReferenceEquals(this, Never) {
                 return ReferenceNullabilityKind.NotApplicable
             }
@@ -294,10 +295,8 @@ open partial class TypeSymbol : Symbol {
                 return byRef.PointeeType.GetElementPositions()
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                if annotated.BaseType is ConstructedMetadataTypeSymbol && TupleTypeSymbol.TryGetTupleShape(
-                    annotated,
-                    out var flattenedAnnotatedTuple
-                ) {
+                if annotated.BaseType is ConstructedMetadataTypeSymbol &&
+                    TupleTypeSymbol.TryGetTupleShape(annotated, out var flattenedAnnotatedTuple) {
                     return flattenedAnnotatedTuple
                 }
                 return SpliceTupleRest(annotated.ClrType, annotated.GetAnnotatedElementPositions())
@@ -636,10 +635,8 @@ open partial class TypeSymbol : Symbol {
                 case map_ is MapTypeSymbol {
                     let strippedKey = map_.KeyType.StripReferenceNullability(deep: true)
                     let strippedValue = map_.ValueType.StripReferenceNullability(deep: true)
-                    return if object.ReferenceEquals(strippedKey, map_.KeyType) && object.ReferenceEquals(
-                        strippedValue,
-                        map_.ValueType
-                    ) {
+                    return if object.ReferenceEquals(strippedKey, map_.KeyType) &&
+                        object.ReferenceEquals(strippedValue, map_.ValueType) {
                         type
                     } else {
                         cast[TypeSymbol](MapTypeSymbol.Get(strippedKey, strippedValue))
@@ -820,10 +817,8 @@ open partial class TypeSymbol : Symbol {
             definition MetadataTypeSymbol,
             positions ImmutableArray[TypeSymbol]
         ) ImmutableArray[TypeSymbol] {
-            if positions.Length != 8 || !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                definition,
-                "System.ValueTuple`8"
-            ) {
+            if positions.Length != 8 ||
+                !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(definition, "System.ValueTuple`8") {
                 return positions
             }
             let rest = positions[7]

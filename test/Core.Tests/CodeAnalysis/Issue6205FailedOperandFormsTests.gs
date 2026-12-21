@@ -215,9 +215,9 @@ func G[T](t T, flag bool) {
                     Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(validCall).Type)
                 }
             }
-            if statement.Contains("c ") || statement.EndsWith(" c", StringComparison.Ordinal) || statement.Contains(
-                " c}"
-            ) {
+            if statement.Contains("c ") ||
+                statement.EndsWith(" c", StringComparison.Ordinal) ||
+                statement.Contains(" c}") {
                 for c in Names(tree, "c") {
                     Assert.Equal("c", Assert.IsType[ParameterSymbol](model.GetSymbolInfo(c).Symbol).Name)
                     Assert.Equal("C", model.GetTypeInfo(c).Type?.Name)
@@ -252,7 +252,9 @@ func F(c C, flag bool) {
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                (d Diagnostic) -> d.Id +
+                    " " +
+                    source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
                     ": " +
                     d.Message
             )

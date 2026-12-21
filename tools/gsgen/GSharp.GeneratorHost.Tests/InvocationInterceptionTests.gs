@@ -368,10 +368,8 @@ class InterceptsLocationAttribute : Attribute {
             result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650"),
             string.Join("\n", result.Diagnostics)
         )
-        if kind.StartsWith("nullable-", StringComparison.Ordinal) || kind.StartsWith(
-            "nested-",
-            StringComparison.Ordinal
-        ) {
+        if kind.StartsWith("nullable-", StringComparison.Ordinal) ||
+            kind.StartsWith("nested-", StringComparison.Ordinal) {
             Assert.DoesNotContain(
                 result.Diagnostics,
                 (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError && diagnostic.Id != "GS0650"
@@ -1968,7 +1966,8 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
                                                 "; [System.Runtime.CompilerServices.InterceptsLocation(Version, LocationData)]"
                                         } else {
                                             "[System.Runtime.CompilerServices.InterceptsLocation(1, " +
-                                                SymbolDisplay.FormatLiteral(location.Data, true) + ")]"
+                                                SymbolDisplay.FormatLiteral(location.Data, true) +
+                                                ")]"
                                         }
                                     ) +
                                     " public static string Replace(string? a, string? b) => b + a; } }"

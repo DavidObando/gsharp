@@ -68,9 +68,8 @@ partial class CSharpToGSharpTranslator {
             // the over-match bug this round fixes.
             if !bareNonNullPattern &&
                 (
-                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
-                        typeSyntax
-                    ) ||
+                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) ||
+                        this.IsConditionalAccessAnalyzerType(typeSyntax) ||
                         this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
                 ) {
                 return false
@@ -113,11 +112,8 @@ partial class CSharpToGSharpTranslator {
             }
             let name string? = this.EmittedName(designation, designation!!.Identifier)
             var residualGuard GExpression? = nil
-            if residualPattern != nil && !this.TryTranslateIfLetResidualPattern(
-                residualPattern,
-                name,
-                out residualGuard
-            ) {
+            if residualPattern != nil &&
+                !this.TryTranslateIfLetResidualPattern(residualPattern, name, out residualGuard) {
                 return false
             }
             let receiver GExpression? = this.TranslateExpression(isPattern.Expression)
@@ -230,9 +226,8 @@ partial class CSharpToGSharpTranslator {
             // identical decline.
             if !bareNonNullPattern &&
                 (
-                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
-                        typeSyntax
-                    ) ||
+                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) ||
+                        this.IsConditionalAccessAnalyzerType(typeSyntax) ||
                         this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
                 ) {
                 return false
@@ -293,7 +288,7 @@ partial class CSharpToGSharpTranslator {
                 ) ||
                 prefix
                     .SelectMany(
-                        func (clause ExpressionSyntax) IEnumerable[SyntaxNode] {
+                        func(clause ExpressionSyntax) IEnumerable[SyntaxNode] {
                             return clause.DescendantNodesAndSelf()
                         }
                     )
@@ -315,11 +310,8 @@ partial class CSharpToGSharpTranslator {
             }
             let name string? = this.EmittedName(designation, designation!!.Identifier)
             var residualGuard GExpression? = nil
-            if residualPattern != nil && !this.TryTranslateIfLetResidualPattern(
-                residualPattern,
-                name,
-                out residualGuard
-            ) {
+            if residualPattern != nil &&
+                !this.TryTranslateIfLetResidualPattern(residualPattern, name, out residualGuard) {
                 return false
             }
             let receiver GExpression? = this.TranslateExpression(isPattern!!.Expression)
@@ -461,9 +453,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 // Issue #4173 round 3: see TryTranslateIfLetConditional's
                 // identical decline.
-                if this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
-                    typeSyntax
-                ) ||
+                if this.IsPlainAccessAnalyzerType(typeSyntax, out _) ||
+                    this.IsConditionalAccessAnalyzerType(typeSyntax) ||
                     this.IsVariableReferenceAnalyzerType(typeSyntax, out _) {
                     return false
                 }
@@ -485,19 +476,16 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             }
-            if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder || this.IsLocalReassigned(
-                binder
-            ) ||
-                guards.Any(ContainsSpillHoistingConstruct) || ContainsSpillHoistingConstruct(isPattern.Expression) {
+            if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder ||
+                this.IsLocalReassigned(binder) ||
+                guards.Any(ContainsSpillHoistingConstruct) ||
+                ContainsSpillHoistingConstruct(isPattern.Expression) {
                 return false
             }
             let name string? = this.EmittedName(designation, designation!!.Identifier)
             var residualGuard GExpression? = nil
-            if residualPattern != nil && !this.TryTranslateIfLetResidualPattern(
-                residualPattern,
-                name,
-                out residualGuard
-            ) {
+            if residualPattern != nil &&
+                !this.TryTranslateIfLetResidualPattern(residualPattern, name, out residualGuard) {
                 return false
             }
             let receiver GExpression? = this.TranslateExpression(isPattern.Expression)
@@ -546,9 +534,8 @@ partial class CSharpToGSharpTranslator {
                     out var designation,
                     out var residualPattern
                 ) ||
-                this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder || this.IsLocalReassigned(
-                binder
-            ) ||
+                this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder ||
+                this.IsLocalReassigned(binder) ||
                 IsTrivialPatternReceiver(isPattern.Expression) ||
                 guards.Any(ContainsSpillHoistingConstruct) {
                 return false
@@ -562,9 +549,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 // Issue #4173 round 3: see TryTranslateIfLetConditional's
                 // identical decline.
-                if this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
-                    typeSyntax
-                ) ||
+                if this.IsPlainAccessAnalyzerType(typeSyntax, out _) ||
+                    this.IsConditionalAccessAnalyzerType(typeSyntax) ||
                     this.IsVariableReferenceAnalyzerType(typeSyntax, out _) {
                     return false
                 }
@@ -584,11 +570,8 @@ partial class CSharpToGSharpTranslator {
             }
             let name string? = this.EmittedName(designation, designation!!.Identifier)
             var residualGuard GExpression? = nil
-            if residualPattern != nil && !this.TryTranslateIfLetResidualPattern(
-                residualPattern,
-                name,
-                out residualGuard
-            ) {
+            if residualPattern != nil &&
+                !this.TryTranslateIfLetResidualPattern(residualPattern, name, out residualGuard) {
                 return false
             }
             let receiver GExpression? = this.TranslateExpression(isPattern.Expression)
@@ -657,8 +640,10 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
-            if pattern == nil || this.PatternMentionsConditionalAccessType(pattern, out _) ||
-                this.PatternRequiresValueEquality(pattern) || !this.HasOnlyUnambiguousNativeConstants(pattern) ||
+            if pattern == nil ||
+                this.PatternMentionsConditionalAccessType(pattern, out _) ||
+                this.PatternRequiresValueEquality(pattern) ||
+                !this.HasOnlyUnambiguousNativeConstants(pattern) ||
                 this.PatternRequiresLoweredListTest(pattern) {
                 return false
             }
@@ -721,9 +706,8 @@ partial class CSharpToGSharpTranslator {
                             assignment AssignmentExpressionSyntax
                         ) -> assignment.Parent is not InitializerExpressionSyntax initializer ||
                             (
-                                !initializer.IsKind(SyntaxKind.ObjectInitializerExpression) && !initializer.IsKind(
-                                    SyntaxKind.WithInitializerExpression
-                                )
+                                !initializer.IsKind(SyntaxKind.ObjectInitializerExpression) &&
+                                    !initializer.IsKind(SyntaxKind.WithInitializerExpression)
                             )
                     )
                     .Any(

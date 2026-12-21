@@ -157,10 +157,8 @@ h.ReadMarker() + o.Marker
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "compilation should succeed: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message)
-            )
+            "compilation should succeed: " +
+                string.Join("; ", emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message))
         )
         peStream.Position = 0
         using let peReader = PEReader(peStream)
@@ -206,10 +204,8 @@ p.Marker + p.Value
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "compilation should succeed: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message)
-            )
+            "compilation should succeed: " +
+                string.Join("; ", emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message))
         )
         peStream.Position = 0
         using let peReader = PEReader(peStream)

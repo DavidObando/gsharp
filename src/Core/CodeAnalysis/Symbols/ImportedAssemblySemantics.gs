@@ -155,10 +155,8 @@ internal shared class ImportedAssemblySemantics {
         let tokens = semantics.PrimaryConstructorParameterFieldTokens
         if !tokens.IsDefaultOrEmpty && index < tokens.Length && tokens[index] != 0 {
             return fields.FirstOrDefault(
-                (field FieldInfo) -> field.MetadataToken == tokens[index] && object.ReferenceEquals(
-                    field.Module,
-                    type.Module
-                )
+                (field FieldInfo) -> field.MetadataToken == tokens[index] &&
+                    object.ReferenceEquals(field.Module, type.Module)
             )
         }
         let name = semantics.PrimaryConstructorParameterNames[index]
@@ -305,9 +303,9 @@ internal shared class ImportedAssemblySemantics {
     /// Checks CLR eligibility, C# 15 closed-type metadata, and the declaring G# assembly's inheritance policy.
     /// @param type The imported base class.
     /// @returns Whether a different compilation may derive from the class.
-    func IsInheritableClass(type Type) bool -> type.IsClass && !type.IsSealed && !ClosedTypeMetadata.IsClosedType(
-        type
-    ) &&
+    func IsInheritableClass(type Type) bool -> type.IsClass &&
+        !type.IsSealed &&
+        !ClosedTypeMetadata.IsClosedType(type) &&
         (!TryGetTypeSemantics(type, out var semantics) || semantics.InheritanceMode == ImportedInheritanceMode.Open)
 
     /// Issue #3329: looks up [`type`](paramref)'s magic-collection-field
@@ -329,10 +327,8 @@ internal shared class ImportedAssemblySemantics {
         try {
             let markers = Cache.GetValue(type.Assembly, ReadAssemblySemantics)
             if markers.HasStableMarkers {
-                return GetDefinitionName(type) is {} name && markers.MagicCollectionFieldsByName.TryGetValue(
-                    name,
-                    out fieldKinds
-                )
+                return GetDefinitionName(type) is {} name &&
+                    markers.MagicCollectionFieldsByName.TryGetValue(name, out fieldKinds)
             }
             return markers.MagicCollectionFieldsByMetadataToken.TryGetValue(type.MetadataToken, out fieldKinds)
         } catch {
@@ -377,7 +373,9 @@ internal shared class ImportedAssemblySemantics {
         @NotNullWhen(true) out semantics ImportedTypeSemantics?
     ) bool {
         semantics = nil
-        if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+        if type == nil ||
+            type.IsPrimitive ||
+            ClrTypeUtilities.SafeIsEnum(type) ||
             type.IsInterface ||
             type.IsGenericTypeDefinition {
             return false
@@ -494,7 +492,7 @@ internal shared class ImportedAssemblySemantics {
         if !type.IsSealed {
             return false
         }
-        let IsCompilerGenerated = func (member MemberInfo) bool {
+        let IsCompilerGenerated = func(member MemberInfo) bool {
             for attribute in member.GetCustomAttributesData() {
                 if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute" {
                     return true
@@ -850,7 +848,8 @@ internal shared class ImportedAssemblySemantics {
                 continue
             }
             let sig = method.Signature
-            if sig.Parameters.Length == 1 && MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+            if sig.Parameters.Length == 1 &&
+                MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
                 IsMetadataStringBuilderType(sig.Parameters[0].Type) {
                 hasPrintMembers = true
                 break
@@ -984,10 +983,8 @@ internal shared class ImportedAssemblySemantics {
                 (
                     object.ReferenceEquals(ret, TypeSymbol.String) ||
                         (
-                            ret is MetadataTypeSymbol retMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                                retMeta,
-                                "System.String"
-                            )
+                            ret is MetadataTypeSymbol retMeta &&
+                                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(retMeta, "System.String")
                         )
                 ) {
                 hasToString = true
@@ -1010,10 +1007,8 @@ internal shared class ImportedAssemblySemantics {
 
     private func IsMetadataStringBuilderType(type TypeSymbol?) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-            meta,
-            "System.Text.StringBuilder"
-        )
+        return bare is MetadataTypeSymbol meta &&
+            MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(meta, "System.Text.StringBuilder")
     }
 
     private func MatchesMetadataSelfType(candidate TypeSymbol?, selfDef MetadataTypeSymbol) bool {
@@ -1021,10 +1016,8 @@ internal shared class ImportedAssemblySemantics {
         if selfDef.GenericParameters.IsEmpty {
             return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
         }
-        if bare is not ConstructedMetadataTypeSymbol con || !MetadataTypeSymbolQueries.AreSameDefinition(
-            con.Definition,
-            selfDef
-        ) {
+        if bare is not ConstructedMetadataTypeSymbol con ||
+            !MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, selfDef) {
             return false
         }
         let ownParameters = selfDef.TypeParameters

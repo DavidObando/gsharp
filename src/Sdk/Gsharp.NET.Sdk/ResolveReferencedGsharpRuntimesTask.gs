@@ -135,10 +135,7 @@ open class ResolveReferencedGsharpRuntimesTask : Task {
     }
 
     private func IsKnownBundledRuntimeName(name string) bool ->
-    string.Equals(name, "Gsharp.Extensions", StringComparison.OrdinalIgnoreCase) || string.Equals(
-        name,
-        "Gsharp.Runtime.Channels",
-        StringComparison.OrdinalIgnoreCase
-    ) ||
+    string.Equals(name, "Gsharp.Extensions", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "Gsharp.Runtime.Channels", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(name, "Gsharp.Runtime.Values", StringComparison.OrdinalIgnoreCase)
 }

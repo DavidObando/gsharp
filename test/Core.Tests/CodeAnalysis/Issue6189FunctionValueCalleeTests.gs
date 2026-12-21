@@ -460,7 +460,9 @@ Run()
             }
         }
 
-        private func Describe(d Diagnostic) string -> d.Id + " " + d.Severity.ToString() +
+        private func Describe(d Diagnostic) string -> d.Id +
+            " " +
+            d.Severity.ToString() +
             " " +
             d.Location.Span.ToString() +
             " " +

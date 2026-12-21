@@ -320,11 +320,8 @@ partial class Binder {
                 primitiveDefiningKey = references.GetPrimitiveDefiningAssemblyIdentityKey(fullName)
                 primitiveDefiningKeys[fullName] = primitiveDefiningKey
             }
-            if primitiveDefiningKey == nil || !string.Equals(
-                resolvedKey,
-                primitiveDefiningKey,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if primitiveDefiningKey == nil ||
+                !string.Equals(resolvedKey, primitiveDefiningKey, StringComparison.OrdinalIgnoreCase) {
                 return nil
             }
             return primitiveTag
@@ -1179,7 +1176,8 @@ partial class Binder {
                 )
                 if resolvedKey == nil {
                     let coreKey = references.GetPrimitiveDefiningAssemblyIdentityKey("System.Enum")
-                    if coreKey != nil && parsedTargets.TryGetValue(coreKey, out var coreMeta) &&
+                    if coreKey != nil &&
+                        parsedTargets.TryGetValue(coreKey, out var coreMeta) &&
                         coreMeta.DefinedFullNames.Contains(typeName) {
                         resolvedKey = coreKey
                     }
@@ -1719,11 +1717,8 @@ partial class Binder {
             if asmInfo.Version is {} expectedVersion && identity.Version < expectedVersion {
                 return false
             }
-            if asmInfo.CultureName is {} expectedCulture && !string.Equals(
-                identity.CultureName,
-                expectedCulture,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if asmInfo.CultureName is {} expectedCulture &&
+                !string.Equals(identity.CultureName, expectedCulture, StringComparison.OrdinalIgnoreCase) {
                 return false
             }
             if !asmInfo.PublicKeyOrToken.IsDefault {
@@ -1771,10 +1766,10 @@ partial class Binder {
                 )
             }
             var frozenMatch ReferenceResolver.ResolvedForwarderTarget? = nil
-            if foundTarget && found != nil && resolvedFullIdentity != nil && resolvedCache.TryGetValue(
-                (originKey, resolvedFullIdentity),
-                out var exactExisting
-            ) {
+            if foundTarget &&
+                found != nil &&
+                resolvedFullIdentity != nil &&
+                resolvedCache.TryGetValue((originKey, resolvedFullIdentity), out var exactExisting) {
                 if exactExisting == nil || !SameFrozenTargetBinding(exactExisting, found) {
                     throw InvalidDataException("fixed-array target assembly changed after preflight")
                 }
@@ -1926,7 +1921,8 @@ partial class Binder {
                             references,
                             resolvedClosureTargets
                         )
-                        if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
+                        if resolvedRef != nil &&
+                            !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
                             !inFlightKeys.Contains(resolvedRef.IdentityKey) {
                             pending.Enqueue(
                                 (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
@@ -1960,9 +1956,8 @@ partial class Binder {
                             if !visited.Add(nextResolved.IdentityKey) {
                                 throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
                             }
-                            if !validatedClosureKeys.Contains(nextResolved.IdentityKey) && !inFlightKeys.Contains(
-                                nextResolved.IdentityKey
-                            ) {
+                            if !validatedClosureKeys.Contains(nextResolved.IdentityKey) &&
+                                !inFlightKeys.Contains(nextResolved.IdentityKey) {
                                 pending.Enqueue(
                                     (
                                         nextResolved.LoadedAssembly ?? curOrigin,
@@ -2083,10 +2078,8 @@ partial class Binder {
                     var remainingRootSteps = 65536
                     while queue.Count > 0 {
                         let (curKey, curName, curEnv) = queue.Dequeue()
-                        if !parsedTargets.TryGetValue(curKey, out var curMeta) || !curMeta.InheritanceEdges.TryGetValue(
-                            curName,
-                            out var edges
-                        ) {
+                        if !parsedTargets.TryGetValue(curKey, out var curMeta) ||
+                            !curMeta.InheritanceEdges.TryGetValue(curName, out var edges) {
                             continue
                         }
                         for (targetAsm, targetFullName, targetTopLevelName, genericArgs) in edges {
@@ -2187,10 +2180,8 @@ partial class Binder {
             }
             var maxChildHeight = 0
             try {
-                if parsedTargets.TryGetValue(assemblyKey, out var meta) && meta.InheritanceEdges.TryGetValue(
-                    fullName,
-                    out var edges
-                ) {
+                if parsedTargets.TryGetValue(assemblyKey, out var meta) &&
+                    meta.InheritanceEdges.TryGetValue(fullName, out var edges) {
                     for (targetAsm, targetFullName, targetTopLevelName, _) in edges {
                         let nextKey = ResolveInheritanceTargetAssembly(
                             assemblyKey,
@@ -2350,7 +2341,8 @@ partial class Binder {
                 }
                 return "D:" + originKey.Length.ToString() + ":" + originKey + ":" + target.TargetFullName
             }
-            return "H:" + originKey.Length.ToString() +
+            return "H:" +
+                originKey.Length.ToString() +
                 ":" +
                 originKey +
                 ":" +

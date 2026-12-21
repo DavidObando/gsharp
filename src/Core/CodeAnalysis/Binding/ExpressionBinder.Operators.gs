@@ -347,11 +347,8 @@ internal partial class ExpressionBinder {
             // struct's `protected`/`private` accessibility the same way
             // BindUserInstanceCall does for regular calls (issue #2058) —
             // this is a separate binder path (ldftn), so it needs its own gate.
-            if target.StaticOwnerType is StructSymbol methodDeclaringType && !AccessibilityChecker.IsAccessible(
-                target.Accessibility,
-                methodDeclaringType,
-                getCurrentFunction()
-            ) {
+            if target.StaticOwnerType is StructSymbol methodDeclaringType &&
+                !AccessibilityChecker.IsAccessible(target.Accessibility, methodDeclaringType, getCurrentFunction()) {
                 Diagnostics.ReportMemberInaccessible(
                     syntax.OperatorToken.Location,
                     target.Name,
@@ -406,10 +403,8 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         // Lvalue check.
-        if RefCapabilities.IsReadOnlyStorage(operand) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-            operand,
-            ownReceiver
-        ) {
+        if RefCapabilities.IsReadOnlyStorage(operand) ||
+            RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, ownReceiver) {
             Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, syntax.Operand.ToString())
             return BoundErrorExpression.WithFailedOperands(operand)
         }
@@ -1000,7 +995,7 @@ internal partial class ExpressionBinder {
         var elseArmExitFrame Dictionary[AccessPath, TypeSymbol]? = nil
         var trueExitNarrowing StatementBinder.NarrowingBindSnapshot? = nil
         var falseExitNarrowing StatementBinder.NarrowingBindSnapshot? = nil
-        let bindWhenTrue = func (branchTargetType TypeSymbol?) BoundExpression {
+        let bindWhenTrue = func(branchTargetType TypeSymbol?) BoundExpression {
             RestoreNarrowingBindSnapshot(postConditionNarrowing)
             let bound = BindWithPatternVariables(
                 patternWhenTrue,
@@ -1022,7 +1017,7 @@ internal partial class ExpressionBinder {
             trueExitNarrowing = CaptureNarrowingBindSnapshot()
             return bound
         }
-        let bindWhenFalse = func (branchTargetType TypeSymbol?) BoundExpression {
+        let bindWhenFalse = func(branchTargetType TypeSymbol?) BoundExpression {
             RestoreNarrowingBindSnapshot(postConditionNarrowing)
             let bound = BindWithPatternVariables(
                 patternWhenFalse,
@@ -1722,9 +1717,10 @@ internal partial class ExpressionBinder {
     /// a (cref:BoundBlockExpression) wrapping the prefix statements and
     /// the trailing value.
     internal func MaterializeRefKindLiteralIfNeeded(location TextLocation, bound BoundExpression) BoundExpression {
-        if bound is BoundFunctionLiteralExpression refLiteral && TypeSymbol.MaterializeNeverFunctionReturns(
-            refLiteral.FunctionType
-        ) is FunctionTypeSymbol materializedFunctionType &&
+        if bound is BoundFunctionLiteralExpression refLiteral &&
+            TypeSymbol.MaterializeNeverFunctionReturns(
+                refLiteral.FunctionType
+            ) is FunctionTypeSymbol materializedFunctionType &&
             $scope.TryGetSynthesizedRefDelegateForLiteral(
                 refLiteral.Function,
                 materializedFunctionType.ReturnType
@@ -1760,7 +1756,7 @@ internal partial class ExpressionBinder {
         // the block's trailing expression binds.
         let deferTail = targetType == nil && binderCtx.DeferTargetlessConditional
         this.binderCtx.DeferTargetlessConditional = false
-        let BindTrailingExpression = func () BoundExpression {
+        let BindTrailingExpression = func() BoundExpression {
             let prevDefer = binderCtx.DeferTargetlessConditional
             this.binderCtx.DeferTargetlessConditional = deferTail
             try {
@@ -1807,10 +1803,9 @@ internal partial class ExpressionBinder {
                 valueSyntax,
                 enclosingBlock
             )
-            if sentinel != nil && fastBoundStatements.Length > 0 && object.ReferenceEquals(
-                fastBoundStatements[^1],
-                sentinel
-            ) {
+            if sentinel != nil &&
+                fastBoundStatements.Length > 0 &&
+                object.ReferenceEquals(fastBoundStatements[^1], sentinel) {
                 fastBoundStatements = fastBoundStatements.RemoveAt(fastBoundStatements.Length - 1)
             }
             return (
@@ -1833,9 +1828,8 @@ internal partial class ExpressionBinder {
                     value = BoundErrorExpression.WithFailedOperands(value)
                 }
             }
-            if value.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(
-                TypeSymbol.MaterializeNeverFunctionReturns(value.Type)
-            ) {
+            if value.Type != TypeSymbol.Never &&
+                TypeSymbol.ContainsNeverType(TypeSymbol.MaterializeNeverFunctionReturns(value.Type)) {
                 if (valueSyntax ?? value.Syntax) is {} syntax {
                     Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
                 }
@@ -1972,7 +1966,8 @@ internal partial class ExpressionBinder {
     // open at the cut, is the last construct before the cut, or ends right before a split `else` word.
     private func ReportIfExpressionMissingElseAtCut(syntax SyntaxNode, ifKeyword SyntaxToken) {
         let pushed = Diagnostics.PushPremiseIf(
-            PrefixBindingContext.IsOpen(syntax) || PrefixBindingContext.IsLastBeforeCut(syntax) ||
+            PrefixBindingContext.IsOpen(syntax) ||
+                PrefixBindingContext.IsLastBeforeCut(syntax) ||
                 PrefixBindingContext.IsFollowedByPartialKeywordAtCut(syntax, "else"),
             PrefixPremise.RestOfStatement
         )
@@ -2447,9 +2442,8 @@ internal partial class ExpressionBinder {
         if syntax.OperatorToken.Kind == SyntaxKind.PlusToken &&
             boundLeft is BoundUtf8StringExpression leftUtf8 &&
             boundRight is BoundUtf8StringExpression rightUtf8 &&
-            SyntaxFacts.IsUtf8LiteralRepresentation(syntax.Left) && SyntaxFacts.IsUtf8LiteralRepresentation(
-            syntax.Right
-        ) {
+            SyntaxFacts.IsUtf8LiteralRepresentation(syntax.Left) &&
+            SyntaxFacts.IsUtf8LiteralRepresentation(syntax.Right) {
             if leftUtf8.Bytes.Length > int32.MaxValue - 1 - rightUtf8.Bytes.Length {
                 Diagnostics.ReportInvalidUtf8StringLiteral(syntax.Location, "The combined backing data is too large.")
                 return BoundErrorExpression(syntax)
@@ -2622,10 +2616,8 @@ internal partial class ExpressionBinder {
         if (operatorKind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken) &&
             ManagedReferenceTypes.TryGetElement(nativeEqualityLeftType, out _, out var leftReadOnlyManaged) &&
             ManagedReferenceTypes.TryGetElement(nativeEqualityRightType, out _, out var rightReadOnlyManaged) {
-            if leftReadOnlyManaged != rightReadOnlyManaged || ManagedReferenceTypes.HaveIncompatibleElements(
-                nativeEqualityLeftType,
-                nativeEqualityRightType
-            ) {
+            if leftReadOnlyManaged != rightReadOnlyManaged ||
+                ManagedReferenceTypes.HaveIncompatibleElements(nativeEqualityLeftType, nativeEqualityRightType) {
                 Diagnostics.ReportManagedReference(
                     operatorLocation,
                     "location equality requires identical referent permissions and type; use SameLocation to compare permissions"
@@ -2656,10 +2648,8 @@ internal partial class ExpressionBinder {
         if (operatorKind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken) &&
             NativeSliceTypes.TryGetElement(nativeEqualityLeftType, out _, out var leftReadOnly) &&
             NativeSliceTypes.TryGetElement(nativeEqualityRightType, out _, out var rightReadOnly) {
-            if leftReadOnly != rightReadOnly || NativeSliceTypes.HaveIncompatibleElements(
-                nativeEqualityLeftType,
-                nativeEqualityRightType
-            ) {
+            if leftReadOnly != rightReadOnly ||
+                NativeSliceTypes.HaveIncompatibleElements(nativeEqualityLeftType, nativeEqualityRightType) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
                     operatorText,
@@ -3237,20 +3227,22 @@ internal partial class ExpressionBinder {
             }
             var userOp FunctionSymbol? = nil
             var userOpOwner StructSymbol? = nil
-            if leftStructType != nil && TypeMemberModel.TryGetStaticMethodIncludingInherited(
-                leftStructType,
-                userOpName,
-                out var leftOp,
-                out var leftOwner
-            ) {
+            if leftStructType != nil &&
+                TypeMemberModel.TryGetStaticMethodIncludingInherited(
+                    leftStructType,
+                    userOpName,
+                    out var leftOp,
+                    out var leftOwner
+                ) {
                 userOp = leftOp
                 userOpOwner = leftOwner
-            } else if rightStructType != nil && TypeMemberModel.TryGetStaticMethodIncludingInherited(
-                rightStructType,
-                userOpName,
-                out var rightOp,
-                out var rightOwner
-            ) {
+            } else if rightStructType != nil &&
+                TypeMemberModel.TryGetStaticMethodIncludingInherited(
+                    rightStructType,
+                    userOpName,
+                    out var rightOp,
+                    out var rightOwner
+                ) {
                 userOp = rightOp
                 userOpOwner = rightOwner
             } else if left.Type != nil && $scope.TryLookupExtensionFunction(left.Type, userOpName, out var leftExt) {
@@ -3327,9 +3319,8 @@ internal partial class ExpressionBinder {
         // Stream C: fall back to a public-static `op_*` method on either
         // operand's CLR type (TimeSpan + TimeSpan, BigInteger * int, ...).
         if (
-            CallBindingHandleQueries.HasConcreteClrBacking(left.Type) || CallBindingHandleQueries.HasConcreteClrBacking(
-                right.Type
-            )
+            CallBindingHandleQueries.HasConcreteClrBacking(left.Type) ||
+                CallBindingHandleQueries.HasConcreteClrBacking(right.Type)
         ) &&
             ClrOperatorResolution.TryResolveBinary(
                 opKind,
@@ -3627,7 +3618,8 @@ internal partial class ExpressionBinder {
         // `enum == someIntVariable`.
         if boundOperator == nil &&
             (operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken) {
-            if EnumOperatorTable.IsEnumType(boundLeft.Type) && !EnumOperatorTable.IsEnumType(boundRight.Type) &&
+            if EnumOperatorTable.IsEnumType(boundLeft.Type) &&
+                !EnumOperatorTable.IsEnumType(boundRight.Type) &&
                 TryGetConstantIntegerValue(boundRight, out var rightZero) &&
                 rightZero.IsZero &&
                 TryAdaptIntegerLiteral(
@@ -3637,7 +3629,8 @@ internal partial class ExpressionBinder {
                 ) {
                 boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, rightZeroValue, boundLeft.Type, boundRight)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
-            } else if EnumOperatorTable.IsEnumType(boundRight.Type) && !EnumOperatorTable.IsEnumType(boundLeft.Type) &&
+            } else if EnumOperatorTable.IsEnumType(boundRight.Type) &&
+                !EnumOperatorTable.IsEnumType(boundLeft.Type) &&
                 TryGetConstantIntegerValue(boundLeft, out var leftZero) &&
                 leftZero.IsZero &&
                 TryAdaptIntegerLiteral(
@@ -3871,10 +3864,8 @@ internal partial class ExpressionBinder {
         var target TypeSymbol? = nil
         if leftDelegate != nil &&
             (
-                IsUnresolvedMethodGroup(right) || ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(
-                    right,
-                    leftDelegate
-                )
+                IsUnresolvedMethodGroup(right) ||
+                    ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(right, leftDelegate)
             ) {
             right = conversions.BindConversion(rightLocation, right, leftDelegate)
             if right is BoundErrorExpression {
@@ -3883,10 +3874,8 @@ internal partial class ExpressionBinder {
             rightDelegate = GetConcreteDelegateType(right.Type)
         } else if rightDelegate != nil &&
             (
-                IsUnresolvedMethodGroup(left) || ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(
-                    left,
-                    rightDelegate
-                )
+                IsUnresolvedMethodGroup(left) ||
+                    ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(left, rightDelegate)
             ) {
             left = conversions.BindConversion(leftLocation, left, rightDelegate)
             if left is BoundErrorExpression {
@@ -4025,7 +4014,8 @@ internal partial class ExpressionBinder {
             (
                 !(pointee is StructSymbol) &&
                     !(pointee is PointerTypeSymbol) &&
-                    MemberLookupHandleQueries.IsImportedValueType(pointee) && !TypeSymbol.IsLegalPointeeType(pointee)
+                    MemberLookupHandleQueries.IsImportedValueType(pointee) &&
+                    !TypeSymbol.IsLegalPointeeType(pointee)
             )
 
         /// ADR-0122 §3-§4 / issues #1014, #1032, #1034. Builds an `nint`-typed
@@ -4896,12 +4886,17 @@ internal partial class ExpressionBinder {
             symbolicTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
             explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
-            let DeclaresImplicitOperator = func (type TypeSymbol) bool {
+            let DeclaresImplicitOperator = func(type TypeSymbol) bool {
                 let unwrapped = type.UnwrapAnyNullability()
-                return unwrapped is StructSymbol owner && owner.StaticMethods.Any(
-                    (method FunctionSymbol) -> string.Equals(method.Name, "op_Implicit", StringComparison.Ordinal) &&
-                        method.Parameters.Length == 1
-                )
+                return unwrapped is StructSymbol owner &&
+                    owner.StaticMethods.Any(
+                        (method FunctionSymbol) -> string.Equals(
+                            method.Name,
+                            "op_Implicit",
+                            StringComparison.Ordinal
+                        ) &&
+                            method.Parameters.Length == 1
+                    )
             }
             if boundArguments == nil {
                 return nil
@@ -4929,7 +4924,8 @@ internal partial class ExpressionBinder {
                         (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
                         RefCapabilities.IsReadOnlyStorage(argument) {
                         hasRefKindOrReadOnlyMismatch = true
-                    } else if paramRefKind != RefKind.In && ConversionClassifier.IsPlainValueArgument(argument) &&
+                    } else if paramRefKind != RefKind.In &&
+                        ConversionClassifier.IsPlainValueArgument(argument) &&
                         !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
                         !InterpolatedStringHandlerInfo.IsHandlerType(
                             clrParameterType.GetElementType() ?? clrParameterType
@@ -4993,9 +4989,11 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
                     let inElementType = clrParameterType.GetElementType()
-                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
-                        NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
-                    )
+                    let isInUnionTarget = parameter.IsIn &&
+                        inElementType != nil &&
+                        UnionTypeMetadata.IsUnionType(
+                            NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
+                        )
                     let isInBranchyArgument = parameter.IsIn &&
                         !parameter.IsOut &&
                         (
@@ -5004,9 +5002,9 @@ internal partial class ExpressionBinder {
                         )
                     if !parameter.IsIn ||
                         (
-                            !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
-                                clrParameterType
-                            ) &&
+                            !isInUnionTarget &&
+                                !isInBranchyArgument &&
+                                !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
                                 !TypeSymbol.ContainsFunctionPointer(boundArguments[argIndex].Type)
                         ) {
                         return nil
@@ -5058,10 +5056,8 @@ internal partial class ExpressionBinder {
                 if clrParameterType.IsByRef && nativeTarget is ByRefTypeSymbol byRefTarget {
                     nativeTarget = byRefTarget.PointeeType
                 }
-                let isExpandedParams = parameter.ParameterType.IsArray && !ClrTypeUtilities.AreSame(
-                    parameter.ParameterType,
-                    clrParameterType
-                )
+                let isExpandedParams = parameter.ParameterType.IsArray &&
+                    !ClrTypeUtilities.AreSame(parameter.ParameterType, clrParameterType)
                 if isExpandedParams {
                     nativeTarget = nativeTarget.GetElementPositions()[0]
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
@@ -5110,9 +5106,8 @@ internal partial class ExpressionBinder {
                 }
                 if sourceType != TypeSymbol.Error &&
                     (
-                        TypeSymbol.ContainsFunctionPointer(sourceType) || TypeSymbol.ContainsFunctionPointer(
-                            nativeTarget
-                        ) ||
+                        TypeSymbol.ContainsFunctionPointer(sourceType) ||
+                            TypeSymbol.ContainsFunctionPointer(nativeTarget) ||
                             ClrNullability.ContainsFunctionPointer(clrParameterType)
                     ) {
                     let fpStandard = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
@@ -5194,13 +5189,8 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.None
                     }
                 }
-                if sourceType != TypeSymbol.Error && UnionTypeOperations.TryGetUnionType(
-                    nativeTarget,
-                    out _,
-                    out _,
-                    out _,
-                    out _
-                ) &&
+                if sourceType != TypeSymbol.Error &&
+                    UnionTypeOperations.TryGetUnionType(nativeTarget, out _, out _, out _, out _) &&
                     !Conversion.ClassifyNonStructural(sourceType, nativeTarget).IsImplicit &&
                     !Conversion.ClassifyNonStructural(sourceType, nativeTarget.StripToBareShape()).IsImplicit {
                     // Applicable implicit operators take precedence over union conversions, including ambiguous union cases (#6366).
@@ -5229,7 +5219,8 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if CallBindingHandleQueries.HasConcreteClrBacking(sourceType) ||
-                    !TypeSymbol.ContainsSameCompilationUserType(sourceType) || !DeclaresImplicitOperator(sourceType) {
+                    !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
+                    !DeclaresImplicitOperator(sourceType) {
                     return nil
                 }
                 // Issue #6311: built-in shapes remain bare-checked for CLR applicability,
@@ -5430,7 +5421,8 @@ internal partial class ExpressionBinder {
                     argIndex >= boundArguments.Count ||
                     clrParameterType == nil ||
                     clrParameterType.IsByRef ||
-                    ClrNullability.ContainsFunctionPointer(clrParameterType) || clrParameterType.IsPointer {
+                    ClrNullability.ContainsFunctionPointer(clrParameterType) ||
+                    clrParameterType.IsPointer {
                     return false
                 }
                 let sourceType = boundArguments[argIndex].Type
@@ -5567,7 +5559,8 @@ internal partial class ExpressionBinder {
             var anyGenuine = false
             var anySurrogate = false
             for typeArgument in typeArgSymbols {
-                if typeArgument != nil && !TypeSymbol.ContainsSameCompilationUserType(typeArgument) &&
+                if typeArgument != nil &&
+                    !TypeSymbol.ContainsSameCompilationUserType(typeArgument) &&
                     !TypeSymbol.ContainsTypeParameter(typeArgument) {
                     anyGenuine = true
                 } else {
@@ -5616,7 +5609,8 @@ internal partial class ExpressionBinder {
                     openMethod: openMethod,
                     methodTypeArguments: nullableTypeArgSymbols
                 )
-                if realParameter == nil || object.ReferenceEquals(realParameter, TypeSymbol.Error) ||
+                if realParameter == nil ||
+                    object.ReferenceEquals(realParameter, TypeSymbol.Error) ||
                     TypeSymbol.ContainsTypeParameter(realParameter) {
                     return false
                 }
@@ -5638,9 +5632,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             // Only an argument that HAS an erasure can have matched through one.
-            if !TypeSymbol.ContainsTypeParameter(sourceType) && !TypeSymbol.ContainsSameCompilationUserType(
-                sourceType
-            ) {
+            if !TypeSymbol.ContainsTypeParameter(sourceType) &&
+                !TypeSymbol.ContainsSameCompilationUserType(sourceType) {
                 return false
             }
             if clrParameterType.IsByRef {
@@ -5817,7 +5810,7 @@ internal partial class ExpressionBinder {
         /// @returns The erasure surrogates, always including `object`.
         private func CollectErasureSurrogates(sourceType TypeSymbol?) IReadOnlyCollection[Type] {
             let surrogates = List[Type]{typeof(object)}
-            let Collect = func (type TypeSymbol) {
+            let Collect = func(type TypeSymbol) {
                 // A same-compilation CLASS, and only that: it is the one leaf whose
                 // surrogate is a REAL imported type rather than `object`, so it is
                 // the one that can make a genuine parameter look like an erasure.
@@ -5830,13 +5823,11 @@ internal partial class ExpressionBinder {
                     surrogates.Add(typeof(int32))
                     return
                 }
-                if type is StructSymbol && type.IsClass == true && !MetadataTypeSymbolQueries.IsImportedAggregate(
-                    type
-                ) &&
-                    MemberLookup.TryProjectErasedClrType(type, out var erased) && !ClrTypeUtilities.AreSame(
-                    erased,
-                    typeof(object)
-                ) {
+                if type is StructSymbol &&
+                    type.IsClass == true &&
+                    !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
+                    MemberLookup.TryProjectErasedClrType(type, out var erased) &&
+                    !ClrTypeUtilities.AreSame(erased, typeof(object)) {
                     surrogates.Add(erased)
                     return
                 }
@@ -5954,10 +5945,8 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
-                if clrParameterType.IsByRef || !DelegateRefKindUtilities.TryGetSourceParameterRefKinds(
-                    argument,
-                    out var sourceRefKinds
-                ) {
+                if clrParameterType.IsByRef ||
+                    !DelegateRefKindUtilities.TryGetSourceParameterRefKinds(argument, out var sourceRefKinds) {
                     return nil
                 }
                 let targetInvoke MethodInfo? = delegateType.GetMethodSafe("Invoke")

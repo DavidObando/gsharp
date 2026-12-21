@@ -76,9 +76,8 @@ internal partial class OverloadResolver {
             if receiverLoad is BoundErrorExpression {
                 return receiverLoad
             }
-            let captureName = "$$ncap_" + (binderCtx.NullConditionalCaptureCounter += 1).ToString(
-                CultureInfo.InvariantCulture
-            )
+            let captureName = "$$ncap_" +
+                (binderCtx.NullConditionalCaptureCounter += 1).ToString(CultureInfo.InvariantCulture)
             // ADR-0186: the guard above already tests for nil, so a platform
             // receiver needs no §4 check here — only its wrapper removed, so
             // the emitter still sees a named delegate as one.
@@ -144,9 +143,8 @@ internal partial class OverloadResolver {
         var resultSlot LocalVariableSymbol? = nil
         if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
             ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
-            let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
-                CultureInfo.InvariantCulture
-            )
+            let resultSlotName = "$$nres_" +
+                binderCtx.NullConditionalCaptureCounter.ToString(CultureInfo.InvariantCulture)
             resultSlot = LocalVariableSymbol(resultSlotName, isReadOnly: false, type: resultType)
         }
         return BoundNullConditionalAccessExpression(syntax, receiverLoad, capture, whenNotNull, resultType, resultSlot)
@@ -160,9 +158,8 @@ internal partial class OverloadResolver {
         out result BoundExpression
     ) bool {
         result = BoundErrorExpression(nil)
-        if syntax.NullableQuestionToken == nil || !variable.Type.TryGetStatedNullableUnderlying(
-            out var nullableUnderlying
-        ) ||
+        if syntax.NullableQuestionToken == nil ||
+            !variable.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nullableUnderlying, out var functionType) {
             return false
         }
@@ -171,9 +168,8 @@ internal partial class OverloadResolver {
             result = delegateLoad
             return true
         }
-        let captureName = "$$ncap_" + (binderCtx.NullConditionalCaptureCounter += 1).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let captureName = "$$ncap_" +
+            (binderCtx.NullConditionalCaptureCounter += 1).ToString(CultureInfo.InvariantCulture)
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: nullableUnderlying)
         let captureRef = BoundVariableExpression(nil, capture)
         var whenNotNull BoundExpression?
@@ -256,9 +252,8 @@ internal partial class OverloadResolver {
         var resultSlot LocalVariableSymbol? = nil
         if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
             ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
-            let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
-                CultureInfo.InvariantCulture
-            )
+            let resultSlotName = "$$nres_" +
+                binderCtx.NullConditionalCaptureCounter.ToString(CultureInfo.InvariantCulture)
             resultSlot = LocalVariableSymbol(resultSlotName, isReadOnly: false, type: resultType)
         }
         result = BoundNullConditionalAccessExpression(
@@ -856,13 +851,14 @@ internal partial class OverloadResolver {
                         inlineOut.IsInlineDeclaration &&
                         inlineOut.DeclaredType == nil {
                         argument = bindRefArgumentExpression(inlineOut, parameter)
-                    } else if address.Operand.Type != TypeSymbol.Error && !conversions.CheckByRefArgumentStorage(
-                        argumentLocation,
-                        parameter,
-                        address.Operand.Type,
-                        parameter.Type,
-                        address
-                    ) {
+                    } else if address.Operand.Type != TypeSymbol.Error &&
+                        !conversions.CheckByRefArgumentStorage(
+                            argumentLocation,
+                            parameter,
+                            address.Operand.Type,
+                            parameter.Type,
+                            address
+                        ) {
                         conversions.ReportByRefStorageMismatch(
                             argumentLocation,
                             parameter.Name,
@@ -872,13 +868,14 @@ internal partial class OverloadResolver {
                         hasErrors = true
                     }
                 } else if argument is BoundConditionalAddressExpression conditionalAddress {
-                    if conditionalAddress.PointeeType != TypeSymbol.Error && !conversions.CheckByRefArgumentStorage(
-                        argumentLocation,
-                        parameter,
-                        conditionalAddress.PointeeType,
-                        parameter.Type,
-                        conditionalAddress
-                    ) {
+                    if conditionalAddress.PointeeType != TypeSymbol.Error &&
+                        !conversions.CheckByRefArgumentStorage(
+                            argumentLocation,
+                            parameter,
+                            conditionalAddress.PointeeType,
+                            parameter.Type,
+                            conditionalAddress
+                        ) {
                         conversions.ReportByRefStorageMismatch(
                             argumentLocation,
                             parameter.Name,
@@ -1083,7 +1080,7 @@ internal partial class OverloadResolver {
             bareRead,
             bareRead.Type,
             narrowedType,
-            func (narrowed TypeSymbol) BoundExpression {
+            func(narrowed TypeSymbol) BoundExpression {
                 if TryBuildImplicitMemberLoad(variable, location, out var narrowedLoad, narrowed) {
                     return Invariant.Required(
                         narrowedLoad,
@@ -1233,7 +1230,8 @@ internal partial class OverloadResolver {
             TryBuildImplicitMemberLoad(variable, default(TextLocation), out var memberLoad) &&
             memberLoad != nil &&
             !(memberLoad is BoundErrorExpression) &&
-            SmartCastStability.TryGetStablePath(memberLoad) is AccessPath memberPath && memberPath.HasMembers {
+            SmartCastStability.TryGetStablePath(memberLoad) is AccessPath memberPath &&
+            memberPath.HasMembers {
             if binderCtx.NarrowedVariables.Query(memberPath) is {} narrowedMember {
                 path = memberPath
                 return narrowedMember
@@ -1314,16 +1312,13 @@ internal partial class OverloadResolver {
         } else {
             callee.Type
         }
-        if !(callableType is FunctionPointerTypeSymbol) && !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-            callableType,
-            out _
-        ) {
+        if !(callableType is FunctionPointerTypeSymbol) &&
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(callableType, out _) {
             Diagnostics.ReportNotAFunction(calleeLocation, calleeName)
             return BoundErrorExpression(nil)
         }
-        let captureName = "$$ncap_" + (binderCtx.NullConditionalCaptureCounter += 1).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let captureName = "$$ncap_" +
+            (binderCtx.NullConditionalCaptureCounter += 1).ToString(CultureInfo.InvariantCulture)
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: callableType)
         StatementBinder.CopyCallableMetadata(callee, capture)
         let captureRef = BoundVariableExpression(nil, capture)
@@ -1434,7 +1429,7 @@ internal partial class OverloadResolver {
             return BoundErrorExpression(nil)
         }
         let preArgumentsNarrowing = CaptureNarrowingBindSnapshot()
-        let BindIndirectCallArgumentsAndDispatch = func () BoundExpression {
+        let BindIndirectCallArgumentsAndDispatch = func() BoundExpression {
             var dispatchCallee = callee
             let boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
             let deferredArrowLambdaIndices = HashSet[int32]()
@@ -1458,10 +1453,8 @@ internal partial class OverloadResolver {
             }
             if deferredArrowLambdaIndices.Count == 0 {
                 for boundArgument in boundArguments {
-                    if boundArgument is BoundErrorExpression && !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
-                        boundArgument,
-                        out _
-                    ) {
+                    if boundArgument is BoundErrorExpression &&
+                        !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArgument, out _) {
                         return BoundErrorExpression(nil)
                     }
                 }
@@ -2017,7 +2010,7 @@ internal partial class OverloadResolver {
             extensionParameterNameAt,
             parameterOffset: 1
         )
-        let MakeExtensionCall = func (returnType TypeSymbol?) BoundCallExpression {
+        let MakeExtensionCall = func(returnType TypeSymbol?) BoundCallExpression {
             return CreatePossiblyElidedCall(ce, extension, finalArguments, returnType, extensionMethodTypeArguments)
         }
         if substitution != nil {
@@ -2095,11 +2088,8 @@ internal partial class OverloadResolver {
         // callable from within its declaring top-level type's body. The
         // emitted IL also carries the matching CIL accessibility so the CLR
         // enforces the same rule independently.
-        if method.ReceiverType is StructSymbol methodDeclaringType && !AccessibilityChecker.IsAccessible(
-            method.Accessibility,
-            methodDeclaringType,
-            getCurrentFunction()
-        ) {
+        if method.ReceiverType is StructSymbol methodDeclaringType &&
+            !AccessibilityChecker.IsAccessible(method.Accessibility, methodDeclaringType, getCurrentFunction()) {
             Diagnostics.ReportMemberInaccessible(
                 ce.Identifier.Location,
                 method.Name,
@@ -2623,7 +2613,7 @@ internal partial class OverloadResolver {
             callableParameterNameAt
         )
         let isElided = KnownAttributes.IsConditionallyElided(method, Scope.ConditionalCompilation, ce)
-        let MakeCall = func (returnTypeOverride TypeSymbol?) BoundUserInstanceCallExpression {
+        let MakeCall = func(returnTypeOverride TypeSymbol?) BoundUserInstanceCallExpression {
             let result = BoundUserInstanceCallExpression(
                 ce,
                 receiver,
@@ -2718,17 +2708,17 @@ internal partial class OverloadResolver {
                     let enclosingCount = Math.Min(enclosingParams.Length, c.EnclosingTypeArguments.Length)
                     for var i = 0; i < enclosingCount; i++ {
                         var arg = c.EnclosingTypeArguments[i]
-                        if arg is TypeParameterSymbol tpEnc && map_ != nil && map_.TryGetValue(
-                            tpEnc,
-                            out var resolvedEnc
-                        ) {
+                        if arg is TypeParameterSymbol tpEnc &&
+                            map_ != nil &&
+                            map_.TryGetValue(tpEnc, out var resolvedEnc) {
                             arg = resolvedEnc
                         }
                         map_ ??= Dictionary[TypeParameterSymbol, TypeSymbol]()
                         map_[enclosingParams[i]] = arg
                     }
                 }
-                if c.Definition == nil || object.ReferenceEquals(c.Definition, c) ||
+                if c.Definition == nil ||
+                    object.ReferenceEquals(c.Definition, c) ||
                     c.TypeArguments.IsDefaultOrEmpty ||
                     c.Definition!!.TypeParameters.IsDefaultOrEmpty {
                     continue

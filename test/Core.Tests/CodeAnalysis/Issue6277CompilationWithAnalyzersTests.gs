@@ -287,7 +287,7 @@ dotnet_diagnostic.RULE_OVERRIDE.severity = warning
             loader.Dispose()
             Assert.Equal(0, loader.CachedAssemblyCount)
             Assert.Throws[ObjectDisposedException](
-                func () object? {
+                func() object? {
                     return loader.LoadAssembly(copiedDll)
                 }
             )
@@ -321,7 +321,7 @@ dotnet_diagnostic.RULE_OVERRIDE.severity = warning
         for var i = 0; i < threadCount; i++ {
             let index = i
             tasks[i] = Task.Run(
-                func () []string {
+                func() []string {
                     barrier.SignalAndWait()
                     // Half share one CompilationWithAnalyzers; half create independent instances on one Compilation.
                     let instance = if index % 2 == 0 {
@@ -359,7 +359,7 @@ func Helper(s string) string -> s
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.ThrowsAny[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return withAnalyzers.GetAnalyzerDiagnostics(cts.Token)
             }
         )
@@ -378,12 +378,12 @@ func Helper(s string) string -> s
         // Disposed compilation rejects further queries.
         compilation.Dispose()
         Assert.Throws[ObjectDisposedException](
-            func () object? {
+            func() object? {
                 return withAnalyzers.GetAnalyzerDiagnostics()
             }
         )
         Assert.Throws[ObjectDisposedException](
-            func () object? {
+            func() object? {
                 return withAnalyzers.GetAllDiagnostics()
             }
         )
@@ -404,7 +404,7 @@ func Helper(s string) string -> s
         for var i = 0; i < threadCount; i++ {
             let isAlpha = i % 2 == 0
             tasks[i] = Task.Run(
-                func () {
+                func() {
                     barrier.SignalAndWait()
                     for var iter = 0; iter < iterations; iter++ {
                         let target = if isAlpha {
@@ -524,7 +524,7 @@ class WorkingPluginProvider : GSharpCodeFixProvider {
         let analyzer = CancelInFinalCallbackAnalyzer(cts)
         let withAnalyzers = compilation.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](analyzer))
         Assert.ThrowsAny[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return withAnalyzers.GetAnalyzerDiagnostics(cts.Token)
             }
         )
@@ -631,7 +631,7 @@ func Helper() { }
         let analyzers = ImmutableArray.Create[GSharpDiagnosticAnalyzer](sharedAnalyzer)
         using let done = ManualResetEventSlim(false)
         let probeTask = Task.Run(
-            func () {
+            func() {
                 while !done.IsSet {
                     let _ = GSharpAnalyzerDriver.AreBodyLocal(analyzers, compilation)
                 }
@@ -741,7 +741,7 @@ shared class Tag {
         let fastAnalyzer = CallProbeAnalyzer()
         let slowAnalyzer = BlockingProbeAnalyzer(started, releaseGate)
         let slowTask = Task.Run(
-            func () ImmutableArray[Diagnostic] {
+            func() ImmutableArray[Diagnostic] {
                 return comp1
                     .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](slowAnalyzer))
                     .GetAnalyzerDiagnostics()
@@ -751,7 +751,7 @@ shared class Tag {
             Assert.True(started.Wait(TimeSpan.FromSeconds(5.0)), "Slow analyzer did not enter callback.")
             using let cts = CancellationTokenSource()
             let waiterTask = Task.Run(
-                func () ImmutableArray[Diagnostic] {
+                func() ImmutableArray[Diagnostic] {
                     return comp2
                         .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer, slowAnalyzer))
                         .GetAnalyzerDiagnostics(cts.Token)
@@ -769,13 +769,13 @@ shared class Tag {
                 "Cancelled waiter stayed blocked on shared analyzer lock."
             )
             Assert.ThrowsAny[OperationCanceledException](
-                func () object? {
+                func() object? {
                     return waiterTask.GetAwaiter().GetResult()
                 }
             )
             // fastAnalyzer's lock must have been released when acquiring slowAnalyzer's lock was cancelled.
             let fastTask = Task.Run(
-                func () ImmutableArray[Diagnostic] {
+                func() ImmutableArray[Diagnostic] {
                     return comp3
                         .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer))
                         .GetAnalyzerDiagnostics()
@@ -879,7 +879,7 @@ shared class Tag {
             // (which rejects the dummy bytes with BadImageFormatException/DllNotFoundException rather than
             // returning IntPtr.Zero like the unoverridden base AssemblyLoadContext).
             let tie = Assert.Throws[System.Reflection.TargetInvocationException](
-                func () object? {
+                func() object? {
                     return loadUnmanaged.Invoke(alc, []object? {"probe_native_6277"})
                 }
             )
@@ -910,7 +910,7 @@ shared class Tag {
         try {
             using let cts = CancellationTokenSource()
             let blockedTask = Task.Run(
-                func () ImmutableArray[Diagnostic] {
+                func() ImmutableArray[Diagnostic] {
                     return comp1.WithAnalyzers(analyzers).GetAnalyzerDiagnostics(cts.Token)
                 }
             )
@@ -922,13 +922,13 @@ shared class Tag {
                 "Analyzer run stayed blocked waiting for comp1's buildGate after cancellation."
             )
             Assert.ThrowsAny[OperationCanceledException](
-                func () object? {
+                func() object? {
                     return blockedTask.GetAwaiter().GetResult()
                 }
             )
             // Releasing sharedAnalyzer's lock on cancellation lets comp2 run immediately while comp1 is still blocked.
             let otherTask = Task.Run(
-                func () ImmutableArray[Diagnostic] {
+                func() ImmutableArray[Diagnostic] {
                     return comp2.WithAnalyzers(analyzers).GetAnalyzerDiagnostics()
                 }
             )
@@ -1687,17 +1687,11 @@ func Third() int32 -> Second()
                     }
                     let name = body.Substring(0, sep)
                     let value = body.Substring(sep + 1)
-                    if string.Equals(name, "r", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                        name,
-                        "reference",
-                        StringComparison.OrdinalIgnoreCase
-                    ) {
+                    if string.Equals(name, "r", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "reference", StringComparison.OrdinalIgnoreCase) {
                         references.Add(value)
-                    } else if string.Equals(name, "define", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                        name,
-                        "d",
-                        StringComparison.OrdinalIgnoreCase
-                    ) {
+                    } else if string.Equals(name, "define", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "d", StringComparison.OrdinalIgnoreCase) {
                         for entry in value.Split([]char{',', ';'}, StringSplitOptions.RemoveEmptyEntries) {
                             let symbol = entry.Trim()
                             if ConditionalSymbols.IsValidName(symbol) {
@@ -1732,10 +1726,8 @@ func Third() int32 -> Second()
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "Failed to emit test plugin assembly: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.ToString())
-                )
+                "Failed to emit test plugin assembly: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
             )
         }
 

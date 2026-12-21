@@ -388,7 +388,7 @@ var x = add(1, 2)
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.Throws[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return CodeLensComputer.ComputeLenses(content, uri: nil, cts.Token)
             }
         )

@@ -70,11 +70,8 @@ internal shared class RepositoryGitMetadata {
                 let fields = rewrites.Stdout.Split('\0')
                 for var i = 0; i + 1 < fields.Length; i += 2 {
                     let configScope = fields[i]
-                    if !string.Equals(configScope, "local", StringComparison.Ordinal) && !string.Equals(
-                        configScope,
-                        "worktree",
-                        StringComparison.Ordinal
-                    ) {
+                    if !string.Equals(configScope, "local", StringComparison.Ordinal) &&
+                        !string.Equals(configScope, "worktree", StringComparison.Ordinal) {
                         continue
                     }
                     let entry = fields[i + 1]
@@ -85,10 +82,8 @@ internal shared class RepositoryGitMetadata {
                     let key = entry.Substring(0, separator)
                     if !key.StartsWith("url.", StringComparison.Ordinal) ||
                         (
-                            !key.EndsWith(".insteadof", StringComparison.Ordinal) && !key.EndsWith(
-                                ".pushinsteadof",
-                                StringComparison.Ordinal
-                            )
+                            !key.EndsWith(".insteadof", StringComparison.Ordinal) &&
+                                !key.EndsWith(".pushinsteadof", StringComparison.Ordinal)
                         ) {
                         continue
                     }
@@ -111,9 +106,9 @@ internal shared class RepositoryGitMetadata {
                     "A source subdirectory cannot preserve repository-relative version history."
             )
         }
-        if prefix.TimedOut || Directory.Exists(Path.Combine(source, ".git")) || File.Exists(
-            Path.Combine(source, ".git")
-        ) {
+        if prefix.TimedOut ||
+            Directory.Exists(Path.Combine(source, ".git")) ||
+            File.Exists(Path.Combine(source, ".git")) {
             throw InvalidOperationException("Cannot read source Git metadata: " + prefix.Output)
         }
         // An archive has no source history. Do not use the destination's parent history.

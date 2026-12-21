@@ -478,10 +478,8 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         )
         let binderDiags = baseDiags
             .Where(
-                (d Diagnostic) -> d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                    "Binder.gs",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                (d Diagnostic) -> d.Location.FileName != nil &&
+                    d.Location.FileName!!.EndsWith("Binder.gs", StringComparison.OrdinalIgnoreCase)
             )
             .Take(5)
             .ToList()

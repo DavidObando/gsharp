@@ -29,9 +29,8 @@ class Issue4313ReferenceReceiverCallvirtTests {
         Assert.Contains(vectorLengthInstructions, (instruction IlInstruction) -> instruction.OpCode == OpCodes.Ldlen)
         Assert.DoesNotContain(
             vectorLengthInstructions,
-            (instruction IlInstruction) -> (instruction.MetadataToken != nil) && vectorLength.Module.ResolveMethod(
-                instruction.MetadataToken!!
-            ) is MethodInfo called &&
+            (instruction IlInstruction) -> (instruction.MetadataToken != nil) &&
+                vectorLength.Module.ResolveMethod(instruction.MetadataToken!!) is MethodInfo called &&
                 called.DeclaringType == typeof(Array) &&
                 called.Name == "get_Length"
         )
@@ -77,7 +76,7 @@ public func RectangularIndexControl4313(value [,]int32) int32 -> value[0, 0]`
 
         private func AssertNullReceiverThrows(assembly Assembly, methodName string, arguments ...object?) {
             let invocation = Assert.Throws[TargetInvocationException](
-                func () object? {
+                func() object? {
                     return GetMethod(assembly, methodName).Invoke(nil, arguments)
                 }
             )
@@ -111,7 +110,7 @@ public func RectangularIndexControl4313(value [,]int32) int32 -> value[0, 0]`
         private func GetMethod(assembly Assembly, methodName string) MethodInfo -> assembly
             .GetTypes()
             .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                 }
             )

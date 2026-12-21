@@ -351,10 +351,8 @@ class TestParityAllowList {
             if test.Length == 0 {
                 return false
             }
-            return string.Equals(normalizedReported, test, StringComparison.Ordinal) || normalizedReported.EndsWith(
-                "." + test,
-                StringComparison.Ordinal
-            )
+            return string.Equals(normalizedReported, test, StringComparison.Ordinal) ||
+                normalizedReported.EndsWith("." + test, StringComparison.Ordinal)
         }
     }
 }

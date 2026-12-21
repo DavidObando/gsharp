@@ -452,9 +452,8 @@ internal shared class MethodBodyHandleQueries {
         if type == nil {
             return false
         }
-        return MetadataTypeSymbolQueries.IsImportedInterface(type) || Conversion.IsInterfaceLikeType(
-            type.StripToBareShape()
-        )
+        return MetadataTypeSymbolQueries.IsImportedInterface(type) ||
+            Conversion.IsInterfaceLikeType(type.StripToBareShape())
     }
 
     /// Tells whether boxing a value type is required when converting to [`type`](paramref).
@@ -491,11 +490,8 @@ internal shared class MethodBodyHandleQueries {
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
             let fullName = clr.FullName
-            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) || string.Equals(
-                fullName,
-                "System.MulticastDelegate",
-                StringComparison.Ordinal
-            )
+            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) ||
+                string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal)
         }
         return false
     }
@@ -598,11 +594,9 @@ internal shared class MethodBodyHandleQueries {
             isVariant = !(isVoid && arity == 0)
             return true
         }
-        if type is MetadataTypeSymbol md && IsCoreBclAssemblyIdentity(md.Module.Identity) && string.Equals(
-            md.FullName,
-            "System.Action",
-            StringComparison.Ordinal
-        ) {
+        if type is MetadataTypeSymbol md &&
+            IsCoreBclAssemblyIdentity(md.Module.Identity) &&
+            string.Equals(md.FullName, "System.Action", StringComparison.Ordinal) {
             isVoid = true
             paramTypes = ImmutableArray[TypeSymbol].Empty
             returnType = TypeSymbol.Void
@@ -668,9 +662,8 @@ internal shared class MethodBodyHandleQueries {
             !TryExtractDelegateInvokeShape(tgt, out var tgtParams, out var tgtRet) {
             return false
         }
-        if srcParams.Length != tgtParams.Length || FunctionTypeSymbol.IsVoidReturn(
-            srcRet
-        ) != FunctionTypeSymbol.IsVoidReturn(tgtRet) {
+        if srcParams.Length != tgtParams.Length ||
+            FunctionTypeSymbol.IsVoidReturn(srcRet) != FunctionTypeSymbol.IsVoidReturn(tgtRet) {
             return false
         }
         var delegateImageSet ReferenceImageSet? = nil
@@ -839,9 +832,8 @@ internal shared class MethodBodyHandleQueries {
         return bare is ImportedTypeSymbol imp &&
             imp.OpenDefinition != nil &&
             imp.HasSubstitutableTypeArgument &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) && ClrTypeUtilities.IsDelegateType(
-            impClr
-        )
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) &&
+            ClrTypeUtilities.IsDelegateType(impClr)
     }
 
     /// Tells whether [`type`](paramref) is a non-value imported or built-in reference type.
@@ -880,10 +872,8 @@ internal shared class MethodBodyHandleQueries {
         if bare is ImportedTypeSymbol importedReference {
             return importedReference.OpenDefinition?.IsValueType == false ||
                 (
-                    importedReference.OpenDefinition == nil && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                        importedReference,
-                        out var clr
-                    ) &&
+                    importedReference.OpenDefinition == nil &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(importedReference, out var clr) &&
                         !clr.IsValueType &&
                         !clr.IsArray
                 )
@@ -897,7 +887,8 @@ internal shared class MethodBodyHandleQueries {
         if bare is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol or MetadataArrayTypeSymbol {
             return true
         }
-        return bare is ImportedTypeSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+        return bare is ImportedTypeSymbol &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
             clr.IsArray
     }
 
@@ -1018,9 +1009,14 @@ internal shared class MethodBodyHandleQueries {
             return IsArraySupertypeFullName(md.FullName)
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
-            return clr.IsSameAs(typeof(object)) || clr.IsSameAs(typeof(Array)) || clr.IsSameAs(typeof(IEnumerable)) ||
-                clr.IsSameAs(typeof(ICollection)) || clr.IsSameAs(typeof(IList)) || clr.IsSameAs(typeof(ICloneable)) ||
-                clr.IsSameAs(typeof(IStructuralComparable)) || clr.IsSameAs(typeof(IStructuralEquatable))
+            return clr.IsSameAs(typeof(object)) ||
+                clr.IsSameAs(typeof(Array)) ||
+                clr.IsSameAs(typeof(IEnumerable)) ||
+                clr.IsSameAs(typeof(ICollection)) ||
+                clr.IsSameAs(typeof(IList)) ||
+                clr.IsSameAs(typeof(ICloneable)) ||
+                clr.IsSameAs(typeof(IStructuralComparable)) ||
+                clr.IsSameAs(typeof(IStructuralEquatable))
         }
         return false
     }
@@ -1030,21 +1026,12 @@ internal shared class MethodBodyHandleQueries {
         "System.Array",
         StringComparison.Ordinal
     ) ||
-        string.Equals(fullName, "System.Collections.IEnumerable", StringComparison.Ordinal) || string.Equals(
-        fullName,
-        "System.Collections.ICollection",
-        StringComparison.Ordinal
-    ) ||
-        string.Equals(fullName, "System.Collections.IList", StringComparison.Ordinal) || string.Equals(
-        fullName,
-        "System.ICloneable",
-        StringComparison.Ordinal
-    ) ||
-        string.Equals(fullName, "System.Collections.IStructuralComparable", StringComparison.Ordinal) || string.Equals(
-        fullName,
-        "System.Collections.IStructuralEquatable",
-        StringComparison.Ordinal
-    )
+        string.Equals(fullName, "System.Collections.IEnumerable", StringComparison.Ordinal) ||
+        string.Equals(fullName, "System.Collections.ICollection", StringComparison.Ordinal) ||
+        string.Equals(fullName, "System.Collections.IList", StringComparison.Ordinal) ||
+        string.Equals(fullName, "System.ICloneable", StringComparison.Ordinal) ||
+        string.Equals(fullName, "System.Collections.IStructuralComparable", StringComparison.Ordinal) ||
+        string.Equals(fullName, "System.Collections.IStructuralEquatable", StringComparison.Ordinal)
 
     /// Returns the built-in primitive (cref:SpecialType) of [`type`](paramref), or `SpecialType.None`.
     /// Never unwraps value-type `Nullable<V>` and never matches enums.
@@ -1397,7 +1384,8 @@ internal shared class MethodBodyHandleQueries {
         }
         let hasSymbolicArgs = (src is ImportedTypeSymbol srcImp && !srcImp.TypeArguments.IsDefaultOrEmpty) ||
             (dst is ImportedTypeSymbol dstImp && !dstImp.TypeArguments.IsDefaultOrEmpty)
-        if !hasSymbolicArgs && MetadataTypeSymbolQueries.TryGetLegacyClrType(src, out var srcClr) &&
+        if !hasSymbolicArgs &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(src, out var srcClr) &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(dst, out var dstClr) {
             if !srcClr.IsValueType && !dstClr.IsValueType && ClrTypeUtilities.IsAssignableByName(dstClr, srcClr) {
                 return true
@@ -1537,16 +1525,10 @@ internal shared class MethodBodyHandleQueries {
 
     private func IsCoreBclAssemblyIdentity(identity AssemblyIdentity) bool {
         let simpleName = identity.Name
-        if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) && !string.Equals(
-            simpleName,
-            "System.Private.CoreLib",
-            StringComparison.OrdinalIgnoreCase
-        ) &&
-            !string.Equals(simpleName, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase) && !string.Equals(
-            simpleName,
-            "mscorlib",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(simpleName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(simpleName, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) {
             return false
         }
         let token = identity.PublicKeyToken
@@ -1666,7 +1648,8 @@ internal shared class MethodBodyHandleQueries {
             if parameters.Length != 2 {
                 continue
             }
-            if parameters[0].Type is PointerTypeSymbol ptr && MetadataTypeSymbolQueries.IsVoidType(ptr.PointeeType) &&
+            if parameters[0].Type is PointerTypeSymbol ptr &&
+                MetadataTypeSymbolQueries.IsVoidType(ptr.PointeeType) &&
                 TryGetBuiltInPrimitiveSpecialType(parameters[1].Type) == SpecialType.Int32 {
                 ctor = candidate
                 return true
@@ -1688,10 +1671,8 @@ internal shared class MethodBodyHandleQueries {
         if TryGetMetadataDefinition(stringType, out var directDef) {
             def = directDef
         } else if TryFindAnyOwnerImageSet(sourceType, out var imageSet) {
-            let resolved = imageSet.WellKnown.TryGet("System.String") ?? imageSet.TryResolveVisibleName(
-                "System.String",
-                false
-            )
+            let resolved = imageSet.WellKnown.TryGet("System.String") ??
+                imageSet.TryResolveVisibleName("System.String", false)
             if resolved != nil {
                 def = imageSet.GetTypeSymbol(resolved)
             }

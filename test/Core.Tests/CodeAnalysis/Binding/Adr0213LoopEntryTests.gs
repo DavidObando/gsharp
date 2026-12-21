@@ -448,7 +448,7 @@ func Main() { }`}, EmittedOracleOptions{References: []string{fixture.AssemblyPat
     shared {
         func Rows() IEnumerable[[]object] {
             let rows = List[[]object]()
-            let Add = func (name string, source string, expectedErrors string) {
+            let Add = func(name string, source string, expectedErrors string) {
                 rows.Add([]object{name, source, expectedErrors})
             }
             Add("exit-gain-no-break (R7 f)", `package T

@@ -331,7 +331,8 @@ internal partial class MethodBodyEmitter {
                 this.il.Token(this.ResolveElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
-            if isValueNullable || MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
+            if isValueNullable ||
+                MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
                 cp.Value.Type.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(
@@ -1105,7 +1106,7 @@ internal partial class MethodBodyEmitter {
             wantSetter: false
         ) ??
             throw InvalidOperationException("Indexable list pattern indexer has no public getter.")
-        let EmitLength = func () {
+        let EmitLength = func() {
             loadReceiver()
             this.il.OpCode(
                 if receiverIsValueType {
@@ -1116,7 +1117,7 @@ internal partial class MethodBodyEmitter {
             )
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(lengthGetter, lp.Type))
         }
-        let EmitElementAt = func (loadIndex() -> void) {
+        let EmitElementAt = func(loadIndex() -> void) {
             loadReceiver()
             loadIndex()
             this.il.OpCode(
@@ -1133,7 +1134,7 @@ internal partial class MethodBodyEmitter {
                 this.EmitErasedObjectReturnWidening(itemGetter.ReturnType, lp.ElementType)
             }
         }
-        let EmitElementPattern = func (index int32, loadIndex() -> void) {
+        let EmitElementPattern = func(index int32, loadIndex() -> void) {
             let element = lp.Elements[index]
             if lp.ElementVariables[index] is not{} value {
                 this.EmitPattern(element, () -> EmitElementAt(loadIndex), lp.ElementType, failLabel)

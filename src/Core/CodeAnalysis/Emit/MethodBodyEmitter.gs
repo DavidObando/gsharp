@@ -589,7 +589,7 @@ internal partial class MethodBodyEmitter {
     /// @param sourceFn The source function type.
     /// @returns `true` when the target is the natural shape.
     private func IsNaturalDelegateShapeOf(target Type?, sourceFn FunctionTypeSymbol) bool {
-        let OpenDefinition = func (type Type) Type {
+        let OpenDefinition = func(type Type) Type {
             return if type.IsGenericType && !type.IsGenericTypeDefinition {
                 type.GetGenericTypeDefinition()
             } else {
@@ -1315,9 +1315,8 @@ internal partial class MethodBodyEmitter {
 
         private func IsExplicitUnboxingSourceType(type TypeSymbol) bool {
             let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type.StripToBareShape())
-            return MetadataTypeSymbolQueries.IsObjectType(bare) || MethodBodyHandleQueries.IsValueTypeOrEnumBase(
-                bare
-            ) ||
+            return MetadataTypeSymbolQueries.IsObjectType(bare) ||
+                MethodBodyHandleQueries.IsValueTypeOrEnumBase(bare) ||
                 IsInterfaceSourceType(bare)
         }
 
@@ -1385,7 +1384,9 @@ internal partial class MethodBodyEmitter {
                     }
                 }
             }
-            if a != nil && !(a is TypeParameterSymbol) && Conversion.IsReferenceLikeTarget(a) &&
+            if a != nil &&
+                !(a is TypeParameterSymbol) &&
+                Conversion.IsReferenceLikeTarget(a) &&
                 MetadataTypeSymbolQueries.IsObjectType(b) {
                 return true
             }
@@ -1394,7 +1395,8 @@ internal partial class MethodBodyEmitter {
                 aSliceToSeq.ElementType == bSeqFromSlice.ElementType {
                 return true
             }
-            if a != nil && SequenceTypeSymbol.TryGetEnumerableInterfaceShape(a, out var aEnumerableDefinition, out _) &&
+            if a != nil &&
+                SequenceTypeSymbol.TryGetEnumerableInterfaceShape(a, out var aEnumerableDefinition, out _) &&
                 aEnumerableDefinition?.FullName == "System.Collections.Generic.IEnumerable`1" &&
                 MetadataTypeSymbolQueries.HasFullName(b, "System.Collections.IEnumerable") {
                 return true
@@ -1411,10 +1413,8 @@ internal partial class MethodBodyEmitter {
             if a is StructSymbol srcClass && srcClass.IsClass && b is InterfaceSymbol targetIface {
                 for c in srcClass.GetHierarchy() {
                     for iface in c.Interfaces {
-                        if iface == targetIface || Conversion.IsVarianceCompatibleInterfaceConversion(
-                            iface,
-                            targetIface
-                        ) {
+                        if iface == targetIface ||
+                            Conversion.IsVarianceCompatibleInterfaceConversion(iface, targetIface) {
                             return true
                         }
                     }
@@ -1469,11 +1469,8 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             let fullName = type.FullName
-            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) || string.Equals(
-                fullName,
-                "System.MulticastDelegate",
-                StringComparison.Ordinal
-            )
+            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) ||
+                string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal)
         }
 
         private func IsUnsignedOrChar(t TypeSymbol) bool {

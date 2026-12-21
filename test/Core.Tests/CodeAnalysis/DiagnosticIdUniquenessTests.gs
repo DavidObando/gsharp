@@ -184,7 +184,7 @@ open class DiagnosticIdUniquenessTests {
         let expectedSeverities = GetDescriptorFields()
             .Select((field FieldInfo) -> cast[GSharp.Core.CodeAnalysis.DiagnosticDescriptor](field.GetValue(nil)))
             .ToDictionary(
-                func (descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) string {
+                func(descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) string {
                     return descriptor.Id
                 },
                 (descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) -> descriptor.Severity.ToString(),
@@ -289,7 +289,7 @@ open class DiagnosticIdUniquenessTests {
             Assert.True(conflictingSeverities.Length == 0, ("$referencePath" + ` documents diagnostics with conflicting severities:
 `) + string.Join("\n", conflictingSeverities))
             let documentedSeverities = documentedSeverityGroups.ToDictionary(
-                func (group IGrouping[string, Match]) string {
+                func(group IGrouping[string, Match]) string {
                     return group.Key
                 },
                 (group IGrouping[string, Match]) -> NormalizeDocumentedSeverity(group.First()),
@@ -318,7 +318,7 @@ open class DiagnosticIdUniquenessTests {
 `) + (`Severity mismatches in ` + "$referencePath" + `:
 ` + "${string.Join("\n", mismatched)}"))
             return documentedSeverityGroups.ToDictionary(
-                func (group IGrouping[string, Match]) string {
+                func(group IGrouping[string, Match]) string {
                     return group.Key
                 },
                 (group IGrouping[string, Match]) -> NormalizeDocumentedRow(group.Single()),
@@ -396,10 +396,8 @@ open class DiagnosticIdUniquenessTests {
             }
         }
 
-        private func IsGsId(value string?) bool -> value!!.Length == 6 && value!!.StartsWith(
-            "GS",
-            StringComparison.Ordinal
-        ) &&
+        private func IsGsId(value string?) bool -> value!!.Length == 6 &&
+            value!!.StartsWith("GS", StringComparison.Ordinal) &&
             value!![2 ..].All(char.IsDigit)
 
         private func GetSimpleName(expression Microsoft.CodeAnalysis.SyntaxNode) string -> switch expression {
@@ -410,12 +408,9 @@ open class DiagnosticIdUniquenessTests {
         }
 
         private func GetEnclosingMemberName(node Microsoft.CodeAnalysis.SyntaxNode) string {
-            for var current Microsoft
-                .CodeAnalysis
-                .SyntaxNode? = node.Parent;
+            for var current Microsoft.CodeAnalysis.SyntaxNode? = node.Parent;
                 current != nil;
-                current = current!!
-                .Parent {
+                current = current!!.Parent {
                 switch current {
                     case method is MethodDeclarationSyntax {
                         return method.Identifier.ValueText

@@ -174,7 +174,8 @@ open class IlVerifierTests {
                 Assert.Equal(uint8(0x1A), bytes[code + 14])
                 bytes[code + 14] = uint8(0x1B)
             } else {
-                let name = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.String) +
+                let name = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.String) +
                     MetadataTokens.GetHeapOffset(method.Name)
                 bytes[name + 1] = uint8('u')
             }
@@ -372,7 +373,8 @@ open class IlVerifierTests {
                                 signature[2] == uint8(0x10)
                         }
                     )
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.MethodDef) +
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.MethodDef) +
                     (MetadataTokens.GetRowNumber(target) - 1) * md.GetTableRowSize(TableIndex.MethodDef)
                 Assert.Equal(
                     2,
@@ -397,7 +399,8 @@ open class IlVerifierTests {
                 )
             } else if mutant == 4 {
                 let owner = md.GetTypeDefinition(method.GetDeclaringType()).GetFields().First()
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.Field) +
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.Field) +
                     (MetadataTokens.GetRowNumber(owner) - 1) * md.GetTableRowSize(TableIndex.Field)
                 let flags = BitConverter.ToUInt16(bytes, row) | uint16(FieldAttributes.Static)
                 Array.Copy(BitConverter.GetBytes(flags), 0, bytes, row, 2)
@@ -407,7 +410,8 @@ open class IlVerifierTests {
                 } else {
                     md.GetAssemblyReference(md.AssemblyReferences.First()).Name
                 }
-                let offset = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.String) +
+                let offset = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.String) +
                     MetadataTokens.GetHeapOffset(name)
                 bytes[offset] = uint8('X')
             }
@@ -558,8 +562,10 @@ open class IlVerifierTests {
                     (md.GetMethodDefinition(h).Attributes & MethodAttributes.Abstract) != 0
             )
             if mutant < 2 {
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.MethodDef) +
-                    (MetadataTokens.GetRowNumber(slotHandle) - 1) * md.GetTableRowSize(TableIndex.MethodDef) + 6
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.MethodDef) +
+                    (MetadataTokens.GetRowNumber(slotHandle) - 1) * md.GetTableRowSize(TableIndex.MethodDef) +
+                    6
                 let flags = BitConverter.ToUInt16(bytes, row)
                 let remove = if mutant == 0 {
                     MethodAttributes.Static
@@ -585,16 +591,16 @@ open class IlVerifierTests {
                 let unrelated = md.TypeDefinitions.Single(
                     (h TypeDefinitionHandle) -> md.GetString(md.GetTypeDefinition(h).Name) == "P"
                 )
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(
-                    TableIndex.GenericParamConstraint
-                ) +
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.GenericParamConstraint) +
                     2
                 Array.Copy(BitConverter.GetBytes(uint16(MetadataTokens.GetRowNumber(unrelated) << 2)), 0, bytes, row, 2)
             } else {
                 let signature = md.GetMethodDefinition(slotHandle).Signature
                 let length = md.GetBlobBytes(signature).Length
                 Assert.InRange(length, 1, 127)
-                let blob = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.Blob) +
+                let blob = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.Blob) +
                     MetadataTokens.GetHeapOffset(signature)
                 Assert.Equal(uint8(length), bytes[blob])
                 Assert.Equal(uint8(0), bytes[blob + 1])
@@ -1041,7 +1047,7 @@ public static class Holder
         let assemblyPath = typeof(IlVerifierTests).Assembly.Location
         let stopwatch = Stopwatch.StartNew()
         let exception = Assert.Throws[XunitException](
-            func () object? {
+            func() object? {
                 return IlVerifier.RunProcess(
                     CreateChildProcess(
                         "[Console]::Out.Write('timeout-stdout'); [Console]::Error.Write('timeout-stderr'); Start-Sleep -Seconds 6",
@@ -1108,7 +1114,7 @@ public static class Holder
         try {
             let stopwatch = Stopwatch.StartNew()
             let exception = Assert.Throws[XunitException](
-                func () object? {
+                func() object? {
                     return IlVerifier.RunProcess(
                         CreateChildProcess(
                             string.Empty,

@@ -277,13 +277,13 @@ class Api {
 
         private func Describe(value object?) string {
             let type = value!!.GetType()
-            return type.GetField("First")!!.GetValue(value)?.ToString() + "/" + type.GetField("Second")!!
-                .GetValue(value)
-                ?.ToString() +
+            return type.GetField("First")!!.GetValue(value)?.ToString() +
                 "/" +
-                type.GetMethod("Read")!!.Invoke(value, nil)?.ToString() + "/" + type.GetField("Extra")!!
-                .GetValue(value)
-                ?.ToString()
+                type.GetField("Second")!!.GetValue(value)?.ToString() +
+                "/" +
+                type.GetMethod("Read")!!.Invoke(value, nil)?.ToString() +
+                "/" +
+                type.GetField("Extra")!!.GetValue(value)?.ToString()
         }
 
         private func EmitNative(directory string) string {

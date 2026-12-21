@@ -96,10 +96,8 @@ class Issue3920Gsa0002ImportedOperandDispatchTests : IDisposable {
         Assert.DoesNotContain("CalledFunction.Type", printed, StringComparison.Ordinal)
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "TargetMethod.ReturnType",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("TargetMethod.ReturnType", StringComparison.Ordinal)
         )
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         AssertBinds(printed)

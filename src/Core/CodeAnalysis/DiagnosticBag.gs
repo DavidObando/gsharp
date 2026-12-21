@@ -234,7 +234,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         let start = Math.Clamp(startCount, 0, diagnostics.Count)
         for var i = start; i < diagnostics.Count; i++ {
             let diagnostic = diagnostics[i]
-            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+            if !cascadeSuppressed.Contains(diagnostic) &&
+                !reboundSuppressed.Contains(diagnostic) &&
                 diagnostic.Severity == DiagnosticSeverity.Error {
                 return true
             }
@@ -400,10 +401,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         for diagnostic in unsuppressed {
             if diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id {
                 hasUnableToFindFunction = true
-            } else if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(
-                diagnostic,
-                out _
-            ) {
+            } else if diagnostic.Severity == DiagnosticSeverity.Error &&
+                LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
                 mismatches ??= List[Diagnostic]()
                 mismatches.Add(diagnostic)
             }
@@ -448,7 +447,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         var found Diagnostic? = nil
         for var i = start; i < diagnostics.Count; i++ {
             let diagnostic = diagnostics[i]
-            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+            if !cascadeSuppressed.Contains(diagnostic) &&
+                !reboundSuppressed.Contains(diagnostic) &&
                 diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
                 object.ReferenceEquals(diagnostic.Location.Text, callLocation.Text) &&
                 diagnostic.Location.Span.Start == callLocation.Span.Start &&
@@ -464,7 +464,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             return true
         }
         for diagnostic in diagnostics {
-            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+            if !cascadeSuppressed.Contains(diagnostic) &&
+                !reboundSuppressed.Contains(diagnostic) &&
                 diagnostic.Severity == DiagnosticSeverity.Error &&
                 IsArgumentCascadeOf(found, diagnostic) {
                 return false
@@ -479,7 +480,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if !LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) {
             return false
         }
-        return marked is TextLocation call && object.ReferenceEquals(call.Text, callLocation.Text) &&
+        return marked is TextLocation call &&
+            object.ReferenceEquals(call.Text, callLocation.Text) &&
             call.Span.Start == callLocation.Span.Start &&
             call.Span.Length == callLocation.Span.Length
     }
@@ -518,7 +520,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             return false
         }
         let owner = candidate.Location
-        return marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+        return marked is TextLocation call &&
+            object.ReferenceEquals(other.Location.Text, owner.Text) &&
             object.ReferenceEquals(call.Text, owner.Text) &&
             other.Location.Span.Start >= owner.Span.Start &&
             other.Location.Span.End <= owner.Span.End &&
@@ -569,8 +572,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                         continue
                     }
                     let candidate = entry.Diagnostic
-                    if !reboundSuppressed.Contains(candidate) && !cascadeSuppressed.Contains(candidate) &&
-                        frame.MatchesOwner(candidate) && AreEquivalent(candidate, diagnostic) {
+                    if !reboundSuppressed.Contains(candidate) &&
+                        !cascadeSuppressed.Contains(candidate) &&
+                        frame.MatchesOwner(candidate) &&
+                        AreEquivalent(candidate, diagnostic) {
                         frame.Consume(entry.Serial)
                         return
                     }
@@ -705,9 +710,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             return stack[stack.Count - 1]
         }
         if callFrames is {Count: > 0} {
-            return ArgumentPremise(location) ?? CalleePremise(location) ?? PrefixBindingContext.ProvisionalPremise(
-                location
-            )
+            return ArgumentPremise(location) ??
+                CalleePremise(location) ??
+                PrefixBindingContext.ProvisionalPremise(location)
         }
         return PrefixBindingContext.ProvisionalPremise(location)
     }
@@ -856,10 +861,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
             if PrefixBindingContext.LaterGlobalCanHide(frame.Syntax) &&
                 !(
-                    frame.Syntax is CallExpressionSyntax simpleCall && PrefixBindingContext.HasTopLevelFunction(
-                        cut,
-                        simpleCall.Identifier.ValueText
-                    )
+                    frame.Syntax is CallExpressionSyntax simpleCall &&
+                        PrefixBindingContext.HasTopLevelFunction(cut, simpleCall.Identifier.ValueText)
                 ) {
                 return PrefixPremise.LaterOverload
             }
@@ -943,14 +946,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     }
 
     private func IsStandaloneTypeReceiverDiagnostic(descriptor DiagnosticDescriptor) bool ->
-    object.ReferenceEquals(descriptor, DiagnosticDescriptors.UndefinedVariable) || object.ReferenceEquals(
-        descriptor,
-        DiagnosticDescriptors.NotAVariable
-    ) ||
-        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindType) || object.ReferenceEquals(
-        descriptor,
-        DiagnosticDescriptors.UnableToFindMember
-    ) ||
+    object.ReferenceEquals(descriptor, DiagnosticDescriptors.UndefinedVariable) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.NotAVariable) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindType) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindMember) ||
         object.ReferenceEquals(descriptor, DiagnosticDescriptors.ExpressionMustHaveValue)
 
     // ADR-0225: a report for a failed lookup. A premise of the binder wins. Otherwise the open

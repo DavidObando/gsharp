@@ -589,10 +589,8 @@ partial class SemanticModel {
     private func DepthOf(member Symbol, hierarchy List[StructSymbol]) int32 {
         let owner = member.ContainingType
         for var depth = 0; depth < hierarchy.Count; depth++ {
-            if object.ReferenceEquals(hierarchy[depth], owner) || object.ReferenceEquals(
-                hierarchy[depth].Definition,
-                owner
-            ) {
+            if object.ReferenceEquals(hierarchy[depth], owner) ||
+                object.ReferenceEquals(hierarchy[depth].Definition, owner) {
                 return depth
             }
         }
@@ -616,12 +614,11 @@ partial class SemanticModel {
         }
         if accessibility == Accessibility.Private {
             let owner = member.ContainingType
-            return owner == nil || object.ReferenceEquals(owner, current) ||
+            return owner == nil ||
+                object.ReferenceEquals(owner, current) ||
                 (
-                    current is StructSymbol{Definition: not nil} definition && object.ReferenceEquals(
-                        owner,
-                        definition.Definition
-                    )
+                    current is StructSymbol{Definition: not nil} definition &&
+                        object.ReferenceEquals(owner, definition.Definition)
                 )
         }
         return true
@@ -778,9 +775,8 @@ partial class SemanticModel {
                     // The span of a merged node runs from its first part to its last member, so it also
                     // covers what is declared between its parts (types, a merged `shared` block): the
                     // extents of its parts decide, and they win over a span that merely overlaps them (#5455).
-                    if exact == nil && extents.Any(
-                        (extent TextSpan) -> extent.Start <= position && position < extent.End
-                    ) {
+                    if exact == nil &&
+                        extents.Any((extent TextSpan) -> extent.Start <= position && position < extent.End) {
                         exact = child
                     } else if extents.Any((extent TextSpan) -> extent.End == position) {
                         touching = child
@@ -821,10 +817,8 @@ partial class SemanticModel {
         let result = List[TextSpan]()
         for extent in extents {
             // An unnamed tree has no path to compare: its text identifies it.
-            if object.ReferenceEquals(extent.Text, syntaxTree.Text) || SourcePathIdentity.AreSame(
-                extent.FileName,
-                syntaxTree.Text?.FileName
-            ) {
+            if object.ReferenceEquals(extent.Text, syntaxTree.Text) ||
+                SourcePathIdentity.AreSame(extent.FileName, syntaxTree.Text?.FileName) {
                 result.Add(extent.Span)
             }
         }
@@ -1212,9 +1206,8 @@ partial class SemanticModel {
                     }
                     if imported.Count > 1 {
                         let firstTarget = ResolvedTypeTarget(imported[0])
-                        if firstTarget != nil && imported.All(
-                            (s Symbol) -> object.ReferenceEquals(ResolvedTypeTarget(s), firstTarget)
-                        ) {
+                        if firstTarget != nil &&
+                            imported.All((s Symbol) -> object.ReferenceEquals(ResolvedTypeTarget(s), firstTarget)) {
                             selected.Add(imported[0])
                         }
                         continue
@@ -1257,11 +1250,9 @@ partial class SemanticModel {
             globalName string,
             symbol Symbol
         ) {
-            if IsListable(globalName) && byName.TryAdd(globalName, symbol) && string.Equals(
-                globalName,
-                symbol.Name,
-                StringComparison.Ordinal
-            ) {
+            if IsListable(globalName) &&
+                byName.TryAdd(globalName, symbol) &&
+                string.Equals(globalName, symbol.Name, StringComparison.Ordinal) {
                 ordered.Add((globalName, symbol))
             }
         }
@@ -1374,10 +1365,8 @@ partial class SemanticModel {
             }
             for declaredInterface in members.MemberBearingInterfaces {
                 for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
-                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                        fieldDecl.SyntaxTree,
-                        tree
-                    ) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl &&
+                        object.ReferenceEquals(fieldDecl.SyntaxTree, tree) {
                         RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
@@ -1395,18 +1384,14 @@ partial class SemanticModel {
                     )
                 }
                 for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
-                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                        fieldDecl.SyntaxTree,
-                        tree
-                    ) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl &&
+                        object.ReferenceEquals(fieldDecl.SyntaxTree, tree) {
                         RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
                 for constructor in aggregate.ExplicitConstructors {
-                    if constructor.Declaration is {} constructorDeclaration && object.ReferenceEquals(
-                        constructorDeclaration.SyntaxTree,
-                        tree
-                    ) {
+                    if constructor.Declaration is {} constructorDeclaration &&
+                        object.ReferenceEquals(constructorDeclaration.SyntaxTree, tree) {
                         RecordParameterTypeClauses(
                             constructorDeclaration.Parameters.ToArray(),
                             constructor.Parameters,
@@ -1512,10 +1497,8 @@ partial class SemanticModel {
                         }
                     }
                     case parameterSyntax is ParameterSyntax {
-                        if parameterSyntax.Identifier is {} paramId && declaredBySyntax.TryGetValue(
-                            paramId,
-                            out var symbol
-                        ) &&
+                        if parameterSyntax.Identifier is {} paramId &&
+                            declaredBySyntax.TryGetValue(paramId, out var symbol) &&
                             symbol is VariableSymbol variable {
                             RecordTypeClause(parameterSyntax.Type, variable.Type, record)
                         }

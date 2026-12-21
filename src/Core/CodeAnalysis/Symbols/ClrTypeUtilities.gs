@@ -148,10 +148,8 @@ shared class ClrTypeUtilities {
             CompilationMeasurements.Count("metadata.definition-scans")
             for candidate in EnumerateMetadataDefinitions(type, member, flags, safeEnumeration) {
                 CompilationMeasurements.Count("metadata.definition-members")
-                if candidate.MetadataToken == member.MetadataToken && object.ReferenceEquals(
-                    candidate.Module,
-                    member.Module
-                ) {
+                if candidate.MetadataToken == member.MetadataToken &&
+                    object.ReferenceEquals(candidate.Module, member.Module) {
                     return candidate
                 }
             }
@@ -203,11 +201,8 @@ shared class ClrTypeUtilities {
     }
 
     private func MatchesTokenlessMetadataDefinition(candidate MemberInfo, member MemberInfo) bool {
-        if candidate.MemberType != member.MemberType || !string.Equals(
-            candidate.Name,
-            member.Name,
-            StringComparison.Ordinal
-        ) {
+        if candidate.MemberType != member.MemberType ||
+            !string.Equals(candidate.Name, member.Name, StringComparison.Ordinal) {
             return false
         }
         if candidate is MethodInfo candidateMethod && member is MethodInfo memberMethod {
@@ -325,7 +320,9 @@ shared class ClrTypeUtilities {
                 return true
             }
         }
-        if target.IsArray && source.IsArray && target.GetArrayRank() == source.GetArrayRank() &&
+        if target.IsArray &&
+            source.IsArray &&
+            target.GetArrayRank() == source.GetArrayRank() &&
             target.IsSZArray == source.IsSZArray &&
             IsReferenceTypeForVariance(target.GetElementType()) &&
             IsReferenceTypeForVariance(source.GetElementType()) {
@@ -437,11 +434,8 @@ shared class ClrTypeUtilities {
     func IsDelegateType(type Type?) bool {
         for var t Type? = type; t != nil; t = SafeGetBaseType(t) {
             let fullName = t.FullName
-            if string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal) || string.Equals(
-                fullName,
-                "System.Delegate",
-                StringComparison.Ordinal
-            ) {
+            if string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal) ||
+                string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) {
                 return true
             }
         }
@@ -540,10 +534,8 @@ shared class ClrTypeUtilities {
     /// Whether [`member`](paramref) was produced by a `System.Reflection.MetadataLoadContext`.
     /// @param member The reflection object to inspect.
     /// @returns `true` when the object belongs to the metadata load context assembly.
-    internal func IsMetadataLoadContextMember(member MemberInfo?) bool -> member != nil && object.ReferenceEquals(
-        member.GetType().Assembly,
-        metadataLoadContextAssembly
-    )
+    internal func IsMetadataLoadContextMember(member MemberInfo?) bool -> member != nil &&
+        object.ReferenceEquals(member.GetType().Assembly, metadataLoadContextAssembly)
 
     /// Whether `definition.MakeGenericType(arguments)` is certain to be rejected
     /// because a `MetadataLoadContext` definition was handed a host runtime type.
@@ -939,10 +931,8 @@ shared class ClrTypeUtilities {
             var fieldMatch FieldInfo? = nil
             var fieldAmbiguous = false
             for candidate in SafeGetFields(declaringType, flags) {
-                if !EmittedMemberNameMatches(candidate, name) || !ClrMemberVisibility.IsVisibleFromDerived(
-                    candidate,
-                    allowInternal
-                ) {
+                if !EmittedMemberNameMatches(candidate, name) ||
+                    !ClrMemberVisibility.IsVisibleFromDerived(candidate, allowInternal) {
                     continue
                 }
                 if fieldMatch != nil {
@@ -974,10 +964,8 @@ shared class ClrTypeUtilities {
                 }
             }
             for unavailable in GetUnavailableDeclaredFields(declaringType, flags) {
-                if EmittedMemberNameMatches(unavailable, name) && ClrMemberVisibility.IsVisibleFromDerived(
-                    unavailable,
-                    allowInternal
-                ) {
+                if EmittedMemberNameMatches(unavailable, name) &&
+                    ClrMemberVisibility.IsVisibleFromDerived(unavailable, allowInternal) {
                     return nil
                 }
             }
@@ -1243,7 +1231,7 @@ shared class ClrTypeUtilities {
             return Array.Empty[Type]()
         }
         let result = List[Type]()
-        let AddClr = func (clr Type?, context TypeSymbol) {
+        let AddClr = func(clr Type?, context TypeSymbol) {
             if clr == nil || !clr.IsInterface {
                 return
             }
@@ -1290,7 +1278,7 @@ shared class ClrTypeUtilities {
             (t Type) -> {
                 let result = List[Type]()
                 let visited = HashSet[Type]()
-                let Visit = func (current Type?) {
+                let Visit = func(current Type?) {
                     if current == nil || !visited.Add(current) {
                         return
                     }
@@ -1341,10 +1329,9 @@ shared class ClrTypeUtilities {
 
     @return: NotNullIfNotNull("type")
     internal func RemapHostCoreTypeToContext(type Type?, contextObject Type?) Type? {
-        if type == nil || contextObject == nil || object.ReferenceEquals(
-            contextObject.Assembly,
-            typeof(object).Assembly
-        ) {
+        if type == nil ||
+            contextObject == nil ||
+            object.ReferenceEquals(contextObject.Assembly, typeof(object).Assembly) {
             return type
         }
         if type.IsByRef {
@@ -1377,10 +1364,8 @@ shared class ClrTypeUtilities {
                 element.MakeArrayType(type.GetArrayRank())
             }
         }
-        if type.IsConstructedGenericType && object.ReferenceEquals(
-            type.GetGenericTypeDefinition().Assembly,
-            typeof(object).Assembly
-        ) {
+        if type.IsConstructedGenericType &&
+            object.ReferenceEquals(type.GetGenericTypeDefinition().Assembly, typeof(object).Assembly) {
             let openName string? = type.GetGenericTypeDefinition().FullName
             let open_ Type? = if openName == nil {
                 default(Type?)
@@ -1699,11 +1684,8 @@ shared class ClrTypeUtilities {
     private func InterfaceMatchesByName(candidate Type, target Type) bool {
         // Non-generic interfaces: direct FullName comparison.
         if !target.IsGenericType {
-            return candidate.FullName != nil && string.Equals(
-                candidate.FullName,
-                target.FullName,
-                StringComparison.Ordinal
-            )
+            return candidate.FullName != nil &&
+                string.Equals(candidate.FullName, target.FullName, StringComparison.Ordinal)
         }
         // Generic interfaces: compare the open definition's FullName (e.g.
         // `System.Collections.Generic.IEnumerable`1`) then match each
@@ -1713,11 +1695,8 @@ shared class ClrTypeUtilities {
         }
         let candidateDefinitionName = candidate.GetGenericTypeDefinition().FullName
         let targetDefinitionName = target.GetGenericTypeDefinition().FullName
-        if candidateDefinitionName == nil || !string.Equals(
-            candidateDefinitionName,
-            targetDefinitionName,
-            StringComparison.Ordinal
-        ) {
+        if candidateDefinitionName == nil ||
+            !string.Equals(candidateDefinitionName, targetDefinitionName, StringComparison.Ordinal) {
             return false
         }
         let candidateArgs = candidate.GetGenericArguments()
@@ -1785,11 +1764,8 @@ shared class ClrTypeUtilities {
             if !self.IsGenericTypeDefinition {
                 let selfDefinitionName = self.UnderlyingSystemType.GetGenericTypeDefinition().FullName
                 let otherDefinitionName = other.UnderlyingSystemType.GetGenericTypeDefinition().FullName
-                if selfDefinitionName == nil || !string.Equals(
-                    selfDefinitionName,
-                    otherDefinitionName,
-                    StringComparison.Ordinal
-                ) {
+                if selfDefinitionName == nil ||
+                    !string.Equals(selfDefinitionName, otherDefinitionName, StringComparison.Ordinal) {
                     return false
                 }
                 let aArgs = self.GetGenericArguments()
@@ -2230,7 +2206,7 @@ shared class ClrTypeUtilities {
         // inaccessible one simply doesn't hide the base member.
         var canonicalBlocked = false
         let declaredOnly = (flags & BindingFlags.DeclaredOnly) != 0
-        let FindCanonical = func () TMember? {
+        let FindCanonical = func() TMember? {
             for var declaringType Type? = type; declaringType != nil; declaringType = if declaredOnly {
                 default(Type?)
             } else {
@@ -2341,11 +2317,8 @@ shared class ClrTypeUtilities {
         if candidate is PropertyInfo candidateProp {
             let candidateIndexParams = candidateProp.GetIndexParameters()
             for existing in moreDerived {
-                if existing is not PropertyInfo existingProp || !string.Equals(
-                    existingProp.Name,
-                    candidateProp.Name,
-                    StringComparison.Ordinal
-                ) {
+                if existing is not PropertyInfo existingProp ||
+                    !string.Equals(existingProp.Name, candidateProp.Name, StringComparison.Ordinal) {
                     continue
                 }
                 let existingIndexParams = existingProp.GetIndexParameters()
@@ -2625,11 +2598,8 @@ func (type Type?) IsValueTypeSafe() bool {
     }
     try {
         let baseName string? = type.BaseType?.FullName
-        return string.Equals(baseName, "System.ValueType", StringComparison.Ordinal) || string.Equals(
-            baseName,
-            "System.Enum",
-            StringComparison.Ordinal
-        )
+        return string.Equals(baseName, "System.ValueType", StringComparison.Ordinal) ||
+            string.Equals(baseName, "System.Enum", StringComparison.Ordinal)
     } catch (NotSupportedException) {
         // Issue #2327's shape: a `TypeBuilderInstantiation` closed over an
         // in-flight definition refuses base-chain questions. Such a type is

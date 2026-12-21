@@ -838,9 +838,8 @@ open class Compilation : IDisposable {
             let reusedBase = Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
             var baseProgram BoundProgram? = forkBase ??
                 (
-                    if reusedBase != nil && Volatile.Read[BindingOptionsSnapshot?](
-                        &this.reusedBaseProgramOptions
-                    ) is {} reusedProgOpts &&
+                    if reusedBase != nil &&
+                        Volatile.Read[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions) is {} reusedProgOpts &&
                         reusedProgOpts.Matches(this) {
                         reusedBase
                     } else {
@@ -953,11 +952,12 @@ open class Compilation : IDisposable {
             ReusedGlobalScope is {} candidate &&
             !candidate.HasNativeProtocols &&
             (
-                !candidate.HasExplicitConsumerAssemblyName || string.Equals(
-                    candidate.ConsumerAssemblyName,
-                    EffectiveConsumerAssemblyName,
-                    StringComparison.Ordinal
-                )
+                !candidate.HasExplicitConsumerAssemblyName ||
+                    string.Equals(
+                        candidate.ConsumerAssemblyName,
+                        EffectiveConsumerAssemblyName,
+                        StringComparison.Ordinal
+                    )
             ) {
             candidate
         } else {
@@ -1236,11 +1236,9 @@ open class Compilation : IDisposable {
         let nearMiss FunctionSymbol? = Binder
             .GetEntryPointCandidates(bound.Functions, bound.Structs)
             .FirstOrDefault(
-                (f FunctionSymbol) -> f.Declaration != nil && f.Name != "Main" && string.Equals(
-                    f.Name,
-                    "Main",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                (f FunctionSymbol) -> f.Declaration != nil &&
+                    f.Name != "Main" &&
+                    string.Equals(f.Name, "Main", StringComparison.OrdinalIgnoreCase)
             )
         let location = if nearMiss?.Declaration is {} declaration {
             declaration.Identifier.Location
@@ -1429,9 +1427,8 @@ open class Compilation : IDisposable {
                     sharedWithForks = true
                     declarationsForFork = declarations
                     shouldTryForkReuse = true
-                } else if isBodyOnlyReuse && Volatile.Read[BoundGlobalScope?](
-                    &this.forkOriginScope
-                ) is {} savedOriginScope &&
+                } else if isBodyOnlyReuse &&
+                    Volatile.Read[BoundGlobalScope?](&this.forkOriginScope) is {} savedOriginScope &&
                     forkOriginOldTreeByNewTree is {} savedOriginMap &&
                     savedOriginMap.Count == 1 &&
                     savedOriginMap.TryGetValue(oldTree, out var savedOriginOldTree) {
@@ -1715,9 +1712,9 @@ open class Compilation : IDisposable {
             ImmutableArray.Create(newTree)
         )
         if plan.Succeeded {
-            if copyPrevOverlay && plan.Overlay is {} nextOverlay && Volatile.Read[SymbolMemberOverlay?](
-                &this.symbolOverlay
-            ) is {} prevOverlay {
+            if copyPrevOverlay &&
+                plan.Overlay is {} nextOverlay &&
+                Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay) is {} prevOverlay {
                 nextOverlay.CopyBoundStateFrom(prevOverlay)
             }
             successor.isForkCompilation = true
@@ -2001,10 +1998,9 @@ open class Compilation : IDisposable {
             // Fallback for chains that cannot use the delta program snapshot (e.g. native protocols):
             // keep the legacy body-cache reuse path intact.
             if successor.reusedBaseProgram == nil && successor.forkBaseProgram == nil {
-                if !successor.isForkCompilation && successor.ReusedGlobalScope != nil && object.ReferenceEquals(
-                    previous.SyntaxTree.Text,
-                    prefixTree.Text
-                ) &&
+                if !successor.isForkCompilation &&
+                    successor.ReusedGlobalScope != nil &&
+                    object.ReferenceEquals(previous.SyntaxTree.Text, prefixTree.Text) &&
                     successor.DirtyBodyTrees is {} dirty {
                     successor.DirtyBodyTrees = dirty.Remove(prefixTree)
                 }
@@ -2085,11 +2081,13 @@ open class Compilation : IDisposable {
             return nil
         }
 
-        if isBodyOnlyReuse && Volatile.Read[BoundGlobalScope?](&this.forkOriginScope) is {} originScope &&
+        if isBodyOnlyReuse &&
+            Volatile.Read[BoundGlobalScope?](&this.forkOriginScope) is {} originScope &&
             Volatile.Read[Compilation?](&this.forkOriginCompilation) is {} originComp &&
             forkOriginOldTreeByNewTree is {} originMap &&
             originMap.Count == 1 &&
-            originMap.TryGetValue(tree, out var originOldTree) && originOldTree.Prefix == nil {
+            originMap.TryGetValue(tree, out var originOldTree) &&
+            originOldTree.Prefix == nil {
             // Pair originScope/originOldTree strictly with originComp's BoundProgram, never an
             // intermediate fork's forkBaseProgram whose bodies may diverge from originOldTree (#6442).
             let originProgram = originComp.PublishedBoundProgram ??
@@ -2243,10 +2241,8 @@ open class Compilation : IDisposable {
             return false
         }
         let previousTrees = previous.Compilation.SyntaxTrees
-        if previousTrees.Length != SyntaxTrees.Length || !object.ReferenceEquals(
-            previousTrees[index],
-            previous.SyntaxTree
-        ) {
+        if previousTrees.Length != SyntaxTrees.Length ||
+            !object.ReferenceEquals(previousTrees[index], previous.SyntaxTree) {
             return false
         }
         for var i = 0; i < SyntaxTrees.Length; i++ {
@@ -2323,10 +2319,8 @@ open class Compilation : IDisposable {
                 // gets its function and return type from the bound declaration; another literal gets neither.
                 var literalReturn TypeSymbol? = nil
                 var literalFunction Symbol? = nil
-                if prefixTree.GetParent(parent) is VariableDeclarationSyntax declaration && model.GetBoundNode(
-                    declaration,
-                    cancellationToken
-                ) is BoundVariableDeclaration bound {
+                if prefixTree.GetParent(parent) is VariableDeclarationSyntax declaration &&
+                    model.GetBoundNode(declaration, cancellationToken) is BoundVariableDeclaration bound {
                     if bound.Initializer is BoundFunctionLiteralExpression boundLiteral {
                         literalFunction = boundLiteral.Function
                     }
@@ -2429,10 +2423,8 @@ open class Compilation : IDisposable {
             for s in members.Structs {
                 if s.Declaration is {} decl &&
                     (
-                        object.ReferenceEquals(decl, structDecl) || object.ReferenceEquals(
-                            decl.Identifier,
-                            structDecl.Identifier
-                        )
+                        object.ReferenceEquals(decl, structDecl) ||
+                            object.ReferenceEquals(decl.Identifier, structDecl.Identifier)
                     ) {
                     symbol = prefixCompilation.MaterializeSymbolForCaller(s)
                     return true
@@ -2446,10 +2438,8 @@ open class Compilation : IDisposable {
                 return true
             }
             for i in members.Interfaces {
-                if object.ReferenceEquals(i.Declaration, ifaceDecl) || object.ReferenceEquals(
-                    i.Declaration.Identifier,
-                    ifaceDecl.Identifier
-                ) {
+                if object.ReferenceEquals(i.Declaration, ifaceDecl) ||
+                    object.ReferenceEquals(i.Declaration.Identifier, ifaceDecl.Identifier) {
                     symbol = prefixCompilation.MaterializeSymbolForCaller(i)
                     return true
                 }

@@ -54,11 +54,16 @@ func Read(value int32) {
             .ToArray()
         let computeStart = source.IndexOf("Compute(value)", StringComparison.Ordinal)
         let expected = []string{
-            "Bound active source at " + computeStart.ToString() + " with length " + "Compute(value)".Length.ToString() +
-                ".",
-            "Bound active source at " + (computeStart + "Compute(".Length).ToString() +
+            "Bound active source at " +
+                computeStart.ToString() +
                 " with length " +
-                "value".Length.ToString() + "."
+                "Compute(value)".Length.ToString() +
+                ".",
+            "Bound active source at " +
+                (computeStart + "Compute(".Length).ToString() +
+                " with length " +
+                "value".Length.ToString() +
+                "."
         }
         Assert.Equal(expected.Length, diagnostics.Length)
         for message in expected {

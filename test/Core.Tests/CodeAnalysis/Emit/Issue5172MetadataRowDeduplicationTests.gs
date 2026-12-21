@@ -214,9 +214,8 @@ Console.WriteLine(a.Length + b.Count)`
             }
             for var rid = 1; rid <= reader.GetTableRowCount(TableIndex.MethodSpec); rid++ {
                 let row = reader.GetMethodSpecification(MetadataTokens.MethodSpecificationHandle(rid))
-                let key = "S|${row.Method.Kind}:${MetadataTokens.GetRowNumber(row.Method)}:" + Convert.ToHexString(
-                    reader.GetBlobBytes(row.Signature)
-                )
+                let key = "S|${row.Method.Kind}:${MetadataTokens.GetRowNumber(row.Method)}:" +
+                    Convert.ToHexString(reader.GetBlobBytes(row.Signature))
                 if !seen.Add(key) {
                     repeats.Add("MethodSpec row $rid")
                 }

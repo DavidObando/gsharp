@@ -214,9 +214,8 @@ internal shared class MethodGroupDiagnostics {
                     "user instance method group"
                 } else {
                     (
-                        if userGroup.StaticOwnerType != nil || userGroup.Candidates.Any(
-                            (candidate FunctionSymbol) -> candidate.IsStatic
-                        ) {
+                        if userGroup.StaticOwnerType != nil ||
+                            userGroup.Candidates.Any((candidate FunctionSymbol) -> candidate.IsStatic) {
                             "user static method group"
                         } else {
                             "user method group"

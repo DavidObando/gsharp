@@ -436,7 +436,7 @@ open class CSharpProjectLoaderDiagnosticsTests {
                 references.Add(MetadataReference.CreateFromFile(assembly.Location))
             }
         }
-        let Emit = func (assemblyName string, source string, metadata IEnumerable[MetadataReference]) []byte {
+        let Emit = func(assemblyName string, source string, metadata IEnumerable[MetadataReference]) []byte {
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -1305,7 +1305,7 @@ namespace Extra { internal class RootKeep { } }
         Assert.DoesNotContain("func Letters", translated, StringComparison.Ordinal)
         Assert.Contains(
             contexts.SelectMany(
-                func (context TranslationContext) IEnumerable[TranslationDiagnostic] {
+                func(context TranslationContext) IEnumerable[TranslationDiagnostic] {
                     return context.Diagnostics
                 }
             ),
@@ -1359,7 +1359,7 @@ namespace Extra { internal class RootKeep { } }
         )
         Assert.Contains(
             projects.Skip(1).SelectMany(
-                func (p LoadedCSharpProject) IEnumerable[LoadedDocument] {
+                func(p LoadedCSharpProject) IEnumerable[LoadedDocument] {
                     return p.Documents
                 }
             ),
@@ -1434,7 +1434,7 @@ namespace Extra { internal class RootKeep { } }
         )
         Assert.Contains(
             projects.Skip(1).SelectMany(
-                func (p LoadedCSharpProject) IEnumerable[LoadedDocument] {
+                func(p LoadedCSharpProject) IEnumerable[LoadedDocument] {
                     return p.Documents
                 }
             ),

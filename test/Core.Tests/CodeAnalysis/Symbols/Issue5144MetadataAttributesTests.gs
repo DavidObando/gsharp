@@ -938,16 +938,14 @@ open class Issue5144MetadataAttributesTests {
             if mutation == ConstantMutation.EmptyNullRef {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
                 bytes[offset] = uint8(0)
-                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
-                    reader.GetConstant(nullFieldConstant).Value
-                )
+                let fieldOffset = blobStreamStart +
+                    MetadataTokens.GetHeapOffset(reader.GetConstant(nullFieldConstant).Value)
                 bytes[fieldOffset] = uint8(0)
             } else if mutation == ConstantMutation.NonZeroNullRef {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
                 bytes[offset + 1] = uint8(1)
-                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
-                    reader.GetConstant(nullFieldConstant).Value
-                )
+                let fieldOffset = blobStreamStart +
+                    MetadataTokens.GetHeapOffset(reader.GetConstant(nullFieldConstant).Value)
                 bytes[fieldOffset + 1] = uint8(1)
             } else if mutation == ConstantMutation.TruncatedInt32 {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(intParamConstant).Value)

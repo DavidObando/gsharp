@@ -114,10 +114,8 @@ open class Issue4938TypeClauseScannerParityTests {
                     (
                         property.PropertyType == typeof(SyntaxToken) ||
                             (
-                                property.PropertyType == typeof(bool) && property.Name.StartsWith(
-                                    "Is",
-                                    StringComparison.Ordinal
-                                )
+                                property.PropertyType == typeof(bool) &&
+                                    property.Name.StartsWith("Is", StringComparison.Ordinal)
                             )
                     )
             )

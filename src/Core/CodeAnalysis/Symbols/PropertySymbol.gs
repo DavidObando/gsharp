@@ -504,10 +504,9 @@ class PropertySymbol : Symbol {
     // An accessor that is replaced or removed stops naming this property as
     // its associated symbol, unless it is being assigned again.
     private func ReleaseAccessor(previous FunctionSymbol?, next FunctionSymbol?) {
-        if previous != nil && !object.ReferenceEquals(previous, next) && object.ReferenceEquals(
-            previous.AssociatedSymbol,
-            this
-        ) {
+        if previous != nil &&
+            !object.ReferenceEquals(previous, next) &&
+            object.ReferenceEquals(previous.AssociatedSymbol, this) {
             previous.AssociatedSymbol = nil
         }
     }

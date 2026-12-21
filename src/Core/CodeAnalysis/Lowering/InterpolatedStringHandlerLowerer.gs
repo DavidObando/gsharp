@@ -110,7 +110,8 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         }
         let handler = this.handler
         for part in node.Parts {
-            if part.IsHole && TypeSymbol.IsByRefLike(part.Value!!.Type) &&
+            if part.IsHole &&
+                TypeSymbol.IsByRefLike(part.Value!!.Type) &&
                 FindByRefLikeToString(part.Value!!.Type) == nil {
                 let location = part.HoleSyntax?.Location ??
                     part.Value!!.Syntax?.Location ??

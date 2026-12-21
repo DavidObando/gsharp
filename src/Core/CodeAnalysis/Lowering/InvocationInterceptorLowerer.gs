@@ -24,7 +24,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
 
     override func RewriteExpression(node BoundExpression) BoundExpression {
         let rewritten = base.RewriteExpression(node)
-        if rewritten is not BoundCallOperationExpression call || InvocationInterception.Key(call.Syntax) is not{} key ||
+        if rewritten is not BoundCallOperationExpression call ||
+            InvocationInterception.Key(call.Syntax) is not{} key ||
             !targets.TryGetValue(key, out var target) {
             return rewritten
         }
@@ -48,9 +49,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 !imported.Function.Method.ReturnType.IsByRef &&
                 !HasClrFlowContract(imported.Function.Method) &&
                 (
-                    imported.ArgumentRefKinds.IsDefaultOrEmpty || imported.ArgumentRefKinds.All(
-                        (kind RefKind) -> kind == RefKind.None
-                    )
+                    imported.ArgumentRefKinds.IsDefaultOrEmpty ||
+                        imported.ArgumentRefKinds.All((kind RefKind) -> kind == RefKind.None)
                 )
             parameters = imported
                 .Function
@@ -189,9 +189,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         internal func CandidateFunctions(functions IEnumerable[FunctionSymbol]) ImmutableArray[FunctionSymbol] ->
         functions
             .Where(
-                (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty && function.Attributes.Any(
-                    IsInterceptorAttribute
-                )
+                (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty &&
+                    function.Attributes.Any(IsInterceptorAttribute)
             )
             .Distinct()
             .ToImmutableArray()
@@ -247,7 +246,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             rewriter.targets.Add(key, target)
             rewriter.attributes.Add(key, selectedAttribute)
             let rewritten = rewriter.RewriteExpression(call)
-            if rewritten is BoundCallExpression replacement && !object.ReferenceEquals(rewritten, call) &&
+            if rewritten is BoundCallExpression replacement &&
+                !object.ReferenceEquals(rewritten, call) &&
                 object.ReferenceEquals(replacement.Function, target) {
                 return target
             }

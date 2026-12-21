@@ -41,10 +41,8 @@ open class Issue5124TypeNameIndexTests {
                 firstDifference++
             }
             let around = if firstDifference < expectedNames.Count && firstDifference < index.TypeNames[i].Length {
-                "at ${firstDifference}: expected " + string.Join(
-                    " | ",
-                    expectedNames.Skip(firstDifference - 4).Take(14)
-                ) +
+                "at ${firstDifference}: expected " +
+                    string.Join(" | ", expectedNames.Skip(firstDifference - 4).Take(14)) +
                     " ACTUAL " +
                     string.Join(" | ", index.TypeNames[i].Skip(firstDifference - 4).Take(14))
             } else {

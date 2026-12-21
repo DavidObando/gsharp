@@ -292,10 +292,9 @@ Console.WriteLine(FirstChar("gsharp"))
         private func Required[T class](value T?, what string) T -> value ??
             throw XunitException("expected $what, but it was null")
 
-        private func Signature(method MethodInfo) string -> Name(method.ReturnType) + "(" + string.Join(
-            ", ",
-            method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-        ) +
+        private func Signature(method MethodInfo) string -> Name(method.ReturnType) +
+            "(" +
+            string.Join(", ", method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))) +
             ")"
 
         private func Name(type Type) string -> type.FullName ?? type.Name
@@ -323,10 +322,8 @@ Console.WriteLine(FirstChar("gsharp"))
             let (diagnostics, image) = Compile(resolver, source)
             Assert.True(
                 image != nil,
-                "emit diagnostics:\n  " + string.Join(
-                    "\n  ",
-                    diagnostics.Select((d Diagnostic) -> d.Id + ": " + d.Message)
-                )
+                "emit diagnostics:\n  " +
+                    string.Join("\n  ", diagnostics.Select((d Diagnostic) -> d.Id + ": " + d.Message))
             )
             let loadContext = AssemblyLoadContext(contextName + "-3755", isCollectible: true)
             try {

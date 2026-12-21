@@ -429,9 +429,8 @@ namespace MetaFeature6331 {
             let constructor = reader.MemberReferences.Single(
                 (handle MemberReferenceHandle) -> {
                     let member = reader.GetMemberReference(handle)
-                    return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                        reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
-                    ) ==
+                    return member.Parent.Kind == HandleKind.TypeReference &&
+                        reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
                     "FeatureMarkerAttribute" && reader.GetString(member.Name) == ".ctor"
                 }
             )
@@ -444,9 +443,9 @@ namespace MetaFeature6331 {
                 )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
-            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-                TableIndex.MemberRef
-            ) +
+            let offset = section.PointerToRawData +
+                rva - section.VirtualAddress +
+                reader.GetTableMetadataOffset(TableIndex.MemberRef) +
                 (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
             let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1
             bytes[offset] = uint8(parent & 255)

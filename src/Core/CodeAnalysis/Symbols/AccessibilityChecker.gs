@@ -86,10 +86,9 @@ internal shared class AccessibilityChecker {
         receiverType TypeSymbol?,
         currentFunction FunctionSymbol?
     ) bool {
-        if accessibility != Accessibility.Protected || receiverType == nil || object.ReferenceEquals(
-            receiverType,
-            TypeSymbol.Error
-        ) ||
+        if accessibility != Accessibility.Protected ||
+            receiverType == nil ||
+            object.ReferenceEquals(receiverType, TypeSymbol.Error) ||
             declaringType is not StructSymbol declaringClass ||
             !IsAccessible(accessibility, declaringType, currentFunction) {
             return false
@@ -161,7 +160,8 @@ internal shared class AccessibilityChecker {
         if enclosingType == nil {
             return false
         }
-        if declaringType.Declaration == nil && !MetadataTypeSymbolQueries.HasLegacyClrType(declaringType) &&
+        if declaringType.Declaration == nil &&
+            !MetadataTypeSymbolQueries.HasLegacyClrType(declaringType) &&
             declaringType.ImportedBaseType is {} proxyImportedBase {
             let bareProxyBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(proxyImportedBase)
             if bareProxyBase is {} nonNullProxyBase &&
@@ -173,10 +173,8 @@ internal shared class AccessibilityChecker {
             if SameDeclaringType(t, declaringType) {
                 return true
             }
-            if t.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                declaringType,
-                out var declaringClrType
-            ) {
+            if t.ImportedBaseType is {} importedBase &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(declaringType, out var declaringClrType) {
                 if IsImportedBaseInLegacyHierarchy(importedBase, declaringClrType) {
                     return true
                 }
@@ -319,10 +317,8 @@ internal shared class AccessibilityChecker {
             } else {
                 current
             }
-            if ClrTypeUtilities.AreSame(current, target) || ClrTypeUtilities.AreSame(
-                currentDefinition,
-                targetDefinition
-            ) {
+            if ClrTypeUtilities.AreSame(current, target) ||
+                ClrTypeUtilities.AreSame(currentDefinition, targetDefinition) {
                 return true
             }
             try {
@@ -399,10 +395,8 @@ internal shared class AccessibilityChecker {
         let rightDefinition = right.Definition
         return object.ReferenceEquals(leftDefinition, rightDefinition) ||
             (
-                leftDefinition!!.Declaration != nil && object.ReferenceEquals(
-                    leftDefinition!!.Declaration,
-                    rightDefinition!!.Declaration
-                )
+                leftDefinition!!.Declaration != nil &&
+                    object.ReferenceEquals(leftDefinition!!.Declaration, rightDefinition!!.Declaration)
             )
     }
 
@@ -496,11 +490,8 @@ internal shared class AccessibilityChecker {
         if a.Declaration != nil && object.ReferenceEquals(a.Declaration, b.Declaration) {
             return true
         }
-        return string.Equals(a.Name, b.Name, StringComparison.Ordinal) && string.Equals(
-            a.PackageName,
-            b.PackageName,
-            StringComparison.Ordinal
-        )
+        return string.Equals(a.Name, b.Name, StringComparison.Ordinal) &&
+            string.Equals(a.PackageName, b.PackageName, StringComparison.Ordinal)
     }
 
     private func GetEnclosingInterface(function FunctionSymbol?) InterfaceSymbol? {
@@ -525,16 +516,11 @@ internal shared class AccessibilityChecker {
         }
         let leftDefinition = left.Definition ?? left
         let rightDefinition = right.Definition ?? right
-        return object.ReferenceEquals(leftDefinition, rightDefinition) || object.ReferenceEquals(
-            leftDefinition.Declaration,
-            rightDefinition.Declaration
-        ) ||
+        return object.ReferenceEquals(leftDefinition, rightDefinition) ||
+            object.ReferenceEquals(leftDefinition.Declaration, rightDefinition.Declaration) ||
             (
-                string.Equals(leftDefinition.Name, rightDefinition.Name, StringComparison.Ordinal) && string.Equals(
-                    leftDefinition.PackageName,
-                    rightDefinition.PackageName,
-                    StringComparison.Ordinal
-                )
+                string.Equals(leftDefinition.Name, rightDefinition.Name, StringComparison.Ordinal) &&
+                    string.Equals(leftDefinition.PackageName, rightDefinition.PackageName, StringComparison.Ordinal)
             )
     }
 }

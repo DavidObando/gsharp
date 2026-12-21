@@ -292,7 +292,7 @@ class Issue5402SourceVersionTests : IDisposable {
         File.WriteAllText(Path.Combine(source, ".git"), "gitdir: missing-git-directory")
         let mirror = Path.Combine(this.root, "broken-mirror")
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return RepositoryMirror.Prepare(source, mirror)
             }
         )
@@ -309,7 +309,7 @@ class Issue5402SourceVersionTests : IDisposable {
         Commit(host)
         let mirror = Path.Combine(this.root, "partial-mirror")
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return RepositoryMirror.Prepare(subdirectory, mirror)
             }
         )

@@ -162,9 +162,7 @@ func Count(values IEnumerable[int32]?) int32 {
         return compilation
             .SyntaxTrees
             .SelectMany(
-                func (tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
-                    GSharp.Core.CodeAnalysis.Diagnostic
-                ] {
+                func(tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
                     return tree.Diagnostics
                 }
             )

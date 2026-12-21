@@ -69,14 +69,13 @@ func Main() {
     Take(SECOND, After())
     Console.Write(string.IsNullOrEmpty(FIRST))
 }`.Replace(
-            "FIRST",
-            if explicitConversion {
-                "string(Source(none))"
-            } else {
-                "Source(none)"
-            }
-        )
-            .Replace(
+                "FIRST",
+                if explicitConversion {
+                    "string(Source(none))"
+                } else {
+                    "Source(none)"
+                }
+            ).Replace(
                 "SECOND",
                 if explicitConversion {
                     "string(Source(some))"

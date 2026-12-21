@@ -134,7 +134,7 @@ internal partial class StatementBinder {
                     } else {
                         cast[BoundStatement](
                             BindAfterLaterArmTests(
-                                func () {
+                                func() {
                                     for var later = defaultIndex + 1; later < syntax.Cases.Length; later++ {
                                         let laterSyntax = syntax.Cases[later]
                                         if laterSyntax.IsDefault {
@@ -159,7 +159,7 @@ internal partial class StatementBinder {
                                     }
                                 },
                                 endsInFallthrough,
-                                func () BoundNode {
+                                func() BoundNode {
                                     let body = BindSwitchBody(caseSyntax.Body, nil, fallthroughState)
                                     defaultExitAliases = CaptureExternalCallableAliases()
                                     defaultExitNonNullByRef = CaptureNonNullByRefVariables()
@@ -684,9 +684,8 @@ internal partial class StatementBinder {
     private func RemoveFilterAffectedAliases(aliases HashSet[VariableSymbol], filters List[ExpressionSyntax]) {
         let filterWrites = CollectEnclosingFilterWrites(filters)
         aliases.RemoveWhere(
-            (alias VariableSymbol) -> FilterWritesVariable(filterWrites, alias) || binderCtx.MayBeAssignedByClosure(
-                alias
-            )
+            (alias VariableSymbol) -> FilterWritesVariable(filterWrites, alias) ||
+                binderCtx.MayBeAssignedByClosure(alias)
         )
     }
 
@@ -788,11 +787,8 @@ internal partial class StatementBinder {
         if !$scope.ConditionalCompilation.IsActive(node) {
             return
         }
-        if node is RefArgumentExpressionSyntax reference && !string.Equals(
-            reference.RefKindModifier.Text,
-            "in",
-            StringComparison.Ordinal
-        ) {
+        if node is RefArgumentExpressionSyntax reference &&
+            !string.Equals(reference.RefKindModifier.Text, "in", StringComparison.Ordinal) {
             if reference.Expression != nil {
                 CollectWriteTargetNames(reference.Expression, names)
             } else {
@@ -1322,11 +1318,11 @@ internal partial class StatementBinder {
     ) BoundExpression -> CaptureCallOperands(
         expression,
         prefix,
-        func (receiver BoundExpression) BoundExpression {
+        func(receiver BoundExpression) BoundExpression {
             operands.Add(BoundExpressionStatement(nil, receiver))
             return CaptureCallReceiver(receiver, prefix, isDefer: true)
         },
-        func (argument BoundExpression) BoundExpression {
+        func(argument BoundExpression) BoundExpression {
             operands.Add(BoundExpressionStatement(nil, argument))
             return CaptureExpression(argument, prefix)
         }
@@ -1398,10 +1394,8 @@ internal partial class StatementBinder {
                 )
                 // This closed capture created exactly this assignment and read.
                 // A generic operand replacement cannot prove that value origin.
-                if call.Arguments.Length == 1 && object.ReferenceEquals(
-                    call.LogicalCompletionOperand,
-                    call.Arguments[0]
-                ) &&
+                if call.Arguments.Length == 1 &&
+                    object.ReferenceEquals(call.LogicalCompletionOperand, call.Arguments[0]) &&
                     prefix.Count == captureStart +
                     1 &&
                     prefix[captureStart] is BoundVariableDeclaration captured &&
@@ -1548,7 +1542,7 @@ internal partial class StatementBinder {
                 rebuilt,
                 receiver.Syntax,
                 prefix,
-                func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+                func(role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
                     let local = LocalVariableSymbol(
                         if isDefer {
                             "$$defer$$$role$$${binderCtx.DeferArgumentCounter++}"
@@ -1592,9 +1586,8 @@ internal partial class StatementBinder {
             return CaptureExpression(receiver, prefix)
         }
         let storageView = SideEffectSpiller.GetReceiverStorageView(receiver)
-        if !object.ReferenceEquals(storageView, receiver) && Binder.IsReferenceTypeForConstraint(
-            storageView.Type.StripToBareShape()
-        ) {
+        if !object.ReferenceEquals(storageView, receiver) &&
+            Binder.IsReferenceTypeForConstraint(storageView.Type.StripToBareShape()) {
             receiver.CopyStaticQualifierTo(storageView)
             let captured = CaptureReceiverOperand(storageView, prefix, isDefer)
             return if captured is BoundVariableExpression snapshot {
@@ -1922,10 +1915,8 @@ internal partial class StatementBinder {
         for statement in block.Statements {
             if statement is BoundVariableDeclaration{Variable: {Name: var name}} &&
                 (
-                    name.StartsWith("<>namedArg", StringComparison.Ordinal) || name.StartsWith(
-                        "<>expandedNamedArg",
-                        StringComparison.Ordinal
-                    )
+                    name.StartsWith("<>namedArg", StringComparison.Ordinal) ||
+                        name.StartsWith("<>expandedNamedArg", StringComparison.Ordinal)
                 ) {
                 return true
             }
@@ -2185,12 +2176,13 @@ internal partial class StatementBinder {
                     binderCtx.ChannelRuntime.IsAvailable &&
                     binderCtx.ChannelRuntime.TryGetSelectableElement(channelExpr.Type, out var selectable) {
                     selectableElement = selectable
-                } else if !(channelExpr is BoundErrorExpression) && ChannelTypeSymbol.TryGetChannelShape(
-                    channelExpr.Type,
-                    out var armElement,
-                    out var armDirection,
-                    out _
-                ) {
+                } else if !(channelExpr is BoundErrorExpression) &&
+                    ChannelTypeSymbol.TryGetChannelShape(
+                        channelExpr.Type,
+                        out var armElement,
+                        out var armDirection,
+                        out _
+                    ) {
                     if caseSyntax.CaseKind == SelectCaseKind.Send && armDirection == ChannelDirection.In {
                         Diagnostics.ReportSendOnReceiveOnlyChannel(channelSyntax.Location, channelExpr.Type)
                     } else if caseSyntax.CaseKind != SelectCaseKind.Send && armDirection == ChannelDirection.Out {
@@ -2203,12 +2195,9 @@ internal partial class StatementBinder {
                     }
                 }
                 if channelExpr is BoundErrorExpression || (chan_ == nil && selectableElement == nil) {
-                    if chan_ == nil && !(channelExpr is BoundErrorExpression) && !ChannelTypeSymbol.TryGetChannelShape(
-                        channelExpr.Type,
-                        out _,
-                        out _,
-                        out _
-                    ) {
+                    if chan_ == nil &&
+                        !(channelExpr is BoundErrorExpression) &&
+                        !ChannelTypeSymbol.TryGetChannelShape(channelExpr.Type, out _, out _, out _) {
                         if caseSyntax.CaseKind == SelectCaseKind.Send {
                             Diagnostics.ReportSendTargetIsNotChannel(channelSyntax.Location, channelExpr.Type)
                         } else {
@@ -2382,7 +2371,7 @@ internal partial class StatementBinder {
     // channel can complete by talking to itself, which is almost never what the
     // author meant. Reported on the second arm, once per channel.
     private func ReportChannelsTalkingToThemselves(cases ImmutableArray[BoundSelectCase].Builder) {
-        let Unwrap = func (expression BoundExpression?) BoundExpression? {
+        let Unwrap = func(expression BoundExpression?) BoundExpression? {
             return if expression is BoundConversionExpression conversion {
                 Unwrap(conversion.Expression)
             } else {
@@ -2454,7 +2443,7 @@ internal partial class StatementBinder {
         syntax SelectStatementSyntax,
         cases ImmutableArray[BoundSelectCase]
     ) BoundStatement {
-        let ArmIs = func (winnerLocal VariableSymbol, arm int32) BoundExpression {
+        let ArmIs = func(winnerLocal VariableSymbol, arm int32) BoundExpression {
             return BoundBinaryExpression(
                 nil,
                 BoundVariableExpression(nil, winnerLocal),
@@ -2930,11 +2919,8 @@ internal partial class StatementBinder {
                 elementType = TypeSymbol.Char
                 pinnedUnderlying = TypeSymbol.String
                 var stringType = typeof(string)
-                if $scope.References is {} references && references.TryResolveType(
-                    "System.String",
-                    requireExternalVisibility: false,
-                    out var targetString
-                ) {
+                if $scope.References is {} references &&
+                    references.TryResolveType("System.String", requireExternalVisibility: false, out var targetString) {
                     stringType = targetString
                 }
                 let _ = PinningShapes.TryGetStringGetPinnableReference(stringType, out pinnableMethod)
@@ -2982,12 +2968,13 @@ internal partial class StatementBinder {
             // (both are 16-bit), matching C#'s `char*`. On mismatch, fall back
             // to the buffer's element type and report it as not pinnable.
             var resolvedElementType = elementType
-            if pointerType is PointerTypeSymbol declaredPtr && StatementBinderHandleQueries.TryMatchFixedPointerPointee(
-                declaredPtr,
-                elementType,
-                pinKind,
-                out var matches
-            ) {
+            if pointerType is PointerTypeSymbol declaredPtr &&
+                StatementBinderHandleQueries.TryMatchFixedPointerPointee(
+                    declaredPtr,
+                    elementType,
+                    pinKind,
+                    out var matches
+                ) {
                 let declaredPointee = declaredPtr.PointeeType
                 if matches {
                     resolvedElementType = declaredPointee
@@ -3034,7 +3021,8 @@ internal partial class StatementBinder {
     }
 
     private func ReportSuspensionPointsInFixedBody(node SyntaxNode?) {
-        if node == nil || !$scope.ConditionalCompilation.IsActive(node) ||
+        if node == nil ||
+            !$scope.ConditionalCompilation.IsActive(node) ||
             node is FunctionLiteralExpressionSyntax ||
             node is LambdaExpressionSyntax ||
             node is FixedStatementSyntax {
@@ -3217,9 +3205,8 @@ internal partial class StatementBinder {
         }
 
         override func VisitExpression(node BoundExpression?) {
-            if node is BoundVariableExpression{Variable: AsyncLetVariableSymbol binding} read && cells.Contains(
-                binding
-            ) &&
+            if node is BoundVariableExpression{Variable: AsyncLetVariableSymbol binding} read &&
+                cells.Contains(binding) &&
                 (read.Syntax?.Location ?? binding.DeclaringSyntax?.Location) is {} location {
                 Reads.Add((binding, location))
             }
@@ -3301,9 +3288,8 @@ internal partial class StatementBinder {
             // Unsafe address arguments can retain a pointer type even at a managed by-reference parameter.
             if expression is BoundCallOperationExpression call {
                 let calledFunction = call.CalledFunction
-                if calledFunction is FunctionSymbol function && function.Parameters.Any(
-                    (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None
-                ) {
+                if calledFunction is FunctionSymbol function &&
+                    function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) {
                     return true
                 }
                 if calledFunction is ImportedFunctionSymbol imported &&
@@ -3311,18 +3297,16 @@ internal partial class StatementBinder {
                     return true
                 }
             }
-            if expression is BoundBaseClassCallExpression{Method: {} method} && method.Parameters.Any(
-                (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None
-            ) {
+            if expression is BoundBaseClassCallExpression{Method: {} method} &&
+                method.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) {
                 return true
             }
             if expression is BoundIndirectCallExpression indirect &&
                 (
                     indirect.FunctionType.ParameterTypes.Any((type TypeSymbol) -> type is ByRefTypeSymbol) ||
                         (
-                            !indirect.ArgumentRefKinds.IsDefaultOrEmpty && indirect.ArgumentRefKinds.Any(
-                                (kind RefKind) -> kind != RefKind.None
-                            )
+                            !indirect.ArgumentRefKinds.IsDefaultOrEmpty &&
+                                indirect.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None)
                         )
                 ) {
                 return true
@@ -3385,7 +3369,8 @@ internal partial class StatementBinder {
                 Variable: LocalVariableSymbol local
             }: local.RefKind == RefKind.None &&
                 !(local.Type is ByRefTypeSymbol) &&
-                isHeapPromoted?.Invoke(local) != true && HasUnboxedValueStorage(variable)
+                isHeapPromoted?.Invoke(local) != true &&
+                HasUnboxedValueStorage(variable)
             case BoundFieldAccessExpression{Receiver: {} receiver} when HasUnboxedValueStorage(
                 receiver
             ): IsFixedVariable(receiver, isHeapPromoted, allowTemporaryValues)
@@ -3404,9 +3389,9 @@ internal partial class StatementBinder {
             ) &&
                 IsFixedVariable(conditional.WhenFalse, isHeapPromoted, allowTemporaryValues)
             case dereference is BoundDereferenceExpression: dereference.Operand.Type is PointerTypeSymbol
-            case {} value when allowTemporaryValues && HasUnboxedValueStorage(value) && !ExpressionBinder.IsLvalue(
-                value
-            ): true
+            case {} value when allowTemporaryValues &&
+                HasUnboxedValueStorage(value) &&
+                !ExpressionBinder.IsLvalue(value): true
             default: false
         }
 

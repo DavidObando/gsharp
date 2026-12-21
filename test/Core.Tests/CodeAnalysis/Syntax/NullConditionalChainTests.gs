@@ -159,12 +159,12 @@ class NullConditionalChainTests {
         let (_, top) = ParseExpression("a.b.c")
         Assert.False(NullConditionalChain.IsNullConditionalHop(top))
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return NullConditionalChain.HopSpan(top)
             }
         )
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return NullConditionalChain.ReceiverSpan(top)
             }
         )
@@ -196,7 +196,7 @@ func F()
 
         private func HopsInSourceOrder(top SyntaxNode) []ExpressionSyntax {
             let found = List[ExpressionSyntax]()
-            let Walk = func (node SyntaxNode) {
+            let Walk = func(node SyntaxNode) {
                 if NullConditionalChain.IsNullConditionalHop(node) {
                     found.Add(cast[ExpressionSyntax](node))
                 }

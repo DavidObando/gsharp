@@ -276,10 +276,8 @@ namespace Corpus.Issue4676
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Delegates.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }

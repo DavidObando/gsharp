@@ -193,9 +193,13 @@ open class Issue6203NotGenericTypeArgumentsTests {
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length
-            return "Generic function '" + name + "' requires " + expectedCount.ToString() +
+            return "Generic function '" +
+                name +
+                "' requires " +
+                expectedCount.ToString() +
                 " type arguments but was given " +
-                givenCount.ToString() + "."
+                givenCount.ToString() +
+                "."
         }
 
         private let ShelfLibrary string = `package Q

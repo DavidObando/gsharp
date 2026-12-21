@@ -494,10 +494,9 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             .Diagnostics
             .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
             .FirstOrDefault(
-                (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                    "edited.gs",
-                    StringComparison.Ordinal
-                )
+                (d Diagnostic) -> d.Id == "GS0536" &&
+                    d.Location.FileName != nil &&
+                    d.Location.FileName!!.EndsWith("edited.gs", StringComparison.Ordinal)
             )
         Assert.NotNull(trailingDiag1)
         let nonNullTrailing1 = trailingDiag1!!
@@ -534,10 +533,9 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             .Diagnostics
             .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
             .FirstOrDefault(
-                (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                    "edited.gs",
-                    StringComparison.Ordinal
-                )
+                (d Diagnostic) -> d.Id == "GS0536" &&
+                    d.Location.FileName != nil &&
+                    d.Location.FileName!!.EndsWith("edited.gs", StringComparison.Ordinal)
             )
         Assert.NotNull(trailingDiag)
         let nonNullTrailing = trailingDiag!!

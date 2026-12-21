@@ -156,8 +156,7 @@ Console.WriteLine(x * 2)
         private func LocateSamplesDirectory() string {
             for var directory DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory);
                 directory != nil;
-                directory = directory!!
-                .Parent {
+                directory = directory!!.Parent {
                 let candidate = Path.Combine(directory.FullName, "samples")
                 if File.Exists(Path.Combine(candidate, "Arithmetic.gs")) {
                     return candidate

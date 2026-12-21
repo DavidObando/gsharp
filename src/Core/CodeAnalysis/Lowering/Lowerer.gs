@@ -75,9 +75,8 @@ class Lowerer : BoundTreeRewriter {
     /// ```
     protected override func RewritePatternSwitchStatement(node BoundPatternSwitchStatement) BoundStatement {
         let discriminant = RewriteExpression(node.Discriminant)
-        if discriminant is not BoundLiteralExpression literal || node.Arms.Any(
-            (arm BoundPatternSwitchArm) -> arm.Guard != nil
-        ) ||
+        if discriminant is not BoundLiteralExpression literal ||
+            node.Arms.Any((arm BoundPatternSwitchArm) -> arm.Guard != nil) ||
             node.Arms.Any(HasFallthroughEntryLabel) {
             // Issue #3501 A3: an arm carrying a fallthrough entry label is a
             // goto target from the PREVIOUS arm — the constant fast path
@@ -1417,10 +1416,8 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            if collection.Type is StructSymbol userType && userType.TryGetMethodIncludingInherited(
-                "GetEnumerator",
-                out var userGetEnumerator
-            ) &&
+            if collection.Type is StructSymbol userType &&
+                userType.TryGetMethodIncludingInherited("GetEnumerator", out var userGetEnumerator) &&
                 userGetEnumerator.Parameters.Length == 0 {
                 enumeratorType = userType.SubstituteMemberType(userGetEnumerator.Type)
                 getEnumeratorCall = BoundUserInstanceCallExpression(
@@ -1437,9 +1434,8 @@ class Lowerer : BoundTreeRewriter {
                 // GetEnumerator may legally return nil, and the loop dereferences
                 // the enumerator at once, so this is an ADR-0186 §4 coercion:
                 // checked and unwrapped in one step.
-                if enumeratorType is {} nonNullEnumerator && nonNullEnumerator.TryGetPlatformUnderlying(
-                    out var platformEnumerator
-                ) {
+                if enumeratorType is {} nonNullEnumerator &&
+                    nonNullEnumerator.TryGetPlatformUnderlying(out var platformEnumerator) {
                     enumeratorType = platformEnumerator
                     getEnumeratorCall = PlatformCoercion.InsertCheck(
                         getEnumeratorCall!!,
@@ -1716,10 +1712,8 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            if enumeratorType is StructSymbol userEnumerator && userEnumerator.TryGetMethodIncludingInherited(
-                "MoveNext",
-                out var userMoveNext
-            ) &&
+            if enumeratorType is StructSymbol userEnumerator &&
+                userEnumerator.TryGetMethodIncludingInherited("MoveNext", out var userMoveNext) &&
                 userMoveNext.Parameters.Length == 0 &&
                 userMoveNext.Type == TypeSymbol.Bool &&
                 MemberLookup.TryGetUserEnumeratorCurrent(userEnumerator, out var currentMember, out var currentType) {

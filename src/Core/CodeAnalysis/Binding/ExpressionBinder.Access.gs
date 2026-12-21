@@ -337,10 +337,10 @@ internal partial class ExpressionBinder {
             //
             // A namespace prefix with no source homonym has neither second chance,
             // so there the fallthrough can only ever produce GS0157.
-            if !handled && noApplicableOverload && namespacePrefix.Length > 0 && !$scope.TryResolveType(
-                namespacePrefix,
-                out _
-            ) &&
+            if !handled &&
+                noApplicableOverload &&
+                namespacePrefix.Length > 0 &&
+                !$scope.TryResolveType(namespacePrefix, out _) &&
                 !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
                 Diagnostics.ReportNoApplicableOverload(terminalCall.Identifier.Location, typeSimpleName)
                 result = BoundErrorExpression(terminalCall)

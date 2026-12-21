@@ -198,9 +198,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func IsPragmaUseCovered(tree Microsoft.CodeAnalysis.SyntaxTree, id string, position int32) bool {
-            return this.coveredPragmaUses.TryGetValue((tree, id), out var spans) && spans.Any(
-                (span TextSpan) -> span.Contains(position)
-            )
+            return this.coveredPragmaUses.TryGetValue((tree, id), out var spans) &&
+                spans.Any((span TextSpan) -> span.Contains(position))
         }
 
         internal func RecordDroppedGsaPragmas(
@@ -236,11 +235,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 for id in cached.GsaOnlyIds {
                     let regionEnd = FindGsaRegionEnd(directives, i, id, root.FullSpan.End)
-                    if !IsKnownPragmaId(id) && !this.HasSuppressedSourceDiagnostic(
-                        rootTree,
-                        TextSpan.FromBounds(cached.SpanStart, regionEnd),
-                        id
-                    ) &&
+                    if !IsKnownPragmaId(id) &&
+                        !this.HasSuppressedSourceDiagnostic(
+                            rootTree,
+                            TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                            id
+                        ) &&
                         !this.HasAttributeUseSiteId(rootTree, TextSpan.FromBounds(cached.SpanStart, regionEnd), id) {
                         continue
                     }
@@ -278,11 +278,12 @@ partial class CSharpToGSharpTranslator {
                     }
                     for id in cached.GsaOnlyIds {
                         let regionEnd = FindGsaRegionEnd(foreignDirectives, i, id, foreignRoot.FullSpan.End)
-                        if !IsKnownPragmaId(id) && !this.HasSuppressedSourceDiagnostic(
-                            foreignTree,
-                            TextSpan.FromBounds(cached.SpanStart, regionEnd),
-                            id
-                        ) &&
+                        if !IsKnownPragmaId(id) &&
+                            !this.HasSuppressedSourceDiagnostic(
+                                foreignTree,
+                                TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                                id
+                            ) &&
                             !this.HasAttributeUseSiteId(
                                 foreignTree,
                                 TextSpan.FromBounds(cached.SpanStart, regionEnd),
@@ -434,20 +435,16 @@ partial class CSharpToGSharpTranslator {
 
         private func HasUncoveredPragmaUse(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
             for diagnostic in this.GetSuppressedSourceDiagnostics(tree) {
-                if diagnostic.Id == id && span.Contains(diagnostic.Start) && !this.IsPragmaUseCovered(
-                    tree,
-                    id,
-                    diagnostic.Start
-                ) {
+                if diagnostic.Id == id &&
+                    span.Contains(diagnostic.Start) &&
+                    !this.IsPragmaUseCovered(tree, id, diagnostic.Start) {
                     return true
                 }
             }
             for site in this.GetAttributeUseSites(tree) {
-                if site.Id == id && span.Contains(site.Span.Start) && this.IsPragmaDisabledAt(
-                    tree,
-                    site.Span.Start,
-                    id
-                ) &&
+                if site.Id == id &&
+                    span.Contains(site.Span.Start) &&
+                    this.IsPragmaDisabledAt(tree, site.Span.Start, id) &&
                     !this.IsPragmaUseCovered(tree, id, site.Span.Start) {
                     return true
                 }
@@ -602,9 +599,9 @@ partial class CSharpToGSharpTranslator {
                     return (nil, nil)
                 }
                 for argument in attribute.NamedArguments {
-                    if argument.Key == "DiagnosticId" && argument.Value.Value is string id && !string.IsNullOrEmpty(
-                        id
-                    ) {
+                    if argument.Key == "DiagnosticId" &&
+                        argument.Value.Value is string id &&
+                        !string.IsNullOrEmpty(id) {
                         return (id, id)
                     }
                 }
@@ -775,7 +772,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 for attribute in symbol.GetAttributes() {
                     let (sourceId, targetId) = GetAttributePragmaIds(attribute)
-                    if sourceId != nil && targetId != nil && activeDirectives.ContainsKey(sourceId) &&
+                    if sourceId != nil &&
+                        targetId != nil &&
+                        activeDirectives.ContainsKey(sourceId) &&
                         possible.Contains(targetId) {
                         used.Add(sourceId)
                         if !result.Contains(targetId) {

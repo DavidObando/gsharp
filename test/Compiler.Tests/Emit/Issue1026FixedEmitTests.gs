@@ -499,7 +499,7 @@ run()`
                 }
                 let _ = Task.WhenAny(observed, Task.Delay(1_000)).GetAwaiter().GetResult()
             }
-            let Record = func (name string, task Task) {
+            let Record = func(name string, task Task) {
                 if task.IsFaulted {
                     failures.Add(InvalidOperationException("$name capture faulted", task.Exception))
                 } else if task.IsCanceled {

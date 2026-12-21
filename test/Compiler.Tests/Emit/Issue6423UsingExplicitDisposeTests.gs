@@ -903,7 +903,8 @@ func Run() {
             if Environment.GetEnvironmentVariable("DOTNET_ROOT") is {} envRoot && !string.IsNullOrWhiteSpace(envRoot) {
                 roots.Add(envRoot)
             }
-            if Environment.ProcessPath is {} processPath && Path.GetDirectoryName(processPath) is {} processDir &&
+            if Environment.ProcessPath is {} processPath &&
+                Path.GetDirectoryName(processPath) is {} processDir &&
                 !string.IsNullOrEmpty(processDir) {
                 roots.Add(processDir)
             }
@@ -931,7 +932,8 @@ func Run() {
             for root in DotnetRootCandidates() {
                 let candidate = Path.Combine(root, exeName)
                 let sharedDir = Path.Combine(root, "shared", "Microsoft.NETCore.App")
-                if File.Exists(candidate) && Directory.Exists(sharedDir) &&
+                if File.Exists(candidate) &&
+                    Directory.Exists(sharedDir) &&
                     Directory.GetDirectories(sharedDir, "11.*").Length > 0 {
                     return candidate
                 }

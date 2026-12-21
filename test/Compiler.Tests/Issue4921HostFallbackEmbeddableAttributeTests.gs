@@ -535,9 +535,8 @@ public class Box {
                 var hasEmbeddedIsReadOnly = false
                 for handle in reader.TypeDefinitions {
                     let definition = reader.GetTypeDefinition(handle)
-                    if reader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" && reader.GetString(
-                        definition.Name
-                    ) == "IsReadOnlyAttribute" {
+                    if reader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" &&
+                        reader.GetString(definition.Name) == "IsReadOnlyAttribute" {
                         hasEmbeddedIsReadOnly = true
                     }
                 }
@@ -968,11 +967,8 @@ Console.WriteLine("${r1 == r2 && r1.GetHashCode() == r2.GetHashCode()} ${r1 == r
                 if cachedNetStandard20Path != nil && File.Exists(cachedNetStandard20Path) {
                     return cachedNetStandard20Path
                 }
-                let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    ".nuget",
-                    "packages"
-                )
+                let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ??
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages")
                 let packageRoot = Path.Combine(packages, "netstandard.library")
                 if Directory.Exists(packageRoot) {
                     let packaged string? = Directory
@@ -999,9 +995,8 @@ Console.WriteLine("${r1 == r2 && r1.GetHashCode() == r2.GetHashCode()} ${r1 == r
                 } else {
                     ""
                 }
-                if !Directory.Exists(packRoot) && Directory.Exists(
-                    "/usr/local/share/dotnet/packs/NETStandard.Library.Ref"
-                ) {
+                if !Directory.Exists(packRoot) &&
+                    Directory.Exists("/usr/local/share/dotnet/packs/NETStandard.Library.Ref") {
                     packRoot = "/usr/local/share/dotnet/packs/NETStandard.Library.Ref"
                 }
                 if !Directory.Exists(packRoot) {

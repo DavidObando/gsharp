@@ -57,10 +57,8 @@ open class Issue5144LanguageServerHandleBackedTests {
         }
         Assert.True(
             violations.Count == 0,
-            "src/LanguageServer must not reference ClrType or System.Reflection member APIs:\n" + string.Join(
-                "\n",
-                violations
-            )
+            "src/LanguageServer must not reference ClrType or System.Reflection member APIs:\n" +
+                string.Join("\n", violations)
         )
     }
 

@@ -227,7 +227,8 @@ internal shared class MetadataSymbolEmitComparison {
             return
         }
 
-        if symbol.BaseType is {} baseSymbol && !MetadataTypeKeys.ContainsMissing(baseSymbol) &&
+        if symbol.BaseType is {} baseSymbol &&
+            !MetadataTypeKeys.ContainsMissing(baseSymbol) &&
             !ContainsUnmanagedCallConvFunctionPointer(baseSymbol) {
             if TryGetBaseType(clrType) is {} clrBase {
                 if !CompareTypeSpecInArena(
@@ -382,11 +383,9 @@ internal shared class MetadataSymbolEmitComparison {
                 // System.Runtime, reflection uses the host System.Runtime version while the handle
                 // emitter reads System.Runtime's version from the target reference set. All other
                 // identity fields (name, culture, public key token) and non-remapped rows stay strict.
-                let permittedD2 = exp.IsSystemRuntimeRemap && act.IsSystemRuntimeRemap && string.Equals(
-                    exp.Identity.Name,
-                    "System.Runtime",
-                    StringComparison.OrdinalIgnoreCase
-                ) &&
+                let permittedD2 = exp.IsSystemRuntimeRemap &&
+                    act.IsSystemRuntimeRemap &&
+                    string.Equals(exp.Identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) &&
                     targetSystemRuntimeVersion != nil &&
                     act.Identity.Version == targetSystemRuntimeVersion
                 if !permittedD2 {
@@ -1106,10 +1105,12 @@ internal shared class MetadataSymbolEmitComparison {
         } else {
             string.Empty
         }
-        return FormatHandle(handle) + blobPart + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-            ";",
-            typeRefs
-        ) +
+        return FormatHandle(handle) +
+            blobPart +
+            "|asm=[" +
+            FormatAssemblyRefs(assemblyRefs) +
+            "]|tr=[" +
+            string.Join(";", typeRefs) +
             "]"
     }
 
@@ -1487,16 +1488,18 @@ internal shared class MetadataSymbolEmitComparison {
         "|asm=[" +
         FormatAssemblyRefs(assemblyRefs) +
         "]|tr=[" +
-        string.Join(";", typeRefs) + "]"
+        string.Join(";", typeRefs) +
+        "]"
 
     private func FormatBlobAndRows(
         blob []uint8,
         assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
-    ) string -> Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-        ";",
-        typeRefs
-    ) +
+    ) string -> Convert.ToHexString(blob) +
+        "|asm=[" +
+        FormatAssemblyRefs(assemblyRefs) +
+        "]|tr=[" +
+        string.Join(";", typeRefs) +
         "]"
 
     private func FormatMemberAndRows(
@@ -1509,10 +1512,11 @@ internal shared class MetadataSymbolEmitComparison {
         ":" +
         name +
         ":" +
-        Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-        ";",
-        typeRefs
-    ) +
+        Convert.ToHexString(blob) +
+        "|asm=[" +
+        FormatAssemblyRefs(assemblyRefs) +
+        "]|tr=[" +
+        string.Join(";", typeRefs) +
         "]"
 
     private func FormatHandle(handle EntityHandle) string -> "${handle.Kind}#${MetadataTokens.GetRowNumber(handle)}"
@@ -1613,10 +1617,8 @@ internal shared class MetadataSymbolEmitComparison {
         }
 
         internal func TryGetTypeSpecBlob(handle EntityHandle) []?uint8 {
-            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
-                cast[TypeSpecificationHandle](handle),
-                out var blob
-            ) {
+            if handle.Kind == HandleKind.TypeSpecification &&
+                typeSpecBlobs.TryGetValue(cast[TypeSpecificationHandle](handle), out var blob) {
                 return blob
             }
             return nil
@@ -1680,10 +1682,8 @@ internal shared class MetadataSymbolEmitComparison {
         }
 
         internal func TryGetTypeSpecBlob(handle EntityHandle) []?uint8 {
-            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
-                cast[TypeSpecificationHandle](handle),
-                out var blob
-            ) {
+            if handle.Kind == HandleKind.TypeSpecification &&
+                typeSpecBlobs.TryGetValue(cast[TypeSpecificationHandle](handle), out var blob) {
                 return blob
             }
             return nil

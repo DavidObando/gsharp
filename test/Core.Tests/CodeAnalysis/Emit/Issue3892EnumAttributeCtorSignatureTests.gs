@@ -259,9 +259,8 @@ class Tagged {
                         return false
                     }
                     let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                    return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                        md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
-                    ) == attributeTypeName
+                    return cr.Parent.Kind == HandleKind.TypeReference &&
+                        md.GetString(md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name) == attributeTypeName
                 }
             )
 
@@ -270,10 +269,8 @@ class Tagged {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             return peStream

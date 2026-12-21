@@ -127,7 +127,8 @@ internal shared class IncrementalGlobalScopeReuse {
         // cuts of one prefix chain do (ADR-0225 D6.6). The bound global statements then keep valid spans
         // and the same text, and the skeleton check below proves that the statements did not change.
         let hasTopLevel = previousScan.HasTopLevelStatements || updatedScan.HasTopLevelStatements
-        let sharesText = hasTopLevel && object.ReferenceEquals(previousText, updatedText) &&
+        let sharesText = hasTopLevel &&
+            object.ReferenceEquals(previousText, updatedText) &&
             ReusableGlobalStatements($scope, previousTree, updatedTree, previousScan, updatedScan)
         if (hasTopLevel && !sharesText) ||
             (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
@@ -498,10 +499,8 @@ internal shared class IncrementalGlobalScopeReuse {
                 if declaration == nil || declaration.SyntaxTree != previousTree {
                     continue
                 }
-                if declaration is not FieldDeclarationSyntax fieldDeclaration || !fieldMap.TryGetValue(
-                    fieldDeclaration,
-                    out var updated
-                ) {
+                if declaration is not FieldDeclarationSyntax fieldDeclaration ||
+                    !fieldMap.TryGetValue(fieldDeclaration, out var updated) {
                     return false
                 }
                 fieldsToRepoint.Add((field, updated))
@@ -896,11 +895,8 @@ internal shared class IncrementalGlobalScopeReuse {
         stack.Push(newBody)
         while stack.Count > 0 {
             let node = stack.Pop()
-            if node is VariableDeclarationSyntax variable && string.Equals(
-                variable.Identifier.ValueText,
-                typeName,
-                StringComparison.Ordinal
-            ) {
+            if node is VariableDeclarationSyntax variable &&
+                string.Equals(variable.Identifier.ValueText, typeName, StringComparison.Ordinal) {
                 hasShadowingLocal = true
             } else if node is ReturnStatementSyntax ret {
                 returnCount++
@@ -1000,10 +996,8 @@ internal shared class IncrementalGlobalScopeReuse {
         }
         if !decl.PartialPartLocations.IsDefaultOrEmpty {
             for loc in decl.PartialPartLocations {
-                if object.ReferenceEquals(loc.Text, oldTree.Text) || SourcePathIdentity.AreSame(
-                    loc.FileName,
-                    oldTree.Text?.FileName
-                ) {
+                if object.ReferenceEquals(loc.Text, oldTree.Text) ||
+                    SourcePathIdentity.AreSame(loc.FileName, oldTree.Text?.FileName) {
                     for changed in changedOldBodies {
                         if loc.Span.Start <= changed.End && changed.Start <= loc.Span.End {
                             return true

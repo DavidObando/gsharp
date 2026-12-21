@@ -54,10 +54,8 @@ Translated G#:
             let verify = verifier.Verify(dllPath)
             Assert.True(
                 verify.Errors.Count == 0,
-                "ilverify reported findings:\n" + string.Join(
-                    Environment.NewLine,
-                    verify.Errors.Select((error IlVerifyError) -> error.RawLine)
-                )
+                "ilverify reported findings:\n" +
+                    string.Join(Environment.NewLine, verify.Errors.Select((error IlVerifyError) -> error.RawLine))
             )
         }
         File.WriteAllText(Path.Combine(workDir, "Program.runtimeconfig.json"), `{
@@ -85,10 +83,8 @@ Translated G#:
         Assert.Equal(2, lines.Length)
         Assert.Contains(
             lines,
-            (line string) -> line.Contains("let ex = Record.Exception", StringComparison.Ordinal) && line.Contains(
-                "actual = Invoke(",
-                StringComparison.Ordinal
-            )
+            (line string) -> line.Contains("let ex = Record.Exception", StringComparison.Ordinal) &&
+                line.Contains("actual = Invoke(", StringComparison.Ordinal)
         )
         Assert.All(
             lines,

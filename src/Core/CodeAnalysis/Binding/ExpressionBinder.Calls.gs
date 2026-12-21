@@ -31,11 +31,12 @@ internal partial class ExpressionBinder {
         }
         if target is BoundCallOperationExpression call {
             if !call.ConditionalElisionChecked {
-                call.IsElidedConditionalCall = call.IsElidedConditionalCall || KnownAttributes.IsConditionallyElided(
-                    call.CalledFunction,
-                    $scope.ConditionalCompilation,
-                    call.Syntax
-                )
+                call.IsElidedConditionalCall = call.IsElidedConditionalCall ||
+                    KnownAttributes.IsConditionallyElided(
+                        call.CalledFunction,
+                        $scope.ConditionalCompilation,
+                        call.Syntax
+                    )
                 call.ConditionalElisionChecked = true
             }
             if !call.IsElidedConditionalCall {
@@ -301,10 +302,9 @@ internal partial class ExpressionBinder {
         let normalized = $scope.NormalizeSemanticAggregate(receiverType, receiverClr)
         var aggregate StructSymbol? = normalized.StripNullabilityAnnotation() as StructSymbol
         // Admission needs a data shape; lowering retains the exact receiver type.
-        if aggregate == nil && receiverClr is {} clrType && $scope.TryCreateSemanticAggregate(
-            clrType,
-            out var importedAggregate
-        ) {
+        if aggregate == nil &&
+            receiverClr is {} clrType &&
+            $scope.TryCreateSemanticAggregate(clrType, out var importedAggregate) {
             aggregate = importedAggregate
         }
         return if aggregate?.IsData == true {
@@ -496,12 +496,13 @@ internal partial class ExpressionBinder {
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, target))
         ApplySubExpressionNarrowingEffects(syntax.Target ?? syntax, target)
-        if target is BoundDefaultExpression && MemberLookupHandleQueries.TryGetReflectionType(
-            resultType,
-            $scope.References,
-            out var clrType,
-            allowSymbolicErasure: true
-        ) &&
+        if target is BoundDefaultExpression &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+                resultType,
+                $scope.References,
+                out var clrType,
+                allowSymbolicErasure: true
+            ) &&
             clrType.IsValueType {
             AppendImportedStructZeroInitializers(syntax, clrType, tempVar, excludedMembers: nil, statements)
         }
@@ -1295,10 +1296,9 @@ internal partial class ExpressionBinder {
                     openGenericDefinition = aliasOpenDef
                     symbolicTypeArgs = aliasSymArgs
                 }
-            } else if $scope.TryLookupImport(name, out var aliasImport) && aliasImport.IsAlias && $scope.TryResolveType(
-                aliasImport.Target,
-                out var aliasedType
-            ) {
+            } else if $scope.TryLookupImport(name, out var aliasImport) &&
+                aliasImport.IsAlias &&
+                $scope.TryResolveType(aliasImport.Target, out var aliasedType) {
                 clrType = aliasedType
             } else if $scope.TryLookupImportedClass(name, declaration: nil, out var importedClass, out var ambiguity) {
                 // Issue #3734: `Thing()` with two imports each exporting a
@@ -1360,7 +1360,8 @@ internal partial class ExpressionBinder {
         // `with`/copy. Generalize the check to both kinds (drop the
         // `IsClass`-only restriction) so a data class AND a data struct both
         // resolve construction through the one semantic aggregate.
-        if syntax.Arguments.Count == 0 && $scope.TryCreateSemanticAggregate(resolvedClrType, out var zeroAggregate) &&
+        if syntax.Arguments.Count == 0 &&
+            $scope.TryCreateSemanticAggregate(resolvedClrType, out var zeroAggregate) &&
             zeroAggregate is {IsData: true, IsClass: false, HasDataConstructionPrimary: false} zeroData &&
             !BoundStructLiteralExpression.ValidateDataConstructor(
                 zeroData,
@@ -1372,10 +1373,8 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression(syntax)
             return true
         }
-        if openGenericDefinition == nil && $scope.TryCreateSemanticAggregate(
-            resolvedClrType,
-            out var dataClassAggregate
-        ) &&
+        if openGenericDefinition == nil &&
+            $scope.TryCreateSemanticAggregate(resolvedClrType, out var dataClassAggregate) &&
             dataClassAggregate.IsData &&
             dataClassAggregate.HasPrimaryConstructor {
             // Issue #2550: gsc data classes also expose a parameterless CLR
@@ -1471,7 +1470,8 @@ internal partial class ExpressionBinder {
         ) {
             return true
         }
-        if openGenericDefinition == nil && $scope.TryCreateSemanticAggregate(resolvedClrType, out var aggregate) &&
+        if openGenericDefinition == nil &&
+            $scope.TryCreateSemanticAggregate(resolvedClrType, out var aggregate) &&
             aggregate.HasPrimaryConstructor {
             result = overloads.BindConstructorCallExpression(syntax, aggregate)
             return true
@@ -1534,12 +1534,13 @@ internal partial class ExpressionBinder {
         conversionTarget TypeSymbol? = nil
     ) bool {
         var conversionTarget = conversionTarget
-        if noApplicableOverload && MemberLookupHandleQueries.TryGetReflectionType(
-            conversionTarget,
-            $scope.References,
-            out var failedCtorClr,
-            allowSymbolicErasure: true
-        ) &&
+        if noApplicableOverload &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+                conversionTarget,
+                $scope.References,
+                out var failedCtorClr,
+                allowSymbolicErasure: true
+            ) &&
             TryReportMissingAssemblyReferenceForMember(
                 syntax.Identifier.Location,
                 failedCtorClr,
@@ -1691,7 +1692,8 @@ internal partial class ExpressionBinder {
             }
             if TypeSymbol.RequiresSymbolicProjection(ta) ||
                 ta is TupleTypeSymbol ||
-                TypeSymbol.ContainsNamedTupleElements(ta) || TypeSymbol.ContainsSourceArrayShape(ta) {
+                TypeSymbol.ContainsNamedTupleElements(ta) ||
+                TypeSymbol.ContainsSourceArrayShape(ta) {
                 hasSymbolicArg = true
             }
             clrArgs[i] = projectedArgClr
@@ -1705,9 +1707,10 @@ internal partial class ExpressionBinder {
     }
 
     private func IsClrNonConstructorCallShape(resolvedClrType Type, syntax CallExpressionSyntax) bool {
-        let isSingleArgConversionShape = syntax.Arguments.Count == 1 && OverloadResolver.UnwrapNamedArgumentValue(
-            syntax.Arguments[0]
-        ) is not RefArgumentExpressionSyntax{IsInlineDeclaration: true}
+        let isSingleArgConversionShape = syntax.Arguments.Count == 1 &&
+            OverloadResolver.UnwrapNamedArgumentValue(syntax.Arguments[0]) is not RefArgumentExpressionSyntax{
+                IsInlineDeclaration: true
+            }
         let isNullableTargetConversion = syntax.NullableQuestionToken != nil && syntax.Arguments.Count == 1
         let isNonConstructibleOrDelegate = resolvedClrType.IsAbstract ||
             resolvedClrType.IsInterface ||
@@ -1728,9 +1731,10 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        let isSingleArgConversionShape = syntax.Arguments.Count == 1 && OverloadResolver.UnwrapNamedArgumentValue(
-            syntax.Arguments[0]
-        ) is not RefArgumentExpressionSyntax{IsInlineDeclaration: true}
+        let isSingleArgConversionShape = syntax.Arguments.Count == 1 &&
+            OverloadResolver.UnwrapNamedArgumentValue(syntax.Arguments[0]) is not RefArgumentExpressionSyntax{
+                IsInlineDeclaration: true
+            }
         let isNullableTargetConversion = syntax.NullableQuestionToken != nil && syntax.Arguments.Count == 1
         let isNonConstructibleOrDelegate = resolvedClrType.IsAbstract ||
             resolvedClrType.IsInterface ||
@@ -2140,7 +2144,7 @@ internal partial class ExpressionBinder {
         var ctorMapping = default(ImmutableArray[int32])
         var ctorIsExpanded = false
         if argsAllTyped {
-            let CheckUserClassInterface = func (source Type, target Type) bool {
+            let CheckUserClassInterface = func(source Type, target Type) bool {
                 return IsUserClassAssignableToInterface(boundArguments, argTypes, source, target)
             }
             // Issue #658 / #1634: when any argument is a user-defined G# class,
@@ -2319,7 +2323,9 @@ internal partial class ExpressionBinder {
             // `ldloca/initobj/ldloc`. Reference types (and anything with no
             // declared parameterless ctor) still fall through to the generic
             // "no overload" diagnostic.
-            if syntax.Arguments.Count == 0 && argumentNames.IsDefault && ClrTypeUtilities.SafeIsValueType(clrType) &&
+            if syntax.Arguments.Count == 0 &&
+                argumentNames.IsDefault &&
+                ClrTypeUtilities.SafeIsValueType(clrType) &&
                 !ClrTypeUtilities.SafeIsEnum(clrType) &&
                 !clrType.IsPrimitive &&
                 !(
@@ -2345,11 +2351,8 @@ internal partial class ExpressionBinder {
             // Issue #343: a CLR constructor call that mismatched on a name we
             // can show as "no such parameter" is more actionable than the
             // generic fallback diagnostic.
-            if !argumentNames.IsDefault && overloads.TryReportUnknownNamedArgumentForClrConstructor(
-                clrType,
-                syntax,
-                argumentNames
-            ) {
+            if !argumentNames.IsDefault &&
+                overloads.TryReportUnknownNamedArgumentForClrConstructor(clrType, syntax, argumentNames) {
                 DeclareClrConstructorInlineOutLocals(
                     syntax,
                     inlineOutArguments,
@@ -2668,7 +2671,7 @@ internal partial class ExpressionBinder {
         openGenericDefinition Type?,
         symbolicTypeArguments ImmutableArray[TypeSymbol]
     ) bool {
-        let IsValueNullablePair = func (first TypeSymbol, second TypeSymbol) bool {
+        let IsValueNullablePair = func(first TypeSymbol, second TypeSymbol) bool {
             return (
                 first.TryGetValueNullableUnderlying(out var firstUnderlying) &&
                     !second.IsStatedNullable &&
@@ -2811,26 +2814,16 @@ internal partial class ExpressionBinder {
                     ) ??
                         ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
                 )
-                if expectedType != nil && !ByRefStorageMatching.AreSameStorageType(
-                    expectedType,
-                    candidateType,
-                    out _,
-                    out _,
-                    out _
-                ) {
+                if expectedType != nil &&
+                    !ByRefStorageMatching.AreSameStorageType(expectedType, candidateType, out _, out _, out _) {
                     expectedType = nil
                     break
                 }
                 expectedType = candidateType
                 parameterName = parameters[parameterIndex].Name ?? "value"
             }
-            if expectedType != nil && !ByRefStorageMatching.AreSameStorageType(
-                actualType,
-                expectedType,
-                out _,
-                out _,
-                out _
-            ) {
+            if expectedType != nil &&
+                !ByRefStorageMatching.AreSameStorageType(actualType, expectedType, out _, out _, out _) {
                 let ctorCandidates = List[MethodBase](constructors.Count)
                 for ctor in constructors {
                     ctorCandidates.Add(ctor)
@@ -3100,7 +3093,7 @@ internal partial class ExpressionBinder {
         let alternatives = List[Type]()
         var isExpressionTreeTarget = false
         var hasRuntimeDelegateTarget = false
-        let AddAlternative = func (slotType Type) {
+        let AddAlternative = func(slotType Type) {
             if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out _) {
                 isExpressionTreeTarget = true
                 return
@@ -3904,10 +3897,8 @@ internal partial class ExpressionBinder {
                         elementType = metadataElement
                         return true
                     }
-                    if collectionType.HasNullabilityAnnotation && MemberLookupHandleQueries.TryGetLegacyClrType(
-                        collectionType,
-                        out var annotatedClr
-                    ) &&
+                    if collectionType.HasNullabilityAnnotation &&
+                        MemberLookupHandleQueries.TryGetLegacyClrType(collectionType, out var annotatedClr) &&
                         MemberLookup.TryGetClrEnumerableElementType(annotatedClr, out var annotatedElement) &&
                         collectionType.TryGetAnnotatedTypeArgumentForClrType(
                             annotatedElement,
@@ -3926,9 +3917,10 @@ internal partial class ExpressionBinder {
                         method.Parameters[0].RefKind != RefKind.Out
                 )
                 .ToArray()
-            if singleArityAddMethods.Length > 0 && !singleArityAddMethods.Any(
-                (method FunctionSymbol) -> method.TypeParameters.Length > 0 || method.Parameters[0].IsVariadic
-            ) {
+            if singleArityAddMethods.Length > 0 &&
+                !singleArityAddMethods.Any(
+                    (method FunctionSymbol) -> method.TypeParameters.Length > 0 || method.Parameters[0].IsVariadic
+                ) {
                 let userParameterTypes = singleArityAddMethods
                     .Select(
                         (method FunctionSymbol) -> {
@@ -4353,15 +4345,16 @@ internal partial class ExpressionBinder {
                     }
                     if paramIndex >= parameters.Length &&
                         !(
-                            last >= 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[last]) &&
+                            last >= 0 &&
+                                ClrOverloadResolution.IsParamsArrayParameter(parameters[last]) &&
                                 !parameters[last].ParameterType.ContainsGenericParameters
                         ) {
                         continue
                     }
                 }
-                let isExpandedParams = last >= 0 && paramIndex >= last && ClrOverloadResolution.IsParamsArrayParameter(
-                    parameters[last]
-                )
+                let isExpandedParams = last >= 0 &&
+                    paramIndex >= last &&
+                    ClrOverloadResolution.IsParamsArrayParameter(parameters[last])
                 let effectiveParamIndex = if isExpandedParams {
                     last
                 } else {
@@ -4396,11 +4389,8 @@ internal partial class ExpressionBinder {
                 // resolution, so a sibling's concrete delegate signature must not
                 // pin (and potentially erase) the lambda's natural return type.
                 let parameterFullName = parameterType.FullName
-                if string.Equals(parameterFullName, "System.Delegate", StringComparison.Ordinal) || string.Equals(
-                    parameterFullName,
-                    "System.MulticastDelegate",
-                    StringComparison.Ordinal
-                ) {
+                if string.Equals(parameterFullName, "System.Delegate", StringComparison.Ordinal) ||
+                    string.Equals(parameterFullName, "System.MulticastDelegate", StringComparison.Ordinal) {
                     target = default(FunctionTypeSymbol?)
                     nominalTarget = nil
                     blockedByOpenGenericParameter = false

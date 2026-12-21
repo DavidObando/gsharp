@@ -485,7 +485,7 @@ public static class C
         )
         Assert.All(
             sites,
-            func (site TranslationDiagnostic) {
+            func(site TranslationDiagnostic) {
                 let target = source.Substring(site.Location!!.SourceSpan.Start, site.Location!!.SourceSpan.Length)
                 Assert.Equal(Expected(source, target + ","), Position(site))
                 Assert.Equal(TranslationSeverity.Warning, site.Severity)
@@ -1738,10 +1738,9 @@ public static class C
                     " kind=forgiven,collection-expression-element | target=List<string> | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.Contains("a!!", printed, StringComparison.Ordinal)
@@ -1847,10 +1846,9 @@ public static class C
                 Expected(source, "y!") + " kind=forgiven,array-element | target=string[*,*,*]"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal))
             )
         )
         Assert.Contains("y!!", printed, StringComparison.Ordinal)
@@ -1875,10 +1873,9 @@ public static class C
                 Expected(source, "maybe;\n    }") + " kind=type-parameter-return | target=C.Pick<T>(T?) | slot-type=T"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.Contains("maybe!!", printed, StringComparison.Ordinal)
@@ -1933,10 +1930,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member | target=Rows<string>.Add(int, string, bool) parameter 'value'"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal))
             )
         )
         for value in[]string{"a", "b", "c", "d"} {
@@ -2032,10 +2028,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member,params-element | target=Bag<string>.Add(int, params string[]) parameter 'values' | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2068,10 +2063,9 @@ public static class C
                     " kind=forgiven,array-element | target=string?[] | slot-type=string?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2100,10 +2094,9 @@ public static class C
                 Expected(source, "z!") + " kind=forgiven,iterator-element | target=C.Cast(string?) | slot-type=object?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2193,10 +2186,9 @@ public static class C
                     " kind=forgiven,collection-expression-element | target=ImmutableArray<string?> | slot-type=string?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2265,10 +2257,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member | target=Dictionary<string, string>.this[string] | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2311,7 +2302,7 @@ public static class C
         } else {
             "var holder = new System.UriBuilder();"
         }
-        let Store = func (target string, value string) string {
+        let Store = func(target string, value string) string {
             return if assignment == "=" {
                 "$target = $value"
             } else {
@@ -2370,10 +2361,9 @@ public static class C
         Assert.Equal(
             expected,
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         let argumentSites = 1
@@ -2478,10 +2468,9 @@ public class Box<T> where T : class
                     " kind=type-parameter-assignment | target=Box<T>.Member(T, T?) parameter 'copy' | slot-type=T"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.All(
@@ -2560,10 +2549,9 @@ public class Box<T> where T : class
                 Expected(source, "expressionValue!") + " kind=forgiven,delegate-result | slot-type=T?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)
-                ) +
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)) +
                     site.Message!!
                         .Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
                         .Split(" (")[0]
@@ -2614,10 +2602,9 @@ public class Box<T> where T : class
                     " kind=type-parameter-tuple-element | target=Box<T>.Echo<string>((string, string)) parameter 'pair' | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.All(
@@ -2654,7 +2641,7 @@ public static class C
     @InlineData(false)
     @InlineData(true)
     func NullableTupleDestinations_ProjectEachDeclaredAndConstructedLeaf(nested bool) {
-        let Tuple = func (name string) string {
+        let Tuple = func(name string) string {
             return if nested {
                 "(($name!, 1), \"\")"
             } else {
@@ -2799,10 +2786,9 @@ public static class C
                     " kind=forgiven,delegate-result | target=Func<(string, string)>.Invoke() | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2828,10 +2814,9 @@ public static class C
                     " kind=forgiven-type-parameter-value | target=C.Consume<T>(T) parameter 'value' | slot-type=T (NotAnnotated) | result-depends-on-slot=no"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | value=", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | value=", StringComparison.Ordinal))
             )
         )
     }

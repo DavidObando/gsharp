@@ -77,7 +77,8 @@ internal sealed class PrefixDiagnosticClassifier {
             diagnostic.PrefixFinality == DiagnosticFinality.Final &&
             location.Span.Length > 0 &&
             location.Span.End == prefixCut.Cut &&
-            !prefixParse.Contains(diagnostic) && ExpressionContinuesAfterCut() {
+            !prefixParse.Contains(diagnostic) &&
+            ExpressionContinuesAfterCut() {
             return ClassifiedDiagnostic(diagnostic, DiagnosticFinality.FutureDependent, "rest-of-statement")
         }
         // The tokens before the cut are the same in both parses. A parse diagnostic that the source tree
@@ -116,11 +117,8 @@ internal sealed class PrefixDiagnosticClassifier {
         }
         // #6215: a later source type can hide an imported type that the report depends on. The test reads
         // only the final trees, so a bind that reuses declarations or bodies answers as one from scratch.
-        if diagnostic.PrefixFinality == DiagnosticFinality.Final && PrefixBindingContext.MayDependOnLaterType(
-            prefixCut,
-            location,
-            activeCode
-        ) {
+        if diagnostic.PrefixFinality == DiagnosticFinality.Final &&
+            PrefixBindingContext.MayDependOnLaterType(prefixCut, location, activeCode) {
             return ClassifiedDiagnostic(diagnostic, DiagnosticFinality.FutureDependent, "later-type")
         }
         return ClassifiedDiagnostic(diagnostic, diagnostic.PrefixFinality, diagnostic.PrefixReason)

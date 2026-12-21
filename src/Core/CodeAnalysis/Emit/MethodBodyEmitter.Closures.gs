@@ -36,9 +36,8 @@ internal partial class MethodBodyEmitter {
     //    result, etc.) the runtime value is already a delegate; adapt it
     //    to the target delegate type via `dup / ldvirtftn Invoke / newobj`.
     private func FunctionTypeRequiresSymbolicDelegate(fnType FunctionTypeSymbol) bool ->
-    !MetadataTypeSymbolQueries.HasLegacyClrType(fnType) || MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(
-        fnType
-    ) ||
+    !MetadataTypeSymbolQueries.HasLegacyClrType(fnType) ||
+        MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType) ||
         this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType)
 
     private func EmitFunctionToSymbolicDelegateConversion(
@@ -199,10 +198,8 @@ internal partial class MethodBodyEmitter {
         // target delegate type.
         if source is BoundMethodGroupExpression methodGroup {
             if (symbolicTargetCtorRef != nil) {
-                if symbolicTargetTypeRef is {} targetTypeHandle && this.TryEmitClosedExtensionMethodGroup(
-                    methodGroup,
-                    targetTypeHandle
-                ) {
+                if symbolicTargetTypeRef is {} targetTypeHandle &&
+                    this.TryEmitClosedExtensionMethodGroup(methodGroup, targetTypeHandle) {
                     return
                 }
                 this.EmitMethodGroupToNamedDelegate(methodGroup, symbolicTargetCtorRef)
@@ -365,7 +362,8 @@ internal partial class MethodBodyEmitter {
         // delegate instance using `dup; ldvirtftn; newobj`. Issue #2066:
         // null-guarded via EmitNullGuardedDelegateToDelegateAdaptation so an
         // unsubscribed (null) source flows through as null.
-        if sourceFn != nil && !this.FunctionTypeRequiresSymbolicDelegate(sourceFn) &&
+        if sourceFn != nil &&
+            !this.FunctionTypeRequiresSymbolicDelegate(sourceFn) &&
             MethodBodyHandleQueries.IsImportedDelegateType(sourceFn) {
             let sourceDelegateType = this.outer.signatures.ResolveDelegateClrType(sourceFn)
             let sourceInvoke = sourceDelegateType.GetMethod("Invoke") ??
@@ -749,7 +747,8 @@ internal partial class MethodBodyEmitter {
             }
             if node.Receiver == nil &&
                 node.StructType is StructSymbol staticOwner &&
-                ReflectionMetadataEmitter.IsUserGenericTypeReference(staticOwner) && accessorMethodSymbol != nil {
+                ReflectionMetadataEmitter.IsUserGenericTypeReference(staticOwner) &&
+                accessorMethodSymbol != nil {
                 let accessorToken = this
                     .outer
                     .userTokens
@@ -760,7 +759,8 @@ internal partial class MethodBodyEmitter {
             }
             if node.Receiver != nil &&
                 node.StructType is StructSymbol instanceOwner &&
-                ReflectionMetadataEmitter.IsUserGenericTypeReference(instanceOwner) && accessorMethodSymbol != nil {
+                ReflectionMetadataEmitter.IsUserGenericTypeReference(instanceOwner) &&
+                accessorMethodSymbol != nil {
                 let accessorToken = this
                     .outer
                     .userTokens
@@ -782,7 +782,8 @@ internal partial class MethodBodyEmitter {
             // generic-interface call path — the bare MethodDef planned
             // above is only valid for the OPEN interface definition.
             if node.StructType is InterfaceSymbol ifaceOwner &&
-                ReflectionMetadataEmitter.IsUserGenericInterfaceReference(ifaceOwner) && accessorMethodSymbol != nil {
+                ReflectionMetadataEmitter.IsUserGenericInterfaceReference(ifaceOwner) &&
+                accessorMethodSymbol != nil {
                 let accessorToken = this
                     .outer
                     .userTokens
@@ -1250,9 +1251,8 @@ internal partial class MethodBodyEmitter {
             .memberRefs
             .GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments, containingOwner)
         if method.IsStatic && methodGroup.Receiver is {} staticReceiver {
-            let delegateTypeHandle = if delegateType == nil || TypeSymbol.RequiresSymbolicProjection(
-                bareDelegateTypeSymbol
-            ) {
+            let delegateTypeHandle = if delegateType == nil ||
+                TypeSymbol.RequiresSymbolicProjection(bareDelegateTypeSymbol) {
                 this.ResolveTypeOfToken(bareDelegateTypeSymbol)
             } else {
                 this.outer.memberRefs.GetTypeHandleForMember(delegateType)
@@ -1398,9 +1398,8 @@ internal partial class MethodBodyEmitter {
             if MethodBodyHandleQueries.IsHandleBackedDelegateType(bareCachedType) {
                 return this.ResolveHandleBackedDelegateCtorToken(bareCachedType) == symbolicDelegateCtorRef
             }
-            if bareCachedType is ImportedTypeSymbol constructed && MethodBodyHandleQueries.IsConstructedLegacyDelegate(
-                constructed
-            ) {
+            if bareCachedType is ImportedTypeSymbol constructed &&
+                MethodBodyHandleQueries.IsConstructedLegacyDelegate(constructed) {
                 return this.outer.memberRefs.GetConstructedDelegateCtorRef(constructed) == symbolicDelegateCtorRef
             }
             return false
@@ -1415,10 +1414,8 @@ internal partial class MethodBodyEmitter {
             let naturalClr = this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
             return naturalClr.IsSameAs(overrideDelegateType)
         }
-        if bareCachedType is ImportedTypeSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            bareCachedType,
-            out var cachedClr
-        ) {
+        if bareCachedType is ImportedTypeSymbol &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareCachedType, out var cachedClr) {
             let resolvedCached = this.outer.signatures.ResolveTargetDelegateClrType(cachedClr)
             return resolvedCached.IsSameAs(overrideDelegateType)
         }

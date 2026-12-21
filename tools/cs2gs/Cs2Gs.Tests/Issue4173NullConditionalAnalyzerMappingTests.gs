@@ -2494,14 +2494,13 @@ public sealed class ReviewRecursivePatternTernaryDesignatorAnalyzer : Diagnostic
                 using let peStream = File.Create(dllPath)
                 let result = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
                 Assert.True(result.Success, (`Translated ` + "$assemblyName" + ` should compile:
-`) + string
-                            .Join(
-                        "\n",
-                        result
-                            .Diagnostics
-                            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-                            .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                    ))
+`) + string.Join(
+                            "\n",
+                            result
+                                .Diagnostics
+                                .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                                .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                        ))
             }
             return dllPath
         }
@@ -2564,16 +2563,15 @@ public sealed class ReviewRecursivePatternTernaryDesignatorAnalyzer : Diagnostic
             using let peStream = MemoryStream()
             let emitResult = project.Compilation.Emit(peStream)
             Assert.True(emitResult.Success, (`Roslyn control analyzer ` + "$analyzerTypeName" + ` should compile:
-`) + string
-                        .Join(
-                    "\n",
-                    emitResult.Diagnostics.Where(
-                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
-                            .CodeAnalysis
-                            .DiagnosticSeverity
-                            .Error
-                    )
-                ))
+`) + string.Join(
+                        "\n",
+                        emitResult.Diagnostics.Where(
+                            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                                .CodeAnalysis
+                                .DiagnosticSeverity
+                                .Error
+                        )
+                    ))
             let assembly = Assembly.Load(peStream.ToArray())
             let analyzerType Type? = assembly.GetType("Sample." + analyzerTypeName, throwOnError: true)
             return cast[RoslynDiagnosticAnalyzer](Activator.CreateInstance(analyzerType!!))

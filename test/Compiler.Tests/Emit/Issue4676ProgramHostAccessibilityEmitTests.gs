@@ -158,9 +158,8 @@ func Main() {
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> mr.GetTypeDefinition(handle))
                 .Where(
-                    (type TypeDefinition) -> mr.GetString(type.Name).StartsWith('<') && mr.GetString(
-                        type.Name
-                    ) != "<Module>"
+                    (type TypeDefinition) -> mr.GetString(type.Name).StartsWith('<') &&
+                        mr.GetString(type.Name) != "<Module>"
                 )
                 .Where(
                     (type TypeDefinition) -> (

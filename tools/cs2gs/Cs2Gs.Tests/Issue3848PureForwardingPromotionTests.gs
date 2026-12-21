@@ -545,10 +545,8 @@ Translated G#:
                 let emitted = driverCompilation.Emit(driverPath)
                 Assert.True(
                     emitted.Success,
-                    "The C# driver must compile against the gsc-emitted assembly. Diagnostics:\n" + string.Join(
-                        Environment.NewLine,
-                        emitted.Diagnostics
-                    )
+                    "The C# driver must compile against the gsc-emitted assembly. Diagnostics:\n" +
+                        string.Join(Environment.NewLine, emitted.Diagnostics)
                 )
                 let driver = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(driverPath)))
                 let result object? = driver.GetType("Repro.Driver")!!.GetMethod("Run")!!.Invoke(nil, nil)

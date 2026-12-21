@@ -345,10 +345,8 @@ import System
                 .ToArray()
             Assert.True(
                 errors.Length == 0,
-                "oracle evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((error GSharp.Core.CodeAnalysis.Diagnostic) -> error.ToString())
-                )
+                "oracle evaluation failed:\n" +
+                    string.Join("\n", errors.Select((error GSharp.Core.CodeAnalysis.Diagnostic) -> error.ToString()))
             )
             Assert.Equal(string.Empty, result.ErrorOutput)
             return Normalize(result.Output, stripCompilerSuccess: false)

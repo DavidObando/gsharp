@@ -771,9 +771,8 @@ internal class ClosureEmitter {
         var origTPs = SynthesizedClosureReifier
             .CollectOrdered(metadataTypeParameters)
             .Where(
-                (tp TypeParameterSymbol) -> excludedTypeParameters.IsDefaultOrEmpty || !excludedTypeParameters.Contains(
-                    tp
-                )
+                (tp TypeParameterSymbol) -> excludedTypeParameters.IsDefaultOrEmpty ||
+                    !excludedTypeParameters.Contains(tp)
             )
             .ToImmutableArray()
         if !requiredTypeParameters.IsDefaultOrEmpty {

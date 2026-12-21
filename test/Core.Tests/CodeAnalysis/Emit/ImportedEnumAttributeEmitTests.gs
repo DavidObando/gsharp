@@ -68,9 +68,10 @@ class Tagged {
                         return false
                     }
                     let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                    return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                        md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
-                    ) == "ImportedEnumArgAttribute"
+                    return cr.Parent.Kind == HandleKind.TypeReference &&
+                        md.GetString(
+                            md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
+                        ) == "ImportedEnumArgAttribute"
                 }
             )
         // The constructor reference must point at ImportedEnumArgAttribute..ctor.

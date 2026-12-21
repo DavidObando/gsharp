@@ -263,11 +263,8 @@ shared class AsyncStateMachineTypeBuilder {
         // return type produced by WrapAsTask.
         var inner Type?
         if kickoff.Type.TryGetStatedNullableUnderlying(out var kickoffUnderlying) &&
-            MetadataTypeSymbolQueries.IsValueType(kickoffUnderlying) && MetadataTypeSymbolQueries.TryGetReflectionType(
-            kickoffUnderlying,
-            references,
-            out var innerVt
-        ) {
+            MetadataTypeSymbolQueries.IsValueType(kickoffUnderlying) &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(kickoffUnderlying, references, out var innerVt) {
             if !references.TryResolveType(
                 "System.Nullable`1",
                 requireExternalVisibility: false,

@@ -892,10 +892,8 @@ class FunctionSymbol : Symbol {
         if paramBare is MetadataTypeSymbol paramMeta && ctxBare is MetadataTypeSymbol ctxMeta {
             return MetadataTypeSymbolQueries.AreSameDefinition(paramMeta, ctxMeta)
         }
-        return declaredContextTypeName != nil && MetadataTypeSymbolQueries.TryGetFullName(
-            parameterType,
-            out var paramName
-        ) &&
+        return declaredContextTypeName != nil &&
+            MetadataTypeSymbolQueries.TryGetFullName(parameterType, out var paramName) &&
             string.Equals(paramName, declaredContextTypeName, StringComparison.Ordinal)
     }
 

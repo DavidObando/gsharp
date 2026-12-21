@@ -632,7 +632,8 @@ internal class MetadataTokenCache {
         }
 
         func Equals(other SymbolMethodRefKey) bool -> object.ReferenceEquals(this.parent, other.parent) &&
-            object.ReferenceEquals(this.method, other.method) && this.$scope.Equals(other.$scope)
+            object.ReferenceEquals(this.method, other.method) &&
+            this.$scope.Equals(other.$scope)
 
         override func Equals(obj object?) bool -> obj is SymbolMethodRefKey other && this.Equals(other)
 
@@ -664,11 +665,10 @@ internal class MetadataTokenCache {
         }
 
         func Equals(other SymbolMethodSpecKey) bool {
-            if !object.ReferenceEquals(this.parent, other.parent) || !object.ReferenceEquals(
-                this.method,
-                other.method
-            ) ||
-                !this.$scope.Equals(other.$scope) || this.typeArgs.Length != other.typeArgs.Length {
+            if !object.ReferenceEquals(this.parent, other.parent) ||
+                !object.ReferenceEquals(this.method, other.method) ||
+                !this.$scope.Equals(other.$scope) ||
+                this.typeArgs.Length != other.typeArgs.Length {
                 return false
             }
             for var i = 0; i < this.typeArgs.Length; i++ {
@@ -706,7 +706,8 @@ internal class MetadataTokenCache {
         }
 
         func Equals(other SymbolFieldRefKey) bool -> object.ReferenceEquals(this.parent, other.parent) &&
-            object.ReferenceEquals(this.field, other.field) && this.$scope.Equals(other.$scope)
+            object.ReferenceEquals(this.field, other.field) &&
+            this.$scope.Equals(other.$scope)
 
         override func Equals(obj object?) bool -> obj is SymbolFieldRefKey other && this.Equals(other)
 

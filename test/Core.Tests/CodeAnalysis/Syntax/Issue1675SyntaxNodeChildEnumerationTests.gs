@@ -52,10 +52,12 @@ open class Issue1675SyntaxNodeChildEnumerationTests {
         let lines = GetConcreteNodeTypes()
             .Select(
                 (type Type) -> (
-                    type.FullName + ": " + string.Join(
-                        ", ",
-                        SyntaxNode.GetChildPropertiesInEnumerationOrder(type).Select((p PropertyInfo) -> p.Name)
-                    )
+                    type.FullName +
+                        ": " +
+                        string.Join(
+                            ", ",
+                            SyntaxNode.GetChildPropertiesInEnumerationOrder(type).Select((p PropertyInfo) -> p.Name)
+                        )
                 )
             )
             .ToList()
@@ -99,7 +101,8 @@ open class Issue1675SyntaxNodeChildEnumerationTests {
             .ToList()
         Assert.True(
             missing.Count == 0,
-            "Corpus does not instantiate: " + string.Join(", ", missing) +
+            "Corpus does not instantiate: " +
+                string.Join(", ", missing) +
                 ". Add a snippet to Issue1675SyntaxNodeChildEnumerationTests.Snippets covering the new node type(s)."
         )
     }

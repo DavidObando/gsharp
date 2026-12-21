@@ -208,7 +208,7 @@ open class ProcessRunnerTests {
         await Task.Delay(TimeSpan.FromMilliseconds(300))
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return runTask
             }
         )

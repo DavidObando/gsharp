@@ -94,11 +94,12 @@ internal shared class ByRefStorageMatching {
     /// @param refKind Only readonly input arguments use narrowed reference nullability.
     /// @returns The storage type, or `null`.
     func TryGetStorageType(argument BoundExpression?, refKind RefKind = RefKind.None) TypeSymbol? {
-        if argument is BoundAddressOfExpression address && ExpressionBinder.TryGetAddressedStorageType(
-            address.Operand,
-            out var declaredStorage,
-            useEffectiveNullability: refKind == RefKind.In || refKind == RefKind.RefReadOnly
-        ) &&
+        if argument is BoundAddressOfExpression address &&
+            ExpressionBinder.TryGetAddressedStorageType(
+                address.Operand,
+                out var declaredStorage,
+                useEffectiveNullability: refKind == RefKind.In || refKind == RefKind.RefReadOnly
+            ) &&
             declaredStorage != TypeSymbol.Error {
             return declaredStorage
         }
@@ -168,7 +169,8 @@ internal shared class ByRefStorageMatching {
                 bareParameterIsNullable &&
                 IsSameRuntimeType(storageNullableUnderlying!!, parameterNullableUnderlying!!)
         }
-        if !TypeSymbol.ContainsFunctionPointer(bareStorage) && !TypeSymbol.ContainsFunctionPointer(bareParameter) &&
+        if !TypeSymbol.ContainsFunctionPointer(bareStorage) &&
+            !TypeSymbol.ContainsFunctionPointer(bareParameter) &&
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(bareStorage, bareParameter) {
             return true
         }
@@ -308,10 +310,8 @@ internal shared class ByRefStorageMatching {
             elementType = metaSz.ElementType
             return true
         }
-        if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            imported,
-            out var szArrayClr
-        ) &&
+        if type is ImportedTypeSymbol imported &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var szArrayClr) &&
             szArrayClr.IsSZArray {
             if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
                 elementType = imported.TypeArguments[0]
@@ -389,9 +389,8 @@ internal shared class ByRefStorageMatching {
                 NullableTypeSymbol.Get(inner)
             }
         }
-        if typeSymbol.TryGetNullabilityAnnotationBase(out var annotatedBase) && typeSymbol.TryGetAnnotatedNullableFlags(
-            out var annotatedFlags
-        ) {
+        if typeSymbol.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            typeSymbol.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
             let inner = PreserveNominalClrTypeCore(clrType, annotatedBase, preserveNominalArray)
             return if object.ReferenceEquals(inner, annotatedBase) {
                 typeSymbol
@@ -480,9 +479,8 @@ internal shared class ByRefStorageMatching {
                     SliceTypeSymbol.Get(updatedElem)
                 }
             }
-            if !HasErasedRuntimeShape(updatedElem) && NullableLifting.GetEffectiveClrType(
-                updatedElem
-            ) is {} concreteElemClr {
+            if !HasErasedRuntimeShape(updatedElem) &&
+                NullableLifting.GetEffectiveClrType(updatedElem) is {} concreteElemClr {
                 return ImportedTypeSymbol.GetWithoutNullability(
                     concreteElemClr.MakeArrayType(),
                     NullabilityFreeReason.TypeStructure
@@ -652,10 +650,8 @@ internal shared class ByRefStorageMatching {
             rank = 1
             return true
         }
-        if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            imported,
-            out var arrayClr
-        ) &&
+        if type is ImportedTypeSymbol imported &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var arrayClr) &&
             arrayClr is {IsArray: true, IsSZArray: false} {
             let positions = imported.GetElementPositions()
             if positions.Length == 1 {
@@ -683,11 +679,8 @@ internal shared class ByRefStorageMatching {
     }
 
     private func TryMatchNaturalDelegate(source TypeSymbol, target TypeSymbol) bool ->
-    source is FunctionTypeSymbol sourceFunction && BindingAuxHandleQueries.TryMatchNaturalDelegateForByRef(
-        sourceFunction,
-        target,
-        IsSameRuntimeType
-    )
+    source is FunctionTypeSymbol sourceFunction &&
+        BindingAuxHandleQueries.TryMatchNaturalDelegateForByRef(sourceFunction, target, IsSameRuntimeType)
 
     private func TryGetConstructedImportedGenericShape(
         type TypeSymbol,
@@ -723,7 +716,8 @@ internal shared class ByRefStorageMatching {
     }
 
     private func HasErasedRuntimeShape(type TypeSymbol) bool -> TypeSymbol.ContainsSameCompilationUserType(type) ||
-        TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsFixedLengthArray(type) ||
+        TypeSymbol.ContainsTypeParameter(type) ||
+        TypeSymbol.ContainsFixedLengthArray(type) ||
         TypeSymbol.ContainsFunctionPointer(type)
 
     // Value-tuple fields live directly in the passed storage (#5905).
@@ -735,10 +729,8 @@ internal shared class ByRefStorageMatching {
         ref parameterNullable bool,
         ref nestedMismatch bool
     ) {
-        if TupleTypeSymbol.TryGetTupleShape(storage.StripToBareShape(), out _) && TupleTypeSymbol.TryGetTupleShape(
-            parameter.StripToBareShape(),
-            out _
-        ) {
+        if TupleTypeSymbol.TryGetTupleShape(storage.StripToBareShape(), out _) &&
+            TupleTypeSymbol.TryGetTupleShape(parameter.StripToBareShape(), out _) {
             let storagePositions = storage.GetElementPositions()
             let parameterPositions = parameter.GetElementPositions()
             if storagePositions.Length != parameterPositions.Length {

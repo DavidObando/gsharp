@@ -664,7 +664,8 @@ class Conversion {
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return Conversion.None
             }
-            if to != nil && NativeProtocolMetadata.IsProtocol(to) &&
+            if to != nil &&
+                NativeProtocolMetadata.IsProtocol(to) &&
                 from != TypeSymbol.Null &&
                 from != TypeSymbol.Error &&
                 from != nil &&
@@ -674,10 +675,8 @@ class Conversion {
                 !TypeSymbol.IsByRefLike(from) {
                 return Implicit
             }
-            if NativeSliceTypes.HaveIncompatibleElements(from, to) || ManagedReferenceTypes.HaveIncompatibleElements(
-                from!!,
-                to!!
-            ) {
+            if NativeSliceTypes.HaveIncompatibleElements(from, to) ||
+                ManagedReferenceTypes.HaveIncompatibleElements(from!!, to!!) {
                 return None
             }
             // ADR-0186 §3 rule 3, the container half: `C[T!]`, `C[T]` and `C[T?]`
@@ -706,7 +705,8 @@ class Conversion {
             // `ClassifyPlatformType` instead is correct AND still applies this
             // rule, because its recursion re-enters `ClassifyCore` with the outer
             // wrapper stripped and reaches this arm then.
-            if from?.TryGetPlatformUnderlying(out _) != true && to?.TryGetPlatformUnderlying(out _) != true &&
+            if from?.TryGetPlatformUnderlying(out _) != true &&
+                to?.TryGetPlatformUnderlying(out _) != true &&
                 TryClassifyPlatformTypeArgumentMismatch(from, to, out var platformArgumentMismatch) {
                 if !platformArgumentMismatch.Exists &&
                     allowExplicitReference &&
@@ -715,7 +715,8 @@ class Conversion {
                 }
                 return platformArgumentMismatch
             }
-            if from?.IsStatedNullable != true && from?.TryGetPlatformUnderlying(out _) != true &&
+            if from?.IsStatedNullable != true &&
+                from?.TryGetPlatformUnderlying(out _) != true &&
                 TryProjectTypeArgumentsToSupertype(from, to, out var projectedArguments, out var targetArguments) &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) &&
                 projectedArguments.Length == targetArguments.Length {
@@ -839,9 +840,8 @@ class Conversion {
             if IsImportedTypeIdentity(from) &&
                 IsImportedTypeIdentity(to) &&
                 ConversionMetadataHelpers.AreSameTypeIdentity(from, to) {
-                if ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(
-                    to
-                ) {
+                if ConversionMetadataHelpers.IsHandleBackedType(from) ||
+                    ConversionMetadataHelpers.IsHandleBackedType(to) {
                     if annotatedFrom != nil &&
                         annotatedTo != nil &&
                         !IsDelegateConformanceBoundary(annotatedFrom) &&
@@ -877,9 +877,8 @@ class Conversion {
                 to is not FunctionPointerTypeSymbol &&
                 !from.IsStatedNullable &&
                 !to.IsStatedNullable &&
-                !ConversionMetadataHelpers.IsValueTypeNullable(from) && !ConversionMetadataHelpers.IsValueTypeNullable(
-                to
-            ) &&
+                !ConversionMetadataHelpers.IsValueTypeNullable(from) &&
+                !ConversionMetadataHelpers.IsValueTypeNullable(to) &&
                 ConversionMetadataHelpers.AreSameTypeIdentity(from, to) {
                 if annotatedFrom != nil &&
                     annotatedTo != nil &&
@@ -908,7 +907,9 @@ class Conversion {
             // the direct check (and this same recursive step, so nested wrappers
             // like `[]?Series` or `[][]Series` unwind depth-first) rather than
             // duplicating the cross-context comparison logic per wrapper kind.
-            if from != nil && to != nil && from.GetType() == to.GetType() &&
+            if from != nil &&
+                to != nil &&
+                from.GetType() == to.GetType() &&
                 TryClassifyWrappedElementIdentity(from, to) {
                 return Conversion.Identity
             }
@@ -1046,7 +1047,8 @@ class Conversion {
             if from is TypeParameterSymbol fromTpForInterface &&
                 IsInterfaceLikeType(to) &&
                 (
-                    to.IsStatedNullable || Binder.SatisfiesNotNullConstraint(fromTpForInterface) ||
+                    to.IsStatedNullable ||
+                        Binder.SatisfiesNotNullConstraint(fromTpForInterface) ||
                         !TypeParameterConvertsTo(fromTpForInterface, NullableTypeSymbol.Get(to))
                 ) {
                 return Conversion.Explicit
@@ -1228,10 +1230,8 @@ class Conversion {
             // warning (GS0541) is reported at conversion-binding time, not here —
             // classification is pure.
             if from is TupleTypeSymbol fromTuple && to is TupleTypeSymbol toTuple {
-                if !object.ReferenceEquals(fromTuple, toTuple) && object.ReferenceEquals(
-                    fromTuple.WithoutNames(),
-                    toTuple.WithoutNames()
-                ) {
+                if !object.ReferenceEquals(fromTuple, toTuple) &&
+                    object.ReferenceEquals(fromTuple.WithoutNames(), toTuple.WithoutNames()) {
                     return Conversion.Identity
                 }
                 if fromTuple.Arity != toTuple.Arity {
@@ -1339,9 +1339,8 @@ class Conversion {
                 from is ImportedTypeSymbol ||
                     from is SequenceTypeSymbol ||
                     from is AsyncSequenceTypeSymbol ||
-                    ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(
-                    to
-                )
+                    ConversionMetadataHelpers.IsHandleBackedType(from) ||
+                    ConversionMetadataHelpers.IsHandleBackedType(to)
             ) &&
                 TryClassifyConstructedImportedReferenceConversion(annotatedFrom, annotatedTo) {
                 return Conversion.Implicit
@@ -1384,7 +1383,8 @@ class Conversion {
                             }
                         }
                     }
-                    if toIsMetaValueNullable && ConversionMetadataHelpers.IsValueType(fromNullableUnderlying) &&
+                    if toIsMetaValueNullable &&
+                        ConversionMetadataHelpers.IsValueType(fromNullableUnderlying) &&
                         ConversionMetadataHelpers.IsValueType(toNullableUnderlying) {
                         let liftedValueConv = ClassifyCore(
                             fromNullableUnderlying,
@@ -1683,12 +1683,13 @@ class Conversion {
             // supported story. The `[]char → string` conversion (#1441, the G#
             // rendering of C# `new string(char[])`) is a real conversion with a
             // dedicated emit path and remains.
-            if ConversionMetadataHelpers.IsWellKnownStringType(to) && ConversionMetadataHelpers.TryGetArrayShape(
-                from,
-                out _,
-                out var fromIsVector,
-                out var fromCharElement
-            ) &&
+            if ConversionMetadataHelpers.IsWellKnownStringType(to) &&
+                ConversionMetadataHelpers.TryGetArrayShape(
+                    from,
+                    out _,
+                    out var fromIsVector,
+                    out var fromCharElement
+                ) &&
                 fromIsVector &&
                 ConversionMetadataHelpers.IsCharType(fromCharElement) {
                 return Conversion.Explicit
@@ -1696,9 +1697,8 @@ class Conversion {
             // ADR-0045: every value-type primitive (and every user struct)
             // boxes implicitly to `object`. Non-nullable reference types
             // convert to `object` as a plain reference widening (#6419).
-            if from.ReferenceNullability != ReferenceNullabilityKind.Nullable && ConversionMetadataHelpers.IsObjectType(
-                to
-            ) &&
+            if from.ReferenceNullability != ReferenceNullabilityKind.Nullable &&
+                ConversionMetadataHelpers.IsObjectType(to) &&
                 (
                     MetadataTypeSymbolQueries.HasLegacyClrType(from) ||
                         (
@@ -1726,9 +1726,8 @@ class Conversion {
             // tuples were rejected with GS0155 in every `object` / `object?`
             // position (argument, return, assignment) while the all-CLR-backed
             // same-shape tuple boxed fine. Element names are irrelevant here.
-            if from is TupleTypeSymbol && !TypeSymbol.ContainsNeverType(
-                TypeSymbol.MaterializeNeverFunctionReturns(from)
-            ) &&
+            if from is TupleTypeSymbol &&
+                !TypeSymbol.ContainsNeverType(TypeSymbol.MaterializeNeverFunctionReturns(from)) &&
                 ConversionMetadataHelpers.IsObjectType(to) {
                 return Conversion.Implicit
             }
@@ -1817,9 +1816,8 @@ class Conversion {
             // each element via `AreTypeArgumentsEquivalent`, so
             // `List[Ch].Enumerator -> IEnumerator[Ch]` boxes implicitly while a
             // genuine element mismatch still reports GS0155.
-            if from is ImportedTypeSymbol fromCtorStruct && ClrTypeUtilities.SafeIsValueType(
-                fromCtorStruct.OpenDefinition
-            ) &&
+            if from is ImportedTypeSymbol fromCtorStruct &&
+                ClrTypeUtilities.SafeIsValueType(fromCtorStruct.OpenDefinition) &&
                 to is ImportedTypeSymbol toCtorIface &&
                 toCtorIface.OpenDefinition is {IsInterface: true} &&
                 ConstructedValueTypeImplementsInterfaceSymbolically(fromCtorStruct, toCtorIface) {
@@ -1981,11 +1979,8 @@ class Conversion {
                     !(to is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}}) &&
                     MetadataTypeSymbolQueries.TryGetLegacyClrType(sliceSrc.ElementType, out var sourceElement) {
                     let targetElement Type? = targetArray.GetElementType()
-                    if targetElement != nil && string.Equals(
-                        targetElement.FullName,
-                        sourceElement.FullName,
-                        StringComparison.Ordinal
-                    ) {
+                    if targetElement != nil &&
+                        string.Equals(targetElement.FullName, sourceElement.FullName, StringComparison.Ordinal) {
                         return Conversion.Implicit
                     }
                 }
@@ -2007,10 +2002,11 @@ class Conversion {
             // general CLR reference-upcast rule can admit unsafe array covariance.
             if from is SliceTypeSymbol fromSliceGuard &&
                 (to is SliceTypeSymbol || to is ArrayTypeSymbol || ConversionMetadataHelpers.IsAnyArrayType(to)) {
-                if to is ArrayTypeSymbol toArrayGuard && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    fromSliceGuard.ElementType,
-                    toArrayGuard.ElementType
-                ) &&
+                if to is ArrayTypeSymbol toArrayGuard &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        fromSliceGuard.ElementType,
+                        toArrayGuard.ElementType
+                    ) &&
                     !HaveIdenticalTypeArgumentContracts(fromSliceGuard.ElementType, toArrayGuard.ElementType) {
                     return InvariantArgumentMismatch
                 }
@@ -2151,9 +2147,8 @@ class Conversion {
                 }
                 let canExplicitCast = if TypeSymbol.ContainsSameCompilationUserType(sourceElement) ||
                     TypeSymbol.ContainsSameCompilationUserType(importedTargetElement) ||
-                    TypeSymbol.ContainsTypeParameter(sourceElement) || TypeSymbol.ContainsTypeParameter(
-                    importedTargetElement
-                ) ||
+                    TypeSymbol.ContainsTypeParameter(sourceElement) ||
+                    TypeSymbol.ContainsTypeParameter(importedTargetElement) ||
                     ConversionMetadataHelpers.IsHandleBackedType(sourceElement) ||
                     ConversionMetadataHelpers.IsHandleBackedType(importedTargetElement) {
                     IsReferenceLikeTarget(sourceElement) &&
@@ -2203,9 +2198,8 @@ class Conversion {
                     )
                 }
             }
-            if from is RectangularArrayTypeSymbol symbolicRectangular && !MetadataTypeSymbolQueries.HasLegacyClrType(
-                symbolicRectangular
-            ) {
+            if from is RectangularArrayTypeSymbol symbolicRectangular &&
+                !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicRectangular) {
                 if ConversionMetadataHelpers.IsArrayBaseType(to) ||
                     ConversionMetadataHelpers.IsElementIndependentArrayInterface(to) {
                     return Conversion.Implicit
@@ -2251,10 +2245,8 @@ class Conversion {
                     Conversion.None
                 }
             }
-            if from is ImportedTypeSymbol fromImportedForIface && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                fromImportedForIface,
-                out var importedArrayForIface
-            ) &&
+            if from is ImportedTypeSymbol fromImportedForIface &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(fromImportedForIface, out var importedArrayForIface) &&
                 importedArrayForIface.IsSZArray &&
                 ConversionMetadataHelpers.IsInterfaceType(to) {
                 let elementSym = if !fromImportedForIface.TypeArguments.IsDefaultOrEmpty &&
@@ -2267,10 +2259,8 @@ class Conversion {
                     )
                 }
                 if (
-                    !TypeSymbol.RequiresSymbolicProjection(elementSym) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                        to,
-                        out var toIfaceClr
-                    ) &&
+                    !TypeSymbol.RequiresSymbolicProjection(elementSym) &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toIfaceClr) &&
                         ClrTypeUtilities.ImplementsInterfaceByName(importedArrayForIface, toIfaceClr)
                 ) ||
                     ArrayElementConvertsToInterfaceSymbolically(elementSym, to) {
@@ -2300,9 +2290,8 @@ class Conversion {
             // explicit unboxing cast — which must still see a genuine `S?` source
             // and classify it on its own terms. Every `S? -> U?` (nullable
             // target) case was already handled above and never reaches this arm.
-            if allowExplicitReference && from.TryGetStatedNullableUnderlying(
-                out var nullableReferenceSourceUnderlying
-            ) &&
+            if allowExplicitReference &&
+                from.TryGetStatedNullableUnderlying(out var nullableReferenceSourceUnderlying) &&
                 IsReferenceLikeTarget(nullableReferenceSourceUnderlying) &&
                 to != nil &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(nullableReferenceSourceUnderlying, to) &&
@@ -2357,7 +2346,8 @@ class Conversion {
             if (
                 RequiresSymbolicTypeArgumentIdentity(from) ||
                     (
-                        TypeSymbol.ContainsSourceArrayShape(from) && TypeSymbol.ContainsSourceArrayShape(to) &&
+                        TypeSymbol.ContainsSourceArrayShape(from) &&
+                            TypeSymbol.ContainsSourceArrayShape(to) &&
                             IsRejectedFixedArrayShapeMismatch(from, to)
                     )
             ) &&
@@ -2378,8 +2368,10 @@ class Conversion {
             if (
                 ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(to)
             ) &&
-                !ConversionMetadataHelpers.IsValueType(from) && !ConversionMetadataHelpers.IsValueType(to) &&
-                !ConversionMetadataHelpers.IsPointerOrByRef(from) && !ConversionMetadataHelpers.IsPointerOrByRef(to) &&
+                !ConversionMetadataHelpers.IsValueType(from) &&
+                !ConversionMetadataHelpers.IsValueType(to) &&
+                !ConversionMetadataHelpers.IsPointerOrByRef(from) &&
+                !ConversionMetadataHelpers.IsPointerOrByRef(to) &&
                 from is not MetadataFunctionPointerTypeSymbol &&
                 to is not MetadataFunctionPointerTypeSymbol &&
                 from is not FunctionPointerTypeSymbol &&
@@ -2387,15 +2379,14 @@ class Conversion {
                 to is not ConstructedMetadataTypeSymbol &&
                 to is not MetadataArrayTypeSymbol &&
                 !TryGetConstructedGenericShape(to, out _, out _) &&
-                !ConversionMetadataHelpers.IsAnyArrayType(to) && ConversionMetadataHelpers.IsMetadataAssignableTo(
-                from,
-                to
-            ) {
+                !ConversionMetadataHelpers.IsAnyArrayType(to) &&
+                ConversionMetadataHelpers.IsMetadataAssignableTo(from, to) {
                 return Conversion.Implicit
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromUpcastClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toUpcastClr) &&
-                !ClrTypeUtilities.SafeIsValueType(fromUpcastClr) && !ClrTypeUtilities.SafeIsValueType(toUpcastClr) &&
+                !ClrTypeUtilities.SafeIsValueType(fromUpcastClr) &&
+                !ClrTypeUtilities.SafeIsValueType(toUpcastClr) &&
                 !fromUpcastClr.IsPointer &&
                 !toUpcastClr.IsPointer &&
                 !fromUpcastClr.IsByRef &&
@@ -2781,10 +2772,8 @@ class Conversion {
         internal func ChecksFunctionValueDelegate(source TypeSymbol, target TypeSymbol) bool {
             let bareSource = source.StripToBareShape()
             let bareTarget = target.StripToBareShape()
-            if !(bareSource is FunctionTypeSymbol) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                bareTarget,
-                out _
-            ) {
+            if !(bareSource is FunctionTypeSymbol) ||
+                !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareTarget, out _) {
                 return true
             }
             return ReusesFunctionValueDelegate(bareTarget, bareSource)
@@ -2814,10 +2803,8 @@ class Conversion {
             let definition = sourceDelegate?.FullName ?? string.Empty
             let variant = sourceDelegate?.IsGenericTypeDefinition == true &&
                 (
-                    definition.StartsWith("System.Func`", StringComparison.Ordinal) || definition.StartsWith(
-                        "System.Action`",
-                        StringComparison.Ordinal
-                    )
+                    definition.StartsWith("System.Func`", StringComparison.Ordinal) ||
+                        definition.StartsWith("System.Action`", StringComparison.Ordinal)
                 )
             return KeepsFunctionSlotReferences(sourceFunction, targetFunction, allowVariance: variant)
         }
@@ -3264,9 +3251,8 @@ class Conversion {
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return false
             }
-            let removesReferenceNullability = from != nil && from.TryGetStatedNullableUnderlying(
-                out var nullableFromUnderlying
-            ) &&
+            let removesReferenceNullability = from != nil &&
+                from.TryGetStatedNullableUnderlying(out var nullableFromUnderlying) &&
                 IsReferenceLikeTarget(nullableFromUnderlying) &&
                 to?.IsStatedNullable != true
             from = UnwrapReferenceNullable(from)
@@ -3325,17 +3311,18 @@ class Conversion {
             }
             if !(RequiresSymbolicTypeArgumentIdentity(from) || RequiresSymbolicTypeArgumentIdentity(to)) {
                 if (
-                    ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(
-                        to
-                    )
+                    ConversionMetadataHelpers.IsHandleBackedType(from) ||
+                        ConversionMetadataHelpers.IsHandleBackedType(to)
                 ) &&
-                    !ConversionMetadataHelpers.IsValueType(from) && !ConversionMetadataHelpers.IsValueType(to) &&
+                    !ConversionMetadataHelpers.IsValueType(from) &&
+                    !ConversionMetadataHelpers.IsValueType(to) &&
                     ConversionMetadataHelpers.IsMetadataAssignableTo(to, from) {
                     return true
                 }
                 if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromClr) &&
                     MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toClr) &&
-                    !ClrTypeUtilities.SafeIsValueType(fromClr) && !ClrTypeUtilities.SafeIsValueType(toClr) &&
+                    !ClrTypeUtilities.SafeIsValueType(fromClr) &&
+                    !ClrTypeUtilities.SafeIsValueType(toClr) &&
                     ClrTypeUtilities.IsAssignableByName(fromClr, toClr) {
                     return true
                 }
@@ -3360,14 +3347,10 @@ class Conversion {
         private func IsDelegateToDelegatePair(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
             let bareFrom = contractFrom.StripToBareShape()
             let bareTo = contractTo.StripToBareShape()
-            let sourceIsDelegate = bareFrom is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                bareFrom,
-                out _
-            )
-            let targetIsDelegate = bareTo is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                bareTo,
-                out _
-            )
+            let sourceIsDelegate = bareFrom is FunctionTypeSymbol ||
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareFrom, out _)
+            let targetIsDelegate = bareTo is FunctionTypeSymbol ||
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareTo, out _)
             return sourceIsDelegate && targetIsDelegate
         }
 
@@ -3402,9 +3385,8 @@ class Conversion {
             default: TypeParameterVariance.None
         }
 
-        private func IsProvenValueKind(type TypeSymbol?) bool -> type != nil && NullabilityImportRule.ClassifyArgument(
-            type
-        ) == TypeArgumentKind.Value
+        private func IsProvenValueKind(type TypeSymbol?) bool -> type != nil &&
+            NullabilityImportRule.ClassifyArgument(type) == TypeArgumentKind.Value
 
         private func IsReferenceAssignableIgnoringNullability(target TypeSymbol, source TypeSymbol) bool {
             let targetBare = UnwrapPlatformAndNullable(target)
@@ -3418,9 +3400,8 @@ class Conversion {
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetBare, sourceBare) {
                 return true
             }
-            if ConversionMetadataHelpers.IsHandleBackedType(targetBare) || ConversionMetadataHelpers.IsHandleBackedType(
-                sourceBare
-            ) {
+            if ConversionMetadataHelpers.IsHandleBackedType(targetBare) ||
+                ConversionMetadataHelpers.IsHandleBackedType(sourceBare) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(sourceBare, targetBare)
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(targetBare, out var targetClr) &&
@@ -3460,10 +3441,8 @@ class Conversion {
             }
             if contractTo is InterfaceSymbol toIface {
                 let openTo = toIface.Definition ?? toIface
-                if contractFrom is InterfaceSymbol fromIface && object.ReferenceEquals(
-                    openTo,
-                    fromIface.Definition ?? fromIface
-                ) {
+                if contractFrom is InterfaceSymbol fromIface &&
+                    object.ReferenceEquals(openTo, fromIface.Definition ?? fromIface) {
                     return GetPositionVariance(contractTo, index)
                 }
                 let openViews = List[ImmutableArray[TypeSymbol]]()
@@ -3511,10 +3490,8 @@ class Conversion {
                 var sawAny = false
                 var combined = TypeParameterVariance.None
                 for candidate in SupertypesOf(openToClr).Prepend(openToClr) {
-                    if !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
-                        candidate.GetGenericTypeDefinition(),
-                        openFromClr
-                    ) {
+                    if !candidate.IsGenericType ||
+                        !ClrTypeUtilities.AreSame(candidate.GetGenericTypeDefinition(), openFromClr) {
                         continue
                     }
                     let openArgs = candidate.GetGenericArguments()
@@ -4014,7 +3991,8 @@ class Conversion {
         /// @param type The candidate array-like type.
         /// @returns The element type, or `null`.
         internal func OneDimensionalArrayElement(type TypeSymbol?) TypeSymbol? {
-            if type != nil && type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            if type != nil &&
+                type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
                 OneDimensionalArrayElement(annotatedBase) != nil &&
                 ConversionMetadataHelpers.GetElementPositions(type) is {Length: 1} positions {
                 return positions[0]
@@ -4250,7 +4228,8 @@ class Conversion {
 
         private func UnwrapReferenceNullable(type TypeSymbol?) TypeSymbol? {
             var current = type?.StripNullabilityAnnotation()
-            while current != nil && current.TryGetStatedNullableUnderlying(out var underlying) &&
+            while current != nil &&
+                current.TryGetStatedNullableUnderlying(out var underlying) &&
                 IsReferenceLikeTarget(underlying) {
                 current = underlying
             }
@@ -4315,11 +4294,8 @@ class Conversion {
                     }
                     if !iface.BaseClrInterfaces.IsDefaultOrEmpty {
                         for clrBase in iface.BaseClrInterfaces {
-                            if clrBase == lookupTarget || Binder.SatisfiesClrInterfaceConstraint(
-                                clrBase,
-                                lookupTarget,
-                                typeParam
-                            ) {
+                            if clrBase == lookupTarget ||
+                                Binder.SatisfiesClrInterfaceConstraint(clrBase, lookupTarget, typeParam) {
                                 return true
                             }
                         }
@@ -4334,11 +4310,8 @@ class Conversion {
                 } else {
                     clrInterface
                 }
-                if unwrappedClrInterface == lookupTarget || Binder.SatisfiesClrInterfaceConstraint(
-                    unwrappedClrInterface,
-                    lookupTarget,
-                    typeParam
-                ) {
+                if unwrappedClrInterface == lookupTarget ||
+                    Binder.SatisfiesClrInterfaceConstraint(unwrappedClrInterface, lookupTarget, typeParam) {
                     return true
                 }
             }
@@ -4362,9 +4335,8 @@ class Conversion {
                         Binder.SatisfiesClassConstraint(unwrappedClassConstraint, lookupTarget)
                     }
                 }
-                let classConstraint = if satisfiesNotNull && rawClassConstraint.TryGetStatedNullableUnderlying(
-                    out var nc
-                ) {
+                let classConstraint = if satisfiesNotNull &&
+                    rawClassConstraint.TryGetStatedNullableUnderlying(out var nc) {
                     nc
                 } else {
                     rawClassConstraint
@@ -4378,10 +4350,8 @@ class Conversion {
                 }
             }
             // Handle-backed metadata constraints (`TypeParameterSymbol.MetadataConstraintTypes`).
-            if !typeParam.MetadataConstraintTypes.IsDefaultOrEmpty && ConversionMetadataHelpers.IsMetadataAssignableTo(
-                typeParam,
-                lookupTarget
-            ) {
+            if !typeParam.MetadataConstraintTypes.IsDefaultOrEmpty &&
+                ConversionMetadataHelpers.IsMetadataAssignableTo(typeParam, lookupTarget) {
                 return true
             }
             return false
@@ -4411,9 +4381,8 @@ class Conversion {
             if source == nil || target == nil {
                 return false
             }
-            if ConversionMetadataHelpers.IsHandleBackedType(source) || ConversionMetadataHelpers.IsHandleBackedType(
-                target
-            ) {
+            if ConversionMetadataHelpers.IsHandleBackedType(source) ||
+                ConversionMetadataHelpers.IsHandleBackedType(target) {
                 return ConversionMetadataHelpers.IsMetadataAssignableTo(source, target)
             }
             return MetadataTypeSymbolQueries.TryGetLegacyClrType(source, out var sourceClr) &&
@@ -5184,9 +5153,8 @@ class Conversion {
             if from == TypeSymbol.Null {
                 return if to.TryGetPlatformUnderlying(out var toPlatform) &&
                     !(
-                        toPlatform is TypeParameterSymbol && NullabilityImportRule.ClassifyArgument(
-                            toPlatform
-                        ) == TypeArgumentKind.Unknown
+                        toPlatform is TypeParameterSymbol &&
+                            NullabilityImportRule.ClassifyArgument(toPlatform) == TypeArgumentKind.Unknown
                     ) {
                     Conversion.Implicit
                 } else {
@@ -5264,9 +5232,8 @@ class Conversion {
             }
             let unwrapped = destination.StripNullabilityAnnotation()
             if unwrapped is TypeParameterSymbol tp {
-                return tp.ProvesNotNullConstraint && NullabilityImportRule.ClassifyArgument(
-                    tp
-                ) != TypeArgumentKind.Value
+                return tp.ProvesNotNullConstraint &&
+                    NullabilityImportRule.ClassifyArgument(tp) != TypeArgumentKind.Value
             }
             return ConversionMetadataHelpers.IsImportedReferenceBacking(unwrapped) || IsReferenceLikeTarget(unwrapped)
         }
@@ -5530,10 +5497,9 @@ class Conversion {
                     let sameHead = if left.ArrayRanks[i] != 0 || right.ArrayRanks[j] != 0 {
                         left.ArrayRanks[i] == right.ArrayRanks[j] && left.ArrayIsSz[i] == right.ArrayIsSz[j]
                     } else if left.ClrHeads[i] != nil || right.ClrHeads[j] != nil {
-                        left.ClrHeads[i] != nil && right.ClrHeads[j] != nil && ClrTypeUtilities.AreSame(
-                            left.ClrHeads[i]!!,
-                            right.ClrHeads[j]!!
-                        )
+                        left.ClrHeads[i] != nil &&
+                            right.ClrHeads[j] != nil &&
+                            ClrTypeUtilities.AreSame(left.ClrHeads[i]!!, right.ClrHeads[j]!!)
                     } else {
                         object.ReferenceEquals(left.SymbolHeads[i], right.SymbolHeads[j]) ||
                             DeclarationBinder.TypeSignaturesEquivalent(left.SymbolHeads[i], right.SymbolHeads[j])
@@ -5844,12 +5810,15 @@ class Conversion {
                     return PlatformArgumentRelation.Unrelated
                 }
                 // Semantic positions cannot replace a known CLR storage contract.
-                if equivalent && MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var sourceClr) &&
+                if equivalent &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var sourceClr) &&
                     MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var targetClr) &&
                     !sourceClr.IsGenericTypeDefinition &&
                     !targetClr.IsGenericTypeDefinition &&
-                    !TypeSymbol.ContainsTypeParameter(a) && !TypeSymbol.ContainsTypeParameter(b) &&
-                    !TypeSymbol.ContainsSameCompilationUserType(a) && !TypeSymbol.ContainsSameCompilationUserType(b) &&
+                    !TypeSymbol.ContainsTypeParameter(a) &&
+                    !TypeSymbol.ContainsTypeParameter(b) &&
+                    !TypeSymbol.ContainsSameCompilationUserType(a) &&
+                    !TypeSymbol.ContainsSameCompilationUserType(b) &&
                     !ClrTypeUtilities.AreSame(sourceClr, targetClr) {
                     return PlatformArgumentRelation.Incompatible
                 }
@@ -6070,8 +6039,9 @@ class Conversion {
             for candidate in ClrTypeUtilities.SafeGetInterfaces(definition) {
                 yield candidate
             }
-            for var current Type? = ClrTypeUtilities.SafeGetBaseType(definition); current != nil &&
-                current.FullName != "System.Object"; current = ClrTypeUtilities.SafeGetBaseType(current) {
+            for var current Type? = ClrTypeUtilities.SafeGetBaseType(definition);
+                current != nil && current.FullName != "System.Object";
+                current = ClrTypeUtilities.SafeGetBaseType(current) {
                 yield current
             }
         }
@@ -6236,9 +6206,8 @@ class Conversion {
                     (
                         !includeCallableContracts ||
                             (
-                                !metaPositions.Any(FunctionTypeSymbol.ContainsOptionalContract) && !metaTargetArgs.Any(
-                                    FunctionTypeSymbol.ContainsOptionalContract
-                                )
+                                !metaPositions.Any(FunctionTypeSymbol.ContainsOptionalContract) &&
+                                    !metaTargetArgs.Any(FunctionTypeSymbol.ContainsOptionalContract)
                             )
                     ) {
                     return false
@@ -6287,9 +6256,8 @@ class Conversion {
                 (
                     !includeCallableContracts ||
                         (
-                            !positions.Any(FunctionTypeSymbol.ContainsOptionalContract) && !targetArguments.Any(
-                                FunctionTypeSymbol.ContainsOptionalContract
-                            )
+                            !positions.Any(FunctionTypeSymbol.ContainsOptionalContract) &&
+                                !targetArguments.Any(FunctionTypeSymbol.ContainsOptionalContract)
                         )
                 ) {
                 return false
@@ -6395,9 +6363,8 @@ class Conversion {
                 }
                 return false
             }
-            let sourceIsArray = (from is SliceTypeSymbol or ArrayTypeSymbol) || ConversionMetadataHelpers.IsSzArrayType(
-                from
-            )
+            let sourceIsArray = (from is SliceTypeSymbol or ArrayTypeSymbol) ||
+                ConversionMetadataHelpers.IsSzArrayType(from)
             if sourceIsArray {
                 if targetArguments.Length == 1 && positions.Length == 1 && IsArrayElementInterface(targetDefinition) {
                     projected = positions
@@ -6508,15 +6475,14 @@ class Conversion {
                 return false
             }
             let definition = target.GetGenericTypeDefinition()
-            if source.IsGenericType && ClrTypeUtilities.AreSame(source.GetGenericTypeDefinition(), definition) &&
+            if source.IsGenericType &&
+                ClrTypeUtilities.AreSame(source.GetGenericTypeDefinition(), definition) &&
                 AreClrVariantArgumentsAssignable(target, source) {
                 return true
             }
             for implemented in ClrTypeUtilities.SafeGetInterfaces(source) {
-                if implemented.IsGenericType && ClrTypeUtilities.AreSame(
-                    implemented.GetGenericTypeDefinition(),
-                    definition
-                ) &&
+                if implemented.IsGenericType &&
+                    ClrTypeUtilities.AreSame(implemented.GetGenericTypeDefinition(), definition) &&
                     AreClrVariantArgumentsAssignable(target, implemented) {
                     return true
                 }
@@ -6535,9 +6501,8 @@ class Conversion {
                 if ClrTypeUtilities.AreSame(targetArguments[i], sourceArguments[i]) {
                     continue
                 }
-                if ClrTypeUtilities.SafeIsValueType(targetArguments[i]) || ClrTypeUtilities.SafeIsValueType(
-                    sourceArguments[i]
-                ) {
+                if ClrTypeUtilities.SafeIsValueType(targetArguments[i]) ||
+                    ClrTypeUtilities.SafeIsValueType(sourceArguments[i]) {
                     return false
                 }
                 let variance = parameters[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
@@ -6647,10 +6612,8 @@ class Conversion {
             } else {
                 target
             }
-            return TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) && TupleTypeSymbol.TryGetTupleShape(
-                to,
-                out var toElements
-            ) &&
+            return TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) &&
+                TupleTypeSymbol.TryGetTupleShape(to, out var toElements) &&
                 IsRepresentationPreservingTupleWidening(fromElements, toElements)
         }
 
@@ -6750,7 +6713,8 @@ class Conversion {
                                 out _
                             ) &&
                                 TryGetConstructedGenericShape(to, out var toOpen, out _) &&
-                                ClrTypeUtilities.AreSame(fromOpen, toOpen) && !IsInterfaceLikeType(from)
+                                ClrTypeUtilities.AreSame(fromOpen, toOpen) &&
+                                !IsInterfaceLikeType(from)
                             return if ContainsPlatformType(from) ||
                                 ContainsPlatformType(to) ||
                                 ContainsPlatformType(container) ||
@@ -6846,11 +6810,8 @@ class Conversion {
                 toArguments = toElements
                 return true
             }
-            if MapTypeSymbol.TryGetMapShape(from, out var fromKey, out var fromValue) && MapTypeSymbol.TryGetMapShape(
-                to,
-                out var toKey,
-                out var toValue
-            ) {
+            if MapTypeSymbol.TryGetMapShape(from, out var fromKey, out var fromValue) &&
+                MapTypeSymbol.TryGetMapShape(to, out var toKey, out var toValue) {
                 fromArguments = ImmutableArray.Create(fromKey, fromValue)
                 toArguments = ImmutableArray.Create(toKey, toValue)
                 return true
@@ -6879,10 +6840,12 @@ class Conversion {
                 toArguments = tupleTo
                 return true
             }
-            if from is InterfaceSymbol fromInterface && to is InterfaceSymbol toInterface && object.ReferenceEquals(
-                fromInterface.Definition ?? fromInterface,
-                toInterface.Definition ?? toInterface
-            ) {
+            if from is InterfaceSymbol fromInterface &&
+                to is InterfaceSymbol toInterface &&
+                object.ReferenceEquals(
+                    fromInterface.Definition ?? fromInterface,
+                    toInterface.Definition ?? toInterface
+                ) {
                 let ifaceFromArgs = GetEffectiveInterfaceTypeArguments(fromInterface)
                 let ifaceToArgs = GetEffectiveInterfaceTypeArguments(toInterface)
                 if ifaceFromArgs.Length == 0 || ifaceFromArgs.Length != ifaceToArgs.Length {
@@ -7055,10 +7018,8 @@ class Conversion {
                     elements = ImmutableArray.Create(metaArr.ElementType)
                     return CompositeContainerKind.Slice
                 }
-                case _ when type.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                    type,
-                    out var annotatedClr
-                ) &&
+                case _ when type.HasNullabilityAnnotation &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var annotatedClr) &&
                     IsSingleDimensionArray(annotatedClr, out var annotatedElement) &&
                     type.TryGetAnnotatedTypeArgumentForClrType(annotatedElement, out var annotatedArg) {
                     elements = ImmutableArray.Create(annotatedArg)
@@ -7322,9 +7283,8 @@ class Conversion {
             }
             // After stripping, a remaining wrapper is value optionality: `Nullable<V>` is a different runtime argument than `V`.
             if a.IsStatedNullable || b.IsStatedNullable {
-                return a.TryGetStatedNullableUnderlying(out var aValue) && b.TryGetStatedNullableUnderlying(
-                    out var bValue
-                ) &&
+                return a.TryGetStatedNullableUnderlying(out var aValue) &&
+                    b.TryGetStatedNullableUnderlying(out var bValue) &&
                     AreTypeArgumentsEquivalent(aValue, bValue)
             }
             if (a is FunctionTypeSymbol || b is FunctionTypeSymbol) &&
@@ -7386,9 +7346,8 @@ class Conversion {
                 }
                 return true
             }
-            if ConversionMetadataHelpers.IsHandleBackedType(bareA) || ConversionMetadataHelpers.IsHandleBackedType(
-                bareB
-            ) {
+            if ConversionMetadataHelpers.IsHandleBackedType(bareA) ||
+                ConversionMetadataHelpers.IsHandleBackedType(bareB) {
                 return ConversionMetadataHelpers.AreSameTypeIdentity(bareA, bareB)
             }
             // Both arguments resolve to a real CLR type: compare those by name.
@@ -7397,9 +7356,8 @@ class Conversion {
                 return ClrTypeUtilities.AreSame(clrA, clrB)
             }
             // Same-named source types can belong to different owners or declarations.
-            if !MetadataTypeSymbolQueries.HasLegacyClrType(bareA) && !MetadataTypeSymbolQueries.HasLegacyClrType(
-                bareB
-            ) {
+            if !MetadataTypeSymbolQueries.HasLegacyClrType(bareA) &&
+                !MetadataTypeSymbolQueries.HasLegacyClrType(bareB) {
                 return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(bareA, bareB)
             }
             return false
@@ -7662,21 +7620,19 @@ class Conversion {
                 // classification; this CLR delegate path intentionally erases it.
                 if fnParamType != nil &&
                     IsImplicitReferenceVariantSlot(
-                        UnwrapNullableForVariance(symbolicParamTypes[i]) ?? TypeSymbol.FromClrTypeWithoutNullability(
-                            invokeParamTypes[i],
-                            NullabilityFreeReason.IdentityComparison
-                        ),
+                        UnwrapNullableForVariance(symbolicParamTypes[i]) ??
+                            TypeSymbol.FromClrTypeWithoutNullability(
+                                invokeParamTypes[i],
+                                NullabilityFreeReason.IdentityComparison
+                            ),
                         UnwrapNullableForVariance(fnParamType)!!
                     ) {
                     continue
                 }
                 return false
             }
-            let invokeReturnIsVoid = invokeReturnType == nil || string.Equals(
-                invokeReturnType.FullName,
-                "System.Void",
-                StringComparison.Ordinal
-            )
+            let invokeReturnIsVoid = invokeReturnType == nil ||
+                string.Equals(invokeReturnType.FullName, "System.Void", StringComparison.Ordinal)
             if fn.ReturnType == TypeSymbol.Never {
                 return true
             }
@@ -7756,14 +7712,15 @@ class Conversion {
             // symbolic check below already knows how to classify it. Prefer the
             // recovered symbolic delegate-side return type over the erased CLR
             // one, same as the parameter loop above.
-            let effectiveReturnType = symbolicReturnType ?? TypeSymbol.FromClrTypeWithoutNullability(
-                Invariant.Required(
-                    invokeReturnType,
-                    "a resolved delegate Invoke method has a return type",
-                    expression: "invokeReturnType"
-                ),
-                NullabilityFreeReason.IdentityComparison
-            )
+            let effectiveReturnType = symbolicReturnType ??
+                TypeSymbol.FromClrTypeWithoutNullability(
+                    Invariant.Required(
+                        invokeReturnType,
+                        "a resolved delegate Invoke method has a return type",
+                        expression: "invokeReturnType"
+                    ),
+                    NullabilityFreeReason.IdentityComparison
+                )
             if fnReturnClr == nil &&
                 IsImplicitReferenceVariantSlot(
                     UnwrapNullableForVariance(fn.ReturnType)!!,
@@ -7841,7 +7798,7 @@ class Conversion {
             if openInvoke == nil {
                 return false
             }
-            let Substitute = func (t Type?) Type? {
+            let Substitute = func(t Type?) Type? {
                 if t != nil && t.IsGenericParameter {
                     let pos = t.GenericParameterPosition
                     if uint32(pos) < uint32(typeArguments.Length) {
@@ -7872,11 +7829,8 @@ class Conversion {
         /// using name-based checks so it works under a MetadataLoadContext.
         private func IsSystemDelegateBaseType(type Type) bool {
             let fullName = type.FullName
-            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) || string.Equals(
-                fullName,
-                "System.MulticastDelegate",
-                StringComparison.Ordinal
-            )
+            return string.Equals(fullName, "System.Delegate", StringComparison.Ordinal) ||
+                string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal)
         }
 
         /// ADR-0059 / issue #255: structural compatibility check between a
@@ -7905,10 +7859,8 @@ class Conversion {
                 // existing CLR-typed func→delegate rule, which is name-based
                 // assignability — i.e., identity or an implicit conversion.
                 let conv = Classify(fromType, toType)
-                if (!conv.Exists || !conv.IsImplicit) && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    fromType,
-                    toType
-                ) {
+                if (!conv.Exists || !conv.IsImplicit) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromType, toType) {
                     return false
                 }
             }
@@ -7950,7 +7902,8 @@ class Conversion {
         private func IsFixedArrayShapeKnownOnBothSides(a TypeSymbol?, b TypeSymbol?) bool -> (
             TypeSymbol.ContainsFixedLengthArray(a) || TypeSymbol.ContainsFixedLengthArray(b)
         ) &&
-            !TypeSymbol.ContainsMetadataRecoveredArray(a) && !TypeSymbol.ContainsMetadataRecoveredArray(b)
+            !TypeSymbol.ContainsMetadataRecoveredArray(a) &&
+            !TypeSymbol.ContainsMetadataRecoveredArray(b)
 
         // Issue #3962: true when both sides know their array shape and those shapes
         // DISAGREE — the pair is two different G# types however the CLR sees them.
@@ -7980,9 +7933,8 @@ class Conversion {
             type = type?.StripToBareShape()
             if (type is SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
                 SequenceTypeSymbol.TryGetEnumerableInterfaceShape(type!!, out _, out var elementType) {
-                return TypeSymbol.ContainsFixedLengthArray(elementType) || TypeSymbol.ContainsFunctionPointer(
-                    elementType
-                ) ||
+                return TypeSymbol.ContainsFixedLengthArray(elementType) ||
+                    TypeSymbol.ContainsFunctionPointer(elementType) ||
                     RequiresSymbolicTypeArgumentIdentity(elementType)
             }
             let arrayElement TypeSymbol? = switch type {
@@ -8080,10 +8032,9 @@ class Conversion {
                 if fromElement == toElement {
                     continue
                 }
-                if !fromElement.IsStatedNullable && !toElement.IsStatedNullable && TupleTypeSymbol.TryGetTupleShape(
-                    fromElement,
-                    out var nestedFrom
-                ) &&
+                if !fromElement.IsStatedNullable &&
+                    !toElement.IsStatedNullable &&
+                    TupleTypeSymbol.TryGetTupleShape(fromElement, out var nestedFrom) &&
                     TupleTypeSymbol.TryGetTupleShape(toElement, out var nestedTo) {
                     if !AreCrossContextIdenticalTupleElements(nestedFrom, nestedTo) {
                         return false
@@ -8127,17 +8078,12 @@ class Conversion {
                 return false
             }
             var identical bool
-            if MapTypeSymbol.TryGetMapShape(from, out var fromKey, out var fromValue) && MapTypeSymbol.TryGetMapShape(
-                to,
-                out var toKey,
-                out var toValue
-            ) {
+            if MapTypeSymbol.TryGetMapShape(from, out var fromKey, out var fromValue) &&
+                MapTypeSymbol.TryGetMapShape(to, out var toKey, out var toValue) {
                 identical = IsCrossContextIdenticalElement(fromKey, toKey) &&
                     IsCrossContextIdenticalElement(fromValue, toValue)
-            } else if TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) && TupleTypeSymbol.TryGetTupleShape(
-                to,
-                out var toElements
-            ) {
+            } else if TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) &&
+                TupleTypeSymbol.TryGetTupleShape(to, out var toElements) {
                 identical = AreCrossContextIdenticalTupleElements(fromElements, toElements)
                 if !identical && IsRepresentationPreservingTupleWidening(fromElements, toElements) {
                     conversion = Conversion.Implicit
@@ -8631,19 +8577,15 @@ class Conversion {
         private func IsValueTypeAssignableToInterface(from TypeSymbol?, to TypeSymbol?) bool {
             // Nullable<T> has the boxing conversions of its underlying value type:
             // a present value boxes as T and a missing value boxes as null.
-            if from != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-                from,
-                out var fromValueUnderlying
-            ) {
+            if from != nil &&
+                ConversionMetadataHelpers.TryGetValueNullableUnderlying(from, out var fromValueUnderlying) {
                 return IsValueTypeAssignableToInterface(fromValueUnderlying, to)
             }
             // A same-compilation enum has no ClrType yet, but its emitted base type
             // is System.Enum, so it implements the CLR interfaces exposed by Enum.
             if from is EnumSymbol && IsInterfaceLikeType(to) {
-                if ConversionMetadataHelpers.IsHandleBackedType(to) && ConversionMetadataHelpers.TryGetOwnerImageSet(
-                    to,
-                    out var enumSet
-                ) &&
+                if ConversionMetadataHelpers.IsHandleBackedType(to) &&
+                    ConversionMetadataHelpers.TryGetOwnerImageSet(to, out var enumSet) &&
                     enumSet.GetTypeSymbol(enumSet.WellKnown.Get(SpecialType.Enum)) is {} enumBaseSym {
                     return ConversionMetadataHelpers.IsMetadataAssignableTo(enumBaseSym, to!!)
                 }
@@ -8699,9 +8641,8 @@ class Conversion {
             if from != nil &&
                 to != nil &&
                 (
-                    ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(
-                        to
-                    )
+                    ConversionMetadataHelpers.IsHandleBackedType(from) ||
+                        ConversionMetadataHelpers.IsHandleBackedType(to)
                 ) {
                 if ConversionMetadataHelpers.TryGetMetadataConstructedShape(to, out _, out _) {
                     return TryClassifyConstructedImportedReferenceConversion(from, to)
@@ -8724,7 +8665,9 @@ class Conversion {
             if a == nil || b == nil {
                 return false
             }
-            if a.IsStatedNullable || b.IsStatedNullable || ConversionMetadataHelpers.IsValueTypeNullable(a) ||
+            if a.IsStatedNullable ||
+                b.IsStatedNullable ||
+                ConversionMetadataHelpers.IsValueTypeNullable(a) ||
                 ConversionMetadataHelpers.IsValueTypeNullable(b) {
                 return false
             }
@@ -8737,7 +8680,8 @@ class Conversion {
                         HaveIdenticalTypeArgumentContracts(a, b)
                 }
                 return MetadataTypeSymbolQueries.TryGetLegacyClrType(ta, out var taClr) &&
-                    MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var bClr) && taClr.IsSameAs(bClr) &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var bClr) &&
+                    taClr.IsSameAs(bClr) &&
                     HaveIdenticalTypeArgumentContracts(a, b)
             }
             if bareB is TupleTypeSymbol tb && !(bareA is TupleTypeSymbol) {
@@ -8746,7 +8690,8 @@ class Conversion {
                         HaveIdenticalTypeArgumentContracts(a, b)
                 }
                 return MetadataTypeSymbolQueries.TryGetLegacyClrType(tb, out var tbClr) &&
-                    MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var aClr) && tbClr.IsSameAs(aClr) &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var aClr) &&
+                    tbClr.IsSameAs(aClr) &&
                     HaveIdenticalTypeArgumentContracts(a, b)
             }
             return false
@@ -8785,11 +8730,8 @@ class Conversion {
                 var allMatch = true
                 for var i = 0; i < ifaceArgs.Length; i++ {
                     let symbolic = imported.TypeArguments[i]
-                    if !MetadataTypeSymbolQueries.TryGetFullName(symbolic, out var symbolicFullName) || !string.Equals(
-                        ifaceArgs[i].FullName,
-                        symbolicFullName,
-                        StringComparison.Ordinal
-                    ) {
+                    if !MetadataTypeSymbolQueries.TryGetFullName(symbolic, out var symbolicFullName) ||
+                        !string.Equals(ifaceArgs[i].FullName, symbolicFullName, StringComparison.Ordinal) {
                         allMatch = false
                         break
                     }

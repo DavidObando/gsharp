@@ -24,7 +24,7 @@ class Adr0193NullabilityRepresentationMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-                func (type Type) IEnumerable[MemberInfo] {
+                func(type Type) IEnumerable[MemberInfo] {
                     return type.GetMembers(All)
                 }
             )

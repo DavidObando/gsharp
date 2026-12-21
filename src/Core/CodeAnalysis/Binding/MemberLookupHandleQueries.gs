@@ -211,9 +211,8 @@ internal shared class MemberLookupHandleQueries {
         @NotNullWhen(true) out clrType Type?
     ) bool {
         clrType = nil
-        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && MetadataTypeSymbolQueries.IsValueType(
-            nullableUnderlying
-        ) {
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            MetadataTypeSymbolQueries.IsValueType(nullableUnderlying) {
             if !TryBuildTuplePreservingReflectionTypeCore(
                 nullableUnderlying,
                 references,
@@ -241,9 +240,8 @@ internal shared class MemberLookupHandleQueries {
             let liftToNullable = [elemTypes.Length]bool
             for var i = 0; i < elemTypes.Length; i++ {
                 let elem = elemTypes[i]
-                if elem.TryGetStatedNullableUnderlying(out var elemNullInner) && NullableLifting.IsValueTypeNullable(
-                    elem
-                ) {
+                if elem.TryGetStatedNullableUnderlying(out var elemNullInner) &&
+                    NullableLifting.IsValueTypeNullable(elem) {
                     if !TryResolveTupleComponentReflectionType(
                         elemNullInner,
                         references,
@@ -645,11 +643,9 @@ internal shared class MemberLookupHandleQueries {
             return ClrTypeUtilities.AreSame(clr, hostType)
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        return bare is MetadataTypeSymbol md && ConversionMetadataHelpers.IsCoreLibrarySymbol(md) && string.Equals(
-            md.FullName,
-            fullName,
-            StringComparison.Ordinal
-        )
+        return bare is MetadataTypeSymbol md &&
+            ConversionMetadataHelpers.IsCoreLibrarySymbol(md) &&
+            string.Equals(md.FullName, fullName, StringComparison.Ordinal)
     }
 
     /// Tells whether [`type`](paramref) represents `System.Object`, `System.Delegate`, or `System.MulticastDelegate`.
@@ -661,9 +657,8 @@ internal shared class MemberLookupHandleQueries {
         if stripped == TypeSymbol.Object {
             return true
         }
-        return ConversionMetadataHelpers.IsObjectType(stripped) || ConversionMetadataHelpers.IsSystemDelegateBaseType(
-            stripped
-        )
+        return ConversionMetadataHelpers.IsObjectType(stripped) ||
+            ConversionMetadataHelpers.IsSystemDelegateBaseType(stripped)
     }
 
     /// Tells whether [`type`](paramref) is an imported delegate type (handle-backed or legacy).
@@ -833,10 +828,8 @@ internal shared class MemberLookupHandleQueries {
                 con.Definition.FullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
         }
         if bare is MetadataTypeSymbol md && !md.GenericParameters.IsEmpty {
-            return ConversionMetadataHelpers.IsCoreLibrarySymbol(md) && md.FullName.StartsWith(
-                "System.ValueTuple`",
-                StringComparison.Ordinal
-            )
+            return ConversionMetadataHelpers.IsCoreLibrarySymbol(md) &&
+                md.FullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
         }
         if bare is ImportedTypeSymbol imp {
             let clr = imp.OpenDefinition ?? GetLegacyOrNull(imp)
@@ -869,10 +862,8 @@ internal shared class MemberLookupHandleQueries {
                 con.Definition.FullName.StartsWith("System.Tuple`", StringComparison.Ordinal)
         }
         if bare is MetadataTypeSymbol md && !md.GenericParameters.IsEmpty {
-            return ConversionMetadataHelpers.IsCoreLibrarySymbol(md) && md.FullName.StartsWith(
-                "System.Tuple`",
-                StringComparison.Ordinal
-            )
+            return ConversionMetadataHelpers.IsCoreLibrarySymbol(md) &&
+                md.FullName.StartsWith("System.Tuple`", StringComparison.Ordinal)
         }
         if bare is ImportedTypeSymbol imp {
             let openDef = imp.OpenDefinition ??
@@ -894,7 +885,8 @@ internal shared class MemberLookupHandleQueries {
         if bare is MetadataArrayTypeSymbol metaArr {
             return !metaArr.IsVector
         }
-        if bare is ImportedTypeSymbol imp && MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) &&
+        if bare is ImportedTypeSymbol imp &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) &&
             impClr.IsArray &&
             !impClr.IsSZArray &&
             impClr.GetArrayRank() == 1 {
@@ -909,11 +901,9 @@ internal shared class MemberLookupHandleQueries {
         @NotNullWhen(true) out delegateType TypeSymbol?
     ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        if bare is ConstructedMetadataTypeSymbol con && con.TypeArguments.Length == 1 && string.Equals(
-            con.Definition.FullName,
-            "System.Linq.Expressions.Expression`1",
-            StringComparison.Ordinal
-        ) &&
+        if bare is ConstructedMetadataTypeSymbol con &&
+            con.TypeArguments.Length == 1 &&
+            string.Equals(con.Definition.FullName, "System.Linq.Expressions.Expression`1", StringComparison.Ordinal) &&
             IsExpressionTreeAssembly(con.Definition.Module) {
             delegateType = con.TypeArguments[0]
             return true
@@ -954,16 +944,12 @@ internal shared class MemberLookupHandleQueries {
             "System.Func`" + (sourceFunction.Arity + 1).ToString(CultureInfo.InvariantCulture)
         }
         if DeclarationBinderHandleQueries.TryGetMetadataDefinition(target, out var targetDef) {
-            if !ConversionMetadataHelpers.IsCoreLibrarySymbol(targetDef) || !string.Equals(
-                targetDef.FullName,
-                naturalFullName,
-                StringComparison.Ordinal
-            ) {
+            if !ConversionMetadataHelpers.IsCoreLibrarySymbol(targetDef) ||
+                !string.Equals(targetDef.FullName, naturalFullName, StringComparison.Ordinal) {
                 return false
             }
-            if targetDef.BaseType is MetadataTypeSymbol baseDef && ConversionMetadataHelpers.IsCoreLibrarySymbol(
-                baseDef
-            ) &&
+            if targetDef.BaseType is MetadataTypeSymbol baseDef &&
+                ConversionMetadataHelpers.IsCoreLibrarySymbol(baseDef) &&
                 string.Equals(baseDef.FullName, "System.MulticastDelegate", StringComparison.Ordinal) {
                 return object.ReferenceEquals(targetDef.Module, baseDef.Module) ||
                     (targetDef.Module.IsCoreLibrary && baseDef.Module.IsCoreLibrary)
@@ -981,11 +967,8 @@ internal shared class MemberLookupHandleQueries {
         let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
         return string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) &&
             baseType != nil &&
-            string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) && string.Equals(
-            targetDefinition.Assembly.FullName,
-            baseType.Assembly.FullName,
-            StringComparison.Ordinal
-        )
+            string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) &&
+            string.Equals(targetDefinition.Assembly.FullName, baseType.Assembly.FullName, StringComparison.Ordinal)
     }
 
     // -------------------------------------------------------------------------
@@ -1215,7 +1198,7 @@ internal shared class MemberLookupHandleQueries {
 
     private func HasCollisionAwareStaticMemberMatch(owner MetadataTypeSymbol, emittedName string) bool {
         var scopeNames List[string]? = nil
-        let GetScopeNames = func () List[string] {
+        let GetScopeNames = func() List[string] {
             if scopeNames != nil {
                 return scopeNames
             }
@@ -1235,7 +1218,7 @@ internal shared class MemberLookupHandleQueries {
             scopeNames = list
             return list
         }
-        let MatchesEmitted = func (rawName string) bool {
+        let MatchesEmitted = func(rawName string) bool {
             return string.Equals(
                 SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, GetScopeNames()),
                 emittedName,
@@ -1369,11 +1352,8 @@ internal shared class MemberLookupHandleQueries {
         let name = module.Identity.Name
         return IsTrustedBclPublicKeyToken(module.Identity.PublicKeyToken) &&
             (
-                name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    name,
-                    "mscorlib",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
             )
     }
@@ -1391,11 +1371,8 @@ internal shared class MemberLookupHandleQueries {
         let name = asmName.Name ?? string.Empty
         return IsTrustedBclPublicKeyToken(token) &&
             (
-                name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    name,
-                    "mscorlib",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
             )
     }
@@ -1433,11 +1410,8 @@ internal shared class MemberLookupHandleQueries {
             !definition.Module.Identity.PublicKeyToken.IsDefault &&
                 definition.Module.Identity.PublicKeyToken.AsSpan().SequenceEqual(refToken.AsSpan())
         }
-        return sameToken && string.Equals(
-            definition.Module.Identity.Name,
-            refAsmName.Name,
-            StringComparison.OrdinalIgnoreCase
-        )
+        return sameToken &&
+            string.Equals(definition.Module.Identity.Name, refAsmName.Name, StringComparison.OrdinalIgnoreCase)
     }
 
     /// Matches two constructed generic types across handle-backed (`ConstructedMetadataTypeSymbol`)
@@ -1550,16 +1524,10 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         let name = asmName.Name
-        return string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            name,
-            "System.Runtime",
-            StringComparison.OrdinalIgnoreCase
-        ) ||
-            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            name,
-            "netstandard",
-            StringComparison.OrdinalIgnoreCase
-        )
+        return string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
     }
 
     // -------------------------------------------------------------------------
@@ -1779,7 +1747,8 @@ internal shared class MemberLookupHandleQueries {
                 MetadataArgumentsMatchReflectionArgs(con.TypeArguments, refType, allowSymbolicErasure)
         }
         if unwrapped is MetadataArrayTypeSymbol arr {
-            return refType.IsArray && refType.GetArrayRank() == 1 &&
+            return refType.IsArray &&
+                refType.GetArrayRank() == 1 &&
                 refType.IsSZArray == arr.IsVector &&
                 refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(arr.ElementType, refElem, allowSymbolicErasure)
@@ -1793,24 +1762,30 @@ internal shared class MemberLookupHandleQueries {
             )
         }
         if unwrapped is SliceTypeSymbol slice {
-            return refType.IsSZArray && refType.GetElementType() is {} refElem &&
+            return refType.IsSZArray &&
+                refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(slice.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is ArrayTypeSymbol fixedArr {
-            return refType.IsSZArray && refType.GetElementType() is {} refElem &&
+            return refType.IsSZArray &&
+                refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(fixedArr.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is RectangularArrayTypeSymbol rect {
-            return refType.IsArray && !refType.IsSZArray && refType.GetArrayRank() == rect.Rank &&
+            return refType.IsArray &&
+                !refType.IsSZArray &&
+                refType.GetArrayRank() == rect.Rank &&
                 refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(rect.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is PointerTypeSymbol ptr {
-            return refType.IsPointer && refType.GetElementType() is {} refElem &&
+            return refType.IsPointer &&
+                refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(ptr.PointeeType, refElem, allowSymbolicErasure)
         }
         if unwrapped is ByRefTypeSymbol byRef {
-            return refType.IsByRef && refType.GetElementType() is {} refElem &&
+            return refType.IsByRef &&
+                refType.GetElementType() is {} refElem &&
                 MetadataTypeMatchesReflectionArg(byRef.PointeeType, refElem, allowSymbolicErasure)
         }
         if unwrapped is MapTypeSymbol mapSym {
@@ -1906,9 +1881,8 @@ internal shared class MemberLookupHandleQueries {
             return ClrTypeUtilities.AreSame(legacyClr, refType)
         }
         if allowSymbolicErasure {
-            if unwrapped is StructSymbol{IsClass: true} userClass && TypeMemberModel.GetNearestImportedBase(
-                userClass
-            ) is {} importedBase &&
+            if unwrapped is StructSymbol{IsClass: true} userClass &&
+                TypeMemberModel.GetNearestImportedBase(userClass) is {} importedBase &&
                 MetadataTypeMatchesReflectionArg(importedBase, refType, allowSymbolicErasure: true) {
                 return true
             }
@@ -2400,9 +2374,8 @@ internal shared class MemberLookupHandleQueries {
             }
         }
         if IsTrustedBclReflectionAssembly(reflectionDef.Assembly) {
-            if (set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)) is {} resolved && set.GetTypeSymbol(
-                resolved
-            ) is {} coreSym &&
+            if (set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)) is {} resolved &&
+                set.GetTypeSymbol(resolved) is {} coreSym &&
                 IsTrustedBclModule(coreSym.Module) {
                 found = coreSym
                 return true
@@ -2692,7 +2665,8 @@ internal shared class MemberLookupHandleQueries {
     ) bool {
         let stripped = MetadataModifiers.Strip(openMetaType)
         if stripped is ByRefTypeSymbol byRef {
-            return refType.IsByRef && refType.GetElementType() is {} refElem &&
+            return refType.IsByRef &&
+                refType.GetElementType() is {} refElem &&
                 MetadataSignatureTypeMatchesReflection(
                     byRef.PointeeType,
                     refElem,
@@ -2706,7 +2680,8 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         if stripped is PointerTypeSymbol ptr {
-            return refType.IsPointer && refType.GetElementType() is {} refElem &&
+            return refType.IsPointer &&
+                refType.GetElementType() is {} refElem &&
                 MetadataSignatureTypeMatchesReflection(
                     ptr.PointeeType,
                     refElem,
@@ -2743,7 +2718,8 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         if stripped is MetadataArrayTypeSymbol arr {
-            return refType.IsArray && refType.GetArrayRank() == 1 &&
+            return refType.IsArray &&
+                refType.GetArrayRank() == 1 &&
                 refType.IsSZArray == arr.IsVector &&
                 refType.GetElementType() is {} refElem &&
                 MetadataSignatureTypeMatchesReflection(
@@ -2756,7 +2732,9 @@ internal shared class MemberLookupHandleQueries {
                 )
         }
         if stripped is RectangularArrayTypeSymbol rect {
-            return refType.IsArray && !refType.IsSZArray && refType.GetArrayRank() == rect.Rank &&
+            return refType.IsArray &&
+                !refType.IsSZArray &&
+                refType.GetArrayRank() == rect.Rank &&
                 refType.GetElementType() is {} refElem &&
                 MetadataSignatureTypeMatchesReflection(
                     rect.ElementType,
@@ -3276,11 +3254,8 @@ internal shared class MemberLookupHandleQueries {
             if !TryMarkMetadataHierarchyVisited(visitedByDef, definition, typeArguments) {
                 return false
             }
-            if ConversionMetadataHelpers.IsCoreLibrarySymbol(definition) && string.Equals(
-                definition.FullName,
-                expectedInterfaceFullName,
-                StringComparison.Ordinal
-            ) &&
+            if ConversionMetadataHelpers.IsCoreLibrarySymbol(definition) &&
+                string.Equals(definition.FullName, expectedInterfaceFullName, StringComparison.Ordinal) &&
                 typeArguments.Length == 1 {
                 elementType = typeArguments[0]
                 return true
@@ -3671,19 +3646,18 @@ internal shared class MemberLookupHandleQueries {
                 )
             ]()
             CollectMetadataHierarchySeeds(bareCandidate, seeds)
-            if seeds.Count == 0 && MetadataTypeSubstitution.TryProjectToMetadataShape(
-                imageSet,
-                bareCandidate,
-                out var projectedCandidate,
-                context
-            ) &&
+            if seeds.Count == 0 &&
+                MetadataTypeSubstitution.TryProjectToMetadataShape(
+                    imageSet,
+                    bareCandidate,
+                    out var projectedCandidate,
+                    context
+                ) &&
                 projectedCandidate != nil {
                 CollectMetadataHierarchySeeds(projectedCandidate, seeds)
             }
-            if seeds.Count == 0 && MetadataTypeSubstitution.TryGetMetadataDefinition(
-                imageSet,
-                bareCandidate
-            ) is {} builtInMetaDef {
+            if seeds.Count == 0 &&
+                MetadataTypeSubstitution.TryGetMetadataDefinition(imageSet, bareCandidate) is {} builtInMetaDef {
                 seeds.Add((builtInMetaDef, ImmutableArray[TypeSymbol].Empty, imageSet, context))
             }
             if seeds.Count == 0 {
@@ -3739,7 +3713,8 @@ internal shared class MemberLookupHandleQueries {
         // Mixed-representation constraint: reflection-origin constructed generic (e.g. `ImportedTypeSymbol`
         // or `NullabilityAnnotatedTypeSymbol` over `IList<string>` / `IList<string?>`). Normalize the open
         // definition into `imageSet` while keeping the original symbol's nested nullability arguments intact.
-        if constraintBare != nil && MetadataTypeSymbolQueries.TryGetLegacyClrType(constraintBare, out var legacyClr) &&
+        if constraintBare != nil &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(constraintBare, out var legacyClr) &&
             legacyClr.IsGenericType &&
             !legacyClr.IsGenericTypeDefinition {
             let openReflDef = legacyClr.GetGenericTypeDefinition()
@@ -3953,12 +3928,13 @@ internal shared class MemberLookupHandleQueries {
         try {
             for attrHandle in reader.GetCustomAttributes(handle) {
                 let attr = reader.GetCustomAttribute(attrHandle)
-                if attr.Value.IsNil || !MetadataAttributes.IsAttribute(
-                    reader,
-                    attr,
-                    "System.Runtime.CompilerServices",
-                    "TupleElementNamesAttribute"
-                ) {
+                if attr.Value.IsNil ||
+                    !MetadataAttributes.IsAttribute(
+                        reader,
+                        attr,
+                        "System.Runtime.CompilerServices",
+                        "TupleElementNamesAttribute"
+                    ) {
                     continue
                 }
                 var blob = reader.GetBlobReader(attr.Value)
@@ -4432,16 +4408,12 @@ internal shared class MemberLookupHandleQueries {
         let convClrTypes = ImmutableArray.CreateBuilder[Type](convMods.Length)
         const CallConvPrefix = "System.Runtime.CompilerServices.CallConv"
         for convSym in convMods {
-            if MetadataTypeSymbolQueries.TryGetFullName(convSym, out var convFullName) && convFullName.StartsWith(
-                CallConvPrefix,
-                StringComparison.Ordinal
-            ) {
+            if MetadataTypeSymbolQueries.TryGetFullName(convSym, out var convFullName) &&
+                convFullName.StartsWith(CallConvPrefix, StringComparison.Ordinal) {
                 let shortName = convFullName.Substring(CallConvPrefix.Length)
                 shortNames.Add(shortName)
-                let resolvedClr = GetReflectionTypeOrNull(convSym) ?? typeof(object).Assembly.GetType(
-                    convFullName,
-                    throwOnError: false
-                )
+                let resolvedClr = GetReflectionTypeOrNull(convSym) ??
+                    typeof(object).Assembly.GetType(convFullName, throwOnError: false)
                 if resolvedClr != nil {
                     convClrTypes.Add(resolvedClr)
                 }
@@ -4479,9 +4451,8 @@ internal shared class MemberLookupHandleQueries {
                     builder.Add(args[i])
                 }
                 let rest = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(args[7])
-                if rest is ConstructedMetadataTypeSymbol restCon && ConversionMetadataHelpers.IsCoreLibrarySymbol(
-                    restCon.Definition
-                ) &&
+                if rest is ConstructedMetadataTypeSymbol restCon &&
+                    ConversionMetadataHelpers.IsCoreLibrarySymbol(restCon.Definition) &&
                     restCon.Definition.FullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
                     current = restCon
                     depth++

@@ -49,16 +49,16 @@ internal shared class ManagedReferenceOrigins {
                     field.EffectiveDeclaredType,
                     field.NarrowedType
                 ): BoundClrPropertyAccessExpression(
-                field.Syntax,
-                field.Receiver,
-                field.Member,
-                field.EffectiveDeclaredType,
-                field.StaticContainerType,
-                field.ConstrainedReceiverTypeParameter,
-                field.ConstrainedInterfaceType,
-                field.IsAddressableStaticField,
-                field.IsReadOnlySubmissionGlobal
-            )
+                    field.Syntax,
+                    field.Receiver,
+                    field.Member,
+                    field.EffectiveDeclaredType,
+                    field.StaticContainerType,
+                    field.ConstrainedReceiverTypeParameter,
+                    field.ConstrainedInterfaceType,
+                    field.IsAddressableStaticField,
+                    field.IsReadOnlySubmissionGlobal
+                )
             default: current
         }
     }
@@ -133,15 +133,16 @@ internal shared class ManagedReferenceOrigins {
         (
             local.HoldsScopedManagedReference ||
                 (
-                    HasFunctionLocalValueScope(local) && ManagedReferenceTypes.TryGetElement(
-                        if local.Type.TryGetStatedNullableUnderlying(out var localUnderlying) {
-                            localUnderlying
-                        } else {
-                            local.Type
-                        },
-                        out _,
-                        out _
-                    )
+                    HasFunctionLocalValueScope(local) &&
+                        ManagedReferenceTypes.TryGetElement(
+                            if local.Type.TryGetStatedNullableUnderlying(out var localUnderlying) {
+                                localUnderlying
+                            } else {
+                                local.Type
+                            },
+                            out _,
+                            out _
+                        )
                 )
         )
 

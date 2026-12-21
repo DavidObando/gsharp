@@ -937,14 +937,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let getterName = if prop.HasExplicitInterfaceClause {
-            "get_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
-                Invariant.Required(
-                    prop.ExplicitInterfaceClauseTarget,
-                    "an explicit property implementation has a target",
-                    expression: "prop.ExplicitInterfaceClauseTarget"
+            "get_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    prop.Name,
+                    Invariant.Required(
+                        prop.ExplicitInterfaceClauseTarget,
+                        "an explicit property implementation has a target",
+                        expression: "prop.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "get_${prop.Name}"
         }
@@ -986,14 +987,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let setterName = if prop.HasExplicitInterfaceClause {
-            "set_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
-                Invariant.Required(
-                    prop.ExplicitInterfaceClauseTarget,
-                    "an explicit property implementation has a target",
-                    expression: "prop.ExplicitInterfaceClauseTarget"
+            "set_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    prop.Name,
+                    Invariant.Required(
+                        prop.ExplicitInterfaceClauseTarget,
+                        "an explicit property implementation has a target",
+                        expression: "prop.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "set_${prop.Name}"
         }
@@ -1127,14 +1129,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let addName = if ev.HasExplicitInterfaceClause {
-            "add_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "add_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "add_${ev.Name}"
         }
@@ -1195,14 +1198,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let removeName = if ev.HasExplicitInterfaceClause {
-            "remove_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "remove_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "remove_${ev.Name}"
         }
@@ -1531,14 +1535,15 @@ internal class MemberDefEmitter {
         // ADR-0149: a collision-free metadata name, mirroring
         // EmitPropertyGetter/Setter's getterName/setterName synthesis.
         let addName = if ev.HasExplicitInterfaceClause {
-            "add_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "add_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "add_${ev.Name}"
         }
@@ -1613,14 +1618,15 @@ internal class MemberDefEmitter {
         }
         // ADR-0149: see the matching comment in EmitEventAddAccessor.
         let removeName = if ev.HasExplicitInterfaceClause {
-            "remove_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "remove_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "remove_${ev.Name}"
         }
@@ -1711,14 +1717,15 @@ internal class MemberDefEmitter {
         }
         // ADR-0149: see the matching comment in EmitEventAddAccessor.
         let raiseName = if ev.HasExplicitInterfaceClause {
-            "raise_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "raise_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "raise_${ev.Name}"
         }
@@ -2105,11 +2112,8 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for ifaceEvent in defIface.Events {
-                        if ifaceEvent.Name == ev.Name && DeclarationBinder.InterfaceEventTypesEquivalent(
-                            iface,
-                            ifaceEvent,
-                            ev
-                        ) {
+                        if ifaceEvent.Name == ev.Name &&
+                            DeclarationBinder.InterfaceEventTypesEquivalent(iface, ifaceEvent, ev) {
                             return true
                         }
                     }
@@ -2139,7 +2143,7 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for clrEvent in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
-                        func (inherited Type) IEnumerable[EventInfo] {
+                        func(inherited Type) IEnumerable[EventInfo] {
                             return inherited.GetEvents(BindingFlags.Public | BindingFlags.Instance)
                         }
                     ) {
@@ -2147,10 +2151,8 @@ internal class MemberDefEmitter {
                             (
                                 evClr == nil ||
                                     (
-                                        clrEvent.EventHandlerType is {} eventHandlerType && ClrTypeUtilities.AreSame(
-                                            evClr,
-                                            eventHandlerType
-                                        )
+                                        clrEvent.EventHandlerType is {} eventHandlerType &&
+                                            ClrTypeUtilities.AreSame(evClr, eventHandlerType)
                                     )
                             ) {
                             return true
@@ -2229,7 +2231,7 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for clrProp in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
-                        func (inherited Type) IEnumerable[PropertyInfo] {
+                        func(inherited Type) IEnumerable[PropertyInfo] {
                             return inherited.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                         }
                     ) {

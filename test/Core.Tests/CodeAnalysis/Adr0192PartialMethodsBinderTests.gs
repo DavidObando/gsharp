@@ -333,7 +333,8 @@ partial class A {
         let diagnostics = EmitDiagnostics([]SyntaxTree{declaringFile, implementingFile})
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.IsError && d.Message.Contains(name, StringComparison.Ordinal) &&
+            (d Diagnostic) -> d.IsError &&
+                d.Message.Contains(name, StringComparison.Ordinal) &&
                 d.Location.Text!!.FileName == "A.gs"
         )
         let bothImport = EmitDiagnostics([]SyntaxTree{SyntaxTree.Parse(SourceText.From((`package App
@@ -351,7 +352,7 @@ partial class A {
         // Copilot review round 13: annotations were compared by attribute type
         // only. `typeof(Timer)` is the same text in both files but names
         // System.Timers.Timer in one and System.Threading.Timer in the other.
-        let Part = func (timerNamespace string, body string, file string) SyntaxTree {
+        let Part = func(timerNamespace string, body string, file string) SyntaxTree {
             return SyntaxTree.Parse(SourceText.From((`package App
 import System.ComponentModel
 import ` + "$timerNamespace" + `
@@ -417,10 +418,8 @@ partial class A {
 `)
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.Id == "GS0611" && d.Message.Contains(
-                "conversion-operator form",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Id == "GS0611" &&
+                d.Message.Contains("conversion-operator form", StringComparison.Ordinal)
         )
         let matching = Compile(`package App
 
@@ -1441,9 +1440,8 @@ partial class A {
         Assert.Equal(
             3,
             diagnostics.Count(
-                (d Diagnostic) -> d.Id == "GS0610" && d.Message.Contains(
-                    "2 declaring part(s) and 1 implementing part(s)"
-                )
+                (d Diagnostic) -> d.Id == "GS0610" &&
+                    d.Message.Contains("2 declaring part(s) and 1 implementing part(s)")
             )
         )
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0609")
@@ -1526,7 +1524,7 @@ partial class A {
     ` + "$part" + `
 }
 `), "A2.gs"))
-        let Shape = func (ds IReadOnlyList[Diagnostic]) []string {
+        let Shape = func(ds IReadOnlyList[Diagnostic]) []string {
             return ds
                 .Where((d Diagnostic) -> d.IsError)
                 .Select((d Diagnostic) -> (d.Id + "|" + d.Message))
@@ -1769,10 +1767,8 @@ data struct Url(Owner string) {
             )
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             using let peReader = PEReader(peStream)
@@ -1797,10 +1793,8 @@ data struct Url(Owner string) {
             )
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             using let peReader = PEReader(peStream)
@@ -1827,10 +1821,8 @@ data struct Url(Owner string) {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

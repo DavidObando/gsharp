@@ -184,9 +184,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         // Body diagnostics are recorded independently for incremental binding; merge their duplicate
         // initializer reports only when producing the program's public diagnostic list.
         internal func DeduplicateRequiredDiagnostics(input ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
-            if input.IsDefaultOrEmpty || !input.Any(
-                (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
-            ) {
+            if input.IsDefaultOrEmpty ||
+                !input.Any((d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id) {
                 return input
             }
             let seen = HashSet[(TextLocation, string)]()
@@ -308,10 +307,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         ) {
             ReportOnce(location, containerUnsupported)
         }
-        if unwrap.DeclaringInterfaceType is {} ifaceType && !object.ReferenceEquals(
-            ifaceType,
-            unwrap.DeclaringContainerType
-        ) &&
+        if unwrap.DeclaringInterfaceType is {} ifaceType &&
+            !object.ReferenceEquals(ifaceType, unwrap.DeclaringContainerType) &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(ifaceType, out var ifaceUnsupported) {
             ReportOnce(location, ifaceUnsupported)
         }
@@ -355,17 +352,19 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
 
     protected override func VisitListPattern(node BoundListPattern) {
         let location = node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)
-        if node.LengthProperty is {} lengthProperty && CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-            lengthProperty,
-            checkGetter: true,
-            checkSetter: false,
-            out var lengthUnsupported
-        ) {
+        if node.LengthProperty is {} lengthProperty &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                lengthProperty,
+                checkGetter: true,
+                checkSetter: false,
+                out var lengthUnsupported
+            ) {
             ReportOnce(location, lengthUnsupported)
         }
-        if node.IndexerProperty is {} indexerProperty && node.Elements.Any(
-            (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
-        ) &&
+        if node.IndexerProperty is {} indexerProperty &&
+            node.Elements.Any(
+                (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
+            ) &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
                 indexerProperty,
                 checkGetter: true,
@@ -566,10 +565,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 CheckTypeSymbol(location, evSub.ConstrainedInterfaceType)
             }
             case binOp is BoundClrBinaryOperatorExpression {
-                if binOp.Method is {} opMethod && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
-                    opMethod,
-                    out var unsupported
-                ) {
+                if binOp.Method is {} opMethod &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(opMethod, out var unsupported) {
                     ReportOnce(location, unsupported)
                 }
             }
@@ -579,10 +576,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case convOp is BoundClrConversionCallExpression {
-                if convOp.Method is {} convMethod && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
-                    convMethod,
-                    out var unsupported
-                ) {
+                if convOp.Method is {} convMethod &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(convMethod, out var unsupported) {
                     ReportOnce(location, unsupported)
                 }
             }
@@ -612,11 +607,12 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                             constructor,
                             RequiredMembersMetadata.LiteralAssignments(structLit, constructor)
                         )
-                        if constructor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                            constructor,
-                            out var unsupported,
-                            requiredMembersValidated: validated
-                        ) {
+                        if constructor != nil &&
+                            CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                                constructor,
+                                out var unsupported,
+                                requiredMembersValidated: validated
+                            ) {
                             ReportOnce(location, unsupported)
                         }
                     }
@@ -691,10 +687,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 return
             }
         }
-        if protocol.Dispose is {} dispose && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
-            dispose,
-            out var disposeUnsupported
-        ) {
+        if protocol.Dispose is {} dispose &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(dispose, out var disposeUnsupported) {
             ReportOnce(location, disposeUnsupported)
         }
     }
@@ -803,10 +797,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 break
             }
         }
-        if hasNonEmptyLiteral && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
-            info.HandlerClrType,
-            out var appendLiteral
-        ) &&
+        if hasNonEmptyLiteral &&
+            InterpolatedStringHandlerInfo.TryResolveAppendLiteral(info.HandlerClrType, out var appendLiteral) &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(appendLiteral, out var literalUnsupported) {
             ReportOnce(location, literalUnsupported)
             return
@@ -850,7 +842,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         } else {
             nil
         }
-        if awaitableClr != nil && ClrTypeUtilities.IsTypeBuilderInstantiation(awaitableClr) &&
+        if awaitableClr != nil &&
+            ClrTypeUtilities.IsTypeBuilderInstantiation(awaitableClr) &&
             awaitableType is ImportedTypeSymbol imported &&
             imported.OpenDefinition is {} openDef {
             awaitableClr = openDef
@@ -891,10 +884,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     }
 
     private func CheckTypeSymbol(location TextLocation, type TypeSymbol?) {
-        if type != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
-            type,
-            out var unsupported
-        ) {
+        if type != nil &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(type, out var unsupported) {
             ReportOnce(location, unsupported)
         }
     }
@@ -918,7 +909,8 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             unsupported.FeatureName
         )
         for existing in reportedDiagnostics {
-            if existing.Message == message && object.ReferenceEquals(existing.Location.Text, location.Text) &&
+            if existing.Message == message &&
+                object.ReferenceEquals(existing.Location.Text, location.Text) &&
                 existing.Location.Span.Start >= location.Span.Start &&
                 existing.Location.Span.End <= location.Span.End {
                 return

@@ -103,10 +103,9 @@ internal class NativeProtocolOperations {
         }
 
         private func CoverageKey(source TypeSymbol, target TypeSymbol) string ->
-        NativeProtocolMetadata.Identity(source, "<current>") + "=>" + NativeProtocolMetadata.Identity(
-            target,
-            "<current>"
-        )
+        NativeProtocolMetadata.Identity(source, "<current>") +
+            "=>" +
+            NativeProtocolMetadata.Identity(target, "<current>")
 
         internal func CaptureCoverage(registry StructuralAdapterRegistry) ImmutableDictionary[string, bool] {
             let result = ImmutableDictionary.CreateBuilder[string, bool](StringComparer.Ordinal)
@@ -280,7 +279,8 @@ internal class NativeProtocolOperations {
                 for entry in registry.ProtocolEntries.Where(
                     (item NativeProtocolEntryPlan) -> item.Protocols.Contains(query.Source)
                 ) {
-                    if entry.Protocols.Contains(query.Target) && NativeProtocolMetadata.IsPublic(query.Target) &&
+                    if entry.Protocols.Contains(query.Target) &&
+                        NativeProtocolMetadata.IsPublic(query.Target) &&
                         !NativeProtocolMetadata.IsPublic(entry.SourceType) {
                         diagnostics.ReportNativeProtocol(
                             query.Location,

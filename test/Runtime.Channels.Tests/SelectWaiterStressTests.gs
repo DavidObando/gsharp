@@ -58,7 +58,7 @@ open class SelectWaiterStressTests {
                 }
             )
         )
-        let Record = func (v int32) {
+        let Record = func(v int32) {
             if !seen.TryAdd(v, uint8(0)) {
                 Interlocked.Increment(&duplicates)
             }
@@ -137,7 +137,7 @@ open class SelectWaiterStressTests {
                 b.Close()
             }
         )
-        let Selector = async func (first Chan[int32], second Chan[int32]) {
+        let Selector = async func(first Chan[int32], second Chan[int32]) {
             var open_ = 2
             var x Chan[int32]? = first
             var y Chan[int32]? = second
@@ -160,12 +160,12 @@ open class SelectWaiterStressTests {
         await Task.WhenAll(
             producer,
             Task.Run(
-                func () Task? {
+                func() Task? {
                     return Selector(a, b)
                 }
             ),
             Task.Run(
-                func () Task? {
+                func() Task? {
                     return Selector(b, a)
                 }
             )
@@ -279,7 +279,7 @@ open class SelectWaiterStressTests {
             let wait = w.WaitAsync().AsTask()
             // Race a receiver against an alternative win.
             let receiver = Task.Run(
-                func () int32? {
+                func() int32? {
                     return if ch.TryReceive(out var v, out var ok) && ok {
                         v
                     } else {

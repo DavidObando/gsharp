@@ -97,7 +97,8 @@ shared class GSharpAnalyzerHost {
 
     // Whether the exported types include an attributed code-fix provider.
     internal func ContainsCodeFixProviders(exportedTypes []Type) bool -> exportedTypes.Any(
-        (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
+        (type Type) -> !type.IsAbstract &&
+            typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
             type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
     )
 }

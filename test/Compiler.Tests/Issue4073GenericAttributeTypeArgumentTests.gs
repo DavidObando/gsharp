@@ -508,7 +508,7 @@ class Target {
         /// @param typeName The annotated type's simple name.
         /// @returns The reified argument descriptions, in order.
         private func ReifiedAttributeArguments(assemblyPath string, libPath string, typeName string) []string {
-            let Flatten = func (argument CustomAttributeTypedArgument, into List[string]) {
+            let Flatten = func(argument CustomAttributeTypedArgument, into List[string]) {
                 if argument.Value is IReadOnlyCollection[CustomAttributeTypedArgument]elements {
                     for element in elements {
                         Flatten(element, into)
@@ -575,10 +575,11 @@ class Target {
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

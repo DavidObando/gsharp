@@ -137,10 +137,8 @@ partial class Binder {
                 binder.declarations.CheckPendingAttributeUsage()
                 FlushPendingUserGenericConstraintChecks(binder.$scope, binder.Diagnostics)
                 for candidate in binder.$scope.GetDeclaredFunctions() {
-                    if !existingSet.Contains(candidate) && object.ReferenceEquals(
-                        candidate.Declaration,
-                        functionSyntax
-                    ) {
+                    if !existingSet.Contains(candidate) &&
+                        object.ReferenceEquals(candidate.Declaration, functionSyntax) {
                         declared = candidate
                         break
                     }
@@ -480,7 +478,8 @@ partial class DeclarationBinder {
     }
 
     private func HasNonMethodMemberName(structSymbol StructSymbol, name string) bool {
-        if structSymbol.TryGetField(name, out _) || structSymbol.TryGetStaticField(name, out _) ||
+        if structSymbol.TryGetField(name, out _) ||
+            structSymbol.TryGetStaticField(name, out _) ||
             HasNamedField(structSymbol.ConstFields, name) ||
             HasNamedProperty(structSymbol.Properties, name) ||
             HasNamedProperty(structSymbol.StaticProperties, name) ||

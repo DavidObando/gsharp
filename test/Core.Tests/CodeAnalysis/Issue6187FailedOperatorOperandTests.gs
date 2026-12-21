@@ -146,7 +146,9 @@ open class Issue6187FailedOperatorOperandTests {
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                (d Diagnostic) -> d.Id +
+                    " " +
+                    source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
                     ": " +
                     d.Message
             )

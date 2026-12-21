@@ -142,7 +142,7 @@ take(ch)`)
         let builderFields = assembly
             .GetTypes()
             .SelectMany(
-                func (t Type) IEnumerable[FieldInfo] {
+                func(t Type) IEnumerable[FieldInfo] {
                     return t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 }
             )
@@ -210,7 +210,7 @@ sum`)
         private func FindMethod(assembly Assembly, name string) MethodInfo -> assembly
             .GetTypes()
             .SelectMany(
-                func (t Type) IEnumerable[MethodInfo] {
+                func(t Type) IEnumerable[MethodInfo] {
                     return t.GetMethods(
                         BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
                     )

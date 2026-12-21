@@ -226,10 +226,11 @@ class Formatter {
             query Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query,
             shape DefaultInterpolatedStringHandlerShape
         ) string -> switch query {
-            case Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query.Constructor: "(" + string.Join(
-                ", ",
-                shape.Constructor.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-            ) +
+            case Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query.Constructor: "(" +
+                string.Join(
+                    ", ",
+                    shape.Constructor.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
+                ) +
                 ")"
             case Issue3730InterpolatedStringHandlerTargetFrameworkTests
                 .Query
@@ -299,10 +300,9 @@ class Formatter {
         private func Signature(method MethodInfo?) string -> if method == nil {
             "<none>"
         } else {
-            Name(method.ReturnType) + "(" + string.Join(
-                ", ",
-                method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-            ) +
+            Name(method.ReturnType) +
+                "(" +
+                string.Join(", ", method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))) +
                 ")"
         }
 

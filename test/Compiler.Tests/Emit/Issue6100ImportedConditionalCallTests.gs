@@ -71,7 +71,10 @@ public static class Consumer {
     public static string MakeReady() { Effects++; return "ready"; }
     public static string Run() {
         string? value = ` +
-                initial.Replace("nil", "null") + ";\n" + call.Replace("nil", "null") + `;
+                initial.Replace("nil", "null") +
+                ";\n" +
+                call.Replace("nil", "null") +
+                `;
         return (value?.Length ?? -1).ToString() + ":" + Probe.Calls + ":" + Effects;
     }
 }`
@@ -331,7 +334,7 @@ shared class Consumer {
             let result = compilation.Emit(image)
             if !enabled {
                 let error = Assert.ThrowsAny[Exception](
-                    func () {
+                    func() {
                         fixture.CompileCSharp(nativeSource, "NativeConditionalOut6100", library)
                     }
                 )

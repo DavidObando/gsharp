@@ -298,7 +298,7 @@ namespace Issue3413
             Assert.NotEmpty(
                 publicHelper.Attributes.Concat(
                     publicHelper.Parameters.SelectMany(
-                        func (parameter Parameter) IEnumerable[AttributeUse] {
+                        func(parameter Parameter) IEnumerable[AttributeUse] {
                             return parameter.Attributes
                         }
                     )
@@ -312,7 +312,7 @@ namespace Issue3413
             Assert.Empty(companion.Attributes)
             Assert.Empty(
                 companion.Parameters.SelectMany(
-                    func (parameter Parameter) IEnumerable[AttributeUse] {
+                    func(parameter Parameter) IEnumerable[AttributeUse] {
                         return parameter.Attributes
                     }
                 )
@@ -555,9 +555,8 @@ namespace Issue3413
         // escape; the legal func_ members keep their own names.
         let externalEscaped = Assert.Single(
             unit.Members.OfType[MethodDeclaration](),
-            (method MethodDeclaration) -> method.Name == "$$func" && method.Attributes.Any(
-                (attribute AttributeUse) -> attribute.Name == "ExtensionOwner"
-            )
+            (method MethodDeclaration) -> method.Name == "$$func" &&
+                method.Attributes.Any((attribute AttributeUse) -> attribute.Name == "ExtensionOwner")
         )
         Assert.Equal("string", GSharpPrinter.RenderTypeReference(externalEscaped.Receiver!!.Type))
         Assert.Contains(shared.OfType[MethodDeclaration](), (method MethodDeclaration) -> method.Name == "$$func")

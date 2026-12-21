@@ -30,7 +30,8 @@ open class PrinterExhaustivenessTests {
             .ToList()
         Assert.True(
             missing.Count == 0,
-            "Concrete GNode subclasses without a GNodeSamples entry:\n" + string.Join("\n", missing) +
+            "Concrete GNode subclasses without a GNodeSamples entry:\n" +
+                string.Join("\n", missing) +
                 "\nAdd printer coverage plus a minimal sample in GNodeSamples, " +
                 "then regenerate code-model-surface.golden.txt."
         )

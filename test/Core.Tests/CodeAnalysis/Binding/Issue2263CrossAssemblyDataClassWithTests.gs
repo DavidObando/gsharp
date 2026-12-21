@@ -176,10 +176,8 @@ func Main() {
         Assert.Equal(
             3,
             unguardedResult.Diagnostics.Count(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" && d.Message.Contains(
-                    "Length",
-                    StringComparison.Ordinal
-                )
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" &&
+                    d.Message.Contains("Length", StringComparison.Ordinal)
             )
         )
     }

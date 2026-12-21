@@ -332,7 +332,7 @@ open partial class Parser {
         // The written `++`/`--` stays a real token of the same width (a `+=` is as wide as `++`), so
         // the span of the expression still covers it. Only the literal `1` is synthesized: it is
         // zero-width at the end of the operator.
-        let OneLiteral = func () LiteralExpressionSyntax {
+        let OneLiteral = func() LiteralExpressionSyntax {
             return LiteralExpressionSyntax(
                 syntaxTree,
                 SyntaxToken.Synthesized(syntaxTree, SyntaxKind.NumberToken, op.Span.End, "1", 1),

@@ -184,10 +184,8 @@ internal shared class Program {
         for path in paths {
             let fullPath = Path.GetFullPath(path)
             if File.Exists(fullPath) {
-                if fullPath.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) && !IgnoreMatcher.IsIgnored(
-                    fullPath,
-                    Path.GetDirectoryName(fullPath) ?? fullPath
-                ) {
+                if fullPath.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) &&
+                    !IgnoreMatcher.IsIgnored(fullPath, Path.GetDirectoryName(fullPath) ?? fullPath) {
                     files.Add(fullPath)
                 }
                 continue

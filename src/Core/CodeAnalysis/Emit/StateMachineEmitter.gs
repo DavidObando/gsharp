@@ -244,10 +244,8 @@ internal class StateMachineEmitter {
         for candidate in this._runtimeAsyncPlans {
             if candidate.Function == function ||
                 (
-                    function.Declaration != nil && object.ReferenceEquals(
-                        candidate.Function.Declaration,
-                        function.Declaration
-                    )
+                    function.Declaration != nil &&
+                        object.ReferenceEquals(candidate.Function.Declaration, function.Declaration)
                 ) {
                 plan = candidate
                 return true
@@ -983,10 +981,10 @@ internal class StateMachineEmitter {
             "a state-machine method has an instance receiver",
             expression: "method.ThisParameter"
         )
-        let Read = func (field FieldSymbol) BoundExpression {
+        let Read = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParameter), smClass, field)
         }
-        let Write = func (field FieldSymbol, value BoundExpression) BoundStatement {
+        let Write = func(field FieldSymbol, value BoundExpression) BoundStatement {
             return BoundExpressionStatement(
                 nil,
                 BoundFieldAssignmentExpression(nil, thisParameter, smClass, field, value)
@@ -1022,7 +1020,7 @@ internal class StateMachineEmitter {
             reuse.Add(Write(thisProxyField, thisValue))
         }
         reuse.Add(BoundReturnStatement(nil, BoundVariableExpression(nil, thisParameter)))
-        let ReadParameter = func (parameter ParameterSymbol) BoundExpression {
+        let ReadParameter = func(parameter ParameterSymbol) BoundExpression {
             return Read(replayFields[parameter])
         }
         return Lowerer.Lower(
@@ -1925,10 +1923,10 @@ internal class StateMachineEmitter {
             expression: "getAsyncEnumerator.ThisParameter"
         )
         let ctParam = getAsyncEnumerator.Parameters[0]
-        let Read = func (field FieldSymbol) BoundExpression {
+        let Read = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, field)
         }
-        let WriteTo = func (target VariableSymbol, field FieldSymbol, value BoundExpression) BoundStatement {
+        let WriteTo = func(target VariableSymbol, field FieldSymbol, value BoundExpression) BoundStatement {
             return BoundExpressionStatement(nil, BoundFieldAssignmentExpression(nil, target, smClass, field, value))
         }
         let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -2024,10 +2022,9 @@ internal class StateMachineEmitter {
         }
         // Issue #6575 / ADR-0040: link kickoff and GetAsyncEnumerator tokens when both
         // can be canceled and differ; avoid allocating a CancellationTokenSource otherwise.
-        if ecParam != nil && combinedTokensField != nil && parameterFields.TryGetValue(
-            ecParam,
-            out var activeEcField
-        ) &&
+        if ecParam != nil &&
+            combinedTokensField != nil &&
+            parameterFields.TryGetValue(ecParam, out var activeEcField) &&
             replayFields.TryGetValue(ecParam, out var replayEcField) {
             let ctType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(CancellationToken),

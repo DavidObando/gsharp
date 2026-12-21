@@ -1541,10 +1541,8 @@ public sealed class CtorHolder {
         )
         Assert.Contains(
             ctorCtx.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "constructor initializer",
-                StringComparison.OrdinalIgnoreCase
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("constructor initializer", StringComparison.OrdinalIgnoreCase) == true
         )
 
         // 4. Dynamic append call reports located unsupported diagnostic rather than selecting wrong overload.
@@ -1575,10 +1573,8 @@ public static class DynDemo {
         )
         Assert.Contains(
             dynCtx.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "dynamic",
-                StringComparison.OrdinalIgnoreCase
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("dynamic", StringComparison.OrdinalIgnoreCase) == true
         )
 
         // 5. Unframeable top-level ref-struct handler local reports located unsupported diagnostic.
@@ -1601,10 +1597,8 @@ public ref struct TopRefLocal {
         let _ = CSharpToGSharpTranslator().TranslateDocument(topLocalDoc, topLocalCtx)
         Assert.Contains(
             topLocalCtx.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "top-level",
-                StringComparison.OrdinalIgnoreCase
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("top-level", StringComparison.OrdinalIgnoreCase) == true
         )
 
         // 6. Collection initializer Add(...) with receiver placeholder reports unsupported rather than using enclosing `this` or an outer call's receiver.
@@ -1639,10 +1633,8 @@ public sealed class Bag : IEnumerable {
         Assert.Equal(
             2,
             collCtx.Diagnostics.Count(
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                    "receiver placeholder",
-                    StringComparison.OrdinalIgnoreCase
-                ) == true
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                    d.Message?.Contains("receiver placeholder", StringComparison.OrdinalIgnoreCase) == true
             )
         )
 
@@ -1670,10 +1662,8 @@ public ref struct TopRefRetHandler {
         let _ = CSharpToGSharpTranslator().TranslateDocument(topRefRetDoc, topRefRetCtx)
         Assert.Contains(
             topRefRetCtx.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "ref-returning",
-                StringComparison.OrdinalIgnoreCase
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("ref-returning", StringComparison.OrdinalIgnoreCase) == true
         )
     }
 

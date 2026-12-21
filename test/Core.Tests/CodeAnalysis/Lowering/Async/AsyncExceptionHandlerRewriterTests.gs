@@ -706,9 +706,8 @@ open class AsyncExceptionHandlerRewriterTests {
                     return block.Statements.Any(ContainsReturn)
                 }
                 case tryStmt is BoundTryStatement {
-                    return ContainsReturn(tryStmt.TryBlock) || tryStmt.CatchClauses.Any(
-                        (c BoundCatchClause) -> ContainsReturn(c.Body)
-                    ) ||
+                    return ContainsReturn(tryStmt.TryBlock) ||
+                        tryStmt.CatchClauses.Any((c BoundCatchClause) -> ContainsReturn(c.Body)) ||
                         (tryStmt.FinallyBlock != nil && ContainsReturn(tryStmt.FinallyBlock))
                 }
                 default {

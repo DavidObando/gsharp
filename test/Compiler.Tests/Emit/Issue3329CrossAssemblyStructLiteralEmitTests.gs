@@ -1766,9 +1766,8 @@ public struct GenericLegacy<T> { public readonly T Value; }`
         }
         let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let producer = fixture.CompileCSharpWithReference(
-            "[assembly: System.Reflection.AssemblyMetadata(\"GSharp.TypeSemantics\", \"" + legacyToken.ToString(
-                System.Globalization.CultureInfo.InvariantCulture
-            ) +
+            "[assembly: System.Reflection.AssemblyMetadata(\"GSharp.TypeSemantics\", \"" +
+                legacyToken.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 "|struct|1||closed\")]\n" +
                 "[assembly: System.Reflection.AssemblyMetadata(\"GSharp.TypeSemantics\", \"" +
                 collectionToken.ToString(System.Globalization.CultureInfo.InvariantCulture) +

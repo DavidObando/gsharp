@@ -44,10 +44,11 @@ shared class NullableLifting {
     }
 
     internal func TryMakeNullableClrType(underlying Type?) Type? {
-        if underlying == nil || !ClrTypeUtilities.SafeIsValueType(underlying) || ClrTypeUtilities.IsByRefLike(
-            underlying
-        ) ||
-            ClrTypeUtilities.AreSame(underlying, typeof(void)) || IsValueTypeNullableClr(underlying) {
+        if underlying == nil ||
+            !ClrTypeUtilities.SafeIsValueType(underlying) ||
+            ClrTypeUtilities.IsByRefLike(underlying) ||
+            ClrTypeUtilities.AreSame(underlying, typeof(void)) ||
+            IsValueTypeNullableClr(underlying) {
             return nil
         }
         try {
@@ -250,9 +251,8 @@ shared class NullableLifting {
         return IsUserValueTypeNullable(nullable) ||
             (nullable.UnderlyingType is TupleTypeSymbol tuple && !MetadataTypeSymbolQueries.HasLegacyClrType(tuple)) ||
             (
-                nullable.UnderlyingType is ImportedTypeSymbol imported && ClrTypeUtilities.SafeIsValueType(
-                    imported.OpenDefinition
-                ) &&
+                nullable.UnderlyingType is ImportedTypeSymbol imported &&
+                    ClrTypeUtilities.SafeIsValueType(imported.OpenDefinition) &&
                     !imported.TypeArguments.IsDefaultOrEmpty
             ) ||
             (nullable.UnderlyingType is MetadataTypeSymbol metaDef && metaDef.Kinds.IsValueType) ||

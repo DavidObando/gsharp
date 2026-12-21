@@ -831,10 +831,11 @@ public static partial class Native
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "Emit failed:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                ) +
+                "Emit failed:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    ) +
                     `
 
 ` +

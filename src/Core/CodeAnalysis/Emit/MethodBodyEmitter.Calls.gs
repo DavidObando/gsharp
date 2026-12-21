@@ -150,9 +150,8 @@ internal partial class MethodBodyEmitter {
         } else {
             default(StructSymbol?)
         }
-        let genericOwner StructSymbol? = if methodOwner != nil && ReflectionMetadataEmitter.IsUserGenericTypeReference(
-            methodOwner
-        ) {
+        let genericOwner StructSymbol? = if methodOwner != nil &&
+            ReflectionMetadataEmitter.IsUserGenericTypeReference(methodOwner) {
             methodOwner
         } else {
             default(StructSymbol?)
@@ -490,7 +489,7 @@ internal partial class MethodBodyEmitter {
             !baseClass.TypeParameters.IsDefaultOrEmpty &&
             call.Receiver.Type is StructSymbol baseReceiver {
             let baseDef = baseClass.Definition ?? baseClass
-            let IsBaseDefinition = func (definition StructSymbol) bool {
+            let IsBaseDefinition = func(definition StructSymbol) bool {
                 return object.ReferenceEquals(definition, baseDef)
             }
             let constructedBase StructSymbol? = baseReceiver.FindConstructedGenericBase(IsBaseDefinition)
@@ -757,17 +756,14 @@ internal partial class MethodBodyEmitter {
             // A non-generic receiver can inherit a slot from a constructed generic interface.
             // Find the selected declaration before considering the signature fallback on another interface.
             for candidate in receiverIface.SelfAndAllBaseInterfaces() {
-                if candidate.Methods.Contains(substitutedMethod) || candidate.PrivateMethods.Contains(
-                    substitutedMethod
-                ) {
+                if candidate.Methods.Contains(substitutedMethod) ||
+                    candidate.PrivateMethods.Contains(substitutedMethod) {
                     return (candidate, ResolveOpenInterfaceMethod(candidate, substitutedMethod))
                 }
                 let def = candidate.Definition ?? candidate
                 for prop in def.Properties {
-                    if object.ReferenceEquals(prop.GetterSymbol, substitutedMethod) || object.ReferenceEquals(
-                        prop.SetterSymbol,
-                        substitutedMethod
-                    ) {
+                    if object.ReferenceEquals(prop.GetterSymbol, substitutedMethod) ||
+                        object.ReferenceEquals(prop.SetterSymbol, substitutedMethod) {
                         return (candidate, substitutedMethod)
                     }
                 }

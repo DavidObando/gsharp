@@ -206,11 +206,8 @@ public static class Consumer {
             )
             let equality = Assert.Single(
                 instructions,
-                (instruction IlInstruction) -> instruction.MetadataToken is int32 token && method.Module.ResolveMethod(
-                    token,
-                    nil,
-                    method.GetGenericArguments()
-                ) is {} target &&
+                (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
+                    method.Module.ResolveMethod(token, nil, method.GetGenericArguments()) is {} target &&
                     target.Name == "Equals"
             )
             Assert.Equal(
@@ -821,7 +818,7 @@ public func Check() bool {
                 .Load(library)
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
                     }
                 )
@@ -856,7 +853,8 @@ public func Check() bool {
                 (handle ParameterHandle) -> metadata.GetParameter(handle).SequenceNumber == 1
             )
             let rowSize = metadata.GetTableRowSize(TableIndex.Param)
-            let offset = pe.PEHeaders.MetadataStartOffset + metadata.GetTableMetadataOffset(TableIndex.Param) +
+            let offset = pe.PEHeaders.MetadataStartOffset +
+                metadata.GetTableMetadataOffset(TableIndex.Param) +
                 ((MetadataTokens.GetRowNumber(parameterHandle) - 1) * rowSize) +
                 4
             let mutated = cast[[]uint8](original.Clone())
@@ -969,7 +967,7 @@ public func Check() bool {
             let rows = metadata
                 .TypeDefinitions
                 .SelectMany(
-                    func (handle TypeDefinitionHandle) IEnumerable[MethodDefinitionHandle] {
+                    func(handle TypeDefinitionHandle) IEnumerable[MethodDefinitionHandle] {
                         return metadata.GetTypeDefinition(handle).GetMethods()
                     }
                 )
@@ -977,27 +975,29 @@ public func Check() bool {
                 .Where((method MethodDefinition) -> metadata.GetString(method.Name) == "Equals")
                 .Select(
                     (method MethodDefinition) -> (
-                        method.Attributes.ToString() + "|" + Convert.ToHexString(
-                            metadata.GetBlobBytes(method.Signature)
-                        ) +
+                        method.Attributes.ToString() +
+                            "|" +
+                            Convert.ToHexString(metadata.GetBlobBytes(method.Signature)) +
                             "|" +
                             string.Join(
                                 ";",
                                 method.GetParameters().Select(
                                     (handle ParameterHandle) -> {
                                         let parameter = metadata.GetParameter(handle)
-                                        return metadata.GetString(parameter.Name) + ":" + string.Join(
-                                            ",",
-                                            parameter
-                                                .GetCustomAttributes()
-                                                .Select(
-                                                    (attribute CustomAttributeHandle) -> Convert.ToHexString(
-                                                        metadata.GetBlobBytes(
-                                                            metadata.GetCustomAttribute(attribute).Value
+                                        return metadata.GetString(parameter.Name) +
+                                            ":" +
+                                            string.Join(
+                                                ",",
+                                                parameter
+                                                    .GetCustomAttributes()
+                                                    .Select(
+                                                        (attribute CustomAttributeHandle) -> Convert.ToHexString(
+                                                            metadata.GetBlobBytes(
+                                                                metadata.GetCustomAttribute(attribute).Value
+                                                            )
                                                         )
                                                     )
-                                                )
-                                        )
+                                            )
                                     }
                                 )
                             )
@@ -1008,7 +1008,7 @@ public func Check() bool {
             let implementations = metadata
                 .TypeDefinitions
                 .SelectMany(
-                    func (handle TypeDefinitionHandle) IEnumerable[MethodImplementationHandle] {
+                    func(handle TypeDefinitionHandle) IEnumerable[MethodImplementationHandle] {
                         return metadata.GetTypeDefinition(handle).GetMethodImplementations()
                     }
                 )

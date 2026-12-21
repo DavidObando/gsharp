@@ -97,7 +97,8 @@ internal shared class MetadataMemberComparison {
     // line says `n:n/a`. There is then no nullability to compare, and the rest of the line must still agree.
     internal func SameWhereTheOracleCannotRead(expected string, actual string) bool {
         let expectedFields = expected.Split('|', 6)
-        return expectedFields.Length == 6 && expectedFields[4].EndsWith("n:n/a", StringComparison.Ordinal) &&
+        return expectedFields.Length == 6 &&
+            expectedFields[4].EndsWith("n:n/a", StringComparison.Ordinal) &&
             WithoutNullability(expectedFields) == WithoutNullability(actual.Split('|', 6))
     }
 
@@ -175,10 +176,8 @@ internal shared class MetadataMemberComparison {
     // CoreCLR runtime reflection omits COM vtable-gap placeholder methods (`_VtblGap*`) from `GetMethods()`.
     private func IsRuntimeHiddenComVtblGap(method MetadataMethodSymbol) bool ->
     (method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)) ==
-    (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) && method.Name.StartsWith(
-        "_VtblGap",
-        StringComparison.Ordinal
-    )
+    (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
+        method.Name.StartsWith("_VtblGap", StringComparison.Ordinal)
 
     internal func TypeMembers(type Type, module MetadataModule) List[string]? {
         let lines = List[string]()
@@ -236,7 +235,9 @@ internal shared class MetadataMemberComparison {
 
     private func Row(token int32) int32 -> token & 0x00FFFFFF
 
-    private func Parameter(name string, attributes int32, type string) string -> name + ":" + attributes.ToString() +
+    private func Parameter(name string, attributes int32, type string) string -> name +
+        ":" +
+        attributes.ToString() +
         ":" +
         type
 
@@ -251,13 +252,17 @@ internal shared class MetadataMemberComparison {
     )
 
     // The one spelling of the signature header fields that the table keeps beyond the flags.
-    private func HeaderText(hasThis bool, explicitThis bool, isVarArg bool) string -> "this:" + hasThis.ToString() +
+    private func HeaderText(hasThis bool, explicitThis bool, isVarArg bool) string -> "this:" +
+        hasThis.ToString() +
         "/" +
-        explicitThis.ToString() + "/vararg:" + isVarArg.ToString()
+        explicitThis.ToString() +
+        "/vararg:" +
+        isVarArg.ToString()
 
     private func MethodSignature(returnType string, parameters IEnumerable[string]) string -> returnType +
         "(" +
-        string.Join(";", parameters) + ")"
+        string.Join(";", parameters) +
+        ")"
 
     // ---- symbols
 
@@ -268,14 +273,15 @@ internal shared class MetadataMemberComparison {
         receiver TypeSymbol,
         method MetadataMethodSymbol,
         typeArguments ImmutableArray[TypeSymbol]
-    ) string -> MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(method.Owner) +
+    ) string -> MetadataTypeKeys.Of(receiver) +
+        "::" +
+        MetadataTypeKeys.Of(method.Owner) +
         "." +
         method.Name +
         "#" +
-        Row(method.Handle).ToString() + "<" + string.Join(
-        ",",
-        typeArguments.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t))
-    ) +
+        Row(method.Handle).ToString() +
+        "<" +
+        string.Join(",", typeArguments.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t))) +
         ">"
 
     /// The reflection-side twin of (cref:DescribeConstructedMethod(TypeSymbol, MetadataMethodSymbol, ImmutableArray{TypeSymbol})).
@@ -291,14 +297,15 @@ internal shared class MetadataMemberComparison {
         } else {
             declaringType
         }
-        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(owner) +
+        return MetadataTypeKeys.Of(receiver) +
+            "::" +
+            MetadataTypeKeys.Of(owner) +
             "." +
             definition.Name +
             "#" +
-            Row(definition.MetadataToken).ToString() + "<" + string.Join(
-            ",",
-            typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))
-        ) +
+            Row(definition.MetadataToken).ToString() +
+            "<" +
+            string.Join(",", typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))) +
             ">"
     }
 
@@ -397,7 +404,9 @@ internal shared class MetadataMemberComparison {
         } else {
             MetadataTypeKeys.Of(event_.HandlerType)
         }
-        let accessors = Row(event_.Adder).ToString() + "/" + Row(event_.Remover).ToString() +
+        let accessors = Row(event_.Adder).ToString() +
+            "/" +
+            Row(event_.Remover).ToString() +
             "/" +
             Row(event_.Raiser).ToString()
         let nullability = if MetadataTypeKeys.ContainsMissing(event_.HandlerType) {
@@ -504,10 +513,8 @@ internal shared class MetadataMemberComparison {
     internal func DescribeField(field FieldInfo) string {
         var text = ""
         try {
-            text = MetadataTypeKeys.OfSignature(field.FieldType) + MetadataModifiers.Format(
-                field.GetRequiredCustomModifiers(),
-                field.GetOptionalCustomModifiers()
-            )
+            text = MetadataTypeKeys.OfSignature(field.FieldType) +
+                MetadataModifiers.Format(field.GetRequiredCustomModifiers(), field.GetOptionalCustomModifiers())
         } catch (ex Exception) when IsLoadFailure(ex) {
             text = "signature-missing"
         }
@@ -528,10 +535,11 @@ internal shared class MetadataMemberComparison {
         try {
             indexParameters = IndexParameters(property, declaredParameterCount)
             text = MethodSignature(
-                MetadataTypeKeys.OfSignature(property.PropertyType) + MetadataModifiers.Format(
-                    property.GetRequiredCustomModifiers(),
-                    property.GetOptionalCustomModifiers()
-                ),
+                MetadataTypeKeys.OfSignature(property.PropertyType) +
+                    MetadataModifiers.Format(
+                        property.GetRequiredCustomModifiers(),
+                        property.GetOptionalCustomModifiers()
+                    ),
                 indexParameters
                     .Select(
                         (p ParameterInfo) -> Parameter(
@@ -629,10 +637,8 @@ internal shared class MetadataMemberComparison {
     // ---- nullability: the position marks of the funnel, spelled once for both sides
 
     // The symbol side: the return mark, then one mark for each parameter.
-    private func SignatureMarks(signature MetadataNullableSignature) string -> "r" + MetadataNullability.Mark(
-        signature.Return.Type,
-        signature.Return.IsDeferred
-    ) +
+    private func SignatureMarks(signature MetadataNullableSignature) string -> "r" +
+        MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) +
         string.Concat(
             signature.Parameters.Select(
                 (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
@@ -662,14 +668,16 @@ internal shared class MetadataMemberComparison {
         } else {
             ""
         }
-        return "r" + returnText + string.Concat(
-            method.GetParameters().Select(
-                (p ParameterInfo) -> {
-                    let _ = p.GetCustomAttributesData()
-                    return ";" + PositionMark(p.ParameterType, p, p.Member, IsOptionalNullDefaultOracle(p))
-                }
+        return "r" +
+            returnText +
+            string.Concat(
+                method.GetParameters().Select(
+                    (p ParameterInfo) -> {
+                        let _ = p.GetCustomAttributesData()
+                        return ";" + PositionMark(p.ParameterType, p, p.Member, IsOptionalNullDefaultOracle(p))
+                    }
+                )
             )
-        )
     }
 
     // `MetadataLoadContext` wraps a parameter with no `Param` row (token row 0) in `RoThinMethodParameter`,
@@ -686,16 +694,16 @@ internal shared class MetadataMemberComparison {
                 return false
             }
             let rawDefault object? = parameter.RawDefaultValue
-            if rawDefault is decimal || ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
-                parameter.GetCustomAttributesData(),
-                out _
-            ) {
+            if rawDefault is decimal ||
+                ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
+                    parameter.GetCustomAttributesData(),
+                    out _
+                ) {
                 return false
             }
-            return rawDefault == nil || object.ReferenceEquals(rawDefault, Missing.Value) || object.ReferenceEquals(
-                rawDefault,
-                DBNull.Value
-            )
+            return rawDefault == nil ||
+                object.ReferenceEquals(rawDefault, Missing.Value) ||
+                object.ReferenceEquals(rawDefault, DBNull.Value)
         } catch (exception Exception) when exception is FormatException ||
             exception is InvalidOperationException ||
             exception is NotSupportedException ||
@@ -1157,7 +1165,9 @@ internal shared class MetadataMemberComparison {
     internal func FormatObsolete(info MetadataObsoleteInfo?) string -> if info == nil {
         "none"
     } else {
-        (info.Message ?? "<null>") + "/" + info.IsError.ToString() +
+        (info.Message ?? "<null>") +
+            "/" +
+            info.IsError.ToString() +
             "/" +
             (info.DiagnosticId ?? "") +
             "/" +

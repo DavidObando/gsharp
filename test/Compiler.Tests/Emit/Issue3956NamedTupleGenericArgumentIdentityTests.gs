@@ -500,7 +500,7 @@ return pair
         let output = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
         let error = TaskCompletionSource[string](TaskCreationOptions.RunContinuationsAsynchronously)
         let waiting = Task.Run(
-            func () {
+            func() {
                 Assert.Throws[TimeoutException](() -> WaitForTupleDriver(process, output.Task, error.Task, 0))
             }
         )

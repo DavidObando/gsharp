@@ -251,15 +251,24 @@ class Issue5957IncrementDecrementFormattingTests {
             .Select(
                 (node SyntaxNode) -> switch node {
                     case ev is EventSubscriptionExpressionSyntax when ev.IsIncrementDecrement:
-                    "Event:" + ev.OperatorToken.Text + ":" + ev.ReturnsPreviousValue.ToString() +
+                    "Event:" +
+                        ev.OperatorToken.Text +
+                        ":" +
+                        ev.ReturnsPreviousValue.ToString() +
                         ":" +
                         ev.LeftHandSide.Kind.ToString()
                     case idx is CompoundIndexAssignmentExpressionSyntax when idx.IsIncrementDecrement:
-                    "Index:" + idx.OperatorToken.Text + ":" + idx.ReturnsPreviousValue.ToString() +
+                    "Index:" +
+                        idx.OperatorToken.Text +
+                        ":" +
+                        idx.ReturnsPreviousValue.ToString() +
                         ":" +
                         idx.Target.Kind.ToString()
                     case ind is IndirectCompoundAssignmentExpressionSyntax when ind.IsIncrementDecrement:
-                    "Indirect:" + ind.OperatorToken.Text + ":" + ind.ReturnsPreviousValue.ToString() +
+                    "Indirect:" +
+                        ind.OperatorToken.Text +
+                        ":" +
+                        ind.ReturnsPreviousValue.ToString() +
                         ":" +
                         ind.Target.Kind.ToString()
                     default: ""

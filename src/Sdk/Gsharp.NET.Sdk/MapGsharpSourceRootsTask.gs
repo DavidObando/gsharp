@@ -125,9 +125,8 @@ open class MapGsharpSourceRootsTask : Task {
             nil
         }
         let intermediateDir = this.IntermediateDirectory
-        let normalizedIntermediateDir string? = if intermediateDir != nil && !string.IsNullOrWhiteSpace(
-            intermediateDir
-        ) {
+        let normalizedIntermediateDir string? = if intermediateDir != nil &&
+            !string.IsNullOrWhiteSpace(intermediateDir) {
             let fullPath = if Path.IsPathRooted(intermediateDir) {
                 Path.GetFullPath(intermediateDir)
             } else {
@@ -189,10 +188,8 @@ open class MapGsharpSourceRootsTask : Task {
             } else {
                 EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(baseDirectory, containing)))
             }
-            if !string.IsNullOrEmpty(normalizedContaining) && topLevelMapped.TryGetValue(
-                normalizedContaining,
-                out var parentMapped
-            ) {
+            if !string.IsNullOrEmpty(normalizedContaining) &&
+                topLevelMapped.TryGetValue(normalizedContaining, out var parentMapped) {
                 let relative = NormalizeNestedRoot(nestedRoot)
                 item.SetMetadata("MappedPath", parentMapped + relative)
             } else {
@@ -213,10 +210,8 @@ open class MapGsharpSourceRootsTask : Task {
         }
 
         private func EnsureTrailingSeparator(path string) string {
-            if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) || path.EndsWith(
-                Path.AltDirectorySeparatorChar.ToString(),
-                StringComparison.Ordinal
-            ) {
+            if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ||
+                path.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal) {
                 return path
             }
             return path + Path.DirectorySeparatorChar.ToString()

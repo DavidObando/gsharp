@@ -179,7 +179,8 @@ Console.WriteLine(Handler[MyOptions].Field)`
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
 
@@ -412,10 +413,11 @@ Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
             let result = compilation.Emit(stream)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return stream.ToArray()
         }

@@ -128,7 +128,8 @@ open class Issue6162CallEffectSummaryRootOrderTests {
     private func MemberKeys(members []string) List[string] {
         let source = Header +
             "class C {\n    var Value int32 = 1\n}\n\nclass Box {\n    var Item C? = nil\n}\n\nfunc H(items IEnumerable[int32], box Box) IEnumerable[int32] -> items.Select((x int32) -> {\n    box.Item = nil\n    return x\n})\n\nclass W {\n" +
-            string.Concat(members) + "}\n"
+            string.Concat(members) +
+            "}\n"
         let tree = SyntaxTree.Parse(SourceText.From(source, "a.gs"))
         let declarations = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().ToList()
         return Compilation(SequenceResolver(), tree)

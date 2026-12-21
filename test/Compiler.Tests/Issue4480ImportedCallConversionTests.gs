@@ -116,9 +116,8 @@ class Program {
         output.WriteLine("G# source:\n" + source)
         output.WriteLine("SHA256 source: " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))))
         output.WriteLine(
-            "SHA256 Issue4480.Library.dll: " + Convert.ToHexString(
-                SHA256.HashData(File.ReadAllBytes(fixture.ContractPath))
-            )
+            "SHA256 Issue4480.Library.dll: " +
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fixture.ContractPath)))
         )
         fixture.RejectCSharp(oracle)
         let log = fixture.Compile(source, emitArtifacts: true)

@@ -86,7 +86,7 @@ func Make() []MarkerAttribute {
             let make = emitted
                 .GetTypes()
                 .SelectMany(
-                    func (t Type) IEnumerable[MethodInfo] {
+                    func(t Type) IEnumerable[MethodInfo] {
                         return t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )

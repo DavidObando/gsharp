@@ -87,7 +87,8 @@ shared class IteratorRewriter {
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression variable &&
                 !(variable.Variable is ParameterSymbol) &&
-                !TypeSymbol.IsByRefLike(variable.Variable.Type) && !(variable.Variable.Type is ByRefTypeSymbol) {
+                !TypeSymbol.IsByRefLike(variable.Variable.Type) &&
+                !(variable.Variable.Type is ByRefTypeSymbol) {
                 Add(variable.Variable)
             }
             base.VisitAddressOfExpression(node)
@@ -148,7 +149,8 @@ shared class IteratorRewriter {
         @NotNullWhen(true) out plan IteratorStateMachinePlan?
     ) bool {
         let elementType TypeSymbol? = GetIteratorElementType(function.Type, out _)
-        if !IteratorDetection.ContainsYield(body) || AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) ||
+        if !IteratorDetection.ContainsYield(body) ||
+            AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) ||
             elementType == nil {
             plan = nil
             return false

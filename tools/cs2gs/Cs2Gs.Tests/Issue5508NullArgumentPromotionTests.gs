@@ -1311,7 +1311,7 @@ public static class Storage { public static string Value = ""; }
 `)
         )
         let siblings = []CSharpCompilation{a, b}
-        let Translate = func (compilation CSharpCompilation, path string) string {
+        let Translate = func(compilation CSharpCompilation, path string) string {
             let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
             let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
             return GSharpPrinter.Print(

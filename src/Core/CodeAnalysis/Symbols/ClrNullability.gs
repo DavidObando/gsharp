@@ -415,16 +415,16 @@ shared class ClrNullability {
                 return false
             }
             let rawDefault object? = parameter.RawDefaultValue
-            if rawDefault is decimal || ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
-                parameter.GetCustomAttributesData(),
-                out _
-            ) {
+            if rawDefault is decimal ||
+                ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
+                    parameter.GetCustomAttributesData(),
+                    out _
+                ) {
                 return false
             }
-            return rawDefault == nil || object.ReferenceEquals(rawDefault, Missing.Value) || object.ReferenceEquals(
-                rawDefault,
-                DBNull.Value
-            )
+            return rawDefault == nil ||
+                object.ReferenceEquals(rawDefault, Missing.Value) ||
+                object.ReferenceEquals(rawDefault, DBNull.Value)
         } catch (exception Exception) when exception is FormatException ||
             exception is InvalidOperationException ||
             exception is NotSupportedException {
@@ -1098,7 +1098,7 @@ shared class ClrNullability {
     /// @param absentFill Byte to use for positions the declaration did not supply.
     /// @returns One byte per CLR nullable-metadata position.
     internal func ExpandNullableFlags(type Type, flags ImmutableArray[uint8], absentFill uint8) ImmutableArray[uint8] {
-        let GetFlag = func (position int32) uint8 {
+        let GetFlag = func(position int32) uint8 {
             if flags.IsDefaultOrEmpty {
                 return absentFill
             }
@@ -1113,7 +1113,7 @@ shared class ClrNullability {
         }
         let builder = ImmutableArray.CreateBuilder[uint8](CountNullabilityBytes(type))
         var index = 0
-        let Append = func (current Type) {
+        let Append = func(current Type) {
             if NullableLifting.GetValueTypeNullableUnderlyingClr(current) is {} nullableUnderlying {
                 Append(nullableUnderlying)
                 return
@@ -1479,7 +1479,7 @@ shared class ClrNullability {
         let layoutFlags = ExpandNullableFlags(layoutType, flags)
         let builder = ImmutableArray.CreateBuilder[uint8]()
         var layoutOffset = 0
-        let Append = func (actual Type, layout Type) {
+        let Append = func(actual Type, layout Type) {
             var actual = actual
             var layout = layout
             if NullableLifting.GetValueTypeNullableUnderlyingClr(actual) is {} actualUnderlying {
@@ -1647,10 +1647,12 @@ shared class ClrNullability {
             }
             let actualGeneric = actual.IsGenericType && !actual.IsGenericTypeDefinition
             let layoutGeneric = layout.IsGenericType && !layout.IsGenericTypeDefinition
-            if actualGeneric && layoutGeneric && ClrTypeUtilities.AreSame(
-                actual.UnderlyingSystemType.GetGenericTypeDefinition(),
-                layout.UnderlyingSystemType.GetGenericTypeDefinition()
-            ) {
+            if actualGeneric &&
+                layoutGeneric &&
+                ClrTypeUtilities.AreSame(
+                    actual.UnderlyingSystemType.GetGenericTypeDefinition(),
+                    layout.UnderlyingSystemType.GetGenericTypeDefinition()
+                ) {
                 builder.Add(
                     if ClrTypeUtilities.SafeIsValueType(actual) {
                         uint8(0)
@@ -1727,7 +1729,7 @@ shared class ClrNullability {
     ) TupleTypeSymbol {
         let elements = ImmutableArray.CreateBuilder[TypeSymbol]()
         var position = offset
-        let AppendElements = func (tupleType Type) {
+        let AppendElements = func(tupleType Type) {
             position++ // Generic value-type placeholder.
             let arguments = tupleType.GetGenericArguments()
             let directCount = if arguments.Length == 8 {
@@ -1911,9 +1913,8 @@ shared class ClrNullability {
         if (
             provider is Type providerType &&
                 (
-                    ClrTypeUtilities.IsTypeBuilderInstantiation(providerType) || ClrTypeUtilities.IsUnfinishedEmitType(
-                        providerType
-                    )
+                    ClrTypeUtilities.IsTypeBuilderInstantiation(providerType) ||
+                        ClrTypeUtilities.IsUnfinishedEmitType(providerType)
                 )
         ) ||
             (

@@ -65,7 +65,7 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
                 .GetMethods()
                 .Single((method MethodInfo) -> method.Name == "FirstAncestorOrSelf" && method.IsGenericMethodDefinition)
             let exception = Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return ClrOverloadResolution.Resolve(
                         []MethodInfo{open_},
                         Array.Empty[Type](),
@@ -104,7 +104,7 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single((method MethodInfo) -> method.Name == "Repeat" && method.IsGenericMethodDefinition)
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return ClrOverloadResolution.Resolve([]MethodInfo{open_}, []Type{typeof(string), typeof(int32)})
             }
         )
@@ -139,12 +139,12 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             let erased = TypeParameterSymbol("TErased", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
             let recovered = ImmutableArray.Create[TypeSymbol?](erased, TypeSymbol.FromClrType(secondDerived))
             let exception = Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return ClrOverloadResolution.Resolve(
                         []MethodInfo{open_!!},
                         Array.Empty[Type](),
                         explicitTypeArgs: []Type{typeof(object), secondDerived},
-                        recoverTypeArgSymbols: func (_ MethodInfo, _ bool) ImmutableArray[TypeSymbol?] {
+                        recoverTypeArgSymbols: func(_ MethodInfo, _ bool) ImmutableArray[TypeSymbol?] {
                             return recovered
                         }
                     )

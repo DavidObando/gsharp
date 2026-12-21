@@ -35,7 +35,7 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probe = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )
@@ -62,7 +62,7 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probes = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )
@@ -118,7 +118,7 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probes = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )

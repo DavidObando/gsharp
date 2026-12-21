@@ -1338,7 +1338,7 @@ public sealed class DelegateBox<T>
                 Assert.NotEmpty(types)
                 let lambdas = types
                     .SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods(
                                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
                             )
@@ -1353,10 +1353,12 @@ public sealed class DelegateBox<T>
                 let signatures = string.Join(
                     "\n",
                     lambdas.Select(
-                        (method MethodInfo) -> method.ReturnType.ToString() + "(" + string.Join(
-                            ",",
-                            method.GetParameters().Select((parameter ParameterInfo) -> parameter.ParameterType)
-                        ) +
+                        (method MethodInfo) -> method.ReturnType.ToString() +
+                            "(" +
+                            string.Join(
+                                ",",
+                                method.GetParameters().Select((parameter ParameterInfo) -> parameter.ParameterType)
+                            ) +
                             ")"
                     )
                 )

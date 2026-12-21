@@ -1672,16 +1672,17 @@ internal class FunctionEmitter {
                 // slot (private for a sealed type that starts it; otherwise
                 // protected virtual, newslot only when no base slot exists). The
                 // binder only admits the compatible shape (GS0623).
-                let isDataPrintMembers = receiverStruct != nil && receiverStruct.IsData && DataPrintMembersModel.IsSlot(
-                    function
-                )
-                let isVirtualDataPrintMembers = isDataPrintMembers && DataStructSynthesizer.IsPrintMembersVirtual(
-                    Invariant.Required(
-                        receiverStruct,
-                        "a data print-members slot has a receiver",
-                        expression: "receiverStruct"
+                let isDataPrintMembers = receiverStruct != nil &&
+                    receiverStruct.IsData &&
+                    DataPrintMembersModel.IsSlot(function)
+                let isVirtualDataPrintMembers = isDataPrintMembers &&
+                    DataStructSynthesizer.IsPrintMembersVirtual(
+                        Invariant.Required(
+                            receiverStruct,
+                            "a data print-members slot has a receiver",
+                            expression: "receiverStruct"
+                        )
                     )
-                )
                 if receiverIsInterface && function.Accessibility != Accessibility.Private {
                     // ADR-0085 / issue #726: an instance method whose receiver is
                     // an interface is a default-interface method (DIM). Emit it

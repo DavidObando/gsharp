@@ -1678,7 +1678,7 @@ func Bad() {
             if isInterface {
                 methodAttributes |= MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot
             }
-            let Accessor = func (prefix string) MethodBuilder {
+            let Accessor = func(prefix string) MethodBuilder {
                 let method = type.DefineMethod(prefix + "_Changed", methodAttributes)
                 method.SetSignature(
                     typeof(Void),

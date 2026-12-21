@@ -156,7 +156,8 @@ internal shared class CaptureTestOracleCommand {
                 environment
             )
             if built.ExitCode != 0 || built.TimedOut {
-                return "the C# build failed (exit " + built.ExitCode.ToString(CultureInfo.InvariantCulture) +
+                return "the C# build failed (exit " +
+                    built.ExitCode.ToString(CultureInfo.InvariantCulture) +
                     (
                         if built.TimedOut {
                             ", timed out"
@@ -186,7 +187,8 @@ internal shared class CaptureTestOracleCommand {
             environment
         )
         if listed.ExitCode != 0 || listed.TimedOut {
-            return "`dotnet test --list-tests` failed (exit " + listed.ExitCode.ToString(CultureInfo.InvariantCulture) +
+            return "`dotnet test --list-tests` failed (exit " +
+                listed.ExitCode.ToString(CultureInfo.InvariantCulture) +
                 (
                     if listed.TimedOut {
                         ", timed out"

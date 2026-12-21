@@ -247,7 +247,7 @@ open class RefInitializationHoisterTests {
         let probe = Assert.IsType[BoundExpressionStatement](prelude.Statements[2])
         Assert.IsType[BoundAddressOfExpression](probe.Expression)
         // Statements 1 and 2: each use is `temp0[temp1]` — same temp symbols, not the original calls.
-        let ReadUse = func (s BoundStatement) BoundIndexExpression {
+        let ReadUse = func(s BoundStatement) BoundIndexExpression {
             let es = Assert.IsType[BoundExpressionStatement](s)
             return Assert.IsType[BoundIndexExpression](es.Expression)
         }
@@ -260,9 +260,9 @@ open class RefInitializationHoisterTests {
         // Crucially: the call expressions appear EXACTLY ONCE across the whole
         // rewritten body — in the prelude. Repeated references would indicate
         // the side-effect-duplication bug.
-        let CountSubtreeRefs = func (needle BoundExpression, haystack BoundStatement) int32 {
+        let CountSubtreeRefs = func(needle BoundExpression, haystack BoundStatement) int32 {
             var count = 0
-            let Visit = func (n object?) {
+            let Visit = func(n object?) {
                 if n == nil {
                     return
                 }

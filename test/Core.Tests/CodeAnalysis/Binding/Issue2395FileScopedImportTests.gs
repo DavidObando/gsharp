@@ -188,7 +188,7 @@ class UsesResult {
         scope_.TryImport(ImportSymbol("System.Text", "System.Text", leftImport))
         scope_.TryImport(ImportSymbol("System.IO", "System.IO", rightImport))
         using let ready = CountdownEvent(2)
-        let VisibleImports = async func (tree SyntaxTree) ImmutableArray[string] {
+        let VisibleImports = async func(tree SyntaxTree) ImmutableArray[string] {
             let previous SyntaxTree? = scope_.SetCurrentReferencingSyntaxTree(tree)
             try {
                 ready.Signal()

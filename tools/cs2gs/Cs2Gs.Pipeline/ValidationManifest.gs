@@ -165,9 +165,8 @@ class ValidationManifest {
                 )
             }
         } else {
-            if this.SourceProjectPath != nil || this.EmittedFiles.Any(
-                (file ValidationManifestFile) -> file.RelativeCsPath != nil
-            ) {
+            if this.SourceProjectPath != nil ||
+                this.EmittedFiles.Any((file ValidationManifestFile) -> file.RelativeCsPath != nil) {
                 throw InvalidOperationException("Validation manifest has incomplete portable source metadata.")
             }
             producingRoot = this.LegacySourceRoot(context, sourceRoot)
@@ -179,7 +178,8 @@ class ValidationManifest {
         context.AssemblyName = this.AssemblyName
         context.ProjectReferences.Clear()
         context.ProjectReferences.AddRange(DeclaredProjectItems.Read(context.App.ProjectPath, "ProjectReference"))
-        if context.Options.EvaluatedProjectReferences != nil && !string.IsNullOrEmpty(context.App.ProjectPath) &&
+        if context.Options.EvaluatedProjectReferences != nil &&
+            !string.IsNullOrEmpty(context.App.ProjectPath) &&
             context.Options.EvaluatedProjectReferences!!.TryGetValue(
                 Path.GetFullPath(context.App.ProjectPath),
                 out var evaluatedReferencePaths
@@ -218,11 +218,8 @@ class ValidationManifest {
                 throw InvalidOperationException("Validation file '${file.Path}' has no original source identity.")
             }
             let relativeCsPath = SourceRelativePath(producingRoot, csPath)
-            if this.SourceRoot != nil && !string.Equals(
-                relativeCsPath,
-                Normalize(file.RelativeCsPath),
-                StringComparison.Ordinal
-            ) {
+            if this.SourceRoot != nil &&
+                !string.Equals(relativeCsPath, Normalize(file.RelativeCsPath), StringComparison.Ordinal) {
                 throw InvalidOperationException("Validation manifest source identity disagrees for '$csPath'.")
             }
             csPath = ResolveWithinRoot(sourceRoot, relativeCsPath)
@@ -287,10 +284,8 @@ class ValidationManifest {
         )
         var hasOwnedAnchor = false
         for file in this.EmittedFiles {
-            if string.IsNullOrEmpty(file.CsFilePath) || !file.CsFilePath!!.EndsWith(
-                ".cs",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if string.IsNullOrEmpty(file.CsFilePath) ||
+                !file.CsFilePath!!.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) {
                 continue
             }
             let relative string? = Normalize(
@@ -447,7 +442,8 @@ class ValidationManifest {
         }
 
         private func ValidateRelativePath(relative string?) {
-            if string.IsNullOrEmpty(relative) || relative.StartsWith("/", StringComparison.Ordinal) ||
+            if string.IsNullOrEmpty(relative) ||
+                relative.StartsWith("/", StringComparison.Ordinal) ||
                 relative.Contains(':', StringComparison.Ordinal) ||
                 relative.Split('/').Any((segment string) -> segment == "" || segment == "." || segment == "..") {
                 throw InvalidOperationException("Invalid corpus-relative validation path '$relative'.")

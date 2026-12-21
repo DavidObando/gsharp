@@ -116,9 +116,8 @@ shared class TupleElementNamesReader {
                 PlatformTypeSymbol.Get(applied)
             }
         }
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
-            out var annotatedFlags
-        ) {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            type.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
             let applied = Apply(annotatedBase, names, &position, layoutType)
             return if object.ReferenceEquals(applied, annotatedBase) {
                 type
@@ -256,10 +255,8 @@ shared class TupleElementNamesReader {
                     }
                     let key = Apply(map_.KeyType, names, &position, keyLayout)
                     let value = Apply(map_.ValueType, names, &position, valueLayout)
-                    return if object.ReferenceEquals(key, map_.KeyType) && object.ReferenceEquals(
-                        value,
-                        map_.ValueType
-                    ) {
+                    return if object.ReferenceEquals(key, map_.KeyType) &&
+                        object.ReferenceEquals(value, map_.ValueType) {
                         type
                     } else {
                         cast[TypeSymbol](MapTypeSymbol.Get(key, value))

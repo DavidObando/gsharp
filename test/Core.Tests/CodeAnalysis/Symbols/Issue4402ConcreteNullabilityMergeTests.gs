@@ -93,7 +93,8 @@ class Issue4402ConcreteNullabilityMergeTests {
         let continueWhenAll = closedFactory
             .GetMethods()
             .Single(
-                (method MethodInfo) -> method.Name == "ContinueWhenAll" && method.GetParameters() is [var tasks, _] &&
+                (method MethodInfo) -> method.Name == "ContinueWhenAll" &&
+                    method.GetParameters() is [var tasks, _] &&
                     tasks.ParameterType.IsArray &&
                     tasks.ParameterType.GetElementType()?.FullName == "System.Threading.Tasks.Task"
             )

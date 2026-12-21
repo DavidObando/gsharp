@@ -363,10 +363,8 @@ public static class P
             ) -> {
                 Assert
                     .True(
-                        printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) || printed.Contains(
-                            "IEnumerable[System.Type?]",
-                            StringComparison.Ordinal
-                        ),
+                        printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) ||
+                            printed.Contains("IEnumerable[System.Type?]", StringComparison.Ordinal),
                         "expected IEnumerable[Type?] in:\n" + printed
                     )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
@@ -491,10 +489,8 @@ public static class P
         Assert.Contains(
             diagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
-                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true && d.Message?.Contains(
-                "parameter 'candidates'",
-                StringComparison.Ordinal
-            ) == true
+                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true &&
+                d.Message?.Contains("parameter 'candidates'", StringComparison.Ordinal) == true
         )
 
         let (_, nullYieldDiagnostics) = Translate(`
@@ -524,10 +520,8 @@ public static class P
         Assert.Contains(
             nullYieldDiagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
-                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true && d.Message?.Contains(
-                "parameter 'candidates'",
-                StringComparison.Ordinal
-            ) == true
+                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true &&
+                d.Message?.Contains("parameter 'candidates'", StringComparison.Ordinal) == true
         )
     }
 
@@ -960,10 +954,8 @@ public static class P
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

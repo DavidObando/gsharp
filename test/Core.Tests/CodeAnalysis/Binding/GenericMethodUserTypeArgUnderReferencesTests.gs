@@ -346,7 +346,7 @@ func main() {
             let main MethodInfo? = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )

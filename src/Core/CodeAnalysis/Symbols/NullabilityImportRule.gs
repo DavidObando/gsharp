@@ -281,11 +281,9 @@ internal shared class NullabilityImportRule {
         // parameter (method substitution supplies symbols), so the name and
         // ordinal are the identity that survives.
         if argument.DeclaringMethod != nil || slot.DeclaringMethod != nil {
-            return argument.DeclaringMethod != nil && slot.DeclaringMethod != nil && string.Equals(
-                argument.Name,
-                slot.Name,
-                StringComparison.Ordinal
-            )
+            return argument.DeclaringMethod != nil &&
+                slot.DeclaringMethod != nil &&
+                string.Equals(argument.Name, slot.Name, StringComparison.Ordinal)
         }
         return argument.DeclaringType is {} argumentOwner &&
             slot.DeclaringType is {} slotOwner &&

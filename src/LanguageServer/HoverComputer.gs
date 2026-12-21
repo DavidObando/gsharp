@@ -455,9 +455,8 @@ async sequence[T]
                 continue
             }
             for declaration in tree.Root.Members.OfType[FunctionDeclarationSyntax]() {
-                if declaration.Identifier.ValueText == function.Name && model.GetDeclaredSymbol(
-                    declaration
-                ) is FunctionSymbol declared &&
+                if declaration.Identifier.ValueText == function.Name &&
+                    model.GetDeclaredSymbol(declaration) is FunctionSymbol declared &&
                     declared.Name == function.Name &&
                     (declared.IsExtension || (declared.ReceiverType == nil && declared.StaticOwnerType == nil)) {
                     count++
@@ -562,7 +561,7 @@ shared class ReferencesComputer {
 
     private func FindSmallestContainingDeclaration(node SyntaxNode, token SyntaxToken) SyntaxNode? {
         var best SyntaxNode? = nil
-        let Visit = func (current SyntaxNode) {
+        let Visit = func(current SyntaxNode) {
             if current.Span.Start <= token.Span.Start && token.Span.End <= current.Span.End {
                 if current is VariableDeclarationSyntax ||
                     current is FunctionDeclarationSyntax ||
@@ -1059,10 +1058,8 @@ shared class SignatureHelpComputer {
         // One signature per candidate that overload resolution considered (ADR-0212 slice S4); the
         // overload the call resolved to is the active one.
         let group = BoundSemantics.GetMemberGroup(compilation, funcToken)
-        let boundSymbol = BoundSemantics.GetImportedSymbol(compilation, funcToken) ?? BoundSemantics.GetSymbol(
-            compilation,
-            funcToken
-        )
+        let boundSymbol = BoundSemantics.GetImportedSymbol(compilation, funcToken) ??
+            BoundSemantics.GetSymbol(compilation, funcToken)
         let resolved = boundSymbol ?? SemanticLookup.ResolveSymbol(compilation, funcToken, ct)
         let candidates = group
             .Where((g Symbol) -> g is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(g))
@@ -1077,10 +1074,8 @@ shared class SignatureHelpComputer {
         // A constructed owner substitutes the candidates; the selected callee is the declared one.
         if active < 0 && resolved is FunctionSymbol{Declaration: {} resolvedDeclaration} {
             active = candidates.FindIndex(
-                (c Symbol) -> c is FunctionSymbol candidate && object.ReferenceEquals(
-                    candidate.Declaration,
-                    resolvedDeclaration
-                )
+                (c Symbol) -> c is FunctionSymbol candidate &&
+                    object.ReferenceEquals(candidate.Declaration, resolvedDeclaration)
             )
         }
         if active < 0 && ImportedSymbolQueries.IsImportedMethod(resolved) {
@@ -1590,9 +1585,11 @@ shared class CompletionComputer {
             return true
         }
         return switch member {
-            case property is PropertySymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(property) ||
+            case property is PropertySymbol: receiver is StructSymbol &&
+                !BoundSemantics.IsImportedMember(property) ||
                 property.HasSetter
-            case field is FieldSymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(field) ||
+            case field is FieldSymbol: receiver is StructSymbol &&
+                !BoundSemantics.IsImportedMember(field) ||
                 (!field.IsReadOnly && !field.IsConst)
             default: false
         }
@@ -1675,10 +1672,8 @@ shared class CompletionComputer {
             let receiverExpression ExpressionSyntax? = ReconstructReceiverExpression(content, chainRoot, accessor)
             if receiverExpression != nil {
                 let boundReceiverType = BoundSemantics.GetExpressionType(compilation, accessor.LeftPart)
-                if boundReceiverType == nil && BoundSemantics.GetNodeSymbol(
-                    compilation,
-                    accessor.LeftPart
-                ) is TypeSymbol staticQualifier {
+                if boundReceiverType == nil &&
+                    BoundSemantics.GetNodeSymbol(compilation, accessor.LeftPart) is TypeSymbol staticQualifier {
                     AddMembers(items, seen, content, compilation, offset, staticQualifier, staticMembers: true)
                     return items
                 }

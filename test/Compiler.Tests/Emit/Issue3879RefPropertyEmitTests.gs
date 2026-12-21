@@ -386,10 +386,8 @@ public class Holder {
             let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             return library.GetType("Repro.Holder") ??
                 throw InvalidOperationException(
-                    "Repro.Holder is missing from the emitted assembly: " + string.Join(
-                        ", ",
-                        library.GetTypes().Select((t Type) -> t.FullName)
-                    )
+                    "Repro.Holder is missing from the emitted assembly: " +
+                        string.Join(", ", library.GetTypes().Select((t Type) -> t.FullName))
                 )
         }
 

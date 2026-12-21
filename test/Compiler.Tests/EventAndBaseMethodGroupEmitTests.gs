@@ -311,7 +311,7 @@ func Main() {
         Assert.NotEmpty(forwarders)
         Assert.All(
             forwarders,
-            func (method MethodInfo) {
+            func(method MethodInfo) {
                 Assert.True(method.IsPrivate)
                 Assert.False(method.IsVirtual)
                 let parameter = Assert.Single(method.GetParameters())
@@ -550,7 +550,7 @@ Thread.Sleep(Timeout.Infinite)`, "base-event-stalled", true)
                 process.StandardError.BaseStream.Dispose()
             }
             let failure = Assert.Throws[XunitException](
-                func () object? {
+                func() object? {
                     return ReadBaseEventBytes(process, 100, out stdout, out stderr)
                 }
             )
@@ -1376,9 +1376,13 @@ stderr:
             let runtimeVersion = Environment.Version
             File.WriteAllText(
                 Path.ChangeExtension(dll, ".runtimeconfig.json"),
-                "{\"runtimeOptions\":{\"tfm\":\"net" + runtimeVersion.Major.ToString() +
+                "{\"runtimeOptions\":{\"tfm\":\"net" +
+                    runtimeVersion.Major.ToString() +
                     ".0\",\"framework\":{\"name\":\"Microsoft.NETCore.App\",\"version\":\"" +
-                    runtimeVersion.Major.ToString() + "." + runtimeVersion.Minor.ToString() + ".0\"}}}"
+                    runtimeVersion.Major.ToString() +
+                    "." +
+                    runtimeVersion.Minor.ToString() +
+                    ".0\"}}}"
             )
             let (exit, text) = RunDotnet(dll)
             Assert.True(exit == 0, (`C# reference program failed. Exit ` + "$exit" + `:

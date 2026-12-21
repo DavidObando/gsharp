@@ -1187,9 +1187,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(UnaryExpression),
             NullabilityFreeReason.TypeLiteral
         )
-        let conversionTarget = if !conversion.IsLifted && conversion.Type.TryGetValueNullableUnderlying(
-            out var targetUnderlying
-        ) &&
+        let conversionTarget = if !conversion.IsLifted &&
+            conversion.Type.TryGetValueNullableUnderlying(out var targetUnderlying) &&
             !ReturnsValueTypeNullable(conversion) {
             targetUnderlying
         } else {
@@ -1629,12 +1628,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         let bindings = ImmutableArray.CreateBuilder[BoundExpression](statements.Length)
         for statement in statements {
-            if statement is not BoundExpressionStatement expressionStatement || !this.TryBuildMemberBinding(
-                expressionStatement.Expression,
-                tempVariable,
-                parameterMap,
-                out var binding
-            ) {
+            if statement is not BoundExpressionStatement expressionStatement ||
+                !this.TryBuildMemberBinding(
+                    expressionStatement.Expression,
+                    tempVariable,
+                    parameterMap,
+                    out var binding
+                ) {
                 return this.TryBuildSequentialObjectInitializer(
                     block,
                     tempVariable,
@@ -1720,9 +1720,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 assignment = spilled.Expression
             }
             let target BoundExpression? = switch assignment {
-                case field is BoundFieldAssignmentExpression when field.Receiver != nil && receivers.Contains(
-                    field.Receiver
-                ) ||
+                case field is BoundFieldAssignmentExpression when field.Receiver != nil &&
+                    receivers.Contains(field.Receiver) ||
                     ReferencesReceiver(field.ReceiverExpression, receivers): this.BuildFieldAccessExpression(
                         BoundFieldAccessExpression(
                             field.Syntax,
@@ -1895,7 +1894,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         expectedType TypeSymbol?,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if expectedType != nil && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
+        if expectedType != nil &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
             (
                 argument is BoundFunctionLiteralExpression ||
                     argument is BoundConversionExpression &&
@@ -2303,9 +2303,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             let source = UnwrapConversionOwnerType(conversion.Source.Type)
             let target = UnwrapConversionOwnerType(conversion.Type)
             return if method.DeclaringType is {IsGenericTypeDefinition: true} ||
-                ConversionClassifier.NeedsSymbolicConversion(source) || ConversionClassifier.NeedsSymbolicConversion(
-                target
-            ) {
+                ConversionClassifier.NeedsSymbolicConversion(source) ||
+                ConversionClassifier.NeedsSymbolicConversion(target) {
                 BoundLiteralExpression(nil, conversion, ReflectionMethodInfoTypeSymbol)
             } else {
                 BuildMethodInfoConstant(method)
@@ -2412,10 +2411,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             declaredType TypeSymbol,
             narrowedType TypeSymbol?
         ) BoundExpression {
-            if narrowedType == nil || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                declaredType,
-                narrowedType
-            ) {
+            if narrowedType == nil ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(declaredType, narrowedType) {
                 return expression
             }
             return BoundClrStaticCallExpression(

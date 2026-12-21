@@ -137,11 +137,8 @@ internal shared class CoverageCommand {
     /// @param expected The expected content.
     /// @returns `true` when the file exists and matches.
     private func FileMatches(path string, expected string) bool {
-        return File.Exists(path) && string.Equals(
-            File.ReadAllText(path).Replace("\r\n", "\n"),
-            expected,
-            StringComparison.Ordinal
-        )
+        return File.Exists(path) &&
+            string.Equals(File.ReadAllText(path).Replace("\r\n", "\n"), expected, StringComparison.Ordinal)
     }
 
     /// Walks up from the current directory to the directory containing

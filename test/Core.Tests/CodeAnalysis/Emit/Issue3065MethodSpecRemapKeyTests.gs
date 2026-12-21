@@ -92,9 +92,8 @@ open class Issue3065MethodSpecRemapKeyTests {
                 }
             )
             .Count(
-                (spec MethodSpecification) -> spec.Method.Kind == HandleKind.MemberReference && metadata.GetString(
-                    metadata.GetMemberReference(MemberReferenceHandle(spec.Method)).Name
-                ) == "Empty"
+                (spec MethodSpecification) -> spec.Method.Kind == HandleKind.MemberReference &&
+                    metadata.GetString(metadata.GetMemberReference(MemberReferenceHandle(spec.Method)).Name) == "Empty"
             )
         Assert.Equal(2, emptyMethodSpecs)
     }
@@ -149,10 +148,8 @@ Console.WriteLine(Remap[int32, int32](0, 22))`) []uint8 {
             let emitResult = compilation.Emit(peStream)
             Assert.True(
                 emitResult.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", emitResult.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Message))
             )
             return peStream.ToArray()
         }

@@ -290,7 +290,8 @@ Done:
 
         private func Program(body string, member string) string -> Prelude +
             "func Run(k int32) string {\n" +
-            body.Replace("MEMBER", member) + "\n}\n"
+            body.Replace("MEMBER", member) +
+            "\n}\n"
 
         /// Binds [`source`](paramref) and returns the bound receiver type of
         /// the last `receiver.member()` call in it.

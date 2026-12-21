@@ -32,7 +32,8 @@ class FixedArrayCopyBridgeTests {
             .ReadAllText(Path.Combine(root, "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs"))
             .Replace(
                 "@assembly: AssemblyMetadata",
-                "@assembly: AssemblyVersion(\"" + FixedArrayAbi.ExpectedOwnerVersion.ToString() +
+                "@assembly: AssemblyVersion(\"" +
+                    FixedArrayAbi.ExpectedOwnerVersion.ToString() +
                     "\")\n@assembly: AssemblyMetadata",
                 StringComparison.Ordinal
             )
@@ -296,7 +297,8 @@ public static class Foreign {
                     "Fault<ArgumentException>(() => destination = ClrArrayCopies.FromArray" +
                         n +
                         "(new int[" +
-                        (length + 1).ToString() + "]));"
+                        (length + 1).ToString() +
+                        "]));"
                 )
                 source.AppendLine("Expect(destination, " + n + ");")
                 if length != 0 {
@@ -304,7 +306,8 @@ public static class Foreign {
                         "Fault<ArgumentException>(() => destination = ClrArrayCopies.FromArray" +
                             n +
                             "(new int[" +
-                            (length - 1).ToString() + "]));"
+                            (length - 1).ToString() +
+                            "]));"
                     )
                     source.AppendLine("Expect(destination, " + n + ");")
                 }

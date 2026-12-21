@@ -370,12 +370,13 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
             // Reject those owners before that normalization loses their identity.
             if MemoryMarshal.TryGetMemoryManager[T, MemoryManager[T]](memory, out _) ||
                 (
-                    typeof(T).TypeHandle.Equals(typeof(char).TypeHandle) && MemoryMarshal.TryGetString(
-                        Unsafe.As[ReadOnlyMemory[T], ReadOnlyMemory[char]](&memory),
-                        out _,
-                        out _,
-                        out _
-                    )
+                    typeof(T).TypeHandle.Equals(typeof(char).TypeHandle) &&
+                        MemoryMarshal.TryGetString(
+                            Unsafe.As[ReadOnlyMemory[T], ReadOnlyMemory[char]](&memory),
+                            out _,
+                            out _,
+                            out _
+                        )
                 ) {
                 result = default(Slice[T])
                 return false

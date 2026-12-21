@@ -82,16 +82,17 @@ partial class CSharpToGSharpTranslator {
         private func CanPreserveSuspendingExtensionSignature(
             symbol IMethodSymbol?,
             node MethodDeclarationSyntax
-        ) bool -> !this.IsSuspendingCandidate(symbol, node) || symbol!!.Parameters.Any(
-            (parameter IParameterSymbol) -> parameter.IsParams ||
-                (
-                    TranslationContext.GetRawCSharpParameterType(
-                        parameter,
-                        RawRoslynTypeReason.InteropMetadata
-                    ) is INamedTypeSymbol{Name: "Context"} contextType &&
-                        IsConcurrencyRuntimeNamespace(contextType.ContainingNamespace)
-                )
-        )
+        ) bool -> !this.IsSuspendingCandidate(symbol, node) ||
+            symbol!!.Parameters.Any(
+                (parameter IParameterSymbol) -> parameter.IsParams ||
+                    (
+                        TranslationContext.GetRawCSharpParameterType(
+                            parameter,
+                            RawRoslynTypeReason.InteropMetadata
+                        ) is INamedTypeSymbol{Name: "Context"} contextType &&
+                            IsConcurrencyRuntimeNamespace(contextType.ContainingNamespace)
+                    )
+            )
 
         shared {
             private const ConcurrencyRuntimeNamespace string = "Gsharp.Concurrency"

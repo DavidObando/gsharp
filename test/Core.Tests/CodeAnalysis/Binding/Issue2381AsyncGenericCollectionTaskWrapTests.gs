@@ -75,9 +75,8 @@ func Outer() {
         let call BoundCallExpression? = FindCall(compilation, "Outer", "RunAsync")
         let task = Assert.IsType[ImportedTypeSymbol](call!!.Type)
         Assert.True(
-            task.ClrType!!.IsGenericType && task.ClrType!!.GetGenericTypeDefinition() == typeof(
-                System.Threading.Tasks.Task[_]
-            )
+            task.ClrType!!.IsGenericType &&
+                task.ClrType!!.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task[_])
         )
         Assert.Single(task.TypeArguments)
         let dict = Assert.IsType[ImportedTypeSymbol](task.TypeArguments[0])
@@ -132,9 +131,8 @@ func Outer() {
         let call BoundCallExpression? = FindCall(compilation, "Outer", "RunAsync")
         let task = Assert.IsType[ImportedTypeSymbol](call!!.Type)
         Assert.True(
-            task.ClrType!!.IsGenericType && task.ClrType!!.GetGenericTypeDefinition() == typeof(
-                System.Threading.Tasks.Task[_]
-            )
+            task.ClrType!!.IsGenericType &&
+                task.ClrType!!.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task[_])
         )
         Assert.Single(task.TypeArguments)
         let arr = Assert.IsType[SliceTypeSymbol](task.TypeArguments[0])
@@ -185,15 +183,13 @@ func Outer() {
         let call BoundCallExpression? = FindCall(compilation, "Outer", "RunAsync")
         let task = Assert.IsType[ImportedTypeSymbol](call!!.Type)
         Assert.True(
-            task.ClrType!!.IsGenericType && task.ClrType!!.GetGenericTypeDefinition() == typeof(
-                System.Threading.Tasks.Task[_]
-            )
+            task.ClrType!!.IsGenericType &&
+                task.ClrType!!.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task[_])
         )
         let listClrType = task.ClrType!!.GetGenericArguments()[0]
         Assert.True(
-            listClrType.IsGenericType && listClrType.GetGenericTypeDefinition() == typeof(
-                System.Collections.Generic.List[_]
-            )
+            listClrType.IsGenericType &&
+                listClrType.GetGenericTypeDefinition() == typeof(System.Collections.Generic.List[_])
         )
         Assert.Equal(typeof(int32), listClrType.GetGenericArguments()[0])
     }
@@ -249,9 +245,8 @@ func Outer() {
         ) {
             let task = Assert.IsType[ImportedTypeSymbol](type)
             Assert.True(
-                task.ClrType!!.IsGenericType && task.ClrType!!.GetGenericTypeDefinition() == typeof(
-                    System.Threading.Tasks.Task[_]
-                )
+                task.ClrType!!.IsGenericType &&
+                    task.ClrType!!.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task[_])
             )
             Assert.Single(task.TypeArguments)
             let collection = Assert.IsType[ImportedTypeSymbol](task.TypeArguments[0])

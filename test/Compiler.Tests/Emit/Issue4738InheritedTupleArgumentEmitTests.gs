@@ -306,7 +306,7 @@ public static class Native
 
         internal func FindMethod(assembly Assembly, name string) MethodInfo -> Assert.Single(
             assembly.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 }
             ),

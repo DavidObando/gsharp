@@ -76,10 +76,9 @@ partial class CSharpToGSharpTranslator {
 
         private func IsWellKnownAttribute(attributeType INamedTypeSymbol?, metadataName string) bool {
             let wellKnown INamedTypeSymbol? = this.context.Compilation.GetTypeByMetadataName(metadataName)
-            return attributeType != nil && wellKnown != nil && SymbolEqualityComparer.Default.Equals(
-                attributeType.OriginalDefinition,
-                wellKnown
-            )
+            return attributeType != nil &&
+                wellKnown != nil &&
+                SymbolEqualityComparer.Default.Equals(attributeType.OriginalDefinition, wellKnown)
         }
 
         /// Issue #4370: a `[LibraryImport]` string parameter's attributes
@@ -161,20 +160,17 @@ partial class CSharpToGSharpTranslator {
             for var index = 0; index < mapped.Count; index++ {
                 let attribute = mapped[index]
                 let attributeType = mappedTypes[index]
-                if attribute.Target == "return" && stringReturn && this.IsWellKnownAttribute(
-                    attributeType,
-                    CSharpToGSharpTranslator.MarshalAsAttributeName
-                ) {
+                if attribute.Target == "return" &&
+                    stringReturn &&
+                    this.IsWellKnownAttribute(attributeType, CSharpToGSharpTranslator.MarshalAsAttributeName) {
                     continue
                 }
                 // `[method: LibraryImport(...)]` is the default target spelled
                 // out; it gets the same argument rewrite, and the redundant
                 // target is dropped.
                 let methodTarget = attribute.Target == nil || attribute.Target == "method"
-                if !methodTarget || !this.IsWellKnownAttribute(
-                    attributeType,
-                    CSharpToGSharpTranslator.LibraryImportAttributeName
-                ) {
+                if !methodTarget ||
+                    !this.IsWellKnownAttribute(attributeType, CSharpToGSharpTranslator.LibraryImportAttributeName) {
                     result.Add(attribute)
                     continue
                 }
@@ -238,10 +234,11 @@ partial class CSharpToGSharpTranslator {
         private func ReportUnsupportedLibraryImportSurface(node MethodDeclarationSyntax, symbol IMethodSymbol) {
             let name = symbol.Name
             let data AttributeData? = CSharpToGSharpTranslator.FindLibraryImportAttribute(symbol)
-            if data != nil && data.NamedArguments.Any(
-                (named KeyValuePair[string, TypedConstant]) -> named.Key == "StringMarshallingCustomType" &&
-                    named.Value.Value != nil
-            ) {
+            if data != nil &&
+                data.NamedArguments.Any(
+                    (named KeyValuePair[string, TypedConstant]) -> named.Key == "StringMarshallingCustomType" &&
+                        named.Value.Value != nil
+                ) {
                 let message = "[LibraryImport] method '$name' names a StringMarshallingCustomType; gsc's native " +
                     "@LibraryImport accepts the argument but runs no custom string marshaller (ADR-0092), " +
                     "so the translated import would marshal strings differently."
@@ -333,9 +330,10 @@ partial class CSharpToGSharpTranslator {
                         .Value
                         .Values
                         .All(
-                            (value TypedConstant) -> value.Value is ITypeSymbol type && type.ToDisplayString(
-                                SymbolDisplayFormat.FullyQualifiedFormat
-                            ) == "global::System.Runtime.CompilerServices.CallConvCdecl"
+                            (value TypedConstant) -> value.Value is ITypeSymbol type &&
+                                type.ToDisplayString(
+                                    SymbolDisplayFormat.FullyQualifiedFormat
+                                ) == "global::System.Runtime.CompilerServices.CallConvCdecl"
                         )
             )
             if cdeclOnly {
@@ -470,9 +468,9 @@ partial class CSharpToGSharpTranslator {
             /// (the argument appears in (cref:AttributeData.NamedArguments))
             /// is not constructor-bound.
             private func ConstructorParameterIndex(data AttributeData, name string?) int32 {
-                if name == nil || data.AttributeConstructor == nil || data.NamedArguments.Any(
-                    (named KeyValuePair[string, TypedConstant]) -> named.Key == name
-                ) {
+                if name == nil ||
+                    data.AttributeConstructor == nil ||
+                    data.NamedArguments.Any((named KeyValuePair[string, TypedConstant]) -> named.Key == name) {
                     return -1
                 }
                 let parameters = data.AttributeConstructor!!.Parameters
@@ -517,9 +515,9 @@ partial class CSharpToGSharpTranslator {
         // it (an alias, or a same-named attribute in another namespace).
         private func IsAttributeOfType(attribute AttributeData, metadataName string) bool {
             let attributeClass INamedTypeSymbol? = attribute.AttributeClass
-            return attributeClass != nil && attributeClass.TypeKind != TypeKind.Error && attributeClass.ToDisplayString(
-                SymbolDisplayFormat.FullyQualifiedFormat
-            ) == "global::" +
+            return attributeClass != nil &&
+                attributeClass.TypeKind != TypeKind.Error &&
+                attributeClass.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::" +
                 metadataName
         }
 

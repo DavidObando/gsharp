@@ -68,7 +68,7 @@ open class SdkLayoutTests {
             .Descendants(MsbuildNs + "PropertyGroup")
             .Elements()
             .ToDictionary(
-                func (e XElement) string {
+                func(e XElement) string {
                     return e.Name.LocalName
                 },
                 (e XElement) -> e.Value,
@@ -105,7 +105,7 @@ open class SdkLayoutTests {
         // The BuildTask invocation has to forward the inputs gsc actually
         // consumes; if any of these drop off, consumer builds silently no-op.
         let attrs = buildTask!!.Attributes().ToDictionary(
-            func (a XAttribute) string {
+            func(a XAttribute) string {
                 return a.Name.LocalName
             },
             (a XAttribute) -> a.Value
@@ -530,7 +530,7 @@ open class SdkLayoutTests {
             .First((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile")
             .Element(MsbuildNs + "BuildTask")
         let attrs = buildTask!!.Attributes().ToDictionary(
-            func (a XAttribute) string {
+            func(a XAttribute) string {
                 return a.Name.LocalName
             },
             (a XAttribute) -> a.Value
@@ -654,10 +654,8 @@ open class SdkLayoutTests {
         private func ReferencesProject(reference XElement, projectName string) bool {
             let include = (string(reference.Attribute(XName?("Include")!!)) ?? string.Empty).Replace('\\', '/')
             let stem = projectName + "/" + projectName + "."
-            return include.EndsWith(stem + "csproj", StringComparison.Ordinal) || include.EndsWith(
-                stem + "gsproj",
-                StringComparison.Ordinal
-            )
+            return include.EndsWith(stem + "csproj", StringComparison.Ordinal) ||
+                include.EndsWith(stem + "gsproj", StringComparison.Ordinal)
         }
     }
 }

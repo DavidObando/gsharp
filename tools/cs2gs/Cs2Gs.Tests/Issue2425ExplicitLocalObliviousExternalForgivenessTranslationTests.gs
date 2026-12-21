@@ -357,7 +357,7 @@ namespace Demo
         }
     }
 }`)
-        let CountForgiveness = func (printed string) int32 {
+        let CountForgiveness = func(printed string) int32 {
             return printed.Split("!!").Length - 1
         }
         Assert.Equal(1, CountForgiveness(viaLocal))

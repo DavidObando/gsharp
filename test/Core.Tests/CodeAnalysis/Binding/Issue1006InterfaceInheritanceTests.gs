@@ -42,7 +42,7 @@ interface B : A { func G() int32; }`
         let memberNames = b
             .SelfAndAllBaseInterfaces()
             .SelectMany(
-                func (i InterfaceSymbol) IEnumerable[FunctionSymbol] {
+                func(i InterfaceSymbol) IEnumerable[FunctionSymbol] {
                     return i.Methods
                 }
             )

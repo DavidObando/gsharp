@@ -81,7 +81,7 @@ for value in Factory[int32]().make[string]()(42, "ok") {
                     .Select(metadata.GetMethodDefinition)
                     .Where((method MethodDefinition) -> metadata.GetString(method.Name) == "get_Current")
                     .Select(
-                        func (method MethodDefinition) int32? {
+                        func(method MethodDefinition) int32? {
                             return ReadMethodReturnTypeParameterOrdinal(metadata, method)
                         }
                     )

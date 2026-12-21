@@ -164,7 +164,7 @@ let alias = cast[IList[(int32) -> int32]](values)`)
         let plain = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
         let first = plain.WithParameters(ImmutableArray.Create(parameter7))
         let second = plain.WithParameters(ImmutableArray.Create(parameter9))
-        let Wrap = func (element TypeSymbol) TypeSymbol {
+        let Wrap = func(element TypeSymbol) TypeSymbol {
             return switch kind {
                 case "map": MapTypeSymbol.Get(TypeSymbol.Int32, element)
                 case "sequence": SequenceTypeSymbol.Get(element)

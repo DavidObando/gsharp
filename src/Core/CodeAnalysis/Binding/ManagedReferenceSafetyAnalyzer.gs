@@ -237,7 +237,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             }
             this.CheckArguments(operation.Arguments, operation.CalledFunction as FunctionSymbol, receiver)
         }
-        if node is BoundIndirectAssignmentExpression assignment && this.IsManagedLocation(assignment.Pointer) &&
+        if node is BoundIndirectAssignmentExpression assignment &&
+            this.IsManagedLocation(assignment.Pointer) &&
             AsyncBoundTreeQueries.HasAwait(assignment.Value) {
             this.Report(
                 assignment,
@@ -257,7 +258,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         if node.Initializer != nil && node.Variable is GlobalVariableSymbol {
             this.CheckScopedStore(node.Initializer, node)
         }
-        if node.Initializer != nil && this.IsManagedLocation(node.Initializer) &&
+        if node.Initializer != nil &&
+            this.IsManagedLocation(node.Initializer) &&
             (
                 node.Variable.Type is ByRefTypeSymbol ||
                     (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
@@ -332,9 +334,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             let argument = arguments[i]
             if ManagedReferenceOrigins.IsScopedHandle(argument) &&
                 !(
-                    target != nil && i < target.Parameters.Length && ManagedReferenceOrigins.IsScopedHandle(
-                        target.Parameters[i]
-                    )
+                    target != nil &&
+                        i < target.Parameters.Length &&
+                        ManagedReferenceOrigins.IsScopedHandle(target.Parameters[i])
                 ) {
                 this.Report(argument, "a scoped managed-reference value requires a scoped parameter")
             }
@@ -473,12 +475,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 let writtenField FieldSymbol? = type.GetDefinitionField(storage.Key)
                 let declaredField = writtenField ?? storage.Key
                 let resultOverwritten = supplied.Contains(declaredField)
-                let constructorInitialized = validatedInitializers && this.TryVisitConstructorInitializer(
-                    type,
-                    storage.Key,
-                    zeroValue,
-                    resultOverwritten
-                )
+                let constructorInitialized = validatedInitializers &&
+                    this.TryVisitConstructorInitializer(type, storage.Key, zeroValue, resultOverwritten)
                 if resultOverwritten || constructorInitialized {
                     continue
                 }
@@ -496,10 +494,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 if this.RequiredHandle(storage.Value) != nil {
                     // A validated ordinary constructor proves its definition's
                     // written fields, not unwritten properties or new T slots.
-                    if writtenField != nil && declaredStorage != nil && declaredStorage.TryGetValue(
-                        declaredField,
-                        out var declaredType
-                    ) &&
+                    if writtenField != nil &&
+                        declaredStorage != nil &&
+                        declaredStorage.TryGetValue(declaredField, out var declaredType) &&
                         this.RequiredHandle(declaredType) != nil {
                         continue
                     }
@@ -554,11 +551,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         captureReferenceOwners bool = false
     ) {
         // Method receivers cannot yet use the property/borrow address reconstruction path.
-        if receiver != nil && !Binder.IsReferenceTypeForConstraint(receiver.Type) && RefCapabilities.IsBorrowedLocation(
-            receiver,
-            this.managedLocations,
-            captureReferenceOwners
-        ) &&
+        if receiver != nil &&
+            !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
+            RefCapabilities.IsBorrowedLocation(receiver, this.managedLocations, captureReferenceOwners) &&
             AsyncBoundTreeQueries.HasAwait(value) {
             this.Report(
                 value,
@@ -672,10 +667,11 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         for storage in InstanceStorageTypes(type) {
             let declaredField = type.GetDefinitionField(storage.Key) ?? storage.Key
-            if requireInitializedResult && this.RequiredHandle(storage.Value) != nil && !supplied.Contains(
-                declaredField
-            ) &&
-                !suppliedNames.Contains(declaredField.Name) && !constructorStores.Contains(declaredField) &&
+            if requireInitializedResult &&
+                this.RequiredHandle(storage.Value) != nil &&
+                !supplied.Contains(declaredField) &&
+                !suppliedNames.Contains(declaredField.Name) &&
+                !constructorStores.Contains(declaredField) &&
                 !constructorStoreNames.Contains(declaredField.Name) {
                 this.ReportRequired(
                     node,
@@ -724,7 +720,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
 
     private func ReportRequired(node BoundNode, type TypeSymbol, reason string) {
         let requiredType = this.RequiredHandle(type)
-        if requiredType != nil && NativeProtocolSafety.IsProtocol(requiredType) &&
+        if requiredType != nil &&
+            NativeProtocolSafety.IsProtocol(requiredType) &&
             (this.initializerAnchor ?? node.Syntax) is {} syntax {
             this.diagnostics.ReportNativeProtocol(
                 syntax.Location,
@@ -745,10 +742,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         resultOverwritten bool = false
     ) bool {
         let writtenField FieldSymbol? = owner.GetDefinitionField(field)
-        if writtenField == nil || !owner.Definition!!.InstanceFieldInitializers.TryGetValue(
-            writtenField,
-            out var initializer
-        ) {
+        if writtenField == nil ||
+            !owner.Definition!!.InstanceFieldInitializers.TryGetValue(writtenField, out var initializer) {
             return false
         }
         this.VisitConstructedInitializer(owner, site, initializer, resultOverwritten)
@@ -947,20 +942,17 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
 
         protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
-            if node.Variable is ImplicitStaticFieldVariableSymbol staticField && this.fields.TryGetValue(
-                staticField.Field,
-                out var variable
-            ) {
+            if node.Variable is ImplicitStaticFieldVariableSymbol staticField &&
+                this.fields.TryGetValue(staticField.Field, out var variable) {
                 return BoundAssignmentExpression(node.Syntax, variable, this.RewriteExpression(node.Expression))
             }
             return base.RewriteAssignmentExpression(node)
         }
 
         protected override func RewriteFieldAssignmentExpression(node BoundFieldAssignmentExpression) BoundExpression {
-            if node.Receiver == nil && node.ReceiverExpression == nil && this.fields.TryGetValue(
-                node.Field,
-                out var variable
-            ) {
+            if node.Receiver == nil &&
+                node.ReceiverExpression == nil &&
+                this.fields.TryGetValue(node.Field, out var variable) {
                 return BoundAssignmentExpression(node.Syntax, variable, this.RewriteExpression(node.Value))
             }
             return base.RewriteFieldAssignmentExpression(node)
@@ -969,10 +961,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         protected override func RewritePropertyAssignmentExpression(
             node BoundPropertyAssignmentExpression
         ) BoundExpression {
-            if node.Receiver == nil && node.Property.BackingField is {} field && this.fields.TryGetValue(
-                field,
-                out var variable
-            ) {
+            if node.Receiver == nil &&
+                node.Property.BackingField is {} field &&
+                this.fields.TryGetValue(field, out var variable) {
                 return BoundAssignmentExpression(node.Syntax, variable, this.RewriteExpression(node.Value))
             }
             return base.RewritePropertyAssignmentExpression(node)
@@ -1101,9 +1092,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                     functions,
                     diagnostics
                 )
-                if type.BaseType is {} importedBase && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
-                    importedBase
-                ) &&
+                if type.BaseType is {} importedBase &&
+                    MetadataTypeSymbolQueries.IsImportedOrBuiltInType(importedBase) &&
                     NativeProtocolSafety.ContainsSavedProtocol(importedBase) {
                     diagnostics.ReportNativeProtocol(
                         type.Declaration?.Location ?? default(TextLocation),

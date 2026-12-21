@@ -47,7 +47,7 @@ open class Issue3721ShardCostModelTests {
         }
         let shards = RunGenerator(runDir, shards: 4, costs)
         let scheduled = shards.SelectMany(
-            func (shard []string) IEnumerable[string] {
+            func(shard []string) IEnumerable[string] {
                 return shard
             }
         )
@@ -102,7 +102,7 @@ open class Issue3721ShardCostModelTests {
         Assert.Equal(
             TranslatedApps.OrderBy((a string) -> a, StringComparer.Ordinal),
             shards.SelectMany(
-                func (shard []string) IEnumerable[string] {
+                func(shard []string) IEnumerable[string] {
                     return shard
                 }
             )
@@ -183,7 +183,8 @@ open class Issue3721ShardCostModelTests {
                 Path.Combine(runDir, "run.json"),
                 "{\"runId\":\"r\",\"timestamp\":\"t\",\"gscVersion\":\"v\",\"gscPath\":\"p\"," +
                     "\"succeeded\":true,\"apps\":[" +
-                    string.Join(",", apps) + "]}"
+                    string.Join(",", apps) +
+                    "]}"
             )
             return runDir
         }
@@ -245,7 +246,7 @@ open class Issue3721ShardCostModelTests {
                 .GetProperty("include")
                 .EnumerateArray()
                 .Select(
-                    func (entry JsonElement) []string {
+                    func(entry JsonElement) []string {
                         return entry.GetProperty("apps").GetString()!!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                     }
                 )

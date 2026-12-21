@@ -223,12 +223,10 @@ enum Kind {
                 Task.Run(
                     () -> {
                         barrier.SignalAndWait()
-                        return NativeProtocolMetadata.IsProtocol(proto) && !NativeProtocolMetadata.IsProtocol(
-                            importedDisposable
-                        ) &&
-                            !NativeProtocolMetadata.IsProtocol(metaDisp) && !NativeProtocolMetadata.IsProtocol(
-                            importedString
-                        )
+                        return NativeProtocolMetadata.IsProtocol(proto) &&
+                            !NativeProtocolMetadata.IsProtocol(importedDisposable) &&
+                            !NativeProtocolMetadata.IsProtocol(metaDisp) &&
+                            !NativeProtocolMetadata.IsProtocol(importedString)
                     }
                 )
             )
@@ -313,17 +311,14 @@ enum Kind {
                         barrier.SignalAndWait()
                         var ok = true
                         for var j = 0; j < wellKnown.Length; j++ {
-                            ok = ok && resolver.TryResolveType(wellKnown[j], out var t) && object.ReferenceEquals(
-                                t,
-                                resolvedFirst[j]
-                            )
+                            ok = ok &&
+                                resolver.TryResolveType(wellKnown[j], out var t) &&
+                                object.ReferenceEquals(t, resolvedFirst[j])
                         }
-                        ok = ok && resolver.TryResolveType("Vis5144.InternalType", "AllowedConsumer", out var a) &&
-                            object.ReferenceEquals(a, ivtType) && !resolver.TryResolveType(
-                            "Vis5144.InternalType",
-                            "OtherConsumer",
-                            out _
-                        ) &&
+                        ok = ok &&
+                            resolver.TryResolveType("Vis5144.InternalType", "AllowedConsumer", out var a) &&
+                            object.ReferenceEquals(a, ivtType) &&
+                            !resolver.TryResolveType("Vis5144.InternalType", "OtherConsumer", out _) &&
                             !resolver.TryResolveType("System.NonExistent5144Type", out _)
                         return ok
                     }
@@ -437,7 +432,8 @@ interface ITop {
                             s2.Length == 1 &&
                             overlay.TryGetEnumTypeParameters(innerEnum, out var e1) &&
                             e1.Length == 1 &&
-                            overlay.TryGetInterfaceTypeParameters(innerIface, out var i1) && i1.Length == 1
+                            overlay.TryGetInterfaceTypeParameters(innerIface, out var i1) &&
+                            i1.Length == 1
                     }
                 )
             )

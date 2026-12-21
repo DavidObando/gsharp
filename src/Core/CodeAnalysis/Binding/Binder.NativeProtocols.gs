@@ -192,9 +192,11 @@ partial class Binder {
             plan = CreateNativeProtocolEntry(source.Syntax, concrete, protocol, location)
         }
         if plan == nil || !plan.Protocols.Contains(protocol) {
-            if plan != nil && testOnly && plan.Decisions.Any(
-                (decision NativeProtocolDecision) -> decision.Protocol == protocol && !decision.Positive
-            ) {
+            if plan != nil &&
+                testOnly &&
+                plan.Decisions.Any(
+                    (decision NativeProtocolDecision) -> decision.Protocol == protocol && !decision.Positive
+                ) {
                 return NativeProtocolOperations.NegativeProbe($scope, source, protocol)
             }
             Diagnostics.ReportNativeProtocol(
@@ -459,10 +461,8 @@ partial class Binder {
                                 // An open receiver may apply after inference; it is not negative evidence.
                                 return shape != nil &&
                                     (
-                                        shape.ContainsGenericParameters || ClrTypeUtilities.AreSame(
-                                            shape,
-                                            importedReceiver
-                                        )
+                                        shape.ContainsGenericParameters ||
+                                            ClrTypeUtilities.AreSame(shape, importedReceiver)
                                     ) &&
                                     (
                                         !ImportedMethodMetadataSupported(method) ||
@@ -492,25 +492,27 @@ partial class Binder {
                 )
                 continue
             }
-            if NativeProtocolMetadata.IsPublic(protocol) && selected.Any(
-                (
-                    witness(
-                        Slot FunctionSymbol,
-                        Target FunctionSymbol?,
-                        ImportedTarget MethodInfo?,
-                        ImportedSlot MethodInfo?,
-                        Extension bool
-                    )
-                ) ->
-                witness.Target is {} target &&
+            if NativeProtocolMetadata.IsPublic(protocol) &&
+                selected.Any(
                     (
-                        target.StaticOwnerType is {} owner && !NativeProtocolMetadata.IsPublic(owner) ||
-                            target.ReceiverType is {} receiver &&
-                            !NativeProtocolMetadata.IsPublic(receiver)
-                    ) ||
-                    witness.ImportedTarget is {} importedTarget &&
-                    importedTarget.DeclaringType?.IsVisible != true
-            ) {
+                        witness(
+                            Slot FunctionSymbol,
+                            Target FunctionSymbol?,
+                            ImportedTarget MethodInfo?,
+                            ImportedSlot MethodInfo?,
+                            Extension bool
+                        )
+                    ) ->
+                    witness.Target is {} target &&
+                        (
+                            target.StaticOwnerType is {} owner &&
+                                !NativeProtocolMetadata.IsPublic(owner) ||
+                                target.ReceiverType is {} receiver &&
+                                !NativeProtocolMetadata.IsPublic(receiver)
+                        ) ||
+                        witness.ImportedTarget is {} importedTarget &&
+                        importedTarget.DeclaringType?.IsVisible != true
+                ) {
                 if protocol != required {
                     // Omitted authority is unknown evidence, never a negative conformance record.
                     continue
@@ -653,9 +655,8 @@ partial class Binder {
             let support = StructSymbol(
                 "<>ProtocolBridges${registry.Counter++}",
                 ImmutableArray[FieldSymbol].Empty,
-                if NativeProtocolMetadata.IsPublic(plan.SourceType) && plan.Protocols.Any(
-                    (protocol TypeSymbol) -> NativeProtocolMetadata.IsPublic(protocol)
-                ) {
+                if NativeProtocolMetadata.IsPublic(plan.SourceType) &&
+                    plan.Protocols.Any((protocol TypeSymbol) -> NativeProtocolMetadata.IsPublic(protocol)) {
                     Accessibility.Public
                 } else {
                     Accessibility.Internal
@@ -670,9 +671,8 @@ partial class Binder {
             support.IsNativeProtocolSupport = true
             for var index = 0; index < plan.Protocols.Length; index++ {
                 let protocol = plan.Protocols[index]
-                let accessibility = if NativeProtocolMetadata.IsPublic(protocol) && NativeProtocolMetadata.IsPublic(
-                    plan.SourceType
-                ) {
+                let accessibility = if NativeProtocolMetadata.IsPublic(protocol) &&
+                    NativeProtocolMetadata.IsPublic(plan.SourceType) {
                     Accessibility.Public
                 } else {
                     Accessibility.Internal

@@ -210,10 +210,8 @@ async func Bad() int32 {
 }`))
         Assert.Contains(
             result.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0604" && diagnostic.Message.Contains(
-                "cannot survive suspension",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0604" &&
+                diagnostic.Message.Contains("cannot survive suspension", StringComparison.Ordinal)
         )
     }
 
@@ -233,10 +231,8 @@ async func Bad() int32 {
 }`))
         Assert.Contains(
             result.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0604" && diagnostic.Message.Contains(
-                "cannot survive suspension",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0604" &&
+                diagnostic.Message.Contains("cannot survive suspension", StringComparison.Ordinal)
         )
     }
 

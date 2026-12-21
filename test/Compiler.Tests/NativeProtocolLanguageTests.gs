@@ -999,9 +999,8 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
         let constructor = reader.MemberReferences.Single(
             (handle MemberReferenceHandle) -> {
                 let member = reader.GetMemberReference(handle)
-                return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                    reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
-                ) ==
+                return member.Parent.Kind == HandleKind.TypeReference &&
+                    reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
                 "ObsoleteAttribute" && reader.GetString(member.Name) == ".ctor"
             }
         )
@@ -1014,9 +1013,9 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
             )
         let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
         Assert.Equal(6, rowSize)
-        let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-            TableIndex.MemberRef
-        ) +
+        let offset = section.PointerToRawData +
+            rva - section.VirtualAddress +
+            reader.GetTableMetadataOffset(TableIndex.MemberRef) +
             (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
         let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1
         bytes[offset] = uint8(parent & 255)
@@ -2165,9 +2164,8 @@ True
                 continue
             }
             let type = reader.GetTypeReference(cast[TypeReferenceHandle](constructor.Parent))
-            if reader.GetString(type.Namespace) != "System.Reflection" || reader.GetString(
-                type.Name
-            ) != "AssemblyMetadataAttribute" {
+            if reader.GetString(type.Namespace) != "System.Reflection" ||
+                reader.GetString(type.Name) != "AssemblyMetadataAttribute" {
                 continue
             }
             var blob = reader.GetBlobReader(attribute.Value)

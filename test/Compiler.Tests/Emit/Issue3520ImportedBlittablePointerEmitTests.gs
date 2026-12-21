@@ -93,7 +93,7 @@ unsafe func ReadGeneric(value *GenericPair[string]) int32 -> 0`
         using let artifacts = Issue3520ImportedBlittablePointerEmitTests.TestArtifacts()
         using let resolver = ReferenceResolver.WithReferences([]string{artifacts.FixturePath})
         let detector = BlittableDetector()
-        let AssertClassification = func (name string, expected bool) {
+        let AssertClassification = func(name string, expected bool) {
             Assert.True(resolver.TryResolveType("Issue3520.Library." + name, out var type))
             if expected {
                 let nullableType = NullableTypeSymbol.Get(TypeSymbol.FromClrType(type))

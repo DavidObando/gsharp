@@ -1458,10 +1458,8 @@ public async func Main() int32 {
             for typeHandle in reader.TypeDefinitions {
                 let typeDef = reader.GetTypeDefinition(typeHandle)
                 let name = reader.GetString(typeDef.Name)
-                if !name.Contains("closure", StringComparison.Ordinal) && !name.Contains(
-                    "lambda",
-                    StringComparison.Ordinal
-                ) {
+                if !name.Contains("closure", StringComparison.Ordinal) &&
+                    !name.Contains("lambda", StringComparison.Ordinal) {
                     continue
                 }
                 for methodHandle in typeDef.GetMethods() {

@@ -234,9 +234,9 @@ class TupleTypeSymbol : TypeSymbol {
         /// or `object?` otherwise, before storage or a runtime receiver is materialized.
         internal func ResolveNilElements(type TypeSymbol, targetType TypeSymbol? = nil) TypeSymbol {
             if type == TypeSymbol.Null {
-                return if targetType != nil && targetType != TypeSymbol.Error && !TypeSymbol.ContainsNullLiteralType(
-                    targetType
-                ) &&
+                return if targetType != nil &&
+                    targetType != TypeSymbol.Error &&
+                    !TypeSymbol.ContainsNullLiteralType(targetType) &&
                     Conversion.Classify(TypeSymbol.Null, targetType).IsImplicit {
                     targetType
                 } else {
@@ -246,9 +246,8 @@ class TupleTypeSymbol : TypeSymbol {
             if type.TryGetStatedNullableUnderlying(out var innerType) &&
                 innerType is TupleTypeSymbol innerTuple &&
                 innerTuple.HasNilElement {
-                let innerTarget = if targetType != nil && targetType.TryGetStatedNullableUnderlying(
-                    out var targetUnderlying
-                ) {
+                let innerTarget = if targetType != nil &&
+                    targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
                     targetUnderlying
                 } else {
                     targetType

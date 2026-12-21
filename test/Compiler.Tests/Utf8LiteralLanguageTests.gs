@@ -33,12 +33,12 @@ public static class RuntimeHelpers {
             .Select((handle TypeDefinitionHandle) -> coreReader.GetTypeDefinition(handle))
             .Single(
                 (definition TypeDefinition) ->
-                coreReader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" && coreReader.GetString(
-                    definition.Name
-                ) == "RuntimeHelpers"
+                coreReader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" &&
+                    coreReader.GetString(definition.Name) == "RuntimeHelpers"
             )
         // Keep the real span/core identities, but relocate only the helper name in this metadata-only target.
-        let offset = corePe.PEHeaders.MetadataStartOffset + coreReader.GetHeapMetadataOffset(HeapIndex.String) +
+        let offset = corePe.PEHeaders.MetadataStartOffset +
+            coreReader.GetHeapMetadataOffset(HeapIndex.String) +
             MetadataTokens.GetHeapOffset(helperDefinition.Name)
         let renamed = Encoding.UTF8.GetBytes("UnusedHelpers_")
         Array.Copy(renamed, 0, image, offset, renamed.Length)

@@ -63,10 +63,8 @@ open class RefactoringBaselineTests {
         }
         Assert.True(
             failures.Count == 0,
-            "Samples expected to compile failed before the IL baseline could be compared:\n" + string.Join(
-                "\n",
-                failures
-            )
+            "Samples expected to compile failed before the IL baseline could be compared:\n" +
+                string.Join("\n", failures)
         )
         let baselinePath = Path.Combine(repoRoot, "test", "Core.Tests", "Baselines", BaselineFileName)
         let tablesPath = Path.Combine(
@@ -129,7 +127,7 @@ open class RefactoringBaselineTests {
     @Fact
     func MetadataTableDigest_DistinguishesAssembliesDifferingOnlyInCustomAttributeValueBlobs() {
         using let resolver = SampleReferences.CreateResolver()
-        let EmitWithAttributeMessage = func (message string) []uint8 {
+        let EmitWithAttributeMessage = func(message string) []uint8 {
             let source = "package AttrTest\nimport System\n@Obsolete(\"$message\")\npublic class Widget {}\n"
             let tree = SyntaxTree.Parse(SourceText.From(source, "AttrTest.gs"))
             let compilation = Compilation(resolver, tree){
@@ -181,7 +179,7 @@ open class RefactoringBaselineTests {
     @InlineData("Param", "func Probe(value int32) {}", "func Probe(other int32) {}")
     func MetadataTableDigest_TracksInteropRows(table string, first string, second string) {
         using let references = SampleReferences.CreateResolver()
-        let Emit = func (declaration string) []uint8 {
+        let Emit = func(declaration string) []uint8 {
             let tree = SyntaxTree.Parse(
                 SourceText.From("import System.Runtime.InteropServices\n" + declaration, "InteropDigest.gs")
             )
@@ -269,11 +267,8 @@ open class RefactoringBaselineTests {
             for (rel, hash) in entries {
                 if hash == nil ||
                     (
-                        expectedHashes.TryGetValue(rel, out var old) && string.Equals(
-                            old,
-                            hash,
-                            StringComparison.Ordinal
-                        )
+                        expectedHashes.TryGetValue(rel, out var old) &&
+                            string.Equals(old, hash, StringComparison.Ordinal)
                     ) {
                     continue
                 }

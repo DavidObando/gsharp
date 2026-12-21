@@ -175,7 +175,7 @@ The following Tests are available:
         let dir = NewDirectory()
         CSharpTestOracle.Create(AppId, []string{"Own.Tests.A.Works", string.Empty}).Write(dir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, AppId)
             }
         )
@@ -190,7 +190,7 @@ The following Tests are available:
             }
         }.Write(mismatchDir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(mismatchDir, AppId)
             }
         )
@@ -205,7 +205,7 @@ The following Tests are available:
             }
         }.Write(duplicateFrameworkDir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(duplicateFrameworkDir, AppId)
             }
         )
@@ -318,7 +318,7 @@ The following Tests are available:
     @InlineData("")
     func Oracle_NoHeaderOrNoNames_Throws(output string) {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.ParseListTestsOutput(output)
             }
         )
@@ -338,7 +338,7 @@ The following Tests are available:
             Path.Combine(dir, CSharpTestOracle.FileNameFor("test/Other.Tests/Other.Tests.csproj"))
         )
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, "test/Other.Tests/Other.Tests.csproj")
             }
         )
@@ -375,7 +375,7 @@ The following Tests are available:
         oracle.TestCount = OracleNames.Length + 1
         oracle.Write(dir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, AppId)
             }
         )
@@ -637,7 +637,7 @@ The following Tests are available:
     /// the oracle directory) still fingerprints the same on every runner.
     @Fact
     func Stage_FailureFingerprint_DoesNotDependOnPaths() {
-        let Fingerprint = func () string {
+        let Fingerprint = func() string {
             let context = Issue4633TestNameParityTests.Context(withOracle: true)
             File.Delete(Path.Combine(context.Options.CSharpTestOracleDirectory!!, CSharpTestOracle.FileNameFor(AppId)))
             WriteTrx(context, OracleNames)

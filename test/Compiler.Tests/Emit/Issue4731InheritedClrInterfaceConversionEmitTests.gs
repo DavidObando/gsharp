@@ -220,7 +220,7 @@ public func Probe() int32 {
         let minimum = FindMethod(assembly, "Minimum")
         Assert.Equal(typeof(IEnumerable[_]).MakeGenericType(kind), Assert.Single(minimum.GetParameters()).ParameterType)
         let nil_ = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return minimum.Invoke(nil, []object? {nil})
             }
         )
@@ -348,14 +348,14 @@ public func CountCalls() int32 {
         )
         Assert.Same(boxed, checkedOpen.MakeGenericMethod(interfaceType, kind).Invoke(nil, []object? {boxed}))
         let selfCast = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return checkedSelf.MakeGenericMethod(kind).Invoke(nil, []object? {Enum.ToObject(kind, 1)})
             }
         )
         Assert.IsType[InvalidCastException](selfCast.InnerException)
         for (type, value) in[](Type, object){(typeof(object), SystemObject()), (kind, Enum.ToObject(kind, 1))} {
             let exception = Assert.Throws[TargetInvocationException](
-                func () object? {
+                func() object? {
                     return checkedCast.MakeGenericMethod(type).Invoke(nil, []object? {value})
                 }
             )
@@ -389,7 +389,7 @@ public func CountCalls() int32 {
             Assert.Equal(1, Convert.ToInt32(item))
         }
         let wrongUnbox = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return unbox.Invoke(nil, []object? {other})
             }
         )
@@ -1134,7 +1134,7 @@ public static class Producer
 
         private func FindMethod(assembly Assembly, name string) MethodInfo -> Assert.Single(
             assembly.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 }
             ),

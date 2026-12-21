@@ -499,7 +499,7 @@ open partial class Parser {
             return cached
         }
         let starts = List[SyntaxToken]()
-        let Remember = func (result bool) bool {
+        let Remember = func(result bool) bool {
             for token in starts {
                 cache[token] = result
             }

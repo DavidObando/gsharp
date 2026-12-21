@@ -108,27 +108,27 @@ class ManagedReferenceRuntimeTests {
     func ChecksRejectCovarianceNullAndLengthRatherThanCapacity() {
         let covariant []object = cast[[]object]([]string{"value"})
         Assert.Throws[ArrayTypeMismatchException](
-            func () object? {
+            func() object? {
                 return managed[object].FromArray(covariant, 0)
             }
         )
         Assert.Throws[ArrayTypeMismatchException](
-            func () object? {
+            func() object? {
                 return readonly managed[object].FromArray(covariant, 0)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return managed[int32].FromArray([]int32{1}, 1)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[int32].Create(1, 4).GetManagedReference(1)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[int32].Create(1, 4).AsReadOnly().GetReadOnlyManagedReference(1)
             }
         )

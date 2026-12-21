@@ -155,11 +155,12 @@ class InteractiveSessionHost : IDisposable {
         // the submission binds against exactly what it was compiled against.
         var match string? = nil
         for path in referencePaths {
-            if !string.IsNullOrWhiteSpace(path) && string.Equals(
-                Path.GetFileNameWithoutExtension(path),
-                assemblyName.Name,
-                StringComparison.OrdinalIgnoreCase
-            ) &&
+            if !string.IsNullOrWhiteSpace(path) &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(path),
+                    assemblyName.Name,
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
                 File.Exists(path) {
                 match = path
                 break

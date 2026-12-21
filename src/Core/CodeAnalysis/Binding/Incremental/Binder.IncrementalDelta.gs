@@ -794,9 +794,8 @@ partial class Binder {
                     ) {
                     return nil
                 }
-                if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
-                    descriptor.Function
-                ) ||
+                if descriptor.IsInferredRichAnonymousReturn ||
+                    baseDelta.SynthesisMembers.Contains(descriptor.Function) ||
                     (
                         baseDelta.HasRequiredConstructorPathCheck &&
                             descriptor.Kind == MemberBindKind.ExplicitConstructor
@@ -1371,9 +1370,8 @@ partial class Binder {
             var hasTargetGlobal = false
             for st in orderedTrees {
                 for member in st.Root.Members {
-                    if member is GlobalStatementSyntax global && globalScope.ConditionalCompilation?.IsActive(
-                        member
-                    ) != false {
+                    if member is GlobalStatementSyntax global &&
+                        globalScope.ConditionalCompilation?.IsActive(member) != false {
                         topLevelStatements.Add(global.Statement)
                         if object.ReferenceEquals(st, targetTree) {
                             hasTargetGlobal = true
@@ -1495,11 +1493,10 @@ partial class Binder {
                 return false
             }
             for (function, body) in program.Functions {
-                if body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(function, out var descriptor) &&
-                    descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
-                    bodySyntax.SyntaxTree,
-                    currentBody.SyntaxTree
-                ) {
+                if body.Syntax is {} bodySyntax &&
+                    delta.Descriptors.TryGetValue(function, out var descriptor) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody &&
+                    !object.ReferenceEquals(bodySyntax.SyntaxTree, currentBody.SyntaxTree) {
                     return true
                 }
             }
@@ -1660,10 +1657,8 @@ partial class Binder {
                     }
                 }
 
-                if descriptor.Owner is {} ownerStruct && callEffects.StructRefDependents.TryGetValue(
-                    ownerStruct,
-                    out var structDeps
-                ) &&
+                if descriptor.Owner is {} ownerStruct &&
+                    callEffects.StructRefDependents.TryGetValue(ownerStruct, out var structDeps) &&
                     descriptor.GetCurrentBodySyntax() is {} currentBody {
                     let probe = Binder(parentScope, member)
                     let returnsByRef = member.ReturnRefKind != RefKind.None

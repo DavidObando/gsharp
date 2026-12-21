@@ -134,7 +134,8 @@ shared class ExhaustivenessAnalyzer {
     /// @param type The switch discriminant type.
     /// @returns True for enum types, sealed interfaces, sealed-hierarchy classes, and imported closed classes; otherwise false.
     func IsExhaustiveDiscriminant(type TypeSymbol) bool {
-        if type is EnumSymbol || ConversionMetadataHelpers.IsEnumType(type) ||
+        if type is EnumSymbol ||
+            ConversionMetadataHelpers.IsEnumType(type) ||
             type is InterfaceSymbol &&
             type.IsSealed == true ||
             type is StructSymbol &&
@@ -381,11 +382,12 @@ shared class ExhaustivenessAnalyzer {
             if !coversOriginal {
                 let subclasses = structs
                     .Where(
-                        (s StructSymbol) -> s.IsClass && string.Equals(
-                            s.PackageName ?? string.Empty,
-                            sealedBaseClass.PackageName ?? string.Empty,
-                            StringComparison.Ordinal
-                        ) &&
+                        (s StructSymbol) -> s.IsClass &&
+                            string.Equals(
+                                s.PackageName ?? string.Empty,
+                                sealedBaseClass.PackageName ?? string.Empty,
+                                StringComparison.Ordinal
+                            ) &&
                             IsSubclassOf(s, sealedBaseClass)
                     )
                     .ToImmutableArray()
@@ -672,10 +674,8 @@ shared class ExhaustivenessAnalyzer {
         }
         // Imported G# data classes and C# records are represented as CLR-backed StructSymbols with no Declaration.
         if type is StructSymbol structSym {
-            if structSym.Declaration != nil || !MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                structSym,
-                out var structClr
-            ) {
+            if structSym.Declaration != nil ||
+                !MetadataTypeSymbolQueries.TryGetLegacyClrType(structSym, out var structClr) {
                 return false
             }
             let openDef = if structClr.IsGenericType && !structClr.IsGenericTypeDefinition {
@@ -717,9 +717,8 @@ shared class ExhaustivenessAnalyzer {
             instance = ClosedTypeInstance(openDef, args.MoveToImmutable())
             return true
         }
-        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) || !ClosedTypeMetadata.IsClosedType(
-            clrType
-        ) {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) ||
+            !ClosedTypeMetadata.IsClosedType(clrType) {
             return false
         }
         let definition = if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
@@ -929,9 +928,9 @@ shared class ExhaustivenessAnalyzer {
                 if IsArrayBaseOrNonGenericInterface(tgtArrDef) {
                     return true
                 }
-                if source.ArrayRank == 1 && source.Element is {} szElem && Conversion.IsArrayElementInterface(
-                    tgtArrDef
-                ) &&
+                if source.ArrayRank == 1 &&
+                    source.Element is {} szElem &&
+                    Conversion.IsArrayElementInterface(tgtArrDef) &&
                     target.Arguments.Length == 1 {
                     let tgtElem = target.Arguments[0]
                     return szElem.EqualsArg(tgtElem) ||
@@ -1228,10 +1227,8 @@ shared class ExhaustivenessAnalyzer {
             return UnifyClosedArg(patternElem, actualElem, bindings)
         }
         if pattern.Kind == ClosedTypeArgKind.NamedClr {
-            if actual.Kind != ClosedTypeArgKind.NamedClr || !ClrTypeUtilities.AreSame(
-                pattern.ClrDefinition,
-                actual.ClrDefinition
-            ) ||
+            if actual.Kind != ClosedTypeArgKind.NamedClr ||
+                !ClrTypeUtilities.AreSame(pattern.ClrDefinition, actual.ClrDefinition) ||
                 pattern.Arguments.Length != actual.Arguments.Length {
                 return ClosedUnifyStatus.Impossible
             }
@@ -1396,10 +1393,8 @@ shared class ExhaustivenessAnalyzer {
             }
             return ClosedTypeArg(ClosedTypeArgKind.NamedClr, openDef, nil, nil, -1, 0, nil, args.MoveToImmutable())
         }
-        if current is StructSymbol structSym && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            structSym,
-            out var structClr
-        ) {
+        if current is StructSymbol structSym &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(structSym, out var structClr) {
             if structClr.IsGenericType &&
                 (!structSym.TypeArguments.IsDefaultOrEmpty || !structSym.EnclosingTypeArguments.IsDefaultOrEmpty) {
                 let openDef = structClr.GetGenericTypeDefinition()

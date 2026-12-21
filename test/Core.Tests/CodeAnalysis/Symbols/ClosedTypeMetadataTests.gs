@@ -407,7 +407,7 @@ namespace ClosedFallback6361 {
                     voidCtorSigHandle
                 )
                 let methodBodyEncoder = MethodBodyStreamEncoder(ilStream)
-                let EmitChainingCtor = func (baseCtor EntityHandle) int32 {
+                let EmitChainingCtor = func(baseCtor EntityHandle) int32 {
                     let il = InstructionEncoder(BlobBuilder())
                     il.LoadArgument(0)
                     il.OpCode(ILOpCode.Call)

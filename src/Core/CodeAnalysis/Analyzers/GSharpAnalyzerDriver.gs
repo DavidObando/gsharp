@@ -292,10 +292,8 @@ class GSharpAnalyzerDriver {
             !(severityOptions != nil && severityOptions.IsExplicitlyEnabled(diagnostic.Id)) {
             return
         }
-        if diagnostic.Location.Text is {FileName: {} fileName} && fileName.EndsWith(
-            ".g.gs",
-            StringComparison.OrdinalIgnoreCase
-        ) &&
+        if diagnostic.Location.Text is {FileName: {} fileName} &&
+            fileName.EndsWith(".g.gs", StringComparison.OrdinalIgnoreCase) &&
             (
                 !registry.GeneratedCodeFlags.TryGetValue(owner, out var flags) ||
                     (flags & GeneratedCodeAnalysisFlags.ReportDiagnostics) == 0
@@ -376,9 +374,9 @@ class GSharpAnalyzerDriver {
             return default(T?)
         } finally {
             watch.Stop()
-            if options.TimeBudgetMilliseconds is {} budget && watch.ElapsedMilliseconds > int64(budget) && disabled.Add(
-                owner
-            ) {
+            if options.TimeBudgetMilliseconds is {} budget &&
+                watch.ElapsedMilliseconds > int64(budget) &&
+                disabled.Add(owner) {
                 Record(
                     Diagnostic.Create(
                         DiagnosticDescriptors.AnalyzerExceededTimeBudget,

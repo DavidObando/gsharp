@@ -17,12 +17,8 @@ import System.Reflection
 
 internal partial class ExpressionBinder {
     private func BindBufferAwareCallExpression(syntax CallExpressionSyntax) BoundExpression {
-        if syntax.Identifier.Text == "managed" && binderCtx.CanUseIntrinsicAlias(
-            $scope,
-            syntax.Identifier,
-            getCurrentFunction(),
-            expression: true
-        ) {
+        if syntax.Identifier.Text == "managed" &&
+            binderCtx.CanUseIntrinsicAlias($scope, syntax.Identifier, getCurrentFunction(), expression: true) {
             return BindManagedReference(syntax)
         }
         if syntax.ReadOnlyManagedModifier != nil {
@@ -115,12 +111,8 @@ internal partial class ExpressionBinder {
             Identifier: {} identifier
         } type &&
             (
-                (identifier.Text is "slice" or "array") && !binderCtx.CanUseNativeBufferAlias(
-                    $scope,
-                    identifier,
-                    getCurrentFunction(),
-                    expression: true
-                )
+                (identifier.Text is "slice" or "array") &&
+                    !binderCtx.CanUseNativeBufferAlias($scope, identifier, getCurrentFunction(), expression: true)
             ) {
             let ordinary = CallExpressionSyntax(
                 syntax.SyntaxTree,
@@ -220,22 +212,20 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         syntax SyntaxNode
     ) bool {
-        if container == nil || !((name == "FromArray" || name == "TryFromMemory")) || !NativeSliceTypes.TryGetElement(
-            container.SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
-                container.ClassType,
-                NullabilityFreeReason.TypeStructure
-            ),
-            out var targetElement,
-            out _
-        ) {
+        if container == nil ||
+            !((name == "FromArray" || name == "TryFromMemory")) ||
+            !NativeSliceTypes.TryGetElement(
+                container.SymbolicReceiver ??
+                    TypeSymbol.FromClrTypeWithoutNullability(container.ClassType, NullabilityFreeReason.TypeStructure),
+                out var targetElement,
+                out _
+            ) {
             return true
         }
         for argument in arguments {
             var sourceElement TypeSymbol? = GetArraySliceElementType(argument.Type)
-            if name == "TryFromMemory" && BindingAuxHandleQueries.TryGetCoreMemoryElementType(
-                argument.Type,
-                out var memoryElement
-            ) {
+            if name == "TryFromMemory" &&
+                BindingAuxHandleQueries.TryGetCoreMemoryElementType(argument.Type, out var memoryElement) {
                 sourceElement = memoryElement
             }
             if sourceElement != nil &&
@@ -337,14 +327,15 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(syntax, index)
             arguments = ImmutableArray.Create(index)
             indexer = clrType.GetProperties().Single(
-                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters && ClrTypeUtilities.AreSame(
-                    parameters[0].ParameterType,
-                    if isIndex {
-                        typeof(Index)
-                    } else {
-                        typeof(int32)
-                    }
-                )
+                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters &&
+                    ClrTypeUtilities.AreSame(
+                        parameters[0].ParameterType,
+                        if isIndex {
+                            typeof(Index)
+                        } else {
+                            typeof(int32)
+                        }
+                    )
             )
             let pointerWithIndex = BoundClrIndexExpression(
                 syntax,

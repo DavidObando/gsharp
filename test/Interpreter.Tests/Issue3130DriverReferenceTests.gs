@@ -309,12 +309,12 @@ Console.WriteLine((<-values).Year)`)
             let junkPath = Path.Combine(directory, "junk.dll")
             File.WriteAllText(junkPath, "not an assembly")
             Assert.Throws[FileNotFoundException](
-                func () object? {
+                func() object? {
                     return ReferenceResolver.WithRuntimeReferences([]string{missingPath})
                 }
             )
             Assert.Throws[BadImageFormatException](
-                func () object? {
+                func() object? {
                     return ReferenceResolver.WithRuntimeReferences([]string{junkPath})
                 }
             )
@@ -407,8 +407,7 @@ stderr:
         private func LocateSamplesDirectory() string {
             for var directory DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory);
                 directory != nil;
-                directory = directory!!
-                .Parent {
+                directory = directory!!.Parent {
                 let candidate = Path.Combine(directory.FullName, "samples")
                 if Directory.Exists(candidate) && RepositoryRootMarker.IsRoot(directory.FullName) {
                     return candidate

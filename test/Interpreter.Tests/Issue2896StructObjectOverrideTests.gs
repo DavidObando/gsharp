@@ -321,10 +321,11 @@ Console.WriteLine(boxedDefault.ToString())`
                 .ToArray()
             Assert.True(
                 errors.Length == 0,
-                "evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "evaluation failed:\n" +
+                    string.Join(
+                        "\n",
+                        errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                    )
             )
             return result.Output.ReplaceLineEndings(Environment.NewLine)
         }
@@ -646,10 +647,13 @@ let other = String.Concat("wor", "ld")`)
             let cell = engine.Evaluate(source)
             Assert.False(
                 cell.HasError,
-                "interactive engine failed:\n" + string.Join(
-                    "\n",
-                    cell.Diagnostics.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "interactive engine failed:\n" +
+                    string.Join(
+                        "\n",
+                        cell.Diagnostics.Select(
+                            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString()
+                        )
+                    )
             )
             Assert.Equal(string.Empty, cell.StandardError)
             return cell.Output.ReplaceLineEndings(Environment.NewLine)

@@ -1287,10 +1287,8 @@ MethodGroupOutputInference.ForwardedHandlerOrder(
         Assert.Equal(
             1,
             diagnostics.Count(
-                (d string) -> d.Contains("GS0221", StringComparison.Ordinal) && d.Contains(
-                    "preceding argument",
-                    StringComparison.Ordinal
-                )
+                (d string) -> d.Contains("GS0221", StringComparison.Ordinal) &&
+                    d.Contains("preceding argument", StringComparison.Ordinal)
             )
         )
     }

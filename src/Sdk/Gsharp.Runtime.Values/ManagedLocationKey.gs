@@ -39,7 +39,8 @@ class ManagedLocationKey : IEquatable[ManagedLocationKey] {
         return ManagedLocationKey(owner, index, fields)
     }
 
-    func Equals(other ManagedLocationKey?) bool -> other != nil && object.ReferenceEquals(owner, other.owner) &&
+    func Equals(other ManagedLocationKey?) bool -> other != nil &&
+        object.ReferenceEquals(owner, other.owner) &&
         index == other.index &&
         path.AsSpan().SequenceEqual(other.path)
 

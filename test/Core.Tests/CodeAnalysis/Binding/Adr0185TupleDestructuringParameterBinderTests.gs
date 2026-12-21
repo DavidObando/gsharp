@@ -180,7 +180,7 @@ func Test() int32 {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                    func (tree SyntaxTree) IEnumerable[Diagnostic] {
+                    func(tree SyntaxTree) IEnumerable[Diagnostic] {
                         return tree.Diagnostics
                     }
                 )

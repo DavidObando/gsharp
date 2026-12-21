@@ -291,11 +291,8 @@ shared class SemanticLookup {
                     (token.Parent is StructLiteralExpressionSyntax sl && TokenMatches(sl.TypeIdentifier, token))
             ) &&
                 token.SyntaxTree != nil &&
-                !this.globals.ContainsKey(token.Text) && SemanticLookup.ResolveImportedType(
-                token.SyntaxTree,
-                this.compilation,
-                token
-            ) != nil {
+                !this.globals.ContainsKey(token.Text) &&
+                SemanticLookup.ResolveImportedType(token.SyntaxTree, this.compilation, token) != nil {
                 return nil
             }
             // A simple name the binder left no answer for (an assignment target, a name in
@@ -332,11 +329,8 @@ shared class SemanticLookup {
                 }
                 if typeParamList != nil {
                     for tp in typeParamList.Parameters {
-                        if !tp.Identifier.IsMissing && string.Equals(
-                            tp.Identifier.ValueText,
-                            token.ValueText,
-                            StringComparison.Ordinal
-                        ) {
+                        if !tp.Identifier.IsMissing &&
+                            string.Equals(tp.Identifier.ValueText, token.ValueText, StringComparison.Ordinal) {
                             if this.declarations.TryGetValue(tp.Identifier, out var declared) {
                                 return declared
                             }
@@ -703,9 +697,10 @@ shared class SemanticLookup {
                     if current is TypeClauseSyntax or TypeParameterSyntax or TypeArgumentListSyntax {
                         return true
                     }
-                    if current is StructDeclarationSyntax structDecl && structDecl.BaseTypeClauses.Any(
-                        (c TypeClauseSyntax) -> c.Span.Start <= token.Span.Start && token.Span.End <= c.Span.End
-                    ) {
+                    if current is StructDeclarationSyntax structDecl &&
+                        structDecl.BaseTypeClauses.Any(
+                            (c TypeClauseSyntax) -> c.Span.Start <= token.Span.Start && token.Span.End <= c.Span.End
+                        ) {
                         return true
                     }
                     if current is StatementSyntax or ExpressionSyntax or MemberSyntax {
@@ -744,10 +739,8 @@ shared class SemanticLookup {
                 if ne.Parent is IndexExpressionSyntax idx && idx.Indices.Contains(ne) {
                     return (idx.Parent is AccessorExpressionSyntax acc && object.ReferenceEquals(acc.LeftPart, idx)) ||
                         (
-                            idx.Parent is MemberFieldAssignmentExpressionSyntax mfa && object.ReferenceEquals(
-                                mfa.Receiver,
-                                idx
-                            )
+                            idx.Parent is MemberFieldAssignmentExpressionSyntax mfa &&
+                                object.ReferenceEquals(mfa.Receiver, idx)
                         )
                 }
                 return false
@@ -758,7 +751,8 @@ shared class SemanticLookup {
                     return true
                 }
                 if token.Parent is NameExpressionSyntax ne && TokenMatches(ne.IdentifierToken, token) {
-                    return ne.Parent is AccessorExpressionSyntax acc && object.ReferenceEquals(acc.LeftPart, ne) &&
+                    return ne.Parent is AccessorExpressionSyntax acc &&
+                        object.ReferenceEquals(acc.LeftPart, ne) &&
                         acc.Parent is not AccessorExpressionSyntax
                 }
                 if token.Parent is FieldAssignmentExpressionSyntax fa && TokenMatches(fa.Receiver, token) {
@@ -1371,15 +1365,11 @@ shared class SemanticLookup {
             case call is CallExpressionSyntax when SemanticModel.TokenMatches(call.Identifier, token) {
                 arity = call.TypeArgumentList?.Arguments.Count ?? 0
                 name = token.Text
-                segmentNode = if call.Parent is ObjectCreationExpressionSyntax oc && object.ReferenceEquals(
-                    oc.Target,
-                    call
-                ) {
+                segmentNode = if call.Parent is ObjectCreationExpressionSyntax oc &&
+                    object.ReferenceEquals(oc.Target, call) {
                     cast[ExpressionSyntax](oc)
-                } else if call.Parent is CollectionInitializerExpressionSyntax ci && object.ReferenceEquals(
-                    ci.Target,
-                    call
-                ) {
+                } else if call.Parent is CollectionInitializerExpressionSyntax ci &&
+                    object.ReferenceEquals(ci.Target, call) {
                     cast[ExpressionSyntax](ci)
                 } else {
                     cast[ExpressionSyntax](call)
@@ -1558,11 +1548,14 @@ shared class SemanticLookup {
     }
 
     func CanRename(symbol Symbol?) bool {
-        return symbol != nil && !ImportedSymbolQueries.IsImportedType(symbol) &&
+        return symbol != nil &&
+            !ImportedSymbolQueries.IsImportedType(symbol) &&
             !ImportedSymbolQueries.IsImportedMember(symbol) &&
             !(symbol is TypeParameterSymbol) &&
-            !object.ReferenceEquals(symbol, TypeSymbol.Bool) && !object.ReferenceEquals(symbol, TypeSymbol.Int32) &&
-            !object.ReferenceEquals(symbol, TypeSymbol.String) && !object.ReferenceEquals(symbol, TypeSymbol.Void) &&
+            !object.ReferenceEquals(symbol, TypeSymbol.Bool) &&
+            !object.ReferenceEquals(symbol, TypeSymbol.Int32) &&
+            !object.ReferenceEquals(symbol, TypeSymbol.String) &&
+            !object.ReferenceEquals(symbol, TypeSymbol.Void) &&
             !object.ReferenceEquals(symbol, TypeSymbol.Null)
     }
 
@@ -1808,9 +1801,8 @@ shared class SemanticLookup {
                 MapStructDeclaration(aggregate, declarations, globals)
             }
             for anonSyntax in bucketsByTree[tree].AnonymousClasses {
-                if coreModel.GetTypeInfo(anonSyntax, ct).Type is StructSymbol anonStruct && seenStructs.Add(
-                    anonStruct
-                ) {
+                if coreModel.GetTypeInfo(anonSyntax, ct).Type is StructSymbol anonStruct &&
+                    seenStructs.Add(anonStruct) {
                     ct.ThrowIfCancellationRequested()
                     MapStructDeclaration(anonStruct, declarations, globals)
                 }
@@ -1917,10 +1909,9 @@ shared class SemanticLookup {
             }
             for typeAliasSyntax in bucketsByTree[tree].TypeAliasDeclarations {
                 let aliasId SyntaxToken? = typeAliasSyntax.Identifier
-                if aliasId != nil && !aliasId.IsMissing && coreModel.GetDeclaredSymbol(
-                    typeAliasSyntax,
-                    ct
-                ) is TypeAliasSymbol typeAlias {
+                if aliasId != nil &&
+                    !aliasId.IsMissing &&
+                    coreModel.GetDeclaredSymbol(typeAliasSyntax, ct) is TypeAliasSymbol typeAlias {
                     globals[aliasId.ValueText] = typeAlias.Target
                     declarations[aliasId] = typeAlias.Target
                 }

@@ -126,10 +126,8 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
         Assert.Contains("NullableTypeSymbolSlots(method.TypeArguments.Length)", invocations, StringComparison.Ordinal)
         Assert.Contains("ifmember==nil", invocations, StringComparison.Ordinal)
         Assert.True(
-            invocations.Contains("RecordContainingTypeArgument(", StringComparison.Ordinal) || invocations.Contains(
-                "RecordContainingTypeArguments(",
-                StringComparison.Ordinal
-            )
+            invocations.Contains("RecordContainingTypeArgument(", StringComparison.Ordinal) ||
+                invocations.Contains("RecordContainingTypeArguments(", StringComparison.Ordinal)
         )
         Assert.Contains("lettupleElement", invocations, StringComparison.Ordinal)
         Assert.DoesNotContain(

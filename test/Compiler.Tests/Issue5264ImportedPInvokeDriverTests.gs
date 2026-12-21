@@ -178,7 +178,8 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
                 let declaration = if position == "return" {
                     "func Rejected" + index.ToString() + "() " + type + ";"
                 } else {
-                    "func Rejected" + index.ToString() +
+                    "func Rejected" +
+                        index.ToString() +
                         "(" +
                         (
                             if position == "value" {
@@ -210,9 +211,17 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
                 source += "@" + attribute + "(\"unused\")\n" + declaration + "\n"
                 let column = declaration.LastIndexOf(type, StringComparison.Ordinal) + 1
                 expected.Add(
-                    "Consumer.gs(" + (line + 1).ToString() + "," + column.ToString() + "," + (line + 1).ToString() +
+                    "Consumer.gs(" +
+                        (line + 1).ToString() +
                         "," +
-                        (column + type.Length).ToString() + "): error " + id + ":"
+                        column.ToString() +
+                        "," +
+                        (line + 1).ToString() +
+                        "," +
+                        (column + type.Length).ToString() +
+                        "): error " +
+                        id +
+                        ":"
                 )
                 line += 2
                 index++

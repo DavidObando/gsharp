@@ -16,9 +16,10 @@ class Issue5041BoundedDriverTests {
             Enumerable
                 .Range(0, 32)
                 .Select(
-                    (index int32) -> "func Classify$index(text string) Token {\nswitch text {\n" + string.Concat(
-                        Enumerable.Range(0, 32).Select((arm int32) -> "case \"word$arm\" { return Token.Word }\n")
-                    ) +
+                    (index int32) -> "func Classify$index(text string) Token {\nswitch text {\n" +
+                        string.Concat(
+                            Enumerable.Range(0, 32).Select((arm int32) -> "case \"word$arm\" { return Token.Word }\n")
+                        ) +
                         "default { return Token.Other }\n}\n}\n"
                 )
         )
@@ -84,9 +85,8 @@ func Main() {
             Enumerable
                 .Range(0, 8)
                 .Select(
-                    (i int32) -> "func Pure$i(x int32) int32 {\nlet n0 = x + 1\n" + string.Concat(
-                        Enumerable.Range(1, 32).Select((n int32) -> "let n$n = n${n - 1} + $n\n")
-                    ) +
+                    (i int32) -> "func Pure$i(x int32) int32 {\nlet n0 = x + 1\n" +
+                        string.Concat(Enumerable.Range(1, 32).Select((n int32) -> "let n$n = n${n - 1} + $n\n")) +
                         "return n31\n}\n"
                 )
         )
@@ -272,15 +272,16 @@ namespace Foreign { public static class Api { public static string Read() => "ok
                     let path = Path.Combine(fixture.Directory, "part-$file.gs")
                     File.WriteAllText(
                         path,
-                        "package Parallel\n" + string.Concat(
-                            Enumerable
-                                .Range(0, 32)
-                                .Select(
-                                    (
-                                        member int32
-                                    ) -> "func F${file}_$member(x int32) int32 { let y = x + $member\nif y > 10 { return y }\nreturn x }\n"
-                                )
-                        )
+                        "package Parallel\n" +
+                            string.Concat(
+                                Enumerable
+                                    .Range(0, 32)
+                                    .Select(
+                                        (
+                                            member int32
+                                        ) -> "func F${file}_$member(x int32) int32 { let y = x + $member\nif y > 10 { return y }\nreturn x }\n"
+                                    )
+                            )
                     )
                     return path
                 }

@@ -247,11 +247,9 @@ shared class ImportedSymbolQueries {
             let unwrapped = UnwrapTopLevelNullability(receiver)
             let ownerFullName = GetMemberDeclaringTypeFullName(member)
             let receiverFullName = GetTypeMetadataFullName(unwrapped)
-            return string.IsNullOrEmpty(ownerFullName) || string.IsNullOrEmpty(receiverFullName) || !string.Equals(
-                ownerFullName,
-                receiverFullName,
-                StringComparison.Ordinal
-            )
+            return string.IsNullOrEmpty(ownerFullName) ||
+                string.IsNullOrEmpty(receiverFullName) ||
+                !string.Equals(ownerFullName, receiverFullName, StringComparison.Ordinal)
         }
         return true
     }
@@ -418,7 +416,8 @@ shared class ImportedSymbolQueries {
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
         ) {
             let parameters = constructor.GetParameters()
-            if parameters.Length == 1 && ClrTypeUtilities.AreSame(parameters[0].ParameterType, clrBase) &&
+            if parameters.Length == 1 &&
+                ClrTypeUtilities.AreSame(parameters[0].ParameterType, clrBase) &&
                 (constructor.IsPublic || constructor.IsFamily || constructor.IsFamilyOrAssembly) {
                 matches++
             }
@@ -469,10 +468,8 @@ shared class ImportedSymbolQueries {
                 return true
             }
             case metadataType is MetadataTypeSymbol {
-                if metadataType.Module.IsCoreLibrary && CoreLibCSharpKeywords.TryGetValue(
-                    metadataType.FullName,
-                    out var keyword
-                ) {
+                if metadataType.Module.IsCoreLibrary &&
+                    CoreLibCSharpKeywords.TryGetValue(metadataType.FullName, out var keyword) {
                     spelled = keyword
                     return true
                 }
@@ -687,10 +684,9 @@ shared class ImportedSymbolQueries {
         }
         var declaringMeta ImportedTypeMetadata? = nil
         let _ = TryGetClrTypeMetadata(member.DeclaringType, out declaringMeta)
-        if declaringMeta == nil && member.Module?.Assembly is {} moduleAsm && ReferenceResolver.TryGetAssemblyPath(
-            moduleAsm,
-            out var modulePath
-        ) {
+        if declaringMeta == nil &&
+            member.Module?.Assembly is {} moduleAsm &&
+            ReferenceResolver.TryGetAssemblyPath(moduleAsm, out var modulePath) {
             declaringMeta = ImportedTypeMetadata(modulePath, string.Empty, string.Empty, 0)
         }
         switch member {
@@ -833,7 +829,8 @@ shared class ImportedSymbolQueries {
     }
 
     private func SpellLegacyClrType(clrType Type, fallbackType string, recordAnonymous(string) -> string) string {
-        if clrType.FullName is {} fullNameForPrimitive && MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) &&
+        if clrType.FullName is {} fullNameForPrimitive &&
+            MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) &&
             CoreLibCSharpKeywords.TryGetValue(fullNameForPrimitive, out var keyword) {
             return keyword
         }

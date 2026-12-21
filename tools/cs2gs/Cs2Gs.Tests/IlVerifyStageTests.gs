@@ -244,7 +244,7 @@ open class IlVerifyStageTests {
     @Fact
     func Verify_CrashBeforeFindings_RecoversPostCrashFinding() {
         let runner = ScriptedIlVerifyRunner(
-            func (attempt int32, arguments IReadOnlyList[string])(Exit int32, Output string) {
+            func(attempt int32, arguments IReadOnlyList[string])(Exit int32, Output string) {
                 if attempt == 1 {
                     return (1, "Verifying [App]Program.Crash\nSystem.IndexOutOfRangeException")
                 }
@@ -266,7 +266,7 @@ open class IlVerifyStageTests {
     @Fact
     func Verify_CrashAfterFinding_ReportsPreAndPostCrashFindings() {
         let runner = ScriptedIlVerifyRunner(
-            func (attempt int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(attempt int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 let pre = ErrorLine("PreCrash")
                 return if attempt == 1 {
                     (1, pre + `
@@ -292,7 +292,7 @@ System.IndexOutOfRangeException`)
     @Fact
     func Verify_ZeroOutputCrash_IsIncompleteWithoutInventedFinding() {
         let runner = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (134, string.Empty)
             }
         )
@@ -309,7 +309,7 @@ System.IndexOutOfRangeException`)
     @Fact
     func Verify_NormalVerifierFailure_IsFailedWithoutRecovery() {
         let runner = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (2, ErrorLine("Bad"))
             }
         )
@@ -325,7 +325,7 @@ System.IndexOutOfRangeException`)
     @Fact
     func Verify_NormalVerifierPass_IsPassedWithoutRecovery() {
         let runner = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (0, "All Classes and Methods Verified.")
             }
         )
@@ -346,13 +346,13 @@ System.IndexOutOfRangeException`)
             "[offset 0x00000010] Delegate ctor."
         let assembly = FakeAssembly("unparseable-error")
         let complete = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (2, filtered + "\n1 Error(s) Verifying /abs/App.dll")
             }
         )
         Assert.Equal(IlVerifyStatus.Passed, complete.Verify(assembly).Status)
         let withUnparsed = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (2, filtered + `
 [MD]: Error: Unrecognized metadata problem.
 2 Error(s) Verifying /abs/App.dll`)
@@ -361,7 +361,7 @@ System.IndexOutOfRangeException`)
         let result = withUnparsed.Verify(assembly)
         Assert.False(result.Succeeded)
         let noSummary = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (2, filtered)
             }
         )
@@ -468,11 +468,11 @@ System.IndexOutOfRangeException`)
     func Verify_MissingManifestTool_FallsBackToGlobalIlVerifyExecutable() {
         let assembly = FakeAssembly("missing-manifest-fallback")
         let runner = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (1, "Cannot find a tool in the manifest file that has a command named 'ilverify'.")
             },
             globalExecutable: "/tools/ilverify",
-            runGlobal: func (exe string, arguments IReadOnlyList[string])(Exit int32, Output string) {
+            runGlobal: func(exe string, arguments IReadOnlyList[string])(Exit int32, Output string) {
                 Assert.Equal("/tools/ilverify", exe)
                 Assert.Equal(assembly, arguments[0])
                 Assert.DoesNotContain("tool", arguments)
@@ -496,7 +496,7 @@ System.IndexOutOfRangeException`)
         let fakeAssembly = Path.Combine(outRoot, "App.dll")
         File.WriteAllBytes(fakeAssembly, Array.Empty[uint8]())
         let runner = ScriptedIlVerifyRunner(
-            func (_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
                 return (1, "Cannot find a tool in the manifest file that has a command named 'ilverify'.")
             },
             globalExecutable: nil
@@ -554,7 +554,7 @@ System.IndexOutOfRangeException`)
                     nil,
                     nugetRoot,
                     "0.9.9",
-                    func (_ string, _ string?) bool {
+                    func(_ string, _ string?) bool {
                         return false
                     }
                 )
@@ -565,7 +565,7 @@ System.IndexOutOfRangeException`)
                 "0.5.7",
                 emptyNugetRoot,
                 "0.5.7",
-                func (version string, packagesRoot string?) bool {
+                func(version string, packagesRoot string?) bool {
                     let target = Path.Combine(packagesRoot!!, "gsharp.net.sdk", version, "tools", "compiler", "gsc.dll")
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!!)
                     File.WriteAllText(target, string.Empty)

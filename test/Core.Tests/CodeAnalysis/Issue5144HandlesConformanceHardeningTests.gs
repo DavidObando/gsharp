@@ -826,7 +826,7 @@ class BadTarget {}
         Assert.True(resolver.TryResolveType("TieOrd5144.Phantom`1", out var clrPhantomOpen))
         Assert.True(resolver.TryResolveType("System.Object", out var clrObject))
 
-        let emitWithPhantom = func (useHandleBacked bool) []uint8 {
+        let emitWithPhantom = func(useHandleBacked bool) []uint8 {
             let outerT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
                 IsMethodTypeParameter = true
             }
@@ -913,7 +913,7 @@ class BadTarget {}
         let mlcBytes = emitWithPhantom(false)
         let handlesBytes = emitWithPhantom(true)
 
-        let readLambdaHostGenericParamNames = func (peBytes []uint8) List[string] {
+        let readLambdaHostGenericParamNames = func(peBytes []uint8) List[string] {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             for th in reader.TypeDefinitions {

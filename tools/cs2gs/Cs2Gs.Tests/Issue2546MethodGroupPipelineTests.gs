@@ -36,10 +36,8 @@ class Issue2546MethodGroupPipelineTests {
         Assert.Contains(".Count)", emitted, StringComparison.Ordinal)
         Assert.True(
             app.Succeeded,
-            "Expected the cycle-4 Oahu method-group call sites to compile. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected the cycle-4 Oahu method-group call sites to compile. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

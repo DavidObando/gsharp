@@ -116,7 +116,7 @@ data class Pair(A int32)
     func NonDeconstructAllowanceEntry_IsRejected() {
         let migrated = WithMember(NativeSurface(), "  method public Void Reset()")
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CorePublicApiAllowance.Apply(
                     migrated,
                     Allow(CorePublicApiAllowanceTests.Record, "  method public Void Reset()")
@@ -129,7 +129,7 @@ data class Pair(A int32)
     func ListedDeconstructOnNonRecord_IsRejected() {
         let migrated = WithMember(NativeSurface(), Deconstruct, "Demo.Plain")
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CorePublicApiAllowance.Apply(migrated, Allow("Demo.Plain", Deconstruct))
             }
         )
@@ -138,7 +138,7 @@ data class Pair(A int32)
     @Fact
     func DormantEntryOnNonRecord_IsRejectedEvenWhenAbsent() {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CorePublicApiAllowance.Apply(NativeSurface(), Allow("Demo.Plain", Deconstruct))
             }
         )
@@ -202,7 +202,7 @@ data class Pair(A int32)
             CorePublicApiSnapshotTests.LocateRepoRoot(configuredRoot: repoRoot, startDirectory: filesystemRoot)
         )
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CorePublicApiSnapshotTests.LocateRepoRoot(configuredRoot: "", startDirectory: filesystemRoot)
             }
         )
@@ -281,7 +281,7 @@ data class Pair(A int32)
         File.WriteAllText(fakeExt, string.Empty)
         File.WriteAllText(fakeChannels, string.Empty)
         File.WriteAllText(fakeValues, string.Empty)
-        let EvaluateConsumerExplicitReferences = func (tfm string) string {
+        let EvaluateConsumerExplicitReferences = func(tfm string) string {
             let consumerPath = Path.Combine(this.directory, "Consumer_$tfm.gsproj")
             File.WriteAllText(
                 consumerPath,
@@ -356,10 +356,8 @@ data class Pair(A int32)
         private func WithMember(lines []string, member string, type string = "Demo.Pair") []string {
             let result = List[string](lines)
             let header = result.FindIndex(
-                (line string) -> line.StartsWith("type ", StringComparison.Ordinal) && line.Contains(
-                    " " + type + " ",
-                    StringComparison.Ordinal
-                )
+                (line string) -> line.StartsWith("type ", StringComparison.Ordinal) &&
+                    line.Contains(" " + type + " ", StringComparison.Ordinal)
             )
             result.Insert(header + 1, member)
             return result.ToArray()

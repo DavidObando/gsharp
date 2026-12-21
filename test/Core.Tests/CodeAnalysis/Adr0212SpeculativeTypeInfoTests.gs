@@ -156,10 +156,8 @@ open class Adr0212SpeculativeTypeInfoTests {
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()
             .Single(
-                (n NameExpressionSyntax) -> n.IdentifierToken.Text == "p" && n.Span.Start > Program.IndexOf(
-                    "// Narrowed",
-                    StringComparison.Ordinal
-                ) &&
+                (n NameExpressionSyntax) -> n.IdentifierToken.Text == "p" &&
+                    n.Span.Start > Program.IndexOf("// Narrowed", StringComparison.Ordinal) &&
                     Program.Substring(n.Span.Start - 8, 8) == "        "
             )
         let speculative = model.GetSpeculativeTypeInfo(name.Span.Start, name).Type
@@ -230,7 +228,7 @@ open class Adr0212SpeculativeTypeInfoTests {
 }
 `
         let (model, tree) = Create(source)
-        let Speculate = func (anchorSnippet string, exprText string) TypeSymbol? {
+        let Speculate = func(anchorSnippet string, exprText string) TypeSymbol? {
             let pos = source.IndexOf(anchorSnippet, StringComparison.Ordinal)
             Assert.True(pos >= 0, anchorSnippet)
             let parsed = SyntaxTree.Parse(SourceText.From("func f() {\n    " + exprText + "\n}\n", "probe.gs"))
@@ -266,7 +264,7 @@ func SubsequentFunction() int32 {
 }
 `
         let (topModel, _) = Create(topLevelSource)
-        let TopSpeculate = func (anchorSnippet string, exprText string) TypeSymbol? {
+        let TopSpeculate = func(anchorSnippet string, exprText string) TypeSymbol? {
             let pos = topLevelSource.IndexOf(anchorSnippet, StringComparison.Ordinal)
             Assert.True(pos >= 0, anchorSnippet)
             let parsed = SyntaxTree.Parse(SourceText.From("func f() {\n    " + exprText + "\n}\n", "probe.gs"))
@@ -528,10 +526,8 @@ ShadowedGlobal("hi")
                 .DescendantNodes()
                 .OfType[ExpressionSyntax]()
                 .Where(
-                    (e ExpressionSyntax) -> e.Span.Start > start && Program.Substring(
-                        e.Span.Start,
-                        e.Span.Length
-                    ) == text
+                    (e ExpressionSyntax) -> e.Span.Start > start &&
+                        Program.Substring(e.Span.Start, e.Span.Length) == text
                 )
                 .OrderBy((e ExpressionSyntax) -> e.Span.Start)
                 .ThenByDescending((e ExpressionSyntax) -> e.Span.Length)
@@ -594,7 +590,8 @@ ShadowedGlobal("hi")
                         continue
                     }
                     let boundType = model.GetTypeInfo(call).Type
-                    if boundType == nil || object.ReferenceEquals(boundType, TypeSymbol.Error) ||
+                    if boundType == nil ||
+                        object.ReferenceEquals(boundType, TypeSymbol.Error) ||
                         object.ReferenceEquals(boundType, TypeSymbol.Void) {
                         continue
                     }

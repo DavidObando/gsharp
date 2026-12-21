@@ -764,9 +764,8 @@ func Inspect(b Box) {
                 .LookupMembers(offset, listOfString, "Item")
                 .OfType[PropertySymbol]()
                 .Where(
-                    (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
-                        (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
-                    )
+                    (p PropertySymbol) -> p.IsIndexer &&
+                        p.Parameters.Any((param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true)
                 )
                 .ToArray()
             Assert.Equal(2, strListIndexers.Length)
@@ -786,9 +785,8 @@ func Inspect(b Box) {
                 .LookupMembers(offset, listOfInt, "Item")
                 .OfType[PropertySymbol]()
                 .Where(
-                    (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
-                        (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
-                    )
+                    (p PropertySymbol) -> p.IsIndexer &&
+                        p.Parameters.Any((param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true)
                 )
                 .ToArray()
             let intListIdx = Assert.Single(intListIndexers)
@@ -1099,25 +1097,25 @@ func Probe[T struct, TUnman unmanaged, XUncon](
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
             let model = compilation.GetSemanticModel(tree)
             let offset = gsSource.IndexOf("let _ = valNull", StringComparison.Ordinal)
-            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+            let LookupIdxCount = func(sym TypeSymbol, paramCount int32) int32 {
                 return model
                     .LookupMembers(offset, sym, "Item")
                     .OfType[PropertySymbol]()
                     .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
                     .Count()
             }
-            let LookupPropNames = func (sym TypeSymbol) HashSet[string] {
+            let LookupPropNames = func(sym TypeSymbol) HashSet[string] {
                 return HashSet[string](
                     model.LookupMembers(offset, sym).OfType[PropertySymbol]().Select((p PropertySymbol) -> p.Name),
                     StringComparer.Ordinal
                 )
             }
-            let ParamType = func (paramName string) TypeSymbol {
+            let ParamType = func(paramName string) TypeSymbol {
                 return Assert
                     .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type
             }
-            let ResolveSym = func (name string) TypeSymbol {
+            let ResolveSym = func(name string) TypeSymbol {
                 Assert.True(resolver.TryResolveType(name, out var t))
                 return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
             }
@@ -1221,14 +1219,14 @@ func Probe(
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
             let model = compilation.GetSemanticModel(tree)
             let offset = gsSrc.IndexOf("let _ = g", StringComparison.Ordinal)
-            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+            let LookupIdxCount = func(recv TypeSymbol, extraInts int32) int32 {
                 return model
                     .LookupMembers(offset, recv, "Item")
                     .OfType[PropertySymbol]()
                     .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
                     .Count()
             }
-            let ParamType = func (paramName string) TypeSymbol {
+            let ParamType = func(paramName string) TypeSymbol {
                 return Assert
                     .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type
@@ -1310,14 +1308,14 @@ func Probe[V](
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
             let model = compilation.GetSemanticModel(tree)
             let offset = gsSrc.IndexOf("let _ = outerArr", StringComparison.Ordinal)
-            let LookupIdxCount = func (recv TypeSymbol, arity int32) int32 {
+            let LookupIdxCount = func(recv TypeSymbol, arity int32) int32 {
                 return model
                     .LookupMembers(offset, recv, "Item")
                     .OfType[PropertySymbol]()
                     .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == arity)
                     .Count()
             }
-            let ParamType = func (paramName string) TypeSymbol {
+            let ParamType = func(paramName string) TypeSymbol {
                 return Assert
                     .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type

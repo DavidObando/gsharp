@@ -319,7 +319,9 @@ func F(c C, h Holder, arr []int32, m map[int32, int32]) {
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                (d Diagnostic) -> d.Id +
+                    " " +
+                    source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
                     ": " +
                     d.Message
             )

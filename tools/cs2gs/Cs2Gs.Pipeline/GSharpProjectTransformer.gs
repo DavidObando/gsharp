@@ -216,10 +216,8 @@ internal shared class GSharpProjectTransformer {
                     continue
                 }
                 let remainder = value.Substring(anchor.Length)
-                if remainder.Contains("$$(", StringComparison.Ordinal) || remainder.Contains(
-                    "@(",
-                    StringComparison.Ordinal
-                ) ||
+                if remainder.Contains("$$(", StringComparison.Ordinal) ||
+                    remainder.Contains("@(", StringComparison.Ordinal) ||
                     remainder.Contains('*') {
                     continue
                 }
@@ -249,13 +247,14 @@ internal shared class GSharpProjectTransformer {
             }
             propertyGroup.Add(XElement(XName?("OutputType")!!, "Exe"))
         }
-        if isWeb && !ElementsNamed(document, "FrameworkReference").Any(
-            (reference XElement) -> string.Equals(
-                AttributeNamed(reference, "Include")?.Value,
-                "Microsoft.AspNetCore.App",
-                StringComparison.OrdinalIgnoreCase
-            )
-        ) {
+        if isWeb &&
+            !ElementsNamed(document, "FrameworkReference").Any(
+                (reference XElement) -> string.Equals(
+                    AttributeNamed(reference, "Include")?.Value,
+                    "Microsoft.AspNetCore.App",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            ) {
             document.Root!!.Add(
                 XElement(
                     XName?("ItemGroup")!!,
@@ -411,10 +410,8 @@ internal shared class GSharpProjectTransformer {
             var hasHandled = false
             var hasUnmappedLiteral = false
             for spec in specs {
-                let expression = spec.Contains("$$(", StringComparison.Ordinal) || spec.Contains(
-                    "@(",
-                    StringComparison.Ordinal
-                )
+                let expression = spec.Contains("$$(", StringComparison.Ordinal) ||
+                    spec.Contains("@(", StringComparison.Ordinal)
                 let mapped = mappedExpressions.Contains(spec.Trim()) ||
                     TryRewriteDeclaredProjectPathSpec(
                         spec,
@@ -581,7 +578,8 @@ internal shared class GSharpProjectTransformer {
                 return false
             }
             if !IsAnchorExpression(prefix) {
-                if string.IsNullOrEmpty(sourceRoot) || string.IsNullOrEmpty(destinationRoot) ||
+                if string.IsNullOrEmpty(sourceRoot) ||
+                    string.IsNullOrEmpty(destinationRoot) ||
                     repositoryRootExpressions?.Contains(prefix) != true {
                     return false
                 }
@@ -591,10 +589,9 @@ internal shared class GSharpProjectTransformer {
         }
         // Anything still holding an unexpanded expression or a wildcard
         // cannot be resolved to a single project path here.
-        if remainder.Length == 0 || remainder.Contains("$$(", StringComparison.Ordinal) || remainder.Contains(
-            "@(",
-            StringComparison.Ordinal
-        ) ||
+        if remainder.Length == 0 ||
+            remainder.Contains("$$(", StringComparison.Ordinal) ||
+            remainder.Contains("@(", StringComparison.Ordinal) ||
             remainder.Contains('*') {
             return false
         }
@@ -791,28 +788,26 @@ internal shared class GSharpProjectTransformer {
     private func IsAnalyzerProjectXml(document XDocument) bool -> ElementsNamed(
         document,
         "EnforceExtendedAnalyzerRules"
-    ).Any() || ElementsNamed(document, "PackageReference").Any(
-        (reference XElement) -> AttributeNamed(reference, "Include")?.Value?.StartsWith(
-            "Microsoft.CodeAnalysis",
-            StringComparison.OrdinalIgnoreCase
-        ) == true &&
-            string.Equals(
-                AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
-                "all",
+    ).Any() ||
+        ElementsNamed(document, "PackageReference").Any(
+            (reference XElement) -> AttributeNamed(reference, "Include")?.Value?.StartsWith(
+                "Microsoft.CodeAnalysis",
                 StringComparison.OrdinalIgnoreCase
-            )
-    )
+            ) == true &&
+                string.Equals(
+                    AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
+                    "all",
+                    StringComparison.OrdinalIgnoreCase
+                )
+        )
 
     // ADR-0169: retain analyzer project references while changing Roslyn's
     // analyzer item type to the G# SDK item type.
     private func RewriteAnalyzerConsumerReferences(document XDocument) {
         for projectReference in ElementsNamed(document, "ProjectReference") {
             let outputItemType XAttribute? = AttributeNamed(projectReference, "OutputItemType")
-            if outputItemType != nil && string.Equals(
-                outputItemType.Value.Trim(),
-                "Analyzer",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if outputItemType != nil &&
+                string.Equals(outputItemType.Value.Trim(), "Analyzer", StringComparison.OrdinalIgnoreCase) {
                 outputItemType.Value = "GsharpCodeAnalyzer"
             }
         }
@@ -906,10 +901,9 @@ internal shared class GSharpProjectTransformer {
     ) bool {
         rewritten = value
         let trimmed = value.Trim()
-        if trimmed.Length == 0 || trimmed.Contains("$$(", StringComparison.Ordinal) || trimmed.Contains(
-            "@(",
-            StringComparison.Ordinal
-        ) {
+        if trimmed.Length == 0 ||
+            trimmed.Contains("$$(", StringComparison.Ordinal) ||
+            trimmed.Contains("@(", StringComparison.Ordinal) {
             return false
         }
         let sourcePath = Path.GetFullPath(Path.Combine(sourceProjectDirectory!!, NormalizeDirectorySeparators(trimmed)))
@@ -932,7 +926,8 @@ internal shared class GSharpProjectTransformer {
         generatedProjectPaths IReadOnlyDictionary[string, string]?
     ) bool {
         let value string? = include!!.Value
-        if !value!!.Contains("$$(", StringComparison.Ordinal) && !value!!.Contains("@(", StringComparison.Ordinal) &&
+        if !value!!.Contains("$$(", StringComparison.Ordinal) &&
+            !value!!.Contains("@(", StringComparison.Ordinal) &&
             !value!!.Contains(';') {
             return false
         }

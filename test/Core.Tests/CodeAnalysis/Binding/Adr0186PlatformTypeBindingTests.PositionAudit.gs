@@ -67,7 +67,7 @@ partial class Adr0186PlatformTypeBindingTests {
         let compiled = world.Compile(body, NullabilityMode.PlatformTypes, AuditHelpers)
         Assert.True(compiled.Success, site + ": " + Describe(compiled))
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, AuditHelpers)
             }
         )

@@ -119,11 +119,8 @@ shared class AsyncStateMachineRewriter {
             }
             if RuntimeAsyncEligibility.IsEligible(program, function, pair.Value, runtimeAsyncCapabilities) {
                 let preparedBody = PrepareRuntimeAsyncBody(pair.Value, references)
-                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) && RuntimeAsyncMethodPlan.TryCreate(
-                    function,
-                    preparedBody,
-                    references
-                ) is {} runtimePlan {
+                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) &&
+                    RuntimeAsyncMethodPlan.TryCreate(function, preparedBody, references) is {} runtimePlan {
                     function.StateMachineType = nil
                     function.IsRuntimeAsyncEmitted = true
                     runtimeAsyncPlans.Add(runtimePlan)

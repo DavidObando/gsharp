@@ -532,10 +532,9 @@ internal partial class ExpressionBinder {
     /// leaking accessibility outside the derived class.
     private func IsCurrentThisReceiver(receiver BoundExpression?) bool {
         let effThis ParameterSymbol? = GetEffectiveThisParameter()
-        return effThis != nil && receiver is BoundVariableExpression bve && object.ReferenceEquals(
-            bve.Variable,
-            effThis
-        )
+        return effThis != nil &&
+            receiver is BoundVariableExpression bve &&
+            object.ReferenceEquals(bve.Variable, effThis)
     }
 
     private func IsExpressionFrameActive(
@@ -571,10 +570,8 @@ internal partial class ExpressionBinder {
         }
         var current = expression
         var found = false
-        while reboundInvalidatedExpressions.TryGetValue(current, out var next) && !object.ReferenceEquals(
-            next,
-            current
-        ) {
+        while reboundInvalidatedExpressions.TryGetValue(current, out var next) &&
+            !object.ReferenceEquals(next, current) {
             current = next
             found = true
         }
@@ -918,10 +915,9 @@ internal partial class ExpressionBinder {
                         if currentExists && !otherExists && !StatementBinder.IsNullableWidening(key, currentType!!) {
                             recordExpressionNarrowingKill(frame, key, currentType!!)
                             frame.Remove(key)
-                        } else if !currentExists && otherExists && StatementBinder.IsNullableWidening(
-                            key,
-                            otherType!!
-                        ) {
+                        } else if !currentExists &&
+                            otherExists &&
+                            StatementBinder.IsNullableWidening(key, otherType!!) {
                             frame[key] = otherType!!
                         }
                     }
@@ -993,9 +989,8 @@ internal partial class ExpressionBinder {
                 return processedExpressionEffects.Contains(unary.Operand)
             }
             case binary is BoundBinaryExpression {
-                return processedExpressionEffects.Contains(binary.Left) && processedExpressionEffects.Contains(
-                    binary.Right
-                )
+                return processedExpressionEffects.Contains(binary.Left) &&
+                    processedExpressionEffects.Contains(binary.Right)
             }
             case conversion is BoundConversionExpression {
                 return processedExpressionEffects.Contains(conversion.Expression)
@@ -2302,7 +2297,8 @@ internal partial class ExpressionBinder {
         if current is BoundVariableExpression varExpr && TryGetNarrowedType(varExpr.Variable) != nil {
             return true
         }
-        if current != nil && SmartCastStability.TryGetStableMemberPath(current, out var path, out _) &&
+        if current != nil &&
+            SmartCastStability.TryGetStableMemberPath(current, out var path, out _) &&
             path != nil &&
             LookUpNarrowedType(path) != nil {
             return true
@@ -2878,10 +2874,8 @@ internal partial class ExpressionBinder {
             BindingFlags.DeclaredOnly
             var foundField FieldInfo? = nil
             for candidate in ClrTypeUtilities.SafeGetFields(current, levelFlags) {
-                if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && ClrMemberVisibility.IsVisible(
-                    candidate,
-                    allowInternal
-                ) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
+                    ClrMemberVisibility.IsVisible(candidate, allowInternal) {
                     foundField = candidate
                     break
                 }
@@ -2904,20 +2898,16 @@ internal partial class ExpressionBinder {
                 return
             }
             for uf in ClrTypeUtilities.GetUnavailableDeclaredFields(current, levelFlags) {
-                if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) && ClrMemberVisibility.IsVisible(
-                    uf,
-                    allowInternal
-                ) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) &&
+                    ClrMemberVisibility.IsVisible(uf, allowInternal) {
                     blockedByUnavailable = true
                     return
                 }
             }
             for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, propLevelFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
-                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
-                    up,
-                    allowInternal
-                ) {
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
+                    ClrMemberVisibility.IsVisible(up, allowInternal) {
                     blockedByUnavailable = true
                     return
                 }
@@ -2939,29 +2929,23 @@ internal partial class ExpressionBinder {
             }
             for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
-                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
-                    up,
-                    allowInternal
-                ) {
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) &&
+                    ClrMemberVisibility.IsVisible(up, allowInternal) {
                     blockedByUnavailable = true
                     return
                 }
             }
             if clrReceiverType.IsInterface {
                 for candidate in ClrTypeUtilities.SafeGetFields(iface, ifaceFlags) {
-                    if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && ClrMemberVisibility.IsVisible(
-                        candidate,
-                        allowInternal
-                    ) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
+                        ClrMemberVisibility.IsVisible(candidate, allowInternal) {
                         field = candidate
                         return
                     }
                 }
                 for uf in ClrTypeUtilities.GetUnavailableDeclaredFields(iface, ifaceFlags) {
-                    if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) && ClrMemberVisibility.IsVisible(
-                        uf,
-                        allowInternal
-                    ) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) &&
+                        ClrMemberVisibility.IsVisible(uf, allowInternal) {
                         blockedByUnavailable = true
                         return
                     }
@@ -3494,9 +3478,8 @@ internal partial class ExpressionBinder {
     /// @returns `true` when the name means the base class.
     private func IsContextualBaseKeyword(name NameExpressionSyntax) bool {
         const BaseText = "base"
-        if !string.Equals(name.IdentifierToken.ValueText, BaseText, StringComparison.Ordinal) || $scope.TryLookupSymbol(
-            BaseText
-        ) != nil {
+        if !string.Equals(name.IdentifierToken.ValueText, BaseText, StringComparison.Ordinal) ||
+            $scope.TryLookupSymbol(BaseText) != nil {
             return false
         }
         return !binderCtx.TryLookupSourceType($scope, BaseText, preferredArity: 0, function, out _, out _) &&
@@ -3600,7 +3583,8 @@ internal partial class ExpressionBinder {
             memberName,
             CanAccessInternalsOf
         )
-        if clrFld != nil && !ClrMemberVisibility.IsVisible(clrFld, CanAccessInternalsOf(clrFld.DeclaringType)) &&
+        if clrFld != nil &&
+            !ClrMemberVisibility.IsVisible(clrFld, CanAccessInternalsOf(clrFld.DeclaringType)) &&
             CanReportProtectedClrInstanceAccess(clrFld.DeclaringType, receiver) &&
             !IsFamilyAccessibleClrMember(clrFld.DeclaringType, receiver) {
             Diagnostics.ReportProtectedMemberInaccessible(
@@ -3646,7 +3630,8 @@ internal partial class ExpressionBinder {
             memberName,
             CanAccessInternalsOf
         )
-        if clrFld != nil && !ClrMemberVisibility.IsVisible(clrFld, CanAccessInternalsOf(clrFld.DeclaringType)) &&
+        if clrFld != nil &&
+            !ClrMemberVisibility.IsVisible(clrFld, CanAccessInternalsOf(clrFld.DeclaringType)) &&
             CanReportProtectedClrInstanceAccess(clrFld.DeclaringType, receiver) &&
             !IsFamilyAccessibleClrMember(clrFld.DeclaringType, receiver) {
             Diagnostics.ReportProtectedMemberInaccessible(
@@ -3979,7 +3964,8 @@ internal partial class ExpressionBinder {
     }
 
     private func EraseDelegateInnerClrTypeForOverloadResolution(typeSymbol TypeSymbol) Type? {
-        if eraseDelegateInnerEnumToObject && !CallBindingHandleQueries.HasConcreteClrBacking(typeSymbol) &&
+        if eraseDelegateInnerEnumToObject &&
+            !CallBindingHandleQueries.HasConcreteClrBacking(typeSymbol) &&
             (
                 typeSymbol is EnumSymbol ||
                     (
@@ -4004,8 +3990,9 @@ internal partial class ExpressionBinder {
             return false
         }
         var includeInternal = CanAccessInternalsOf(declaringType)
-        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(declaringType); ancestor != nil &&
-            !includeInternal; ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
+        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(declaringType);
+            ancestor != nil && !includeInternal;
+            ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
             includeInternal = CanAccessInternalsOf(ancestor)
         }
         let flags = ClrMemberVisibility.Widen(
@@ -4023,10 +4010,8 @@ internal partial class ExpressionBinder {
         // methods declared on a base interface are included in the
         // method group for delegate conversions / member access.
         for method in ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(declaringType, flags) {
-            if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) || !ClrMemberVisibility.IsVisible(
-                method,
-                CanAccessInternalsOf(method.DeclaringType)
-            ) {
+            if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) ||
+                !ClrMemberVisibility.IsVisible(method, CanAccessInternalsOf(method.DeclaringType)) {
                 continue
             }
             // Open generic methods and special-name accessors (property/event
@@ -4197,9 +4182,8 @@ internal partial class ExpressionBinder {
             Diagnostics.ReportAsRequiresReferenceOrNullableType(syntax.Location, targetType.Name)
             return BoundErrorExpression(nil)
         }
-        if NativeProtocolOperations.GetProtocol(expression.Type) == nil && NativeProtocolOperations.GetProtocol(
-            targetType
-        ) == nil &&
+        if NativeProtocolOperations.GetProtocol(expression.Type) == nil &&
+            NativeProtocolOperations.GetProtocol(targetType) == nil &&
             !CanConvertViaAs(expression.Type, targetType) {
             let toCore = if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
                 PeelPlatformType(targetUnderlying)
@@ -4316,9 +4300,8 @@ internal partial class ExpressionBinder {
             Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {
             return true
         }
-        let hasTypeParameter = TypeSymbol.ContainsTypeParameter(resolvedFrom) || TypeSymbol.ContainsTypeParameter(
-            resolvedTo
-        )
+        let hasTypeParameter = TypeSymbol.ContainsTypeParameter(resolvedFrom) ||
+            TypeSymbol.ContainsTypeParameter(resolvedTo)
         let fromIsValue = resolvedFrom.IsValueType || resolvedFrom is TupleTypeSymbol
         let toIsValue = resolvedTo.IsValueType || resolvedTo is TupleTypeSymbol
         if fromIsValue && toIsValue {
@@ -4479,7 +4462,8 @@ internal partial class ExpressionBinder {
                 return true
             }
             if other.IsValueType || other is TupleTypeSymbol || other is FunctionPointerTypeSymbol {
-                if IsTypeParameterConstrainedToUnmanaged(tp) && !TypeSymbol.ContainsTypeParameter(other) &&
+                if IsTypeParameterConstrainedToUnmanaged(tp) &&
+                    !TypeSymbol.ContainsTypeParameter(other) &&
                     !Binder.IsUnmanagedTypeForConstraint(other) {
                     return false
                 }
@@ -4569,7 +4553,8 @@ internal partial class ExpressionBinder {
             if !targetIsNonNullValue {
                 return false
             }
-            if IsTypeParameterConstrainedToUnmanaged(tp) && !TypeSymbol.ContainsTypeParameter(target) &&
+            if IsTypeParameterConstrainedToUnmanaged(tp) &&
+                !TypeSymbol.ContainsTypeParameter(target) &&
                 !Binder.IsUnmanagedTypeForConstraint(target) {
                 return false
             }
@@ -4581,7 +4566,8 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        if IsTypeParameterConstrainedToDefaultConstructor(tp) && !TypeSymbol.ContainsTypeParameter(target) &&
+        if IsTypeParameterConstrainedToDefaultConstructor(tp) &&
+            !TypeSymbol.ContainsTypeParameter(target) &&
             target != TypeSymbol.Object &&
             !targetIsNonNullValue &&
             !Binder.HasDefaultConstructorForConstraint(target) {
@@ -4712,7 +4698,8 @@ internal partial class ExpressionBinder {
                 !(fn.ReturnType is ByRefTypeSymbol || fn.ReturnType is PointerTypeSymbol)
         }
         if OpenClrTypeDefinition(type) is {} openClr && openClr.FullName is {} fullName {
-            return fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
+            return fullName == "System.Action" ||
+                fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
                 fullName.StartsWith("System.Func`", StringComparison.Ordinal)
         }
         return false
@@ -4769,7 +4756,8 @@ internal partial class ExpressionBinder {
             if sup is SliceTypeSymbol || sup is ArrayTypeSymbol || sup is RectangularArrayTypeSymbol {
                 return false
             }
-            if ConversionMetadataHelpers.IsObjectType(sup) || ConversionMetadataHelpers.IsArrayBaseType(sup) ||
+            if ConversionMetadataHelpers.IsObjectType(sup) ||
+                ConversionMetadataHelpers.IsArrayBaseType(sup) ||
                 ConversionMetadataHelpers.IsElementIndependentArrayInterface(sup) {
                 return true
             }
@@ -4821,7 +4809,9 @@ internal partial class ExpressionBinder {
         }
         let fOpen = OpenClrTypeDefinition(fromCore)
         let tOpen = OpenClrTypeDefinition(toCore)
-        return fOpen != nil && tOpen != nil && ClrTypeUtilities.AreSame(fOpen, tOpen) &&
+        return fOpen != nil &&
+            tOpen != nil &&
+            ClrTypeUtilities.AreSame(fOpen, tOpen) &&
             CanTypeArgumentsMatchForAs(
                 fromCore.GetElementPositions(),
                 toCore.GetElementPositions(),
@@ -4911,10 +4901,8 @@ internal partial class ExpressionBinder {
         if valueType is InterfaceSymbol srcUserIface {
             for ancestor in srcUserIface.SelfAndAllBaseInterfaces() {
                 for clrIface in ancestor.BaseClrInterfaces {
-                    if OpenClrTypeDefinition(clrIface) is {} candidateOpen && ClrTypeUtilities.AreSame(
-                        candidateOpen,
-                        openIface
-                    ) {
+                    if OpenClrTypeDefinition(clrIface) is {} candidateOpen &&
+                        ClrTypeUtilities.AreSame(candidateOpen, openIface) {
                         let trial = CloneTypeParameterSubstitutions(substitutions)
                         if CanClrTypeArgumentsMatchForAs(
                             clrIface.GetElementPositions(),
@@ -4952,10 +4940,8 @@ internal partial class ExpressionBinder {
         if valueType is StructSymbol srcStruct {
             for holder in srcStruct.GetHierarchy() {
                 for clrIface in holder.ImplementedClrInterfaces {
-                    if OpenClrTypeDefinition(clrIface) is {} candidateOpen && ClrTypeUtilities.AreSame(
-                        candidateOpen,
-                        openIface
-                    ) {
+                    if OpenClrTypeDefinition(clrIface) is {} candidateOpen &&
+                        ClrTypeUtilities.AreSame(candidateOpen, openIface) {
                         let trial = CloneTypeParameterSubstitutions(substitutions)
                         if CanClrTypeArgumentsMatchForAs(
                             clrIface.GetElementPositions(),
@@ -5187,7 +5173,9 @@ internal partial class ExpressionBinder {
         }
         let fOpen = OpenClrTypeDefinition(fromCore)
         let tOpen = OpenClrTypeDefinition(toCore)
-        return fOpen != nil && tOpen != nil && ClrTypeUtilities.AreSame(fOpen, tOpen) &&
+        return fOpen != nil &&
+            tOpen != nil &&
+            ClrTypeUtilities.AreSame(fOpen, tOpen) &&
             CanTypeArgumentsMatchForAs(
                 fromCore.GetElementPositions(),
                 toCore.GetElementPositions(),
@@ -5326,10 +5314,9 @@ internal partial class ExpressionBinder {
         }
         if candidate is RectangularArrayTypeSymbol {
             let openIface = OpenClrTypeDefinition(ifaceType)
-            return openIface != nil && !openIface.IsGenericType && ClrTypeUtilities.IsAssignableByName(
-                openIface,
-                typeof(int32).MakeArrayType()
-            )
+            return openIface != nil &&
+                !openIface.IsGenericType &&
+                ClrTypeUtilities.IsAssignableByName(openIface, typeof(int32).MakeArrayType())
         }
         return false
     }
@@ -5713,10 +5700,8 @@ internal partial class ExpressionBinder {
                 case varExpr is BoundVariableExpression: varExpr.NarrowedType != nil ||
                     varExpr.Variable.HasDefinitelyNonNullValue ||
                     (
-                        varExpr.Variable is LocalVariableSymbol local && local.Name.StartsWith(
-                            "$$ncap_",
-                            StringComparison.Ordinal
-                        )
+                        varExpr.Variable is LocalVariableSymbol local &&
+                            local.Name.StartsWith("$$ncap_", StringComparison.Ordinal)
                     )
                 case fieldAccess is BoundFieldAccessExpression: fieldAccess.NarrowedType != nil
                 case propAccess is BoundPropertyAccessExpression: propAccess.NarrowedType != nil
@@ -5786,7 +5771,8 @@ internal partial class ExpressionBinder {
         }
 
         private func IsAddressableFieldReceiver(receiver BoundExpression?) bool -> receiver == nil ||
-            Binder.IsReferenceTypeForConstraint(receiver.Type) || IsLvalue(receiver)
+            Binder.IsReferenceTypeForConstraint(receiver.Type) ||
+            IsLvalue(receiver)
 
         internal func ConditionalStorageTypesMatch(
             left TypeSymbol?,
@@ -5930,17 +5916,15 @@ internal partial class ExpressionBinder {
                 case bve is BoundVariableExpression {
                     let declaredType = bve.Variable.Type
                     var effectiveType = bve.Type
-                    if useEffectiveNullability && effectiveType.TryGetStatedNullableUnderlying(
-                        out var nullableRefUnderlying
-                    ) &&
+                    if useEffectiveNullability &&
+                        effectiveType.TryGetStatedNullableUnderlying(out var nullableRefUnderlying) &&
                         !effectiveType.IsValueType &&
                         binderCtx != nil &&
                         binderCtx.HasNonNullByRefValue(bve.Variable) {
                         effectiveType = nullableRefUnderlying
                     }
-                    let unboxesToValueType = bve.NarrowedType != nil && !ReflectionMetadataEmitter.IsValueTypeSymbol(
-                        declaredType
-                    ) &&
+                    let unboxesToValueType = bve.NarrowedType != nil &&
+                        !ReflectionMetadataEmitter.IsValueTypeSymbol(declaredType) &&
                         !MemberLookupHandleQueries.IsImportedValueType(declaredType) &&
                         (
                             ReflectionMetadataEmitter.IsValueTypeSymbol(effectiveType) ||
@@ -6014,10 +5998,8 @@ internal partial class ExpressionBinder {
                         TryGetReadOnlyAddressTarget(conditional.WhenFalse, out variable, ownReceiver)
                 }
                 case BoundVariableExpression{Variable: {IsReadOnly: true}} readOnly
-                when RefCapabilities.IsReadOnlyStorage(readOnly) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                    readOnly,
-                    ownReceiver
-                ) {
+                when RefCapabilities.IsReadOnlyStorage(readOnly) ||
+                    RefCapabilities.IsCapturedValueTypeReceiverStorage(readOnly, ownReceiver) {
                     variable = readOnly.Variable
                     return true
                 }
@@ -6364,9 +6346,9 @@ internal partial class ExpressionBinder {
             if !TryGetUnifiedBranchySyntax(argument, out var branchySyntax) {
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
-            if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(
-                targetType
-            ) {
+            if targetType == TypeSymbol.Error ||
+                targetType == TypeSymbol.Void ||
+                TypeSymbol.ContainsTypeParameter(targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
             if !CanTargetDependentBlockArgument(branchySyntax, targetType) {
@@ -6567,9 +6549,9 @@ internal partial class ExpressionBinder {
             }
             return (argumentIndex int32) -> {
                 let sourceIndex = argumentIndex - argumentOffset
-                return sourceIndex >= 0 && sourceIndex < arguments.Count && ClrOverloadResolution.IsMethodGroupArgument(
-                    arguments[sourceIndex]
-                )
+                return sourceIndex >= 0 &&
+                    sourceIndex < arguments.Count &&
+                    ClrOverloadResolution.IsMethodGroupArgument(arguments[sourceIndex])
             }
         }
 
@@ -6652,9 +6634,8 @@ internal partial class ExpressionBinder {
             } else {
                 typeof(System.Threading.Tasks.Task[object]).GetGenericTypeDefinition()
             }
-            let targetOpenTask = if projected.Assembly != typeof(object).Assembly && projected.Assembly.GetType(
-                openTask.FullName!!
-            ) is {} foreignOpenTask {
+            let targetOpenTask = if projected.Assembly != typeof(object).Assembly &&
+                projected.Assembly.GetType(openTask.FullName!!) is {} foreignOpenTask {
                 foreignOpenTask
             } else {
                 openTask
@@ -7035,11 +7016,8 @@ internal partial class ExpressionBinder {
                 }
                 let typeArguments = ImmutableArray.CreateBuilder[TypeSymbol](candidate.TypeParameters.Length)
                 for typeParameter in candidate.TypeParameters {
-                    if !substitution.TryGetValue(typeParameter, out var typeArgument) || !Binder.SatisfiesConstraint(
-                        typeArgument,
-                        typeParameter,
-                        substitution
-                    ) {
+                    if !substitution.TryGetValue(typeParameter, out var typeArgument) ||
+                        !Binder.SatisfiesConstraint(typeArgument, typeParameter, substitution) {
                         return false
                     }
                     typeArguments.Add(typeArgument)

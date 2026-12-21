@@ -248,9 +248,8 @@ internal struct EffectiveType {
                 return false
             }
             if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
-                return leftArray.Rank == rightArray.Rank && NullabilityImportAdapter.IsElementDeclaredNullable(
-                    leftArray
-                ) ==
+                return leftArray.Rank == rightArray.Rank &&
+                    NullabilityImportAdapter.IsElementDeclaredNullable(leftArray) ==
                 NullabilityImportAdapter.IsElementDeclaredNullable(rightArray) &&
                     HasSameProjectedNullability(leftArray.ElementType, rightArray.ElementType)
             }

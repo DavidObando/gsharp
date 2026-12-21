@@ -410,7 +410,7 @@ class GSharpProjectTransformerTests {
         let sourceProject = Path.Combine(scratch.Path, "Malformed.csproj")
         File.WriteAllText(sourceProject, "<Project><PropertyGroup></Project>")
         Assert.Throws[XmlException](
-            func () object? {
+            func() object? {
                 return GSharpProjectTransformer.Transform(
                     sourceProject,
                     scratch.Path,

@@ -183,7 +183,7 @@ stderr:
     func Invoke(assembly Assembly, name string) object? -> assembly
         .GetTypes()
         .SelectMany(
-            func (t Type) IEnumerable[MethodInfo] {
+            func(t Type) IEnumerable[MethodInfo] {
                 return t.GetMethods(
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
                 )
@@ -303,7 +303,9 @@ stderr:
 
     private func DescribeType(type Type) string {
         if type.IsGenericType {
-            return type.Name.Split('`')[0] + "<" + string.Join(",", type.GetGenericArguments().Select(DescribeType)) +
+            return type.Name.Split('`')[0] +
+                "<" +
+                string.Join(",", type.GetGenericArguments().Select(DescribeType)) +
                 ">"
         }
         return type.Name

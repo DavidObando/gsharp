@@ -281,12 +281,8 @@ internal shared class ValidateCommand {
         index = -1
         count = 0
         let parts = (value ?? string.Empty).Split('/')
-        return parts.Length == 2 && int32.TryParse(
-            parts[0],
-            NumberStyles.Integer,
-            CultureInfo.InvariantCulture,
-            out index
-        ) &&
+        return parts.Length == 2 &&
+            int32.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out index) &&
             int32.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out count) &&
             count > 0 &&
             index >= 1 &&
@@ -302,9 +298,8 @@ internal shared class ValidateCommand {
             let passthrough = options.PassthroughAppIdPrefixes.Any(
                 (prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal)
             )
-            let excluded = passthrough || options.ExcludeAppIdPrefixes.Any(
-                (prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal)
-            )
+            let excluded = passthrough ||
+                options.ExcludeAppIdPrefixes.Any((prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal))
             if excluded {
                 options.ExcludedProjectPaths.Add(app.ProjectPath)
                 if passthrough {

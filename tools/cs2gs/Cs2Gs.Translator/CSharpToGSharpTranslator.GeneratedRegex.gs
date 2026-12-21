@@ -132,10 +132,12 @@ partial class CSharpToGSharpTranslator {
             for var index = 0; index < mapped.Count; index++ {
                 let attribute = mapped[index]
                 let methodTarget = attribute.Target == nil || attribute.Target == "method"
-                if data == nil || !methodTarget || !this.IsWellKnownAttribute(
-                    mappedTypes[index],
-                    CSharpToGSharpTranslator.GeneratedRegexAttributeName
-                ) {
+                if data == nil ||
+                    !methodTarget ||
+                    !this.IsWellKnownAttribute(
+                        mappedTypes[index],
+                        CSharpToGSharpTranslator.GeneratedRegexAttributeName
+                    ) {
                     result.Add(attribute)
                     continue
                 }

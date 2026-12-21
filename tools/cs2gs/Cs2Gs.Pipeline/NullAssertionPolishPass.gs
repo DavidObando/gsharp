@@ -332,7 +332,7 @@ shared class NullAssertionPolishPass {
                     .Where(File.Exists)
                     .Distinct(StringComparer.Ordinal)
                     .ToDictionary(
-                        func (f string) string {
+                        func(f string) string {
                             return f
                         },
                         File.ReadAllText,
@@ -429,16 +429,15 @@ shared class NullAssertionPolishPass {
         if ownedByFullPath.TryGetValue(normalized, out var owned) || ownedByFullPath.TryGetValue(canonical, out owned) {
             return owned
         }
-        if string.IsNullOrEmpty(strippableRoot) || !normalized.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) ||
+        if string.IsNullOrEmpty(strippableRoot) ||
+            !normalized.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(normalized) {
             return nil
         }
         let root = Path.GetFullPath(strippableRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar
         let canonicalRoot = CanonicalizePath(root.TrimEnd(Path.DirectorySeparatorChar)) + Path.DirectorySeparatorChar
-        return if normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) || canonical.StartsWith(
-            canonicalRoot,
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        return if normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
+            canonical.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase) {
             normalized
         } else {
             default(string?)

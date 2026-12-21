@@ -92,10 +92,9 @@ internal shared class EditorConfigSeverityReader {
                 continue
             }
             let (key, value) = SplitKeyValue(line)
-            if key == nil || value == nil || !key.StartsWith(
-                "dotnet_diagnostic.",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            if key == nil ||
+                value == nil ||
+                !key.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase) ||
                 !key.EndsWith(".severity", StringComparison.OrdinalIgnoreCase) {
                 continue
             }

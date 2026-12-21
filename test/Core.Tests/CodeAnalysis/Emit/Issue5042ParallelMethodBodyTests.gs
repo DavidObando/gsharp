@@ -264,29 +264,30 @@ func Run() int32 {
             Enumerable
                 .Range(0, 64)
                 .Select(
-                    (index int32) -> "func F$index(x int32) int32 {\nvar result = x\n" + string.Concat(
-                        Enumerable.Range(0, 96).Select((_ int32) -> "result = result + $index\n")
-                    ) +
+                    (index int32) -> "func F$index(x int32) int32 {\nvar result = x\n" +
+                        string.Concat(Enumerable.Range(0, 96).Select((_ int32) -> "result = result + $index\n")) +
                         "return result\n}\n"
                 )
         )
 
-        private func IndependentLambdas() string -> "func LoweringHost() {\n" + string.Concat(
-            Enumerable
-                .Range(0, 32)
-                .Select(
-                    (index int32) ->
-                    "let f$index = func(x int32) int32 {\n" + string.Concat(
-                        Enumerable
-                            .Range(0, 64)
-                            .Select(
-                                (value int32) ->
-                                "if x < -$value { return $value }\n"
-                            )
-                    ) +
-                        "return x\n}\n"
-                )
-        ) +
+        private func IndependentLambdas() string -> "func LoweringHost() {\n" +
+            string.Concat(
+                Enumerable
+                    .Range(0, 32)
+                    .Select(
+                        (index int32) ->
+                        "let f$index = func(x int32) int32 {\n" +
+                            string.Concat(
+                                Enumerable
+                                    .Range(0, 64)
+                                    .Select(
+                                        (value int32) ->
+                                        "if x < -$value { return $value }\n"
+                                    )
+                            ) +
+                            "return x\n}\n"
+                    )
+            ) +
             "}\n"
     }
 }

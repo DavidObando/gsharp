@@ -127,7 +127,7 @@ public static class Probe
             Controls,
             (assembly Assembly) -> {
                 let exception = Assert.Throws[TargetInvocationException](
-                    func () object? {
+                    func() object? {
                         return Invoke(assembly, "Run")
                     }
                 )
@@ -231,9 +231,7 @@ public static class Probe
         let source = `#nullable enable
 using System;
 using GSharp.Core.CodeAnalysis.Binding;
-namespace Issue4770;` + record.ToFullString() + callback.ToFullString() +
-            "public static class Helper\n{" +
-            implementation.ToFullString() + `}
+namespace Issue4770;` + record.ToFullString() + callback.ToFullString() + "public static class Helper\n{" + implementation.ToFullString() + `}
 public class Holder
 {
     private readonly TryGetFunctionLiteralDelegate tryGetFunctionLiteral;
@@ -370,7 +368,9 @@ public static class Probe
                 Assert.False(verified.TimedOut, verified.Output)
                 Assert.True(verified.ExitCode == 0, verified.Output)
                 this.output.WriteLine(
-                    Path.GetFileName(path) + " strict ILVerify exit=" + verified.ExitCode.ToString() +
+                    Path.GetFileName(path) +
+                        " strict ILVerify exit=" +
+                        verified.ExitCode.ToString() +
                         "\n" +
                         verified.Output
                 )
@@ -464,7 +464,7 @@ public static class Classifier
             }
             let methods = csFiles
                 .SelectMany(
-                    func (path string) IEnumerable[MethodDeclarationSyntax] {
+                    func(path string) IEnumerable[MethodDeclarationSyntax] {
                         return CSharpSyntaxTree
                             .ParseText(File.ReadAllText(path))
                             .GetRoot()
@@ -475,7 +475,7 @@ public static class Classifier
                 )
                 .GroupBy((method MethodDeclarationSyntax) -> method.Identifier.ValueText)
                 .ToDictionary(
-                    func (group IGrouping[string, MethodDeclarationSyntax]) string {
+                    func(group IGrouping[string, MethodDeclarationSyntax]) string {
                         return group.Key
                     },
                     (group IGrouping[string, MethodDeclarationSyntax]) -> group.ToArray(),
@@ -492,9 +492,8 @@ public static class Classifier
                 let method = Assert.Single(methods[name])
                 selected.Add(name, method)
                 for invocation in method.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                    if invocation.Expression is IdentifierNameSyntax identifier && methods.ContainsKey(
-                        identifier.Identifier.ValueText
-                    ) {
+                    if invocation.Expression is IdentifierNameSyntax identifier &&
+                        methods.ContainsKey(identifier.Identifier.ValueText) {
                         pending.Enqueue(identifier.Identifier.ValueText)
                     }
                 }

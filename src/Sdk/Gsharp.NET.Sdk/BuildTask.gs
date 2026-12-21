@@ -278,10 +278,11 @@ open class BuildTask : Task, ICancelableTask {
         let outputName = (this.OutputName ?? string.Empty)
         let tempOutputPath = (this.TempOutputPath ?? string.Empty)
         let targetFramework = (this.TargetFramework ?? string.Empty)
-        if string.IsNullOrEmpty(gsharpCompilerFullPath) || string.IsNullOrEmpty(outputPath) || string.IsNullOrEmpty(
-            outputName
-        ) ||
-            string.IsNullOrEmpty(tempOutputPath) || string.IsNullOrEmpty(targetFramework) {
+        if string.IsNullOrEmpty(gsharpCompilerFullPath) ||
+            string.IsNullOrEmpty(outputPath) ||
+            string.IsNullOrEmpty(outputName) ||
+            string.IsNullOrEmpty(tempOutputPath) ||
+            string.IsNullOrEmpty(targetFramework) {
             this.Log.LogError(
                 "BuildTask requires GsharpCompilerFullPath, OutputPath, OutputName, TempOutputPath, and TargetFramework."
             )
@@ -710,7 +711,8 @@ open class BuildTask : Task, ICancelableTask {
         /// Parses an MSBuild bool-style property value. Accepts the canonical
         /// `"true"` / `"false"` spellings (case-insensitive) and treats
         /// empty / null / unrecognized values as `false`.
-        private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) && bool.TryParse(value, out var b) &&
+        private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) &&
+            bool.TryParse(value, out var b) &&
             b
 
         /// Resolves whether directory-independent source/PDB paths are enabled
@@ -751,18 +753,12 @@ open class BuildTask : Task, ICancelableTask {
                     continue
                 }
                 let rawValue = entry.Substring(eq + 1).Trim()
-                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    rawValue,
-                    "true",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase) ||
                     rawValue == "1" {
                     enabled = true
-                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    rawValue,
-                    "false",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawValue, "false", StringComparison.OrdinalIgnoreCase) ||
                     rawValue == "0" {
                     enabled = false
                 }

@@ -163,9 +163,8 @@ internal class AssemblyAttributeEmitter {
         let userDeclaredAttributeTypeNames = this.EmitUserAssemblyAttributes(assemblyHandle)
         // 1. AssemblyInformationalVersionAttribute — carries the full NuGet
         // version string including pre-release suffix.
-        if !string.IsNullOrEmpty(this.emitCtx.AssemblyVersionOverride) && !userDeclaredAttributeTypeNames.Contains(
-            "System.Reflection.AssemblyInformationalVersionAttribute"
-        ) {
+        if !string.IsNullOrEmpty(this.emitCtx.AssemblyVersionOverride) &&
+            !userDeclaredAttributeTypeNames.Contains("System.Reflection.AssemblyInformationalVersionAttribute") {
             this.attrEncoder.EmitStringAttribute(
                 assemblyHandle,
                 "System.Reflection.AssemblyInformationalVersionAttribute",
@@ -173,9 +172,8 @@ internal class AssemblyAttributeEmitter {
                 this.emitCtx.AssemblyVersionOverride!!
             )
         }
-        if !string.IsNullOrEmpty(this.emitCtx.TargetFrameworkMoniker) && !userDeclaredAttributeTypeNames.Contains(
-            "System.Runtime.Versioning.TargetFrameworkAttribute"
-        ) {
+        if !string.IsNullOrEmpty(this.emitCtx.TargetFrameworkMoniker) &&
+            !userDeclaredAttributeTypeNames.Contains("System.Runtime.Versioning.TargetFrameworkAttribute") {
             this.attrEncoder.EmitStringAttribute(
                 assemblyHandle,
                 "System.Runtime.Versioning.TargetFrameworkAttribute",

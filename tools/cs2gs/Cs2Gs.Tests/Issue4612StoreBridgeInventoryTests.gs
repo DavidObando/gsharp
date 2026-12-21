@@ -142,7 +142,7 @@ open class Issue4612StoreBridgeInventoryTests {
         Assert.True(coreCalls >= 1, "expected ForgiveNullableReferenceValueCore to be called")
         let expected = SortedDictionary[string, int32](
             NotStoreBridges.ToDictionary(
-                func (entry KeyValuePair[string, (Count int32, Reason string)]) string {
+                func(entry KeyValuePair[string, (Count int32, Reason string)]) string {
                     return entry.Key
                 },
                 (entry KeyValuePair[string, (Count int32, Reason string)]) -> entry.Value.Count
@@ -335,8 +335,9 @@ open class Issue4612StoreBridgeInventoryTests {
             } else {
                 site
             }
-            for var node GSharpSyntaxNode? = expression.Parent; node != nil &&
-                !(node is GSharpStatementSyntax); node = node!!.Parent {
+            for var node GSharpSyntaxNode? = expression.Parent;
+                node != nil && !(node is GSharpStatementSyntax);
+                node = node!!.Parent {
                 if node is GSharpCallExpressionSyntax invocation &&
                     (invocation.Identifier.Text is "ReportStoreBridge" or "ReportForgivenStoreBridge") {
                     return invocation.Arguments.Count > 2 && invocation.Arguments[2] == expression

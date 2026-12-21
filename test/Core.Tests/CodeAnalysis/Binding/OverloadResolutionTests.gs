@@ -371,7 +371,7 @@ open class OverloadResolutionTests {
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Identity", BindingFlags.Public | BindingFlags.Static)
         let seen = List[Type]()
-        let Project = func (t Type) Type {
+        let Project = func(t Type) Type {
             seen.Add(t)
             return t
         }
@@ -911,7 +911,7 @@ open class OverloadResolutionTests {
             .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IB", BindingFlags.Public | BindingFlags.Static)
         let candidates = []MethodInfo{takeIA!!, takeIB!!}
-        let RunFor = func (wantInterface Type, expectedName string, iterations int32, errors List[Exception]) {
+        let RunFor = func(wantInterface Type, expectedName string, iterations int32, errors List[Exception]) {
             for var i = 0; i < iterations; i++ {
                 try {
                     let result = ClrOverloadResolution.Resolve(

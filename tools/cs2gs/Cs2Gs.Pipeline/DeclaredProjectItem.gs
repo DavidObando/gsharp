@@ -235,10 +235,8 @@ internal shared class DeclaredProjectItems {
             }
             var path string? = targetPath as string
             if path != nil && path.Length > 0 {
-                if generatedProjectPaths != nil && generatedProjectPaths.TryGetValue(
-                    Path.GetFullPath(path),
-                    out var generatedPath
-                ) {
+                if generatedProjectPaths != nil &&
+                    generatedProjectPaths.TryGetValue(Path.GetFullPath(path), out var generatedPath) {
                     path = generatedPath
                 }
                 element.SetAttributeValue(XName?("Include")!!, Path.GetRelativePath(generatedProjectDirectory, path))

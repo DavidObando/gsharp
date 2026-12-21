@@ -661,10 +661,8 @@ internal shared class RoslynAnalyzerApiMap {
     /// @returns True for Microsoft.CodeAnalysis and its descendants.
     func IsRoslynNamespace(namespaceName string?) bool -> namespaceName != nil &&
         (
-            namespaceName == "Microsoft.CodeAnalysis" || namespaceName.StartsWith(
-                "Microsoft.CodeAnalysis.",
-                StringComparison.Ordinal
-            )
+            namespaceName == "Microsoft.CodeAnalysis" ||
+                namespaceName.StartsWith("Microsoft.CodeAnalysis.", StringComparison.Ordinal)
         )
 
     /// Maps a Roslyn namespace to its G# counterpart for import rewriting.

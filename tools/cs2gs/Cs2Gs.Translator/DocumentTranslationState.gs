@@ -937,7 +937,8 @@ internal class ProjectedBareContractKeyComparer : IEqualityComparer[
         y(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
     ) bool -> SymbolEqualityComparer
         .IncludeNullability
-        .Equals(x.Pattern, y.Pattern) && SymbolEqualityComparer.Default.Equals(x.TargetTp, y.TargetTp) &&
+        .Equals(x.Pattern, y.Pattern) &&
+        SymbolEqualityComparer.Default.Equals(x.TargetTp, y.TargetTp) &&
         SymbolEqualityComparer.Default.Equals(x.TargetType, y.TargetType)
 
     func GetHashCode(

@@ -32,14 +32,15 @@ internal partial class MethodBodyEmitter {
                 } else {
                     this.outer.memberRefs.GetFieldReference(field)
                 }
-                declaringType = access.StaticContainerType ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    Invariant.Required(
-                        field.DeclaringType,
-                        "instance fields have a declaring type",
-                        expression: "field.DeclaringType"
-                    ),
-                    NullabilityFreeReason.TypeStructure
-                )
+                declaringType = access.StaticContainerType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        Invariant.Required(
+                            field.DeclaringType,
+                            "instance fields have a declaring type",
+                            expression: "field.DeclaringType"
+                        ),
+                        NullabilityFreeReason.TypeStructure
+                    )
             }
             default {
                 throw InvalidOperationException("Persistent field identity requires a resolved instance field.")

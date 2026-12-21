@@ -103,7 +103,7 @@ shared class GSharpAnalyzerVerifier {
         let compilation = Compilation(trees.ToArray())
         let compileErrors = trees
             .SelectMany(
-                func (t SyntaxTree) IEnumerable[Diagnostic] {
+                func(t SyntaxTree) IEnumerable[Diagnostic] {
                     return t.Diagnostics
                 }
             )

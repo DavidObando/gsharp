@@ -13,7 +13,8 @@ Console.WriteLine("pid=" + Environment.ProcessId.ToString())
 Console.WriteLine("modifiable=" + Environment.GetEnvironmentVariable("DOTNET_MODIFIABLE_ASSEMBLIES"))
 while iteration < 6000 {
     Console.WriteLine(
-        "values=" + LocalValue().ToString() +
+        "values=" +
+            LocalValue().ToString() +
             "," +
             Values.Current().ToString() +
             "," +

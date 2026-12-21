@@ -381,11 +381,8 @@ internal shared class MetadataNullability {
                 arrayState
             )
         } else if core is ConstructedMetadataTypeSymbol constructed {
-            if constructed.TypeArguments.Length == 1 && set.IsWellKnown(
-                constructed.Definition.Module,
-                constructed.Definition.Handle,
-                SpecialType.Nullable
-            ) {
+            if constructed.TypeArguments.Length == 1 &&
+                set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
                 let appliedUnderlying = ApplyPositionSubstitutedCore(
                     set,
                     constructed.TypeArguments[0],

@@ -164,9 +164,10 @@ class BoundStructLiteralExpression : BoundExpression {
             let defaultConstructor = imported.GetConstructor(Type.EmptyTypes)
             if ReflectionMetadataEmitter.IsUserGenericTypeReference(StructType) ||
                 (
-                    defaultConstructor != nil && !Initializers.Any(
-                        (initializer BoundFieldInitializer) -> initializer.Property is {HasSetter: false}
-                    )
+                    defaultConstructor != nil &&
+                        !Initializers.Any(
+                            (initializer BoundFieldInitializer) -> initializer.Property is {HasSetter: false}
+                        )
                 ) {
                 return defaultConstructor
             }
@@ -204,7 +205,8 @@ class BoundStructLiteralExpression : BoundExpression {
                 CanWriteInitializerField(initializer.FieldDeclaringType ?? StructType, field) ||
                 IsInTypeZeroInitializer(initializer) ||
                 (
-                    IsZeroInitialization && !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
+                    IsZeroInitialization &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
                         StructType.GetDefinitionField(field) != nil
                 ) ||
                 (CallsPrimaryConstructor && GetPrimaryMember(StructType, field.Name) == field) {
@@ -294,10 +296,8 @@ class BoundStructLiteralExpression : BoundExpression {
                 if ctorParameters.Length != parameterCount {
                     continue
                 }
-                if ctorParameters.Length == 1 && ClrTypeUtilities.AreSame(
-                    ctorParameters[0].ParameterType,
-                    importedClrType
-                ) {
+                if ctorParameters.Length == 1 &&
+                    ClrTypeUtilities.AreSame(ctorParameters[0].ParameterType, importedClrType) {
                     continue
                 }
                 return ctor
@@ -351,11 +351,9 @@ class BoundStructLiteralExpression : BoundExpression {
                 let constructor = type.EffectiveExplicitConstructors.FirstOrDefault(
                     (candidate ConstructorSymbol) -> candidate.Parameters.IsEmpty
                 )
-                valid = !checkAccessibility || constructor == nil || AccessibilityChecker.IsAccessible(
-                    constructor.Function.Accessibility,
-                    type,
-                    currentFunction
-                )
+                valid = !checkAccessibility ||
+                    constructor == nil ||
+                    AccessibilityChecker.IsAccessible(constructor.Function.Accessibility, type, currentFunction)
             }
             if valid &&
                 UsesPrimaryConstructor(type) &&
@@ -382,7 +380,8 @@ class BoundStructLiteralExpression : BoundExpression {
                     )
                     if missingDeclarationShape ||
                         parameter.Type.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
-                        ConversionMetadataHelpers.IsAnyArrayType(parameter.Type) && zero == nil {
+                        ConversionMetadataHelpers.IsAnyArrayType(parameter.Type) &&
+                        zero == nil {
                         valid = false
                         break
                     }
@@ -464,12 +463,14 @@ class BoundStructLiteralExpression : BoundExpression {
                     if found != nil {
                         return found
                     }
-                    if type.IsData && type.IsClass && TypeMemberModel.TryGetInheritedDataPositionalProperty(
-                        type,
-                        parameter,
-                        out var inheritedProperty,
-                        out _
-                    ) {
+                    if type.IsData &&
+                        type.IsClass &&
+                        TypeMemberModel.TryGetInheritedDataPositionalProperty(
+                            type,
+                            parameter,
+                            out var inheritedProperty,
+                            out _
+                        ) {
                         return inheritedProperty
                     }
                     return nil

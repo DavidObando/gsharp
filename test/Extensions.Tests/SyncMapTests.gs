@@ -70,7 +70,7 @@ open class SyncMapTests {
     func Update_NullProjection_Throws() {
         let m = SyncMap[string, int32]()
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return m.Update("k", default((int32) -> int32))
             }
         )

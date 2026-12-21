@@ -28,7 +28,8 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         Directory.CreateDirectory(directory)
         File.WriteAllText(
             Path.Combine(directory, "Directory.Build.props"),
-            "<Project><PropertyGroup><PathMap>" + SecurityElement.Escape(directory) +
+            "<Project><PropertyGroup><PathMap>" +
+                SecurityElement.Escape(directory) +
                 "=/fixture</PathMap></PropertyGroup></Project>"
         )
         File.WriteAllText(Path.Combine(directory, "Directory.Build.targets"), "<Project />")
@@ -140,18 +141,16 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         for file in Directory
             .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Where(
-                (path string) -> path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(
-                    ".gs",
-                    StringComparison.Ordinal
-                ) ||
+                (path string) -> path.EndsWith(".cs", StringComparison.Ordinal) ||
+                    path.EndsWith(".gs", StringComparison.Ordinal) ||
                     path.EndsWith(".dll", StringComparison.Ordinal)
             )
             .OrderBy((path string) -> path, StringComparer.Ordinal) {
             log.WriteLine(
-                "SHA256 " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) + " " + Path.GetRelativePath(
-                    directory,
-                    file
-                )
+                "SHA256 " +
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) +
+                    " " +
+                    Path.GetRelativePath(directory, file)
             )
         }
         let result = Run("build", Path.Combine(consumer, "Consumer.gsproj"), "-c", "Release", "-nr:false", "-v:q")
@@ -165,10 +164,8 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
             .ToArray()
         let rootReferences = response
             .Where(
-                (line string) -> line.StartsWith("/r:", StringComparison.Ordinal) && line.EndsWith(
-                    "Root.dll",
-                    StringComparison.Ordinal
-                )
+                (line string) -> line.StartsWith("/r:", StringComparison.Ordinal) &&
+                    line.EndsWith("Root.dll", StringComparison.Ordinal)
             )
             .ToArray()
         Assert.NotEmpty(rootReferences)
@@ -177,10 +174,8 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         }
         Assert.Contains(
             response,
-            (line string) -> line.StartsWith("/r:", StringComparison.Ordinal) && line.EndsWith(
-                "Leaf.dll",
-                StringComparison.Ordinal
-            )
+            (line string) -> line.StartsWith("/r:", StringComparison.Ordinal) &&
+                line.EndsWith("Leaf.dll", StringComparison.Ordinal)
         )
         let image = Path.Combine(consumer, "bin", "Release", targetFramework, "Consumer.dll")
         Assert.True(File.Exists(image))

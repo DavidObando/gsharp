@@ -91,9 +91,11 @@ public ` + "${(if reabstract { "abstract " } else { "" })}" + `class Bridge : Co
                     .Select((type Type) -> type.FullName!!)
                     .ToArray()
                 this.output.WriteLine(
-                    "Imported setter modreq=[" + string.Join(",", expectedModifiers) +
+                    "Imported setter modreq=[" +
+                        string.Join(",", expectedModifiers) +
                         "]; emitted setter modreq=[" +
-                        string.Join(",", actualModifiers) + "]"
+                        string.Join(",", actualModifiers) +
+                        "]"
                 )
                 Assert.Equal(expectedModifiers, actualModifiers)
             } catch (exception Exception) {
@@ -191,11 +193,12 @@ public class Driver {
             let method = metadata.GetMethodDefinition(handle)
             if metadata.GetString(method.Name) == "set_Value" {
                 this.output.WriteLine(
-                    "Actual set_Value: " + method.Attributes.ToString() +
+                    "Actual set_Value: " +
+                        method.Attributes.ToString() +
                         "; RVA=" +
-                        method.RelativeVirtualAddress.ToString() + "; signature=" + Convert.ToHexString(
-                        metadata.GetBlobBytes(method.Signature)
-                    )
+                        method.RelativeVirtualAddress.ToString() +
+                        "; signature=" +
+                        Convert.ToHexString(metadata.GetBlobBytes(method.Signature))
                 )
             }
         }

@@ -767,10 +767,8 @@ internal partial class MethodBodyEmitter {
                 var owner TypeSymbol? = nil
                 if receiverType != nil {
                     var imported = MemberLookup.GetProjectionReceiverImportedType(receiverType)
-                    if imported == nil && MemberLookup.TryGetSymbolicOpenReceiverView(
-                        receiverType,
-                        out var symbolicReceiver
-                    ) {
+                    if imported == nil &&
+                        MemberLookup.TryGetSymbolicOpenReceiverView(receiverType, out var symbolicReceiver) {
                         imported = symbolicReceiver
                     }
                     if imported != nil {
@@ -928,7 +926,8 @@ internal partial class MethodBodyEmitter {
             return
         }
         // Try int ctor for small whole values.
-        if canUseWholeValue && decimal.Truncate(value) == value &&
+        if canUseWholeValue &&
+            decimal.Truncate(value) == value &&
             value >= decimal(int32.MinValue) &&
             value <= decimal(int32.MaxValue) {
             let asInt = int32(value)
@@ -939,7 +938,8 @@ internal partial class MethodBodyEmitter {
             return
         }
         // Try long ctor.
-        if canUseWholeValue && decimal.Truncate(value) == value &&
+        if canUseWholeValue &&
+            decimal.Truncate(value) == value &&
             value >= decimal(int64.MinValue) &&
             value <= decimal(int64.MaxValue) {
             let asLong = int64(value)
@@ -1336,9 +1336,8 @@ internal partial class MethodBodyEmitter {
                     out var importedClrTypeForCtorCheck
                 ) &&
                 (
-                    importedClrTypeForCtorCheck.GetConstructor(Type.EmptyTypes) == nil || literal.Initializers.Any(
-                        (init BoundFieldInitializer) -> init.Property is {HasSetter: false}
-                    )
+                    importedClrTypeForCtorCheck.GetConstructor(Type.EmptyTypes) == nil ||
+                        literal.Initializers.Any((init BoundFieldInitializer) -> init.Property is {HasSetter: false})
                 ) {
                 this.EmitImportedPositionalRecordLiteral(literal, importedClrTypeForCtorCheck)
                 return
@@ -1685,9 +1684,8 @@ internal partial class MethodBodyEmitter {
         // Issue #6248: a non-nullable value-type receiver cannot be nil, and
         // `brtrue` over a struct/value slot fails IL verification or tests
         // falsy zero bits. Capture the receiver once and emit the access unconditionally.
-        if nc.Receiver.Type is not FunctionPointerTypeSymbol && ReflectionMetadataEmitter.IsNonNullableValueType(
-            nc.Receiver.Type
-        ) {
+        if nc.Receiver.Type is not FunctionPointerTypeSymbol &&
+            ReflectionMetadataEmitter.IsNonNullableValueType(nc.Receiver.Type) {
             this.EmitExpression(nc.Receiver)
             this.EmitStoreVariable(nc.Capture)
             this.EmitExpression(nc.WhenNotNull)
@@ -2019,9 +2017,8 @@ internal partial class MethodBodyEmitter {
         // referenced through a MemberRef parented at the construction's
         // TypeSpec; everything else is the bare MethodDef.
         var callTokenToEmit EntityHandle
-        if call.StaticGenericInterfaceOwnerType != nil && ReflectionMetadataEmitter.IsUserGenericInterfaceReference(
-            call.StaticGenericInterfaceOwnerType
-        ) {
+        if call.StaticGenericInterfaceOwnerType != nil &&
+            ReflectionMetadataEmitter.IsUserGenericInterfaceReference(call.StaticGenericInterfaceOwnerType) {
             // The substituted method is not in the handle cache, so this
             // resolves without the generic-struct/cache lookups below.
             callTokenToEmit = this
@@ -2531,7 +2528,8 @@ internal partial class MethodBodyEmitter {
                 return true
             }
             if DeclarationBinder.TryGetRankOneNonSzArrayElementType(coreType, out var nonSzElement) &&
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(coreType, out var rankOneClr) && rankOneClr.IsArray {
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(coreType, out var rankOneClr) &&
+                rankOneClr.IsArray {
                 arrayType = MemberLookup.ConstructRankOneNonSzArray(nonSzElement, rankOneClr)
                 elementType = nonSzElement
                 rank = 1
@@ -2589,7 +2587,8 @@ internal partial class MethodBodyEmitter {
             if receiverType != nil && receiverType.StripTopLevelPlatform() is TypeParameterSymbol typeParameter {
                 return typeParameter
             }
-            if receiverType != nil && receiverType.TryGetStatedNullableUnderlying(out var underlying) &&
+            if receiverType != nil &&
+                receiverType.TryGetStatedNullableUnderlying(out var underlying) &&
                 underlying is TypeParameterSymbol underlyingTp {
                 return underlyingTp
             }

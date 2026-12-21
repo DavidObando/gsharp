@@ -147,7 +147,7 @@ internal partial class ExpressionBinder {
                 let beforeDefaultArm = CaptureExpressionNarrowingFrames()
                 let postHeaderSnapshot = CaptureNarrowingBindSnapshot()
                 var defaultExitSnapshot StatementBinder.NarrowingBindSnapshot? = nil
-                let bindDefaultResult = func () BoundExpression {
+                let bindDefaultResult = func() BoundExpression {
                     var unwrappedDefault = armSyntax.Result
                     while unwrappedDefault is ParenthesizedExpressionSyntax parenthesizedDefault {
                         unwrappedDefault = parenthesizedDefault.Expression
@@ -173,7 +173,7 @@ internal partial class ExpressionBinder {
                 } else {
                     cast[BoundExpression](
                         bindAfterLaterArmTests(
-                            func () {
+                            func() {
                                 for var later = defaultIndex + 1; later < syntax.Arms.Length; later++ {
                                     let laterSyntax = syntax.Arms[later]
                                     if laterSyntax.IsDefault {
@@ -198,7 +198,7 @@ internal partial class ExpressionBinder {
                                 }
                             },
                             false,
-                            func () BoundNode {
+                            func() BoundNode {
                                 return bindDefaultResult()
                             }
                         )
@@ -301,37 +301,38 @@ internal partial class ExpressionBinder {
             boundArmBuilders.Add((armSyntax, pattern, guard_, armResult))
         }
         let unmatchedExit = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
-        let includeUnmatched = !hasDefault && !ExhaustivenessAnalyzer.CoversAllVariants(
-            switchType,
-            boundArmBuilders
-                .Where(
-                    (
-                        a(
-                            Syntax SwitchExpressionArmSyntax,
-                            Pattern BoundPattern?,
-                            Guard BoundExpression?,
-                            Result BoundExpression
-                        )
-                    ) -> a.Guard == nil
+        let includeUnmatched = !hasDefault &&
+            !ExhaustivenessAnalyzer.CoversAllVariants(
+                switchType,
+                boundArmBuilders
+                    .Where(
+                        (
+                            a(
+                                Syntax SwitchExpressionArmSyntax,
+                                Pattern BoundPattern?,
+                                Guard BoundExpression?,
+                                Result BoundExpression
+                            )
+                        ) -> a.Guard == nil
+                    )
+                    .Select(
+                        (
+                            a(
+                                Syntax SwitchExpressionArmSyntax,
+                                Pattern BoundPattern?,
+                                Guard BoundExpression?,
+                                Result BoundExpression
+                            )
+                        ) -> a.Pattern
+                    ),
+                $scope.GetDeclaredStructs(),
+                $scope.ConsumerAssemblyName,
+                CanAccessProtectedClrNestedType,
+                (declaringDef MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                    declaringDef,
+                    getCurrentFunction()?.ContainingType
                 )
-                .Select(
-                    (
-                        a(
-                            Syntax SwitchExpressionArmSyntax,
-                            Pattern BoundPattern?,
-                            Guard BoundExpression?,
-                            Result BoundExpression
-                        )
-                    ) -> a.Pattern
-                ),
-            $scope.GetDeclaredStructs(),
-            $scope.ConsumerAssemblyName,
-            CanAccessProtectedClrNestedType,
-            (declaringDef MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
-                declaringDef,
-                getCurrentFunction()?.ContainingType
             )
-        )
         JoinSwitchArmExpressionNarrowingFrames(armExits, boundArmBuilders, unmatchedExit, includeUnmatched)
         if armExitSnapshots.Count > 0 {
             let fallthroughNoMatchSnapshot = CaptureNarrowingBindSnapshot()
@@ -366,9 +367,8 @@ internal partial class ExpressionBinder {
             }
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
         }
-        if deferOnFailure && armResults.Any(
-            (arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)
-        ) &&
+        if deferOnFailure &&
+            armResults.Any((arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)) &&
             armResults.All(
                 (arm BoundExpression) -> arm is not BoundErrorExpression ||
                     IsDeferredBranchyArgumentPlaceholder(arm, out _)
@@ -623,10 +623,8 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 let conversion = Conversion.Classify(armType, candidate)
-                if !conversion.IsImplicit && !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
-                    armType,
-                    candidate
-                ) {
+                if !conversion.IsImplicit &&
+                    !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(armType, candidate) {
                     return false
                 }
             }
@@ -827,10 +825,9 @@ internal partial class ExpressionBinder {
             if object.ReferenceEquals(a, b) {
                 return true
             }
-            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb && object.ReferenceEquals(
-                ta.WithoutNames(),
-                tb.WithoutNames()
-            ) {
+            if a is TupleTypeSymbol ta &&
+                b is TupleTypeSymbol tb &&
+                object.ReferenceEquals(ta.WithoutNames(), tb.WithoutNames()) {
                 return true
             }
             if a is FunctionTypeSymbol fnA &&
@@ -849,9 +846,8 @@ internal partial class ExpressionBinder {
             if object.ReferenceEquals(a, b) {
                 return a
             }
-            if a.TryGetStatedNullableUnderlying(out var aNullable) && b.TryGetStatedNullableUnderlying(
-                out var bNullable
-            ) {
+            if a.TryGetStatedNullableUnderlying(out var aNullable) &&
+                b.TryGetStatedNullableUnderlying(out var bNullable) {
                 return NullableTypeSymbol.Get(PickCanonicalEquivalentCandidate(aNullable, bNullable))
             }
             if a.TryGetPlatformUnderlying(out var aPlatform) && b.TryGetPlatformUnderlying(out var bPlatform) {

@@ -60,9 +60,8 @@ func Main() {
             .TypeDefinitions
             .Select(reader.GetTypeDefinition)
             .Single(
-                (t TypeDefinition) -> reader.GetString(t.Namespace) == "Cli.App" && reader.GetString(
-                    t.Name
-                ) == "PerJobDownloadSettings"
+                (t TypeDefinition) -> reader.GetString(t.Namespace) == "Cli.App" &&
+                    reader.GetString(t.Name) == "PerJobDownloadSettings"
             )
         let implementations = type.GetMethodImplementations().Select(reader.GetMethodImplementation).ToArray()
         Assert.Equal(2, implementations.Length)
@@ -148,7 +147,7 @@ func Main() {
             let method = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     }
                 )

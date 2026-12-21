@@ -32,7 +32,7 @@ func tryLookup(dict map[string, string], key string) string? {
 
 let geom = Sequences.Iterate(
     1,
-    func (n int32) int32 {
+    func(n int32) int32 {
         return n * 2
     }
 )
@@ -41,14 +41,14 @@ let firstHeavyTrio = geom
     .Take(8)
     .Windowed(3)
     .Where(
-        func (w IList[int32]) bool {
+        func(w IList[int32]) bool {
             return sumOf(w) > 50
         }
     )
     .FirstOrNil()
 
 let heavySumText = firstHeavyTrio.Map(
-    func (w IList[int32]) string {
+    func(w IList[int32]) string {
         return sumOf(w).ToString()
     }
 )
@@ -59,10 +59,10 @@ Console.WriteLine("first heavy trio sum: " + heavySumText.OrElse("<absent>"))
 
 let words = Sequences.Of("alpha", "bravo", "charlie", "delta")
 let byInitial = words.ToMap(
-    func (s string) string {
+    func(s string) string {
         return s.Substring(0, 1)
     },
-    func (s string) string {
+    func(s string) string {
         return s
     }
 )
@@ -72,7 +72,7 @@ let absentHit string? = tryLookup(byInitial, "z")
 Console.WriteLine(presentHit.OrElse("<missing>"))
 Console.WriteLine(
     absentHit.OrCompute(
-        func () string {
+        func() string {
             return "<computed default>"
         }
     )
@@ -84,12 +84,12 @@ let streamed = Sequences
     .Range(0, 10)
     .Indexed()
     .Where(
-        func (p(int32, int32)) bool {
+        func(p(int32, int32)) bool {
             return p.Item2 % 2 == 1
         }
     )
     .Select(
-        func (p(int32, int32)) int32 {
+        func(p(int32, int32)) int32 {
             return p.Item2
         }
     )

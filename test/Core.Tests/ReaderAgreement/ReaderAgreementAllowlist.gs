@@ -58,7 +58,7 @@ internal shared class ReaderAgreementAllowlist {
             let excusedReaders = applicable
                 .Where((_ ReaderAgreementAllowlist.Entry, index int32) -> (mask & (1 << index)) != 0)
                 .SelectMany(
-                    func (e ReaderAgreementAllowlist.Entry) IEnumerable[string] {
+                    func(e ReaderAgreementAllowlist.Entry) IEnumerable[string] {
                         return e.Readers
                     }
                 )

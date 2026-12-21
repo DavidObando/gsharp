@@ -107,10 +107,8 @@ public static class Tool
         let forced = TranslateFile(tooling, "Tooling.cs", analyzerApiMode: true)
         Assert.Contains(
             forced,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "MetadataReference",
-                StringComparison.Ordinal
-            ) &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("MetadataReference", StringComparison.Ordinal) &&
                 d.Message!!.Contains("no G# analyzer-API mapping", StringComparison.Ordinal)
         )
         let chosen = TranslateFile(
@@ -168,10 +166,8 @@ public static class Tool
         // The substitution is a declared shape adaptation, never silent.
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "VerifyAnalyzer",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("VerifyAnalyzer", StringComparison.Ordinal)
         )
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         AssertBindsAgainstGsCore(printed)
@@ -492,10 +488,8 @@ public sealed class SampleAnalyzerTests
             let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(printed, "harness.gs"))
             Assert.True(
                 tree.Diagnostics.IsEmpty,
-                "Translated harness should parse cleanly:\n" + string.Join(
-                    "\n",
-                    tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                ) +
+                "Translated harness should parse cleanly:\n" +
+                    string.Join("\n", tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)) +
                     `
 ---
 ` +
@@ -515,10 +509,8 @@ public sealed class SampleAnalyzerTests
                 .ToList()
             Assert.True(
                 errors.Count == 0,
-                "Translated harness should bind against GSharp.Core and the verifier:\n" + string.Join(
-                    "\n",
-                    errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                ) +
+                "Translated harness should bind against GSharp.Core and the verifier:\n" +
+                    string.Join("\n", errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)) +
                     `
 ---
 ` +

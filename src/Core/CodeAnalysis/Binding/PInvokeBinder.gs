@@ -642,10 +642,8 @@ internal shared class PInvokeBinder {
                     }
                 }
                 case "StringMarshalling" {
-                    if named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[StringMarshalling](
-                        value,
-                        out var sm
-                    ) {
+                    if named.Value is {} value &&
+                        KnownAttributes.TryConvertAttributeEnum[StringMarshalling](value, out var sm) {
                         stringMarshalling = sm
                     } else {
                         diagnostics.ReportLibraryImportInvalidStringMarshalling(
@@ -792,10 +790,8 @@ internal shared class PInvokeBinder {
         for named in attr.NamedArguments {
             switch named.Name {
                 case "ArraySubType" {
-                    if named.Value is {} arraySubTypeValue && KnownAttributes.TryConvertAttributeEnum[UnmanagedType](
-                        arraySubTypeValue,
-                        out var ast
-                    ) {
+                    if named.Value is {} arraySubTypeValue &&
+                        KnownAttributes.TryConvertAttributeEnum[UnmanagedType](arraySubTypeValue, out var ast) {
                         if int32(ast) >= 0 && int32(ast) <= 255 {
                             arraySubType = ast
                         } else if unmanagedType is UnmanagedType.LPArray or UnmanagedType.ByValArray {
@@ -806,10 +802,8 @@ internal shared class PInvokeBinder {
                     }
                 }
                 case "SafeArraySubType" {
-                    if named.Value is {} safeArraySubTypeValue && KnownAttributes.TryConvertAttributeEnum[VarEnum](
-                        safeArraySubTypeValue,
-                        out var sast
-                    ) {
+                    if named.Value is {} safeArraySubTypeValue &&
+                        KnownAttributes.TryConvertAttributeEnum[VarEnum](safeArraySubTypeValue, out var sast) {
                         if int32(sast) >= 0 && int32(sast) <= 0x1fffffff {
                             safeArraySubType = sast
                         } else if unmanagedType == UnmanagedType.SafeArray {
@@ -954,7 +948,8 @@ internal shared class PInvokeBinder {
                 // responsibility — the runtime will reinterpret.
                 return paramType == TypeSymbol.Bool ||
                     IsIntegerOrNativeInteger(paramType) ||
-                    DeclarationBinderHandleQueries.IsEnumLikeType(paramType) || paramType == TypeSymbol.Char
+                    DeclarationBinderHandleQueries.IsEnumLikeType(paramType) ||
+                    paramType == TypeSymbol.Char
             }
             case UnmanagedType.SysInt, UnmanagedType.SysUInt {
                 return IsIntegerOrNativeInteger(paramType)

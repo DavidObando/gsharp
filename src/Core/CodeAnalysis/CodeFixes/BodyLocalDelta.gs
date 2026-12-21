@@ -707,12 +707,8 @@ internal shared class BodyLocalDelta {
                     changed = true
                 }
             }
-            if d.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var positionText) && int32.TryParse(
-                positionText,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var lookupPos
-            ) &&
+            if d.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var positionText) &&
+                int32.TryParse(positionText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lookupPos) &&
                 lookupPos >= 0 {
                 if !spanMap.TryMapSpan(TextSpan(lookupPos, 0), out var mappedLookupSpan) {
                     return false

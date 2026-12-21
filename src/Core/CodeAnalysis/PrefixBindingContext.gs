@@ -362,7 +362,7 @@ internal sealed class PrefixCut {
 
         let oldText = oldTree.Text
         let newText = newTree.Text
-        let tryMapOldSpan = func (span TextSpan, out mapped TextSpan) bool {
+        let tryMapOldSpan = func(span TextSpan, out mapped TextSpan) bool {
             var delta = 0
             for var i = 0; i < oldBodies.Count && i < newBodies.Count; i++ {
                 let oldBody = oldBodies[i]
@@ -502,11 +502,8 @@ internal sealed class PrefixCut {
                 return true
             }
             if excludeCallLambdas && outer.Start < next.Span.Start && next.Span.End <= outer.End {
-                if next is ExpressionSyntax nextExpr && PrefixBindingContext.IsFixedSignatureArgument(
-                    this,
-                    nextExpr,
-                    fixedCallSpan
-                ) {
+                if next is ExpressionSyntax nextExpr &&
+                    PrefixBindingContext.IsFixedSignatureArgument(this, nextExpr, fixedCallSpan) {
                     return true
                 }
                 if next is FunctionLiteralExpressionSyntax {
@@ -1394,10 +1391,9 @@ internal shared class PrefixBindingContext {
         if parent is CheckedExpressionSyntax checkedExpr && object.ReferenceEquals(checkedExpr.Expression, current) {
             return parent
         }
-        if includeNamedArguments && parent is NamedArgumentExpressionSyntax named && object.ReferenceEquals(
-            named.Expression,
-            current
-        ) {
+        if includeNamedArguments &&
+            parent is NamedArgumentExpressionSyntax named &&
+            object.ReferenceEquals(named.Expression, current) {
             return parent
         }
         if parent is BlockExpressionSyntax block && object.ReferenceEquals(block.Expression, current) {
@@ -1409,19 +1405,15 @@ internal shared class PrefixBindingContext {
         }
         if parent is IfExpressionSyntax ifExpr &&
             (
-                object.ReferenceEquals(ifExpr.ThenBlock, current) || object.ReferenceEquals(
-                    ifExpr.ElseExpression,
-                    current
-                )
+                object.ReferenceEquals(ifExpr.ThenBlock, current) ||
+                    object.ReferenceEquals(ifExpr.ElseExpression, current)
             ) {
             return parent
         }
         if parent is IfLetExpressionSyntax ifLet &&
             (
-                object.ReferenceEquals(ifLet.ThenBlock, current) || object.ReferenceEquals(
-                    ifLet.ElseExpression,
-                    current
-                )
+                object.ReferenceEquals(ifLet.ThenBlock, current) ||
+                    object.ReferenceEquals(ifLet.ElseExpression, current)
             ) {
             return parent
         }
@@ -1451,38 +1443,32 @@ internal shared class PrefixBindingContext {
             }
             if (parent is IndexAssignmentExpressionSyntax idx && object.ReferenceEquals(idx.Value, current)) ||
                 (
-                    parent is MemberIndexAssignmentExpressionSyntax memIdx && object.ReferenceEquals(
-                        memIdx.Value,
-                        current
-                    )
+                    parent is MemberIndexAssignmentExpressionSyntax memIdx &&
+                        object.ReferenceEquals(memIdx.Value, current)
                 ) ||
                 (parent is FieldAssignmentExpressionSyntax fld && object.ReferenceEquals(fld.Value, current)) ||
                 (
-                    parent is MemberFieldAssignmentExpressionSyntax memFld && object.ReferenceEquals(
-                        memFld.Value,
-                        current
-                    )
+                    parent is MemberFieldAssignmentExpressionSyntax memFld &&
+                        object.ReferenceEquals(memFld.Value, current)
                 ) ||
                 (parent is AssignmentExpressionSyntax assign && object.ReferenceEquals(assign.Expression, current)) ||
                 (
-                    parent is NullCoalescingAssignmentExpressionSyntax nullAssign && object.ReferenceEquals(
-                        nullAssign.Value,
-                        current
-                    )
+                    parent is NullCoalescingAssignmentExpressionSyntax nullAssign &&
+                        object.ReferenceEquals(nullAssign.Value, current)
                 ) ||
                 (
-                    parent is EventSubscriptionExpressionSyntax eventSub && object.ReferenceEquals(
-                        eventSub.Value,
-                        current
-                    )
+                    parent is EventSubscriptionExpressionSyntax eventSub &&
+                        object.ReferenceEquals(eventSub.Value, current)
                 ) {
                 return parent
             }
-            if parent is PropertyInitializerSyntax propInit && object.ReferenceEquals(propInit.Value, current) &&
+            if parent is PropertyInitializerSyntax propInit &&
+                object.ReferenceEquals(propInit.Value, current) &&
                 tree.GetParent(propInit) is ObjectCreationExpressionSyntax objCreation {
                 return objCreation
             }
-            if parent is FieldInitializerSyntax fieldInit && object.ReferenceEquals(fieldInit.Value, current) &&
+            if parent is FieldInitializerSyntax fieldInit &&
+                object.ReferenceEquals(fieldInit.Value, current) &&
                 tree.GetParent(fieldInit) is WithExpressionSyntax withExpr {
                 return withExpr
             }
@@ -1781,7 +1767,9 @@ internal shared class PrefixBindingContext {
             if skipSubtree != nil && object.ReferenceEquals(child, skipSubtree) {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -1901,10 +1889,9 @@ internal shared class PrefixBindingContext {
             return declared && object.ReferenceEquals(token, multiDecl.Identifier)
         }
         if parent is RefArgumentExpressionSyntax refArg {
-            return declared && refArg.DeclarationIdentifier != nil && object.ReferenceEquals(
-                token,
-                refArg.DeclarationIdentifier
-            )
+            return declared &&
+                refArg.DeclarationIdentifier != nil &&
+                object.ReferenceEquals(token, refArg.DeclarationIdentifier)
         }
         if parent is NamedDeconstructionFieldSyntax namedField {
             return declared && object.ReferenceEquals(token, namedField.LocalIdentifier)
@@ -2298,10 +2285,8 @@ internal shared class PrefixBindingContext {
             }
         } else if statement is VariableDeclarationSyntax {
             let parent = context.Tree.GetParent(statement)
-            if parent is UsingStatementSyntax parentUsing && object.ReferenceEquals(
-                parentUsing.Declaration,
-                statement
-            ) {
+            if parent is UsingStatementSyntax parentUsing &&
+                object.ReferenceEquals(parentUsing.Declaration, statement) {
                 if !IsDisposalTargetIndependent(
                     parentUsing,
                     parentUsing.Declaration,
@@ -2312,10 +2297,8 @@ internal shared class PrefixBindingContext {
                 ) {
                     return false
                 }
-            } else if parent is AwaitUsingStatementSyntax parentAwaitUsing && object.ReferenceEquals(
-                parentAwaitUsing.Declaration,
-                statement
-            ) {
+            } else if parent is AwaitUsingStatementSyntax parentAwaitUsing &&
+                object.ReferenceEquals(parentAwaitUsing.Declaration, statement) {
                 if !IsDisposalTargetIndependent(
                     parentAwaitUsing,
                     parentAwaitUsing.Declaration,
@@ -2565,7 +2548,9 @@ internal shared class PrefixBindingContext {
                 }
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -2597,10 +2582,9 @@ internal shared class PrefixBindingContext {
         if node is TypePatternSyntax typePattern && object.ReferenceEquals(token, typePattern.Identifier) {
             return true
         }
-        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier != nil && object.ReferenceEquals(
-            token,
-            refArg.DeclarationIdentifier
-        ) {
+        if node is RefArgumentExpressionSyntax refArg &&
+            refArg.DeclarationIdentifier != nil &&
+            object.ReferenceEquals(token, refArg.DeclarationIdentifier) {
             return true
         }
         return false
@@ -3500,11 +3484,8 @@ internal shared class PrefixBindingContext {
             }
         }
         for nested in part.NestedTypes {
-            if activeCode.IsActive(nested) && LaterTypeIndex.TryGetTypeNameAndArity(
-                nested,
-                out var nestedName,
-                out _
-            ) &&
+            if activeCode.IsActive(nested) &&
+                LaterTypeIndex.TryGetTypeNameAndArity(nested, out var nestedName, out _) &&
                 nestedName == name {
                 return true
             }
@@ -4142,7 +4123,8 @@ internal shared class PrefixBindingContext {
         while !object.ReferenceEquals(current, context.BodyRoot) && tree.GetParent(current) is {} parent {
             let siblings = List[StatementSyntax]()
             for sibling in parent.GetChildren() {
-                if sibling.Span.End <= statement.Span.Start && context.ActiveCode.IsActive(sibling) &&
+                if sibling.Span.End <= statement.Span.Start &&
+                    context.ActiveCode.IsActive(sibling) &&
                     !IsHeaderSubStatement(parent, sibling) {
                     if sibling is StatementSyntax before {
                         siblings.Add(before)
@@ -4269,7 +4251,9 @@ internal shared class PrefixBindingContext {
                 }
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -4379,7 +4363,9 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, owner) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, owner) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -4498,7 +4484,9 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || !activeCode.IsActive(child) {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -4569,7 +4557,9 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || !activeCode.IsActive(child) {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -4936,7 +4926,9 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || !activeCode.IsActive(child) {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -5010,7 +5002,9 @@ internal shared class PrefixBindingContext {
             if !context.ActiveCode.IsActive(child) || child is SyntaxToken {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if !inExpression &&
+                child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 continue
             }
@@ -5048,7 +5042,8 @@ internal shared class PrefixBindingContext {
                 }
                 continue
             }
-            if child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+            if child is StatementSyntax &&
+                !object.ReferenceEquals(child, statement) &&
                 !IsHeaderSubStatement(node, child) {
                 if NodeMayAffectName(child, name, activeCode, inCondition: false, inCall: false) {
                     return true
@@ -5245,7 +5240,8 @@ internal shared class PrefixBindingContext {
             if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
                 return false
             }
-            if child is StatementSyntax nested && !object.ReferenceEquals(nested, statement) &&
+            if child is StatementSyntax nested &&
+                !object.ReferenceEquals(nested, statement) &&
                 !IsHeaderSubStatement(node, nested) {
                 if !SubtreeIsIndependentCore(nested, context, depth, visited, requireKeywordTargets, &budget) {
                     return false
@@ -5832,10 +5828,9 @@ internal shared class PrefixBindingContext {
             if arity > 0 {
                 return LaterTypeShape.Dependent
             }
-            if typeArgMap != nil && LaterTypeIndex.TryGetTypeParameterKey(tp, out var tpKey) && typeArgMap.TryGetValue(
-                tpKey,
-                out var mapped
-            ) {
+            if typeArgMap != nil &&
+                LaterTypeIndex.TryGetTypeParameterKey(tp, out var tpKey) &&
+                typeArgMap.TryGetValue(tpKey, out var mapped) {
                 return mapped
             }
             return if IsTypeParameterIndependent(tp, index, depth - 1) {
@@ -6031,11 +6026,8 @@ internal shared class PrefixBindingContext {
         for var cursor SyntaxNode? = enclosingType; cursor != nil; cursor = tree.GetParent(cursor!!) {
             if cursor is MemberSyntax member && LaterTypeIndex.TryGetTypeNameAndArity(member, out _, out _) {
                 let curKey = index.GetNominalKey(member)
-                if string.Equals(curKey.Package, targetKey.Package, StringComparison.Ordinal) && string.Equals(
-                    curKey.NominalPath,
-                    targetKey.NominalPath,
-                    StringComparison.Ordinal
-                ) {
+                if string.Equals(curKey.Package, targetKey.Package, StringComparison.Ordinal) &&
+                    string.Equals(curKey.NominalPath, targetKey.NominalPath, StringComparison.Ordinal) {
                     return true
                 }
             }
@@ -6129,11 +6121,8 @@ internal shared class PrefixBindingContext {
                     return true
                 }
                 for nested in part.NestedTypes {
-                    if index.ActiveCode.IsActive(nested) && LaterTypeIndex.TryGetTypeNameAndArity(
-                        nested,
-                        out var nestedName,
-                        out _
-                    ) &&
+                    if index.ActiveCode.IsActive(nested) &&
+                        LaterTypeIndex.TryGetTypeNameAndArity(nested, out var nestedName, out _) &&
                         nestedName == headName {
                         return true
                     }
@@ -6240,10 +6229,8 @@ internal shared class PrefixBindingContext {
         }
         for child in clause.GetChildren() {
             if child is SyntaxToken token {
-                if token.Kind == SyntaxKind.IdentifierToken && !object.ReferenceEquals(
-                    token,
-                    clause.TupleElementNameToken
-                ) &&
+                if token.Kind == SyntaxKind.IdentifierToken &&
+                    !object.ReferenceEquals(token, clause.TupleElementNameToken) &&
                     !IsKeywordTypeName(token.ValueText) {
                     return false
                 }
@@ -6960,11 +6947,8 @@ internal sealed class LaterTypeIndex {
         }
         let leftKey = GetNominalKey(left)
         let rightKey = GetNominalKey(right)
-        return string.Equals(leftKey.Package, rightKey.Package, StringComparison.Ordinal) && string.Equals(
-            leftKey.NominalPath,
-            rightKey.NominalPath,
-            StringComparison.Ordinal
-        )
+        return string.Equals(leftKey.Package, rightKey.Package, StringComparison.Ordinal) &&
+            string.Equals(leftKey.NominalPath, rightKey.NominalPath, StringComparison.Ordinal)
     }
 
     /// Canonical shape equality including nominal container identity and every generic type-argument
@@ -7087,7 +7071,8 @@ internal sealed class LaterTypeIndex {
             return true
         }
         if decl is InterfaceDeclarationSyntax ifaceDecl {
-            return !ifaceDecl.IsPartial && !PrefixBindingContext.IsOpen(ifaceDecl) &&
+            return !ifaceDecl.IsPartial &&
+                !PrefixBindingContext.IsOpen(ifaceDecl) &&
                 ifaceDecl.BaseTypeClauses.Count == 0
         }
         if decl is StructDeclarationSyntax structDecl {
@@ -7152,7 +7137,8 @@ internal sealed class LaterTypeIndex {
                 return false
             }
             let tree = tp.SyntaxTree
-            if tree.GetParent(tp) is {} tpList && tree.GetParent(tpList) is MemberSyntax owner &&
+            if tree.GetParent(tp) is {} tpList &&
+                tree.GetParent(tpList) is MemberSyntax owner &&
                 TryGetTypeNameAndArity(owner, out _, out _) {
                 key = FormatTypeParameterKey(BuildNominalPath(owner), tpName)
                 return true
@@ -7397,10 +7383,8 @@ internal sealed class LaterTypeIndex {
                     param.Type is not{} paramType ||
                     !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) ||
                     (
-                        param.DefaultValue is {} defaultValue && !PrefixBindingContext.IsPureConstantExpression(
-                            defaultValue,
-                            activeCode
-                        )
+                        param.DefaultValue is {} defaultValue &&
+                            !PrefixBindingContext.IsPureConstantExpression(defaultValue, activeCode)
                     ) {
                     return false
                 }

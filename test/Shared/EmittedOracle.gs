@@ -208,7 +208,7 @@ shared class EmittedOracle {
         let all = compilation
             .SyntaxTrees
             .SelectMany(
-                func (tree SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
+                func(tree SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
                     return tree.Diagnostics
                 }
             )

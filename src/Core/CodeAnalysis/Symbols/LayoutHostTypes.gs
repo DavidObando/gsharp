@@ -459,15 +459,12 @@ internal shared class LayoutHostTypes {
     }
 
     private func TryMakeHostNullableType(underlyingHost Type) Type? {
-        if !underlyingHost.IsValueType || underlyingHost.IsByRefLike || ClrTypeUtilities.AreSame(
-            underlyingHost,
-            typeof(Void)
-        ) ||
+        if !underlyingHost.IsValueType ||
+            underlyingHost.IsByRefLike ||
+            ClrTypeUtilities.AreSame(underlyingHost, typeof(Void)) ||
             (
-                underlyingHost.IsGenericType && ClrTypeUtilities.AreSame(
-                    underlyingHost.GetGenericTypeDefinition(),
-                    typeof(Nullable[_])
-                )
+                underlyingHost.IsGenericType &&
+                    ClrTypeUtilities.AreSame(underlyingHost.GetGenericTypeDefinition(), typeof(Nullable[_]))
             ) {
             return nil
         }

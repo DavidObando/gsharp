@@ -105,7 +105,7 @@ public class Runner {
         var newSlotSame = true
         var distinctSame = true
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 overrideSame = ExpressionBinder.SameClrMethodSlot(objectToString, intToString)
                 covariantSame = ExpressionBinder.SameClrMethodSlot(covRootBuild, covMidBuild)
                 genericSame = ExpressionBinder.SameClrMethodSlot(genRootEcho, genMidEcho)
@@ -780,7 +780,7 @@ public class HomonymIfaceRunner {
         var matchesCdecl = true
         var matchesStdcall = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 matchesCdecl = ExpressionBinder.SameClrMethodSlot(midStdcall, baseCdecl)
                 matchesStdcall = ExpressionBinder.SameClrMethodSlot(midStdcall, baseStdcall)
             }
@@ -1084,7 +1084,7 @@ public class IncompleteGenVarArgs : VarArgsGenericMid { }
 
         ClrSignatureMetadata.ClearCache()
         let thrown = List[string]()
-        let handler EventHandler[FirstChanceExceptionEventArgs] = func (_ object?, args FirstChanceExceptionEventArgs) {
+        let handler EventHandler[FirstChanceExceptionEventArgs] = func(_ object?, args FirstChanceExceptionEventArgs) {
             thrown.Add(args.Exception.GetType().Name)
         }
         AppDomain.CurrentDomain.FirstChanceException += handler
@@ -1248,7 +1248,7 @@ public class LastMatchRunner {
         var genUnresolved = true
         var genRows = default(ImmutableArray[ClrSignatureMetadata.ResolvedMethodImplRow])
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 plainHasRows = ClrSignatureMetadata.TryGetMethodImplRows(plainLeaf, out plainRows, out plainUnresolved)
                 genHasRows = ClrSignatureMetadata.TryGetMethodImplRows(genLeaf, out genRows, out genUnresolved)
             }
@@ -1315,7 +1315,7 @@ public class InheritedTargetRunner {
         var concMatchesMid = false
         var concMatchesRoot = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 absMatchesMid = ExpressionBinder.SameClrMethodSlot(absLeafM, absMidM)
                 absMatchesRoot = ExpressionBinder.SameClrMethodSlot(absLeafM, absRootM)
                 concMatchesMid = ExpressionBinder.SameClrMethodSlot(concLeafM, concMidM)
@@ -1433,7 +1433,7 @@ public class CollisionRunner {
 
         var same = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 same = ExpressionBinder.SameClrMethodSlot(rootM, leafM)
             }
         )
@@ -1462,7 +1462,7 @@ public class CollisionRunner {
 
         var same = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 same = ExpressionBinder.SameClrMethodSlot(baseM, derivedM)
             }
         )
@@ -2987,7 +2987,7 @@ namespace HomonymIfaceImpl5174
             BlobEncoder(orderASig).MethodSignature(isInstanceMethod: true).Parameters(
                 1,
                 (r ReturnTypeEncoder) -> r.Void(),
-                func (p ParametersEncoder) {
+                func(p ParametersEncoder) {
                     let paramType = p.AddParameter().Type()
                     paramType
                         .CustomModifiers()
@@ -3004,7 +3004,7 @@ namespace HomonymIfaceImpl5174
             BlobEncoder(orderBSig).MethodSignature(isInstanceMethod: true).Parameters(
                 1,
                 (r ReturnTypeEncoder) -> r.Void(),
-                func (p ParametersEncoder) {
+                func(p ParametersEncoder) {
                     let paramType = p.AddParameter().Type()
                     paramType
                         .CustomModifiers()
@@ -3874,7 +3874,7 @@ namespace CovariantGenRet5174
             BlobEncoder(midGenMSig).MethodSignature(isInstanceMethod: true).Parameters(
                 1,
                 (r ReturnTypeEncoder) -> r.Type().String(),
-                func (p ParametersEncoder) {
+                func(p ParametersEncoder) {
                     let listInst = p.AddParameter().Type().GenericInstantiation(listRef, 1, isValueType: false)
                     listInst.AddArgument().GenericTypeParameter(0)
                 }
@@ -4381,7 +4381,7 @@ namespace CovariantGenRet5174
         private func CountFirstChanceExceptions(probe Action) List[string] {
             let thrown = List[string]()
             let thread = Environment.CurrentManagedThreadId
-            let handler = func (sender object?, args FirstChanceExceptionEventArgs) {
+            let handler = func(sender object?, args FirstChanceExceptionEventArgs) {
                 if Environment.CurrentManagedThreadId == thread {
                     thrown.Add(args.Exception.GetType().Name)
                 }

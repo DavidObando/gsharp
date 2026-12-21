@@ -395,11 +395,8 @@ shared class ProjectDiscovery {
         let relativePath = Path.GetRelativePath(projectDir, filePath)
         let parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         return parts.Any(
-            (p string) -> string.Equals(p, "bin", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                p,
-                "obj",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (p string) -> string.Equals(p, "bin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "obj", StringComparison.OrdinalIgnoreCase)
         )
     }
 

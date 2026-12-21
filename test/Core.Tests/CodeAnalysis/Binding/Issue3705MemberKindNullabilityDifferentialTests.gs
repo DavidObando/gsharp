@@ -211,7 +211,7 @@ func Main() {
             } else {
                 "\"V\""
             }
-            let BuildSource = func (target string) string {
+            let BuildSource = func(target string) string {
                 let report = if target == "string?" {
                     `    if probe == nil {
         Console.WriteLine("nil")

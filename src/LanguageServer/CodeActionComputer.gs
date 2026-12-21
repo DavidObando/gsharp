@@ -197,10 +197,8 @@ shared class CodeActionComputer {
         let projectCompilationRef WeakReference[Compilation]? = entry.ProjectCompilation
         if projectCompilationRef != nil {
             using let lease = content.Project?.AcquireCompilation()
-            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) || !object.ReferenceEquals(
-                expectedCompilation,
-                lease?.Compilation
-            ) {
+            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) ||
+                !object.ReferenceEquals(expectedCompilation, lease?.Compilation) {
                 return action
             }
         }
@@ -438,9 +436,8 @@ shared class CodeActionComputer {
         }
         let target = fix.Diagnostics[0]
         return all.Count(
-            (other CodeFix) -> other.Applicability == Applicability.MachineApplicable && other.Diagnostics.Contains(
-                target
-            )
+            (other CodeFix) -> other.Applicability == Applicability.MachineApplicable &&
+                other.Diagnostics.Contains(target)
         ) == 1
     }
 
@@ -603,9 +600,11 @@ shared class CodeActionComputer {
 
     // A target-typed default, with the placeholder's text in a comment when it fits in one.
     internal func PlaceholderDefault(text string) string {
-        if text.Length == 0 || text.Contains("*/") || text.Contains("/*") || text.Contains('\n') || text.Contains(
-            '\r'
-        ) {
+        if text.Length == 0 ||
+            text.Contains("*/") ||
+            text.Contains("/*") ||
+            text.Contains('\n') ||
+            text.Contains('\r') {
             return "default /* TODO */"
         }
         return "default /* TODO: ${text} */"
@@ -751,9 +750,9 @@ shared class CodeActionComputer {
     // part of its diagnostics, so the comparison would not cover them.
     private func PassesFullGate(baseline DeltaBaseline, delta DiagnosticDelta) bool -> DeltaPolicy
         .NoNewDiagnostics
-        .Accepts(delta) && !baseline.Diagnostics.Any(IsIncompleteAnalyzerRun) && !delta.Persisting.Any(
-        IsIncompleteAnalyzerRun
-    )
+        .Accepts(delta) &&
+        !baseline.Diagnostics.Any(IsIncompleteAnalyzerRun) &&
+        !delta.Persisting.Any(IsIncompleteAnalyzerRun)
 
     private func IsIncompleteAnalyzerRun(d CoreDiagnostic) bool -> d.Id == "GS9300" || d.Id == "GS9302"
 

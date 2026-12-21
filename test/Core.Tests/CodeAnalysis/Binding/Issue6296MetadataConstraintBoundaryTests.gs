@@ -487,7 +487,7 @@ public static class Api
             metadata.AddGenericParameter(leftDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
             metadata.AddGenericParameter(rightDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
 
-            let MakeSpec = func (targetDef TypeDefinitionHandle) TypeSpecificationHandle {
+            let MakeSpec = func(targetDef TypeDefinitionHandle) TypeSpecificationHandle {
                 let blob = BlobBuilder()
                 let gi = BlobEncoder(blob)
                     .TypeSpecificationSignature()

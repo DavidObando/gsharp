@@ -58,11 +58,11 @@ internal shared class DiagnosticDeltaCalculator {
         }
         // PhaseAware relaxes the gate only for parse errors: every target is a syntax diagnostic
         // and an error at its effective severity.
-        let targetsAreSyntax = targetList.Length > 0 && targetList.All(
-            (d Diagnostic) -> IsSyntaxDiagnostic(d, compilation) && Filter(ImmutableArray.Create(d), options).Any(
-                (e Diagnostic) -> e.IsError
+        let targetsAreSyntax = targetList.Length > 0 &&
+            targetList.All(
+                (d Diagnostic) -> IsSyntaxDiagnostic(d, compilation) &&
+                    Filter(ImmutableArray.Create(d), options).Any((e Diagnostic) -> e.IsError)
             )
-        )
         // The snapshot is built now and bound only in stage 2. Its suppression scopes come from
         // the syntax, so stage 1 can apply them without a bind.
         let snapshot = compilation.WithReplacedSyntaxTrees(oldTrees.ToImmutable(), newTrees.ToImmutable())
@@ -156,7 +156,8 @@ internal shared class DiagnosticDeltaCalculator {
                 var found = -1
                 for var index = 0; index < removed.Count; index++ {
                     let r = removed[index]
-                    if !used[index] && object.ReferenceEquals(r.Location.Text, effective.Location.Text) &&
+                    if !used[index] &&
+                        object.ReferenceEquals(r.Location.Text, effective.Location.Text) &&
                         r.Id == effective.Id &&
                         r.Message == effective.Message &&
                         r.Severity == effective.Severity &&
@@ -316,7 +317,8 @@ internal shared class DiagnosticDeltaCalculator {
                     continue
                 }
             }
-            if exact.TryGetValue(document, out var keys) && keys.TryGetValue(Key(d, span), out var queue) &&
+            if exact.TryGetValue(document, out var keys) &&
+                keys.TryGetValue(Key(d, span), out var queue) &&
                 queue.Count > 0 {
                 let other = queue.Dequeue()
                 matchedAfter[other] = true
@@ -331,7 +333,8 @@ internal shared class DiagnosticDeltaCalculator {
             var found = -1
             for var index = 0; index < orderedAfter.Count; index++ {
                 let candidate = orderedAfter[index]
-                if !matchedAfter[index] && object.ReferenceEquals(candidate.Location.Text, newText) &&
+                if !matchedAfter[index] &&
+                    object.ReferenceEquals(candidate.Location.Text, newText) &&
                     documentMap.TouchesNewRegion(candidate.Location.Span) &&
                     candidate.Id == d.Id &&
                     candidate.Severity == d.Severity &&

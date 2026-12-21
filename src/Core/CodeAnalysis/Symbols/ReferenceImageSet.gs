@@ -303,11 +303,8 @@ internal class ReferenceImageSet {
     internal func IsWellKnown(module MetadataModule, handle TypeDefinitionHandle, special SpecialType) bool {
         let known = WellKnown.Get(special)
         if WellKnownTypes.RequiresCoreLibrary(special) {
-            return module.IsCoreLibrary && string.Equals(
-                module.GetFullName(handle),
-                known.FullName,
-                StringComparison.Ordinal
-            )
+            return module.IsCoreLibrary &&
+                string.Equals(module.GetFullName(handle), known.FullName, StringComparison.Ordinal)
         }
         return known.Module != nil && object.ReferenceEquals(known.Module, module) && known.Handle == handle
     }
@@ -952,10 +949,9 @@ internal class ReferenceImageSet {
                 HashSet[string](StringComparer.Ordinal)
             )
             let outerModule = outer?.Module
-            if outer != nil && outerModule != nil && outerModule.TryGetDefinition(
-                outer.FullName + fullName.Substring(separator),
-                out var nested
-            ) {
+            if outer != nil &&
+                outerModule != nil &&
+                outerModule.TryGetDefinition(outer.FullName + fullName.Substring(separator), out var nested) {
                 return ResolvedTypeReference(outerModule, nested)
             }
         }
@@ -1078,11 +1074,8 @@ internal class MissingTypeKey : IEquatable[MissingTypeKey] {
 
     internal prop FullName string
 
-    func Equals(other MissingTypeKey?) bool -> other != nil && string.Equals(
-        FullName,
-        other.FullName,
-        StringComparison.Ordinal
-    ) &&
+    func Equals(other MissingTypeKey?) bool -> other != nil &&
+        string.Equals(FullName, other.FullName, StringComparison.Ordinal) &&
         object.Equals(Identity, other.Identity)
 
     override func Equals(obj object?) bool -> obj is MissingTypeKey other && Equals(other)

@@ -94,10 +94,8 @@ partial class Binder {
                     for decision in NativeProtocolMetadata
                         .Require(record, "coverage", JsonValueKind.Array)
                         .EnumerateArray() {
-                        if decision.ValueKind != JsonValueKind.Object || !decision.TryGetProperty(
-                            "positive",
-                            out var positiveValue
-                        ) ||
+                        if decision.ValueKind != JsonValueKind.Object ||
+                            !decision.TryGetProperty("positive", out var positiveValue) ||
                             positiveValue.ValueKind != JsonValueKind.True &&
                             positiveValue.ValueKind != JsonValueKind.False {
                             throw InvalidDataException("malformed native protocol decision")
@@ -327,7 +325,8 @@ partial class Binder {
     ] {
         let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!
         let methods = type.GetMethods()
-        if !type.IsInterface || !NativeProtocolMetadata.HasSupportedFeatureMarker(type) ||
+        if !type.IsInterface ||
+            !NativeProtocolMetadata.HasSupportedFeatureMarker(type) ||
             type.IsGenericType ||
             type.GetInterfaces().Length != 0 ||
             type.GetProperties().Length != 0 ||
@@ -365,9 +364,11 @@ partial class Binder {
             .ToArray()
         if !expected.SequenceEqual(actual, StringComparer.Ordinal) {
             throw InvalidDataException(
-                "stale or incomplete native protocol contract revision; imported [" + string.Join("; ", expected) +
+                "stale or incomplete native protocol contract revision; imported [" +
+                    string.Join("; ", expected) +
                     "], recorded [" +
-                    string.Join("; ", actual) + "]"
+                    string.Join("; ", actual) +
+                    "]"
             )
         }
         return slots

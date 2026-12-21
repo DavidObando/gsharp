@@ -81,7 +81,7 @@ class Issue4701LiftedDelegateOwnerTranslationTests {
                 Assert.True(forwarded!!.IsDefined(typeof(ObsoleteAttribute), inherit: false))
                 Assert.DoesNotContain(
                     assembly.GetExportedTypes().SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods()
                         }
                     ),
@@ -837,7 +837,7 @@ namespace Issue4701
             let declarations = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(
                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
                         )

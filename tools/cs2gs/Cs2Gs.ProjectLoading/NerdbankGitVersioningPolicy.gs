@@ -283,7 +283,7 @@ shared class NerdbankGitVersioningPolicy {
         var changed = false
         let result = NbgvElementPattern.Replace(
             msbuildXml,
-            func (element Match) string {
+            func(element Match) string {
                 let attrs = element.Groups["attrs"].Value
                 let versionMatch = VersionAttrPattern.Match(attrs)
                 if !versionMatch.Success {
@@ -319,9 +319,10 @@ shared class NerdbankGitVersioningPolicy {
             return false
         }
         let trimmed = version.Trim()
-        return trimmed.IndexOf("$$(", StringComparison.Ordinal) < 0 && trimmed.IndexOf('*') < 0 && trimmed.IndexOf(
-            '['
-        ) < 0 &&
-            trimmed.IndexOf('(') < 0 && trimmed.IndexOf(',') < 0
+        return trimmed.IndexOf("$$(", StringComparison.Ordinal) < 0 &&
+            trimmed.IndexOf('*') < 0 &&
+            trimmed.IndexOf('[') < 0 &&
+            trimmed.IndexOf('(') < 0 &&
+            trimmed.IndexOf(',') < 0
     }
 }

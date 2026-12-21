@@ -230,9 +230,8 @@ namespace Corpus.Issue3461
             .GetValues[GSharpSyntaxKind]()
             .Select(GSharpSyntaxFacts.GetText)
             .Where(
-                (text string) -> text != nil && GSharpSyntaxFacts.GetKeywordKind(
-                    text
-                ) != GSharpSyntaxKind.IdentifierToken
+                (text string) -> text != nil &&
+                    GSharpSyntaxFacts.GetKeywordKind(text) != GSharpSyntaxKind.IdentifierToken
             )
             .Distinct(StringComparer.Ordinal)
             .OrderBy((text string) -> text, StringComparer.Ordinal)
@@ -1106,10 +1105,8 @@ namespace Other
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -1121,14 +1118,12 @@ namespace Other
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let translator = CSharpToGSharpTranslator()
             return project.Documents.ToDictionary(
-                func (document LoadedDocument) string {
+                func(document LoadedDocument) string {
                     return document.FilePath
                 },
                 (document LoadedDocument) -> {

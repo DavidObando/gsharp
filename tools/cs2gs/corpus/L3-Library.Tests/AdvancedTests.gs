@@ -44,7 +44,7 @@ class GenericsTests {
     @Fact
     func Algorithms_Max_Empty_Throws() {
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return Algorithms.Max(Array.Empty[int32]())
             }
         )

@@ -544,11 +544,14 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
                 .GetDiagnostics()
                 .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
                 .Select(
-                    (d Diagnostic) -> "L" + (text.GetLineIndex(d.Location.Span.Start) + 1).ToString() +
+                    (d Diagnostic) -> "L" +
+                        (text.GetLineIndex(d.Location.Span.Start) + 1).ToString() +
                         " " +
                         d.Id +
                         " " +
-                        text.ToString(d.Location.Span) + ": " + d.Message
+                        text.ToString(d.Location.Span) +
+                        ": " +
+                        d.Message
                 )
                 .ToArray()
         }
@@ -557,7 +560,9 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                (d Diagnostic) -> d.Id +
+                    " " +
+                    source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
                     ": " +
                     d.Message
             )

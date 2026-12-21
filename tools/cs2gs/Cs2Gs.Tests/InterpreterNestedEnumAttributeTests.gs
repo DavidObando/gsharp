@@ -55,7 +55,7 @@ open class InterpreterNestedEnumAttributeTests {
             theory
                 .AttributeLists
                 .SelectMany(
-                    func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                    func(list AttributeListSyntax) IEnumerable[AttributeSyntax] {
                         return list.Attributes
                     }
                 )
@@ -129,7 +129,7 @@ public enum Driver { Decoy = 91 }
             Assert.True(compiled.ExitCode == 0, compiled.Output)
             let verify = []string{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}.Concat(
                 references.SelectMany(
-                    func (path string) IEnumerable[string] {
+                    func(path string) IEnumerable[string] {
                         return []string{"-r", path}
                     }
                 )

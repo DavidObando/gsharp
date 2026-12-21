@@ -62,7 +62,7 @@ for {
                     )
             )
             let error = await Assert.ThrowsAsync[TimeoutException](
-                func () Task {
+                func() Task {
                     return DotnetProcess.RunAsync(directory, []string{parentAssemblyPath}, TimeSpan.FromSeconds(2))
                 }
             )

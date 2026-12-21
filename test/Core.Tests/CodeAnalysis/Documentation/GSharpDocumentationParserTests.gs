@@ -113,7 +113,7 @@ let x = 1
                 .Summary
                 .OfType[DocInline.Para]()
                 .SelectMany(
-                    func (p DocInline.Para) IEnumerable[DocInline] {
+                    func(p DocInline.Para) IEnumerable[DocInline] {
                         return p.Content
                     }
                 )
@@ -134,7 +134,7 @@ let x = 1
                 .Summary
                 .OfType[DocInline.Para]()
                 .SelectMany(
-                    func (p DocInline.Para) IEnumerable[DocInline] {
+                    func(p DocInline.Para) IEnumerable[DocInline] {
                         return p.Content
                     }
                 )
@@ -153,7 +153,7 @@ let x = 1
                 .Summary
                 .OfType[DocInline.Para]()
                 .SelectMany(
-                    func (p DocInline.Para) IEnumerable[DocInline] {
+                    func(p DocInline.Para) IEnumerable[DocInline] {
                         return p.Content
                     }
                 )
@@ -173,7 +173,7 @@ let x = 1
                 .Summary
                 .OfType[DocInline.Para]()
                 .SelectMany(
-                    func (p DocInline.Para) IEnumerable[DocInline] {
+                    func(p DocInline.Para) IEnumerable[DocInline] {
                         return p.Content
                     }
                 )

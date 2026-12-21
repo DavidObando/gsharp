@@ -131,9 +131,8 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
     func StartsWith(prefix ByteString) bool -> prefix.Length <= Length && Subslice(0, prefix.Length).Equals(prefix)
 
     /// Tests a bytewise suffix.
-    func EndsWith(suffix ByteString) bool -> suffix.Length <= Length && Subslice(Length - suffix.Length, Length).Equals(
-        suffix
-    )
+    func EndsWith(suffix ByteString) bool -> suffix.Length <= Length &&
+        Subslice(Length - suffix.Length, Length).Equals(suffix)
 
     /// Finds a byte sequence, returning its byte offset or -1.
     func IndexOf(needle ByteString) int32 -> Owner

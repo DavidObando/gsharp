@@ -236,11 +236,9 @@ class SubmissionImports {
             .GlobalScope
             .Functions
             .Any(
-                (f FunctionSymbol) -> !f.IsSpecialName && !f.IsTopLevelEntryPoint && string.Equals(
-                    f.Name,
-                    name,
-                    StringComparison.Ordinal
-                )
+                (f FunctionSymbol) -> !f.IsSpecialName &&
+                    !f.IsTopLevelEntryPoint &&
+                    string.Equals(f.Name, name, StringComparison.Ordinal)
             )
 
         private func DeclaresGlobal(submission SubmissionReference, name string) bool -> FindGlobal(

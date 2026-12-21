@@ -398,11 +398,9 @@ partial class BoundScope {
         // still enforce the existing signature-uniqueness rule.
         var key = function.Name
         let incomingPackage = function.Package?.Name
-        if functions!!.TryGetValue(key, out var bucket) && bucket.Count > 0 && !string.Equals(
-            bucket[0].Package?.Name,
-            incomingPackage,
-            StringComparison.Ordinal
-        ) {
+        if functions!!.TryGetValue(key, out var bucket) &&
+            bucket.Count > 0 &&
+            !string.Equals(bucket[0].Package?.Name, incomingPackage, StringComparison.Ordinal) {
             key = PackageQualifiedName(incomingPackage, function.Name)
             functions!!.TryGetValue(key, out bucket)
         }
@@ -444,7 +442,8 @@ partial class BoundScope {
                 functionKeys?.Remove(function.Name)
             }
         }
-        if symbols is {} stagedSymbols && stagedSymbols.TryGetValue(function.Name, out var symbol) &&
+        if symbols is {} stagedSymbols &&
+            stagedSymbols.TryGetValue(function.Name, out var symbol) &&
             object.ReferenceEquals(symbol, function) {
             stagedSymbols.Remove(function.Name)
             symbolKeys?.Remove(function.Name)
@@ -525,11 +524,9 @@ partial class BoundScope {
         // the existing signature-uniqueness rule.
         var key = function.Name
         let incomingPackage = function.Package?.Name
-        if extensionFunctionsByName!!.TryGetValue(key, out var bucket) && bucket.Count > 0 && !string.Equals(
-            bucket[0].Package?.Name,
-            incomingPackage,
-            StringComparison.Ordinal
-        ) {
+        if extensionFunctionsByName!!.TryGetValue(key, out var bucket) &&
+            bucket.Count > 0 &&
+            !string.Equals(bucket[0].Package?.Name, incomingPackage, StringComparison.Ordinal) {
             key = PackageQualifiedName(incomingPackage, function.Name)
             extensionFunctionsByName!!.TryGetValue(key, out bucket)
         }
@@ -593,17 +590,17 @@ partial class BoundScope {
         // bucket fallback below, preserving the pre-existing "broadly
         // visible" behavior for non-conflicting extension names.
         let currentPackage string? = GetCurrentDeclaringPackage()
-        if currentPackage != nil && extensionFunctionsByName != nil && extensionFunctionsByName!!.TryGetValue(
-            PackageQualifiedName(currentPackage, name),
-            out var ownBucket
-        ) &&
+        if currentPackage != nil &&
+            extensionFunctionsByName != nil &&
+            extensionFunctionsByName!!.TryGetValue(PackageQualifiedName(currentPackage, name), out var ownBucket) &&
             TryFindExtensionInBucket(ownBucket, receiverType, out function) {
             return true
         }
         // Issue #1680: probe the name-keyed bucket instead of scanning every
         // extension declared in this scope. A scope with no extensions named
         // `name` is skipped in O(1) instead of an O(extensions) miss.
-        if extensionFunctionsByName != nil && extensionFunctionsByName!!.TryGetValue(name, out var bucket) &&
+        if extensionFunctionsByName != nil &&
+            extensionFunctionsByName!!.TryGetValue(name, out var bucket) &&
             TryFindExtensionInBucket(bucket, receiverType, out function) {
             return true
         }
@@ -755,19 +752,21 @@ partial class BoundScope {
             return true
         }
         for import_ in EnumerateImports() {
-            if (import_.IsAlias && import_.Name == name) || References!!.HasTypeNameAtAnyArity(
-                import_.Target + "." + name,
-                ConsumerAssemblyName,
-                HasExplicitConsumerAssemblyName
-            ) {
+            if (import_.IsAlias && import_.Name == name) ||
+                References!!.HasTypeNameAtAnyArity(
+                    import_.Target + "." + name,
+                    ConsumerAssemblyName,
+                    HasExplicitConsumerAssemblyName
+                ) {
                 return true
             }
         }
-        return GetCurrentDeclaringPackage() is {} package_ && References!!.HasTypeNameAtAnyArity(
-            package_ + "." + name,
-            ConsumerAssemblyName,
-            HasExplicitConsumerAssemblyName
-        )
+        return GetCurrentDeclaringPackage() is {} package_ &&
+            References!!.HasTypeNameAtAnyArity(
+                package_ + "." + name,
+                ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName
+            )
     }
 
     /// Tries to lookup an imported generic open type by simple name and arity (Phase 4.4 / ADR-0020).
@@ -1044,10 +1043,9 @@ partial class BoundScope {
         }
         // A derived qualifier names its base's nested declaration, not a new declaration.
         // Resolve an exact source prefix before using the existing nested-type walk.
-        for var boundary = qualifiedName.LastIndexOf('.'); boundary > 0; boundary = qualifiedName.LastIndexOf(
-            '.',
-            boundary - 1
-        ) {
+        for var boundary = qualifiedName.LastIndexOf('.');
+            boundary > 0;
+            boundary = qualifiedName.LastIndexOf('.', boundary - 1) {
             if !TryLookupQualifiedSourceDeclaration(
                 qualifiedName.Substring(0, boundary),
                 preferredArity: 0,
@@ -1113,10 +1111,8 @@ partial class BoundScope {
                     if seenKeys != nil && !seenKeys.Add(pair.Key) {
                         continue
                     }
-                    if !TryGetTypeAliasInChain(pair.Key, out var visible) || !object.ReferenceEquals(
-                        visible,
-                        pair.Value
-                    ) {
+                    if !TryGetTypeAliasInChain(pair.Key, out var visible) ||
+                        !object.ReferenceEquals(visible, pair.Value) {
                         continue
                     }
                     if seenKeys == nil && scope_.Parent != nil {
@@ -1144,11 +1140,12 @@ partial class BoundScope {
                             continue
                         }
                         let package_ = TypePackageName(candidate)
-                        if string.IsNullOrEmpty(package_) || !string.Equals(
-                            package_ + "." + QualifiedTypeName(candidate),
-                            qualifiedName,
-                            StringComparison.Ordinal
-                        ) {
+                        if string.IsNullOrEmpty(package_) ||
+                            !string.Equals(
+                                package_ + "." + QualifiedTypeName(candidate),
+                                qualifiedName,
+                                StringComparison.Ordinal
+                            ) {
                             continue
                         }
                     }
@@ -1190,11 +1187,8 @@ partial class BoundScope {
         preferredArity int32,
         @NotNullWhen(true) out type TypeSymbol?
     ) bool {
-        if GetImportDeclaringPackage($import) is {Length: > 0} declaringPackage && !string.Equals(
-            declaringPackage,
-            "Default",
-            StringComparison.Ordinal
-        ) {
+        if GetImportDeclaringPackage($import) is {Length: > 0} declaringPackage &&
+            !string.Equals(declaringPackage, "Default", StringComparison.Ordinal) {
             for var end = declaringPackage.Length; end > 0; end = declaringPackage.LastIndexOf('.', end - 1) {
                 let prefix = declaringPackage.Substring(0, end)
                 if TryLookupQualifiedSourceType(prefix + "." + $import.Target, preferredArity, out type) {
@@ -1269,10 +1263,8 @@ partial class BoundScope {
                     if seenKeys != nil && !seenKeys.Add(pair.Key) {
                         continue
                     }
-                    if !TryGetTypeAliasInChain(pair.Key, out var visible) || !object.ReferenceEquals(
-                        visible,
-                        pair.Value
-                    ) {
+                    if !TryGetTypeAliasInChain(pair.Key, out var visible) ||
+                        !object.ReferenceEquals(visible, pair.Value) {
                         continue
                     }
                     if seenKeys == nil && scope_.Parent != nil {
@@ -1293,11 +1285,8 @@ partial class BoundScope {
                     }
                     let package_ = TypePackageName(candidate)
                     let qualifiedName = QualifiedTypeName(candidate)
-                    let fullName = if string.IsNullOrEmpty(package_) || string.Equals(
-                        package_,
-                        "Default",
-                        StringComparison.Ordinal
-                    ) ||
+                    let fullName = if string.IsNullOrEmpty(package_) ||
+                        string.Equals(package_, "Default", StringComparison.Ordinal) ||
                         IsDeclaredInImplicitPackage(candidate) {
                         qualifiedName
                     } else {
@@ -1476,10 +1465,8 @@ partial class BoundScope {
         // top-level type under the simple key.
         if targetEnclosing == nil && existingEnclosing != nil {
             let existingQualifiedKey = MangleArity(QualifiedTypeName(existing), arity)
-            if TryGetTypeAliasInChain(existingQualifiedKey, out var occupant) && !object.ReferenceEquals(
-                occupant,
-                existing
-            ) {
+            if TryGetTypeAliasInChain(existingQualifiedKey, out var occupant) &&
+                !object.ReferenceEquals(occupant, existing) {
                 return false
             }
             // existingEnclosing (= TypeContainingType(existing), checked non-null
@@ -3034,10 +3021,8 @@ partial class BoundScope {
             if scope_.nestedAliasCandidates.TryGetValue((owner, name), out var bucket) {
                 for pair in bucket {
                     CompilationMeasurements.Count("alias.nested-candidate-visits")
-                    if TryGetTypeAliasInChain(pair.Key, out var visible) && object.ReferenceEquals(
-                        visible,
-                        pair.Value
-                    ) {
+                    if TryGetTypeAliasInChain(pair.Key, out var visible) &&
+                        object.ReferenceEquals(visible, pair.Value) {
                         yield pair
                     }
                 }
@@ -3080,10 +3065,8 @@ partial class BoundScope {
                     ImmutableDictionary[string, TypeSymbol].Empty
                 }
                 for pair in bucket.Value {
-                    if TryGetTypeAliasInChain(pair.Key, out var visible) && object.ReferenceEquals(
-                        visible,
-                        pair.Value
-                    ) {
+                    if TryGetTypeAliasInChain(pair.Key, out var visible) &&
+                        object.ReferenceEquals(visible, pair.Value) {
                         merged = merged.SetItem(pair.Key, pair.Value)
                     }
                 }
@@ -3169,10 +3152,8 @@ partial class BoundScope {
         declaringPackageName = nil
         var scope_ BoundScope? = this
         while scope_ != nil {
-            if scope_.aliasDeclaringPackages != nil && scope_.aliasDeclaringPackages!!.TryGetValue(
-                key,
-                out var foundPackage
-            ) {
+            if scope_.aliasDeclaringPackages != nil &&
+                scope_.aliasDeclaringPackages!!.TryGetValue(key, out var foundPackage) {
                 declaringPackageName = foundPackage
                 return foundPackage != nil
             }
@@ -3244,9 +3225,9 @@ partial class BoundScope {
         var byPackage Dictionary[string, TypeSymbol]? = nil
         for pair in EnumerateTypeAliasCandidates(MangleArity(name, arity), exactArity: true) {
             let key = pair.Key
-            if key.Length <= suffix.Length || !key.EndsWith(suffix, StringComparison.Ordinal) || key.IndexOf(
-                '#'
-            ) != key.Length - suffix.Length {
+            if key.Length <= suffix.Length ||
+                !key.EndsWith(suffix, StringComparison.Ordinal) ||
+                key.IndexOf('#') != key.Length - suffix.Length {
                 continue
             }
             let package_ = key.Substring(0, key.Length - suffix.Length)
@@ -3453,10 +3434,8 @@ partial class BoundScope {
         var builder ImmutableArray[FunctionSymbol].Builder? = nil
         var scope_ BoundScope? = this
         while scope_ != nil {
-            if scope_.extensionFunctionsByName != nil && scope_.extensionFunctionsByName!!.TryGetValue(
-                key,
-                out var bucket
-            ) {
+            if scope_.extensionFunctionsByName != nil &&
+                scope_.extensionFunctionsByName!!.TryGetValue(key, out var bucket) {
                 for ext in bucket {
                     var matches = ReceiverMatches(ext.ExtensionReceiverType, receiverType)
                     if !matches &&
@@ -3528,10 +3507,8 @@ partial class BoundScope {
         var otherKeys HashSet[string]? = nil
         var scope_ BoundScope? = this
         while scope_ != nil {
-            if scope_.extensionQualifiedKeysBySimpleName is {} bySimpleName && bySimpleName.TryGetValue(
-                name,
-                out var keys
-            ) {
+            if scope_.extensionQualifiedKeysBySimpleName is {} bySimpleName &&
+                bySimpleName.TryGetValue(name, out var keys) {
                 for key in keys {
                     if string.Equals(key, excludeKey, StringComparison.Ordinal) {
                         continue
@@ -3625,9 +3602,8 @@ partial class BoundScope {
                 continue
             }
             if (
-                pair.Value is StructSymbol candidateStruct && MetadataTypeSymbolQueries.IsImportedAggregate(
-                    candidateStruct
-                )
+                pair.Value is StructSymbol candidateStruct &&
+                    MetadataTypeSymbolQueries.IsImportedAggregate(candidateStruct)
             ) ||
                 !object.ReferenceEquals(TypeDefinition(pair.Value), pair.Value) {
                 continue
@@ -4312,17 +4288,19 @@ partial class BoundScope {
                     SigTypeArgumentsEquivalent(tx.ElementTypes, ty.ElementTypes, fx, fy)
             }
             if x is FunctionTypeSymbol || y is FunctionTypeSymbol {
-                return x is FunctionTypeSymbol fnX && y is FunctionTypeSymbol fnY && fnX.IsVariadic.SequenceEqual(
-                    fnY.IsVariadic
-                ) &&
+                return x is FunctionTypeSymbol fnX &&
+                    y is FunctionTypeSymbol fnY &&
+                    fnX.IsVariadic.SequenceEqual(fnY.IsVariadic) &&
                     SigTypeArgumentsEquivalent(fnX.ParameterTypes, fnY.ParameterTypes, fx, fy) &&
                     SigTypesEquivalent(fnX.ReturnType, fnY.ReturnType, fx, fy)
             }
             if x is FunctionPointerTypeSymbol || y is FunctionPointerTypeSymbol {
-                return x is FunctionPointerTypeSymbol fpX && y is FunctionPointerTypeSymbol fpY && fpX.SignatureEquals(
-                    fpY,
-                    (left TypeSymbol, right TypeSymbol) -> SigTypesEquivalent(left, right, fx, fy)
-                )
+                return x is FunctionPointerTypeSymbol fpX &&
+                    y is FunctionPointerTypeSymbol fpY &&
+                    fpX.SignatureEquals(
+                        fpY,
+                        (left TypeSymbol, right TypeSymbol) -> SigTypesEquivalent(left, right, fx, fy)
+                    )
             }
             if x is StructSymbol || y is StructSymbol {
                 if x is not StructSymbol structX || y is not StructSymbol structY {
@@ -4345,10 +4323,9 @@ partial class BoundScope {
                     )
             }
             if x is InterfaceSymbol || y is InterfaceSymbol {
-                return x is InterfaceSymbol ifaceX && y is InterfaceSymbol ifaceY && object.ReferenceEquals(
-                    ifaceX.Definition ?? ifaceX,
-                    ifaceY.Definition ?? ifaceY
-                ) &&
+                return x is InterfaceSymbol ifaceX &&
+                    y is InterfaceSymbol ifaceY &&
+                    object.ReferenceEquals(ifaceX.Definition ?? ifaceX, ifaceY.Definition ?? ifaceY) &&
                     SigTypeArgumentsEquivalent(
                         Conversion.GetEffectiveInterfaceTypeArguments(ifaceX),
                         Conversion.GetEffectiveInterfaceTypeArguments(ifaceY),
@@ -4357,17 +4334,15 @@ partial class BoundScope {
                     )
             }
             if x is EnumSymbol || y is EnumSymbol {
-                return x is EnumSymbol enumX && y is EnumSymbol enumY && object.ReferenceEquals(
-                    enumX.Definition ?? enumX,
-                    enumY.Definition ?? enumY
-                ) &&
+                return x is EnumSymbol enumX &&
+                    y is EnumSymbol enumY &&
+                    object.ReferenceEquals(enumX.Definition ?? enumX, enumY.Definition ?? enumY) &&
                     SigTypeArgumentsEquivalent(enumX.EnclosingTypeArguments, enumY.EnclosingTypeArguments, fx, fy)
             }
             if x is DelegateTypeSymbol || y is DelegateTypeSymbol {
-                return x is DelegateTypeSymbol delX && y is DelegateTypeSymbol delY && object.ReferenceEquals(
-                    delX.Definition ?? delX,
-                    delY.Definition ?? delY
-                ) &&
+                return x is DelegateTypeSymbol delX &&
+                    y is DelegateTypeSymbol delY &&
+                    object.ReferenceEquals(delX.Definition ?? delX, delY.Definition ?? delY) &&
                     SigTypeArgumentsEquivalent(delX.TypeArguments, delY.TypeArguments, fx, fy)
             }
             if x is MetadataArrayTypeSymbol || y is MetadataArrayTypeSymbol {
@@ -4418,7 +4393,9 @@ partial class BoundScope {
                         }
                     )
                 if openX != nil || openY != nil {
-                    return openX != nil && openY != nil && ClrTypeUtilities.AreSame(openX, openY) &&
+                    return openX != nil &&
+                        openY != nil &&
+                        ClrTypeUtilities.AreSame(openX, openY) &&
                         SigTypeArgumentsEquivalent(
                             importedX.ConstructedTypeArguments,
                             importedY.ConstructedTypeArguments,
@@ -4594,9 +4571,8 @@ partial class BoundScope {
                 // against the receiver argument before checking satisfaction.
                 if extension.TypeParameters.Length > mentioned.Count {
                     let strippedArg = PlatformTypeSymbol.StripTopLevel(arg)
-                    if tp.InterfaceConstraint is {} ifaceConstraint && TypeSymbol.ContainsTypeParameter(
-                        ifaceConstraint
-                    ) {
+                    if tp.InterfaceConstraint is {} ifaceConstraint &&
+                        TypeSymbol.ContainsTypeParameter(ifaceConstraint) {
                         if strippedArg is StructSymbol structArg {
                             for current in structArg.GetHierarchy() {
                                 for implemented in current.Interfaces {
@@ -4613,9 +4589,8 @@ partial class BoundScope {
                             }
                         }
                     }
-                    if tp.ClassConstraint is StructSymbol classConstraint && TypeSymbol.ContainsTypeParameter(
-                        classConstraint
-                    ) &&
+                    if tp.ClassConstraint is StructSymbol classConstraint &&
+                        TypeSymbol.ContainsTypeParameter(classConstraint) &&
                         strippedArg is StructSymbol classArg {
                         for current in classArg.GetHierarchy() {
                             Binder.InferTypeArguments(classConstraint, current, substitution)

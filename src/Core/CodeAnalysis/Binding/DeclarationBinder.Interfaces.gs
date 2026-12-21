@@ -263,11 +263,8 @@ internal partial class DeclarationBinder {
             // non-virtual; implementers cannot see it (GS0336 fires when an
             // implementer declares a same-signature method on a type that
             // implements the owning interface).
-            let isPrivateInterfaceMethod = methodSyntax.AccessibilityModifier != nil && string.Equals(
-                methodSyntax.AccessibilityModifier.Text,
-                "private",
-                StringComparison.Ordinal
-            )
+            let isPrivateInterfaceMethod = methodSyntax.AccessibilityModifier != nil &&
+                string.Equals(methodSyntax.AccessibilityModifier.Text, "private", StringComparison.Ordinal)
             // Issue #1007 / ADR-0020: an interface method may declare its own
             // generic type-parameter list (`func M[T](...) T`). Bind it first
             // and seed it into the binding scope — merged with any enclosing
@@ -417,10 +414,8 @@ internal partial class DeclarationBinder {
                             (
                                 methodSyntax.HasSemicolonBody ||
                                     (
-                                        methodSyntax.Body is {} body && IteratorDetection.ContainsActiveYield(
-                                            body,
-                                            $scope.ConditionalCompilation
-                                        )
+                                        methodSyntax.Body is {} body &&
+                                            IteratorDetection.ContainsActiveYield(body, $scope.ConditionalCompilation)
                                     )
                             )
                     )
@@ -1023,7 +1018,7 @@ internal partial class DeclarationBinder {
             } else {
                 Dictionary[string, TypeParameterSymbol](binderCtx.CurrentTypeParameters!!)
             }
-            let RunInInterfaceStaticScope = func (action() -> void) {
+            let RunInInterfaceStaticScope = func(action() -> void) {
                 let outerScope = $scope
                 let outerTypeParameters = binderCtx.CurrentTypeParameters
                 let previousFunction = getCurrentFunction()
@@ -1120,11 +1115,8 @@ internal partial class DeclarationBinder {
             var privateInstanceIdx = 0
             var privateStaticIdx = 0
             for methodSyntax in $scope.ConditionalCompilation.Filter(syntax.Methods) {
-                let isPrivate = methodSyntax.AccessibilityModifier != nil && string.Equals(
-                    methodSyntax.AccessibilityModifier.Text,
-                    "private",
-                    StringComparison.Ordinal
-                )
+                let isPrivate = methodSyntax.AccessibilityModifier != nil &&
+                    string.Equals(methodSyntax.AccessibilityModifier.Text, "private", StringComparison.Ordinal)
                 var m FunctionSymbol
                 if methodSyntax.HasStaticModifier {
                     if isPrivate {

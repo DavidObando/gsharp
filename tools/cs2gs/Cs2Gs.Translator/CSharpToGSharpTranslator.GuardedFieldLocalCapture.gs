@@ -90,12 +90,8 @@ partial class CSharpToGSharpTranslator {
                 // needs no second capture: the earlier capture's
                 // AddFollowingStatements region already reached everything
                 // after THIS guard too.
-                if activeCaptures.TryGetValue(symbol, out var existingGuard) && !this.SymbolIsWrittenBetween(
-                    symbol,
-                    existingGuard,
-                    ifStatement,
-                    scope_
-                ) {
+                if activeCaptures.TryGetValue(symbol, out var existingGuard) &&
+                    !this.SymbolIsWrittenBetween(symbol, existingGuard, ifStatement, scope_) {
                     continue
                 }
                 if !this.TryDeriveCaptureLocalName(symbol, ifStatement, capturedNamesInScope, out var capturedName) {
@@ -240,7 +236,8 @@ partial class CSharpToGSharpTranslator {
             for identifier in condition.DescendantNodesAndSelf().OfType[IdentifierNameSyntax]() {
                 let symbol ISymbol? = this.context.GetSymbolInfo(identifier).Symbol
                 if (symbol is IFieldSymbol || symbol is IPropertySymbol) &&
-                    this.TryGetEmittedNullableFieldOrPropertySymbol(symbol) && seen.Add(symbol!!) {
+                    this.TryGetEmittedNullableFieldOrPropertySymbol(symbol) &&
+                    seen.Add(symbol!!) {
                     results.Add(symbol!!)
                 }
             }
@@ -286,9 +283,8 @@ partial class CSharpToGSharpTranslator {
             if !(declared != nil && declared.IsReferenceType == true) {
                 return false
             }
-            return NullabilityImportAdapter.IsDeclaredNullable(declared) || this.ShouldPromoteToNullableReference(
-                symbol
-            )
+            return NullabilityImportAdapter.IsDeclaredNullable(declared) ||
+                this.ShouldPromoteToNullableReference(symbol)
         }
 
         // True when `condition == true` proves `symbol` is null via a
@@ -307,9 +303,8 @@ partial class CSharpToGSharpTranslator {
             if this.IsSafeNullCheckOf(condition, symbol) {
                 return true
             }
-            return condition is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax binary && binary.IsKind(
-                Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression
-            ) &&
+            return condition is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax binary &&
+                binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression) &&
                 (
                     this.ConditionImpliesNullOnTrueViaOrChain(binary.Left, symbol) ||
                         this.ConditionImpliesNullOnTrueViaOrChain(binary.Right, symbol)
@@ -393,15 +388,12 @@ partial class CSharpToGSharpTranslator {
                         )
                     default: nil
                 }
-                if candidate == nil || !this.BindsToGuardSymbol(candidate, symbol) ||
+                if candidate == nil ||
+                    !this.BindsToGuardSymbol(candidate, symbol) ||
                     IsGuardCaptureWritePosition(candidate) ||
                     IsNameofArgument(candidate) ||
-                    this.SymbolIsWrittenBetween(symbol, $guard, candidate, $scope) || this.HasLoopCarriedWrite(
-                    candidate,
-                    symbol,
-                    $scope,
-                    $guard
-                ) {
+                    this.SymbolIsWrittenBetween(symbol, $guard, candidate, $scope) ||
+                    this.HasLoopCarriedWrite(candidate, symbol, $scope, $guard) {
                     continue
                 }
                 eligible.Add(candidate)
@@ -409,9 +401,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
-            private func LowercaseFirstLetter(name string) string -> if string.IsNullOrEmpty(name) || char.IsLower(
-                name[0]
-            ) {
+            private func LowercaseFirstLetter(name string) string -> if string.IsNullOrEmpty(name) ||
+                char.IsLower(name[0]) {
                 name
             } else {
                 char.ToLowerInvariant(name[0]) + name.Substring(1)
@@ -476,9 +467,8 @@ partial class CSharpToGSharpTranslator {
                     .AssignmentExpressionSyntax when assignment.Left == candidate: true
                 case prefix is PrefixUnaryExpressionSyntax when prefix.Operand == candidate &&
                     (
-                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) || prefix.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression
-                        )
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
+                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression)
                     ): true
                 case postfix is PostfixUnaryExpressionSyntax when postfix.Operand == candidate &&
                     (

@@ -96,10 +96,8 @@ public sealed class LeftCheckAnalyzer : DiagnosticAnalyzer
         Assert.DoesNotContain(".Parent!!.Kind", printed, StringComparison.Ordinal)
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "write-node parent-kind check",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("write-node parent-kind check", StringComparison.Ordinal)
         )
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         AssertBindsAgainstGsCore(printed)
@@ -813,10 +811,8 @@ public sealed class LookalikeOverrideCheckAnalyzer : DiagnosticAnalyzer
         Assert.DoesNotContain("IsOverride", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "IsOverride",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("IsOverride", StringComparison.Ordinal)
         )
     }
 
@@ -1615,10 +1611,8 @@ public sealed class BaseCallAnalyzer : DiagnosticAnalyzer
         Assert.DoesNotContain("BaseExpressionSyntax", printed, StringComparison.Ordinal)
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "Base-call detection idiom",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("Base-call detection idiom", StringComparison.Ordinal)
         )
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         AssertBindsAgainstGsCore(printed)
@@ -1672,10 +1666,8 @@ public sealed class SwitchWalkAnalyzer : DiagnosticAnalyzer
         Assert.DoesNotContain("Sections", printed, StringComparison.Ordinal)
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" && d.Message!!.Contains(
-                "Cases.Where",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE" &&
+                d.Message!!.Contains("Cases.Where", StringComparison.Ordinal)
         )
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         AssertBindsAgainstGsCore(printed)
@@ -1714,7 +1706,7 @@ func Run(v object) string {
 `, "switchfilter.gs"))
         Assert.Empty(tree.Diagnostics)
         let switchStatement = tree.Root.DescendantNodes().OfType[SwitchStatementSyntax]().Single()
-        let Keep = func (c SwitchCaseSyntax) bool {
+        let Keep = func(c SwitchCaseSyntax) bool {
             return !c.IsDefault && (c.Guard != nil || !(c.Value is ConstantPatternSyntax))
         }
         let kept = switchStatement.Cases.Where(Keep).ToList()
@@ -1886,10 +1878,8 @@ public sealed class UsesUnmappedApi : DiagnosticAnalyzer
 `)
         Assert.Contains(
             diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "no G# analyzer-API mapping",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("no G# analyzer-API mapping", StringComparison.Ordinal)
         )
     }
 
@@ -2014,10 +2004,8 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
             let project = CSharpProjectLoader.LoadInMemory(sources, references)
             Assert.True(
                 project.BoundWithoutErrors,
-                "Analyzer snippet should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "Analyzer snippet should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }
@@ -2052,10 +2040,11 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
                         .Parse(SourceText.From(printed, "analyzer$index.gs"))
                     Assert.True(
                         tree.Diagnostics.IsEmpty,
-                        "Translated analyzer should parse cleanly:\n" + string.Join(
-                            "\n",
-                            tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                        ) +
+                        "Translated analyzer should parse cleanly:\n" +
+                            string.Join(
+                                "\n",
+                                tree.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                            ) +
                             `
 ---
 ` +
@@ -2078,10 +2067,8 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
                 .ToList()
             Assert.True(
                 errors.Count == 0,
-                "Translated analyzer should bind against GSharp.Core:\n" + string.Join(
-                    "\n",
-                    errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                ) +
+                "Translated analyzer should bind against GSharp.Core:\n" +
+                    string.Join("\n", errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)) +
                     `
 ---
 ` +

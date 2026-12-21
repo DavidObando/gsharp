@@ -56,28 +56,22 @@ internal shared class RepositoryFileInventory {
             IsPythonBytecodePath(relativePath) ||
             (segments.Length > 1 && segments[0].Equals("out", StringComparison.OrdinalIgnoreCase)) ||
             segments.Any(
-                (segment string) -> segment.Equals(".git", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                    "TestResults",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                (segment string) -> segment.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+                    segment.Equals("TestResults", StringComparison.OrdinalIgnoreCase) ||
                     segment.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
             )
     }
 
     internal func IsPythonBytecodePath(relativePath string) bool {
         let extension = Path.GetExtension(relativePath)
-        return extension.Equals(".pyc", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-            ".pyo",
-            StringComparison.OrdinalIgnoreCase
-        )
+        return extension.Equals(".pyc", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".pyo", StringComparison.OrdinalIgnoreCase)
     }
 
     internal func IsBuildOutputPath(relativePath string) bool -> relativePath
         .Split([]char{'/', '\\'}, StringSplitOptions.RemoveEmptyEntries)
         .Any(
-            (segment string) -> segment.Equals("bin", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                "obj",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (segment string) -> segment.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
         )
 }

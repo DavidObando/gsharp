@@ -82,9 +82,8 @@ holder.Value.0(1)`)
             Assert.Empty(tree.Diagnostics)
             Assert.Contains(
                 Walk(tree.Root).OfType[CallExpressionSyntax](),
-                (call CallExpressionSyntax) -> call.Callee != nil && tree.Text.ToString(
-                    call.Callee!!.Span
-                ) == expectedCallee
+                (call CallExpressionSyntax) -> call.Callee != nil &&
+                    tree.Text.ToString(call.Callee!!.Span) == expectedCallee
             )
         }
     }

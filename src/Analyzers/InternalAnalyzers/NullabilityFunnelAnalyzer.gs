@@ -266,9 +266,8 @@ class NullabilityFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             return false
         }
 
-        private func IsSystemType(type TypeSymbol?) bool -> type != nil && type.ToDisplayString(
-            DisplayFormat.FullyQualified
-        ) == SystemTypeName
+        private func IsSystemType(type TypeSymbol?) bool -> type != nil &&
+            type.ToDisplayString(DisplayFormat.FullyQualified) == SystemTypeName
 
         /// Whether [`operation`](paramref) is, or is computed from, a
         /// signature accessor within the same method: directly, or through

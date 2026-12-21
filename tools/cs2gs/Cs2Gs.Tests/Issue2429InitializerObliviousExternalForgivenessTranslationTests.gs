@@ -603,7 +603,7 @@ namespace Demo
         public string Make(ExtLib ext) => ext.Combine("hello");
     }
 }`)
-        let CountForgiveness = func (printed string) int32 {
+        let CountForgiveness = func(printed string) int32 {
             return printed.Split("!!").Length - 1
         }
         // ADR-0186 step 6 (PR 0): both shapes still agree. Neither needs a
@@ -907,10 +907,8 @@ public class ExtLib
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             Assert.Equal(NullableContextOptions.Disable, project.Compilation.Options.NullableContextOptions)
             return project

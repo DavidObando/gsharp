@@ -42,9 +42,9 @@ internal shared class MissingAssemblyReferenceInspector {
         let row = member.MetadataToken & 0x00FFFFFF
         try {
             if member.IsProperty {
-                if (member.MetadataToken & 0xFF000000) != 0x17000000 || row <= 0 || row > reader.GetTableRowCount(
-                    TableIndex.Property
-                ) {
+                if (member.MetadataToken & 0xFF000000) != 0x17000000 ||
+                    row <= 0 ||
+                    row > reader.GetTableRowCount(TableIndex.Property) {
                     return false
                 }
                 let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(row))
@@ -59,9 +59,9 @@ internal shared class MissingAssemblyReferenceInspector {
                 }
                 return false
             }
-            if (member.MetadataToken & 0xFF000000) != 0x06000000 || row <= 0 || row > reader.GetTableRowCount(
-                TableIndex.MethodDef
-            ) {
+            if (member.MetadataToken & 0xFF000000) != 0x06000000 ||
+                row <= 0 ||
+                row > reader.GetTableRowCount(TableIndex.MethodDef) {
                 return false
             }
             let methodDef = reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(row))
@@ -509,18 +509,12 @@ internal shared class MissingAssemblyReferenceInspector {
         // Built-in TypeSymbol.ClrType values (e.g. typeof(int32)) are live-runtime types
         // from System.Private.CoreLib; treat them as referenced whenever the target
         // reference pack resolves the type (e.g. via System.Runtime) (#6425).
-        if object.ReferenceEquals(def.Assembly, typeof(object).Assembly) && references.TryResolveType(
-            fullName,
-            requireExternalVisibility: false,
-            out _
-        ) {
+        if object.ReferenceEquals(def.Assembly, typeof(object).Assembly) &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out _) {
             return false
         }
-        if def.Assembly.GetName().Name is {} simpleName && references.TryResolveAssemblyTypeReference(
-            simpleName,
-            fullName,
-            out _
-        ) {
+        if def.Assembly.GetName().Name is {} simpleName &&
+            references.TryResolveAssemblyTypeReference(simpleName, fullName, out _) {
             return false
         }
         return true
@@ -552,11 +546,8 @@ internal shared class MissingAssemblyReferenceInspector {
         emittedName string
     ) bool -> reader
         .StringComparer
-        .Equals(rawHandle, emittedName) || ClrTypeUtilities.EmittedMemberNameMatchesRaw(
-        declaringType,
-        reader.GetString(rawHandle),
-        emittedName
-    )
+        .Equals(rawHandle, emittedName) ||
+        ClrTypeUtilities.EmittedMemberNameMatchesRaw(declaringType, reader.GetString(rawHandle), emittedName)
 
     private func HasCachedUnavailableCallable(
         type Type,
@@ -864,11 +855,12 @@ internal shared class MissingAssemblyReferenceInspector {
         }
         try {
             let sig = methodDef.DecodeSignature[string?, int32](SuspensionContextTypeNameProvider.Instance, 0)
-            return sig.ParameterTypes.Length == totalParamCount && string.Equals(
-                sig.ParameterTypes[totalParamCount - 1],
-                "Gsharp.Concurrency.Context",
-                StringComparison.Ordinal
-            )
+            return sig.ParameterTypes.Length == totalParamCount &&
+                string.Equals(
+                    sig.ParameterTypes[totalParamCount - 1],
+                    "Gsharp.Concurrency.Context",
+                    StringComparison.Ordinal
+                )
         } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
             return false
         }
@@ -1122,7 +1114,8 @@ internal shared class MissingAssemblyReferenceInspector {
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
-        if depth >= MaxHierarchyTraversalDepth || !visited.Add(definition) ||
+        if depth >= MaxHierarchyTraversalDepth ||
+            !visited.Add(definition) ||
             !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
             return false
         }
@@ -1227,7 +1220,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 var blob = reader.GetBlobReader(
                     reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle)).Signature
                 )
-                if blob.RemainingBytes > 0 && blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance &&
+                if blob.RemainingBytes > 0 &&
+                    blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance &&
                     blob.RemainingBytes > 0 {
                     let _ = blob.ReadByte()
                     return TryResolveEntityHandleToType(
@@ -1355,11 +1349,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         } else {
                             ns + "." + name
                         }
-                        if string.Equals(exportedFull, fullName, StringComparison.Ordinal) || string.Equals(
-                            exportedFull,
-                            topLevelName,
-                            StringComparison.Ordinal
-                        ) {
+                        if string.Equals(exportedFull, fullName, StringComparison.Ordinal) ||
+                            string.Equals(exportedFull, topLevelName, StringComparison.Ordinal) {
                             nextIdentity = AssemblyIdentity.FromReference(
                                 asmReader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
                             )
@@ -1396,9 +1387,8 @@ internal shared class MissingAssemblyReferenceInspector {
         if definition.HasElementType ||
             definition.IsGenericParameter ||
             definition.IsFunctionPointer ||
-            ClrTypeUtilities.IsTypeBuilderInstantiation(definition) || ClrTypeUtilities.IsUnfinishedEmitType(
-            definition
-        ) {
+            ClrTypeUtilities.IsTypeBuilderInstantiation(definition) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(definition) {
             return false
         }
         var token int32
@@ -1558,10 +1548,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 let parent = reader.GetMemberReference(cast[MemberReferenceHandle](ctor)).Parent
                 if parent.Kind == HandleKind.TypeReference {
                     let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-                    if reader.StringComparer.Equals(typeRef.Name, expectedName) && reader.StringComparer.Equals(
-                        typeRef.Namespace,
-                        expectedNamespace
-                    ) {
+                    if reader.StringComparer.Equals(typeRef.Name, expectedName) &&
+                        reader.StringComparer.Equals(typeRef.Namespace, expectedNamespace) {
                         return true
                     }
                 }
@@ -1569,10 +1557,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 let declDef = reader.GetTypeDefinition(
                     reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor)).GetDeclaringType()
                 )
-                if reader.StringComparer.Equals(declDef.Name, expectedName) && reader.StringComparer.Equals(
-                    declDef.Namespace,
-                    expectedNamespace
-                ) {
+                if reader.StringComparer.Equals(declDef.Name, expectedName) &&
+                    reader.StringComparer.Equals(declDef.Namespace, expectedNamespace) {
                     return true
                 }
             }

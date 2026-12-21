@@ -654,7 +654,8 @@ internal partial class DeclarationBinder {
             }
             let clrParamType = ctorParams[i].ParameterType
             if clrParamType.IsByRef {
-                if i >= boundArguments.Count && ConversionClassifier.IsImplicitInClrParameter(ctorParams[i]) &&
+                if i >= boundArguments.Count &&
+                    ConversionClassifier.IsImplicitInClrParameter(ctorParams[i]) &&
                     TryProjectSymbolicBaseInPointeeType(
                         openBaseCtorParams,
                         openBaseDefinition,
@@ -759,13 +760,14 @@ internal partial class DeclarationBinder {
                         baseByRefPointee,
                         refKind: refKind
                     )
-                    if baseByRefPointee != TypeSymbol.Error && !conversions.CheckByRefArgumentStorage(
-                        argLoc,
-                        syntheticParameter,
-                        baseByRefStorage,
-                        baseByRefPointee,
-                        orderedArgs[i]
-                    ) {
+                    if baseByRefPointee != TypeSymbol.Error &&
+                        !conversions.CheckByRefArgumentStorage(
+                            argLoc,
+                            syntheticParameter,
+                            baseByRefStorage,
+                            baseByRefPointee,
+                            orderedArgs[i]
+                        ) {
                         conversions.ReportByRefStorageMismatch(
                             argLoc,
                             ctorParams[i].Name ?? "value",
@@ -835,11 +837,8 @@ internal partial class DeclarationBinder {
             // carries the exact CLR type of the parameter (SliceTypeSymbol(T)
             // → T[]), skip the rebinding so the emitter sees the original
             // array-creation expression without an extra conversion wrapper.
-            if symbolicTarget == nil && DeclarationBinderHandleQueries.MatchesReflectionType(
-                orderedArg.Type,
-                clrParamType,
-                $scope.References
-            ) {
+            if symbolicTarget == nil &&
+                DeclarationBinderHandleQueries.MatchesReflectionType(orderedArg.Type, clrParamType, $scope.References) {
                 convertedArgs.Add(orderedArg)
             } else if orderedArg.Type == targetType {
                 convertedArgs.Add(orderedArg)
@@ -1073,13 +1072,8 @@ internal partial class DeclarationBinder {
                 if !IsCompatibleExplicitByRefBaseArgument(argument, parameter.RefKind, out _) ||
                     !TryGetAddressedArgumentType(argument, out var addressedType) ||
                     (
-                        addressedType != parameter.Type && !ByRefStorageMatching.AreSameStorageType(
-                            addressedType,
-                            parameter.Type,
-                            out _,
-                            out _,
-                            out _
-                        )
+                        addressedType != parameter.Type &&
+                            !ByRefStorageMatching.AreSameStorageType(addressedType, parameter.Type, out _, out _, out _)
                     ) {
                     Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
                     return nil
@@ -1171,13 +1165,8 @@ internal partial class DeclarationBinder {
                     if !IsCompatibleExplicitByRefBaseArgument(boundArguments[i], parameter.RefKind, out _) ||
                         !TryGetAddressedArgumentType(boundArguments[i], out var addressedType) ||
                         (
-                            addressedType != paramType && !ByRefStorageMatching.AreSameStorageType(
-                                addressedType,
-                                paramType,
-                                out _,
-                                out _,
-                                out _
-                            )
+                            addressedType != paramType &&
+                                !ByRefStorageMatching.AreSameStorageType(addressedType, paramType, out _, out _, out _)
                         ) {
                         applicable = false
                         break
@@ -1376,10 +1365,8 @@ internal partial class DeclarationBinder {
                 )
             }
             // Check the owning primary signature before accepting an authored overload.
-            var duplicate = synthesizedPrimary != nil && BoundScope.FunctionSignaturesEqual(
-                synthesizedPrimary.Function,
-                ctor.Function
-            )
+            var duplicate = synthesizedPrimary != nil &&
+                BoundScope.FunctionSignaturesEqual(synthesizedPrimary.Function, ctor.Function)
             for existing in ctorBuilder {
                 if BoundScope.FunctionSignaturesEqual(existing.Function, ctor.Function) {
                     duplicate = true
@@ -1390,10 +1377,8 @@ internal partial class DeclarationBinder {
                 // ADR-0065 §5: distinguish duplication against the synthesized
                 // primary ctor from duplication between two user inits so users
                 // get an actionable message.
-                if synthesizedPrimary != nil && BoundScope.FunctionSignaturesEqual(
-                    synthesizedPrimary.Function,
-                    ctor.Function
-                ) {
+                if synthesizedPrimary != nil &&
+                    BoundScope.FunctionSignaturesEqual(synthesizedPrimary.Function, ctor.Function) {
                     Diagnostics.ReportInitDuplicatesPrimaryCtor(
                         ctorSyntax.InitKeyword.Location,
                         structSymbol.Name,
@@ -1789,7 +1774,8 @@ internal partial class DeclarationBinder {
             // `ClrOverloadResolution.IsParamsArrayParameter` reads the marker by
             // name, which is what keeps this working for a base type loaded through
             // a MetadataLoadContext.
-            if parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
+            if parameters.Length > 0 &&
+                ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
                 argumentCount >= parameters.Length - 1 {
                 return true
             }
@@ -1872,8 +1858,10 @@ internal partial class DeclarationBinder {
                 return nil
             }
             let keepsSymbolicShape = TypeSymbol.ContainsTypeParameter(mapped) ||
-                TypeSymbol.ContainsSameCompilationUserType(mapped) || TypeSymbol.RequiresSymbolicProjection(mapped) ||
-                TypeSymbol.ContainsFixedLengthArray(mapped) || mapped is TupleTypeSymbol
+                TypeSymbol.ContainsSameCompilationUserType(mapped) ||
+                TypeSymbol.RequiresSymbolicProjection(mapped) ||
+                TypeSymbol.ContainsFixedLengthArray(mapped) ||
+                mapped is TupleTypeSymbol
             return if keepsSymbolicShape {
                 mapped
             } else {
@@ -1908,10 +1896,12 @@ internal partial class DeclarationBinder {
                 baseTypeArguments
             )
             let keepsSymbolicShape = TypeSymbol.ContainsTypeParameter(mapped) ||
-                TypeSymbol.ContainsSameCompilationUserType(mapped) || baseTypeArguments.Any(
-                (argument TypeSymbol) -> TypeSymbol.RequiresSymbolicProjection(argument) ||
-                    TypeSymbol.ContainsFixedLengthArray(argument) || argument is TupleTypeSymbol
-            )
+                TypeSymbol.ContainsSameCompilationUserType(mapped) ||
+                baseTypeArguments.Any(
+                    (argument TypeSymbol) -> TypeSymbol.RequiresSymbolicProjection(argument) ||
+                        TypeSymbol.ContainsFixedLengthArray(argument) ||
+                        argument is TupleTypeSymbol
+                )
             return if mapped != TypeSymbol.Error && keepsSymbolicShape {
                 mapped
             } else {

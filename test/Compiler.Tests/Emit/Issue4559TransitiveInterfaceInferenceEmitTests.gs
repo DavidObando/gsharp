@@ -89,7 +89,7 @@ func Main() {
     Console.WriteLine(First(Both()))
 }`
         let ex = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return CompileAndRun(source, library, "i4559conflictlib")
             }
         )

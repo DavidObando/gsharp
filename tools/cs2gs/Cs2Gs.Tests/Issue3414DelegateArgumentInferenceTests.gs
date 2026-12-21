@@ -120,10 +120,9 @@ class Issue3414DelegateArgumentInferenceTests {
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                app.AppId + ": " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                app.AppId +
+                    ": " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
     }

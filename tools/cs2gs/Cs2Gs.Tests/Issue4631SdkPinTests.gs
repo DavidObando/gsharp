@@ -83,13 +83,13 @@ class Issue4631SdkPinTests : IDisposable {
         let path = Path.Combine(this.root, "global.json")
         File.WriteAllText(path, "{ \"msbuild-sdks\": \"Other.Sdk/1.0.0\" }")
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.WriteGlobalJsonPin(this.root, PinnedVersion)
             }
         )
         Assert.Equal("{ \"msbuild-sdks\": \"Other.Sdk/1.0.0\" }", File.ReadAllText(path))
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.ReadGlobalJsonPin(this.root)
             }
         )
@@ -102,12 +102,12 @@ class Issue4631SdkPinTests : IDisposable {
         const json = "{ \"msbuild-sdks\": null }"
         File.WriteAllText(path, json)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.ReadGlobalJsonPin(this.root)
             }
         )
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.WriteGlobalJsonPin(this.root, PinnedVersion)
             }
         )
@@ -123,7 +123,7 @@ class Issue4631SdkPinTests : IDisposable {
             "{ \"msbuild-sdks\": { \"Gsharp.NET.Sdk\": \"" + PinnedVersion + "\", \"gsharp.net.sdk\": \"9.9.9\" } }"
         )
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.ReadGlobalJsonPin(this.root)
             }
         )
@@ -137,7 +137,7 @@ class Issue4631SdkPinTests : IDisposable {
         let project = Path.Combine(this.root, "Broken.gsproj")
         File.WriteAllText(project, "<Project Sdk=\"Gsharp.NET.Sdk/latest\" />")
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.ReadProjectPin([]string{project})
             }
         )
@@ -177,9 +177,8 @@ class Issue4631SdkPinTests : IDisposable {
             Dictionary[string, string]()
         )
         Assert.Null(transformed.Root!!.Attribute(XName?("Sdk")!!))
-        let explicitSdk XElement? = transformed.Root!!.Element(XName?("Sdk")!!) ?? transformed.Root!!.Element(
-            XName?("Import")!!
-        )
+        let explicitSdk XElement? = transformed.Root!!.Element(XName?("Sdk")!!) ??
+            transformed.Root!!.Element(XName?("Import")!!)
         Assert.NotNull(explicitSdk)
         Assert.Null(explicitSdk!!.Attribute(XName?("Version")!!))
     }
@@ -271,7 +270,7 @@ class Issue4631SdkPinTests : IDisposable {
             "{ \"msbuild-sdks\": { \"Gsharp.NET.Sdk\": \"latest\" } }"
         )
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return SdkPin.ReadGlobalJsonPin(this.root)
             }
         )
@@ -462,7 +461,7 @@ class Issue4631SdkPinTests : IDisposable {
         let options = this.RepositoryOptions(compiler, fixture)
         options.SdkVersion = PinnedVersion
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(options, []IMigrationStage{TranslateStage()}).RunAsync(fixture.Apps)
             }
         )
@@ -565,7 +564,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.Equal("Gsharp.NET.Sdk", Assert.Single(probe.Observations).SdkMoniker)
         File.WriteAllText(fixture.MirroredLegacy, sourceXml)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -718,7 +717,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.Equal(moniker, Assert.Single(probe.Observations).SdkMoniker)
         File.WriteAllText(native, nativeXml)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -797,7 +796,7 @@ class Issue4631SdkPinTests : IDisposable {
         imports[1].SetAttributeValue(XName?("Version")!!, "0.0.2-tampered")
         imported.Save(importedPath)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -821,7 +820,7 @@ class Issue4631SdkPinTests : IDisposable {
         let options = this.RepositoryOptions(compiler, fixture)
         options.SdkVersion = PinnedVersion
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(options, []IMigrationStage{TranslateStage()}).RunAsync(fixture.Apps)
             }
         )
@@ -878,7 +877,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.True(migrated.Succeeded)
         File.WriteAllText(Path.Combine(fixture.Destination, "src", "Widget", SdkPin.GlobalJsonFileName), nestedJson)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -915,7 +914,7 @@ class Issue4631SdkPinTests : IDisposable {
             "{ \"msbuild-sdks\": { \"Gsharp.NET.Sdk\": \"0.3.356\" } }"
         )
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -944,7 +943,7 @@ class Issue4631SdkPinTests : IDisposable {
         Assert.True(migrated.Succeeded)
         File.WriteAllText(fixture.MirroredWidget, projectXml)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -973,7 +972,7 @@ class Issue4631SdkPinTests : IDisposable {
         project.Root!!.SetAttributeValue(XName?("Sdk")!!, "Gsharp.NET.Sdk/0.3.1")
         project.Save(fixture.MirroredLegacy)
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(
                     this.ValidateOptions(compiler, fixture),
                     []IMigrationStage{PinProbeStage()}
@@ -1001,7 +1000,7 @@ class Issue4631SdkPinTests : IDisposable {
         let validate = this.ValidateOptions(compiler, fixture)
         validate.SdkVersion = "0.0.3-other"
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(validate, []IMigrationStage{PinProbeStage()}).ValidateAsync(
                     fixture.Apps,
                     fixture.Apps,
@@ -1048,7 +1047,7 @@ class Issue4631SdkPinTests : IDisposable {
         let disagreeing = this.ValidateOptions(compiler, fixture)
         disagreeing.SdkVersion = "0.0.3-other"
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return MigrationPipeline(disagreeing, []IMigrationStage{PinProbeStage()}).ValidateAsync(
                     fixture.Apps,
                     fixture.Apps,

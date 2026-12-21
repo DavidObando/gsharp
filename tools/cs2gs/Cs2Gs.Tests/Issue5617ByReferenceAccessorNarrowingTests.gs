@@ -3784,7 +3784,8 @@ public static class Demo {
     @Fact
     func RefParameter_BoundImageDoesNotInheritItsSuppliedPathTrust() {
         let host = typeof(Console).Assembly.GetName()
-        let source = "[assembly: System.Reflection.AssemblyVersion(\"" + host.Version!!.ToString() +
+        let source = "[assembly: System.Reflection.AssemblyVersion(\"" +
+            host.Version!!.ToString() +
             "\")] namespace System { public static class EffectStore { public static string? Value; " +
             "public static void Clear() { Value = null; } } }"
         let library = CSharpCompilation.Create(
@@ -4190,19 +4191,19 @@ public static class Demo {
             cancellation.Token
         )
         var reached = false
-        cancelled.BeforeRefStoragePublication = func () {
+        cancelled.BeforeRefStoragePublication = func() {
             reached = true
             cancellation.Cancel()
         }
         Assert.ThrowsAny[OperationCanceledException](
-            func () {
+            func() {
                 let _ = CSharpToGSharpTranslator().TranslateDocument(document, cancelled)
             }
         )
         Assert.True(reached)
         var rebuilt = false
         let retry = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath, catalog, catalog)
-        retry.BeforeRefStoragePublication = func () {
+        retry.BeforeRefStoragePublication = func() {
             rebuilt = true
         }
         let output = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, retry))
@@ -4508,7 +4509,7 @@ public static class Demo {
         for tree in trees {
             let model = compilation.GetSemanticModel(tree)
             let context = TranslationContext(compilation, model, tree.FilePath)
-            context.BeforeOwnershipTree = func () {
+            context.BeforeOwnershipTree = func() {
                 visits++
             }
             Assert.Same(model, context.GetOwnedSemanticModel(tree))
@@ -4579,14 +4580,14 @@ public static class Demo {
             trees[0].FilePath,
             cancellationToken: cancellation.Token
         )
-        context.BeforeOwnershipTree = func () {
+        context.BeforeOwnershipTree = func() {
             entered.Set()
             if !release.Wait(TimeSpan.FromSeconds(10)) {
                 throw TimeoutException("ownership test barrier not released")
             }
         }
         let worker = Task.Run(
-            func () {
+            func() {
                 let _ = context.OwnershipIndexIdentity
             }
         )
@@ -4601,14 +4602,14 @@ public static class Demo {
             } catch (error OperationCanceledException) { }
         }
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            async func () {
+            async func() {
                 await worker.WaitAsync(TimeSpan.FromSeconds(10))
             }
         )
         Assert.False(context.HasOwnershipIndex)
         var visits = 0
         let retry = TranslationContext(compilation, compilation.GetSemanticModel(trees[0]), trees[0].FilePath)
-        retry.BeforeOwnershipTree = func () {
+        retry.BeforeOwnershipTree = func() {
             visits++
         }
         Assert.Equal(trees.Length, retry.OwnershipTreeEntries)
@@ -4624,7 +4625,8 @@ public static class Demo {
             .Select(
                 (index int32) -> cast[SyntaxTree](
                     CSharpSyntaxTree.ParseText(
-                        "using System.Linq; public static class Part" + index.ToString() +
+                        "using System.Linq; public static class Part" +
+                            index.ToString() +
                             " { private static string? text; private static ref string? Slot() => ref text; private static void Clear() { text = null; } " +
                             "private static int Guard(ref string? value) { if(value == null) return 0; Clear(); _ = new[] {1}.Where(x => true).Count(); return value.Length; } }",
                         path: "Part" + index.ToString() + ".cs"

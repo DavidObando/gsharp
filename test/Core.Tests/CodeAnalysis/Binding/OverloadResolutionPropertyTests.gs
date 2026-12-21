@@ -21,7 +21,8 @@ open class OverloadResolutionPropertyTests {
     func Resolution_is_deterministic(candidates []MethodInfo, argTypes []Type) bool {
         let first = ClrOverloadResolution.Resolve(candidates, argTypes)
         let second = ClrOverloadResolution.Resolve(candidates, argTypes)
-        return first.Outcome == second.Outcome && MethodIdentityComparer.Instance.Equals(first.Best, second.Best) &&
+        return first.Outcome == second.Outcome &&
+            MethodIdentityComparer.Instance.Equals(first.Best, second.Best) &&
             first.Ambiguous.SequenceEqual(second.Ambiguous, MethodIdentityComparer.Instance)
     }
 

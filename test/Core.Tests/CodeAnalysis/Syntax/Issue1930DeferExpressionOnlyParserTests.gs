@@ -34,7 +34,7 @@ func cleanup() { }
             .Select((g GlobalStatementSyntax) -> g.Statement)
             .OfType[BlockStatementSyntax]()
             .SelectMany(
-                func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
+                func(b BlockStatementSyntax) IEnumerable[StatementSyntax] {
                     return b.Statements
                 }
             )
@@ -62,7 +62,7 @@ func cleanup() { }
             .Select((g GlobalStatementSyntax) -> g.Statement)
             .OfType[BlockStatementSyntax]()
             .SelectMany(
-                func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
+                func(b BlockStatementSyntax) IEnumerable[StatementSyntax] {
                     return b.Statements
                 }
             )

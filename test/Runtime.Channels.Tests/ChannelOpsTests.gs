@@ -175,7 +175,7 @@ open class ChannelOpsTests {
         using let cts = CancellationTokenSource(100)
         let blocking = Task.Run(() -> ChannelOps.Receive[int32](default(Channel[int32]?), cts.Token))
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return blocking.WaitAsync(ChannelOpsTests.Timeout)
             }
         )
@@ -196,7 +196,7 @@ open class ChannelOpsTests {
         let foreign = Channel.CreateUnbounded[int32]()
         foreign.Writer.TryComplete(InvalidOperationException("upstream failed"))
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return ChannelOps.Receive[int32](foreign, CancellationToken.None)
             }
         )
@@ -210,7 +210,7 @@ open class ChannelOpsTests {
         let ch = Chan[int32]()
         using let cts = CancellationTokenSource(100)
         Assert.ThrowsAny[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return ChannelOps.Receive[int32](ch, cts.Token)
             }
         )

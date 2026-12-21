@@ -291,7 +291,7 @@ namespace Contract6223 {
         using let fixture = CSharpFixture(csharpContract)
         using let references = fixture.RuntimeReferences()
 
-        let AssertPrefix = func (prefix string, expected TypeSymbol?) {
+        let AssertPrefix = func(prefix string, expected TypeSymbol?) {
             let tree = SyntaxTree.Parse(SourceText.From(prefix, "imported-prefix.gs"))
             let compilation = Compilation(references, tree){.RecordMemberGroups: true}
             let result = compilation.BindPrefix(tree, prefix.Length, PrefixBindOptions(PrefixRemainder.Nothing))
@@ -388,7 +388,7 @@ func Disjoint(a string, b int32) {
 
 func F(sb StringBuilder, dict Dictionary[string, int32]) {
 `
-        let AssertPrefix = func (prefix string, expected TypeSymbol?) {
+        let AssertPrefix = func(prefix string, expected TypeSymbol?) {
             let tree = SyntaxTree.Parse(SourceText.From(prefix, "named-prefix.gs"))
             let compilation = Compilation(tree){.RecordMemberGroups: true}
             let result = compilation.BindPrefix(tree, prefix.Length, PrefixBindOptions(PrefixRemainder.Nothing))
@@ -452,7 +452,7 @@ namespace GenericContract6223 {
         using let fixture = CSharpFixture(csharpGeneric)
         using let references = fixture.RuntimeReferences()
 
-        let AssertPrefix = func (prefix string, expected TypeSymbol?) {
+        let AssertPrefix = func(prefix string, expected TypeSymbol?) {
             let tree = SyntaxTree.Parse(SourceText.From(prefix, "generic-prefix.gs"))
             let compilation = Compilation(references, tree){.RecordMemberGroups: true}
             let result = compilation.BindPrefix(tree, prefix.Length, PrefixBindOptions(PrefixRemainder.Nothing))

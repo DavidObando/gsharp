@@ -723,10 +723,8 @@ shared class AsyncExceptionHandlerRewriter {
                 } else {
                     default(BoundStatement?)
                 }
-                if object.ReferenceEquals(tryBlock, node.TryBlock) && object.ReferenceEquals(
-                    finallyBlock,
-                    node.FinallyBlock
-                ) {
+                if object.ReferenceEquals(tryBlock, node.TryBlock) &&
+                    object.ReferenceEquals(finallyBlock, node.FinallyBlock) {
                     return node
                 }
                 return BoundTryStatement(node.Syntax, tryBlock, node.CatchClauses, finallyBlock)

@@ -37,7 +37,8 @@ internal class InvocationProjection : BoundTreeWalker {
                     return nil
                 }
                 current = conversion.Expression
-            } else if current is BoundVariableExpression variable && seen.Add(variable.Variable) &&
+            } else if current is BoundVariableExpression variable &&
+                seen.Add(variable.Variable) &&
                 initializers.TryGetValue(variable.Variable, out var initializer) {
                 current = initializer
             } else {
@@ -66,9 +67,8 @@ internal class InvocationProjection : BoundTreeWalker {
 
     shared {
         private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
-            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(
-            name
-        ) != SyntaxKind.None
+            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
+            SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None
 
         private func EscapeIdentifier(name string) string -> if SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
             SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None {
@@ -216,13 +216,14 @@ internal class InvocationProjection : BoundTreeWalker {
                         break
                     }
                     if handler != nil {
-                        if !handler.Attributes.IsDefaultOrEmpty || handler.Parameters.Any(
-                            (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
-                                parameter.HasExplicitDefaultValue ||
-                                parameter.IsScoped ||
-                                parameter.IsVariadic ||
-                                parameter.RefKind == RefKind.RefReadOnly
-                        ) {
+                        if !handler.Attributes.IsDefaultOrEmpty ||
+                            handler.Parameters.Any(
+                                (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
+                                    parameter.HasExplicitDefaultValue ||
+                                    parameter.IsScoped ||
+                                    parameter.IsVariadic ||
+                                    parameter.RefKind == RefKind.RefReadOnly
+                            ) {
                             supported = false
                             break
                         }
@@ -233,13 +234,14 @@ internal class InvocationProjection : BoundTreeWalker {
                         let target = argument.Type.StripReferenceNullability(deep: false) as DelegateTypeSymbol
                         if target != nil &&
                             (
-                                !IsWitnessTypeAccessible(target.ReturnType) || target.Parameters.Any(
-                                    (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
-                                        parameter.IsScoped ||
-                                        parameter.IsVariadic ||
-                                        parameter.RefKind == RefKind.RefReadOnly ||
-                                        !IsIdentifier(parameter.Name)
-                                )
+                                !IsWitnessTypeAccessible(target.ReturnType) ||
+                                    target.Parameters.Any(
+                                        (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
+                                            parameter.IsScoped ||
+                                            parameter.IsVariadic ||
+                                            parameter.RefKind == RefKind.RefReadOnly ||
+                                            !IsIdentifier(parameter.Name)
+                                    )
                             ) {
                             supported = false
                             break
@@ -263,7 +265,8 @@ internal class InvocationProjection : BoundTreeWalker {
                             )
                         }
                         arguments.Add(
-                            "(global::System.Delegate)(" + speller.Spell(argument.Type) +
+                            "(global::System.Delegate)(" +
+                                speller.Spell(argument.Type) +
                                 ")((" +
                                 lambdaParameters +
                                 ") => throw null!)"

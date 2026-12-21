@@ -219,11 +219,8 @@ internal shared class StructuralProjectionPlanner {
             target == nil ||
             source == TypeSymbol.Error ||
             target == TypeSymbol.Error ||
-            NativeSliceTypes.TryGetElement(source, out _, out _) || NativeSliceTypes.TryGetElement(
-            target,
-            out _,
-            out _
-        ) ||
+            NativeSliceTypes.TryGetElement(source, out _, out _) ||
+            NativeSliceTypes.TryGetElement(target, out _, out _) ||
             !IsProjectionObjectType(source) ||
             !IsProjectionObjectType(target) ||
             target is InterfaceSymbol ||
@@ -247,10 +244,8 @@ internal shared class StructuralProjectionPlanner {
             return false
         }
         // Imported record aggregates describe metadata, not constructors emitted by this compilation.
-        if target is StructSymbol{IsClass: true} targetStruct && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            targetStruct,
-            out var targetClr
-        ) &&
+        if target is StructSymbol{IsClass: true} targetStruct &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(targetStruct, out var targetClr) &&
             ImportedTypeSymbol.TryCreateSemanticAggregate(targetClr, nil, out _) {
             return TryCreateClrTargetPlan(
                 source,
@@ -315,7 +310,8 @@ internal shared class StructuralProjectionPlanner {
         let constructorNames = HashSet[string](StringComparer.Ordinal)
         for (parameter, parameterType) in parameters {
             constructorNames.Add(parameter.Name)
-            if explicitNames?.Contains(parameter.Name) != true && !sourceMembers.ContainsKey(parameter.Name) &&
+            if explicitNames?.Contains(parameter.Name) != true &&
+                !sourceMembers.ContainsKey(parameter.Name) &&
                 parameter.HasExplicitDefaultValue {
                 constructorSlots.Add(
                     StructuralProjectionSlot(
@@ -605,7 +601,8 @@ internal shared class StructuralProjectionPlanner {
             }
             let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(target, constructor!!, parameterIndex)
             targetNames.Add(parameterName)
-            if explicitNames?.Contains(parameterName) != true && !sourceMembers.ContainsKey(parameterName) &&
+            if explicitNames?.Contains(parameterName) != true &&
+                !sourceMembers.ContainsKey(parameterName) &&
                 parameter.IsOptional {
                 constructorSlots.Add(
                     StructuralProjectionSlot(parameterName, parameterType, source: nil, clrDefaultParameter: parameter)
@@ -867,10 +864,8 @@ internal shared class StructuralProjectionPlanner {
             if !targetMembers.TryGetValue(name, out var targetMember) {
                 continue
             }
-            if sourceMember.Type != targetMember.Type && !Conversion.HaveIdenticalTypeArgumentContracts(
-                sourceMember.Type,
-                targetMember.Type
-            ) {
+            if sourceMember.Type != targetMember.Type &&
+                !Conversion.HaveIdenticalTypeArgumentContracts(sourceMember.Type, targetMember.Type) {
                 return true
             }
         }
@@ -962,7 +957,8 @@ internal shared class StructuralProjectionPlanner {
                 }
                 let paramType = param.Type
                 targetNames.Add(param.Name)
-                if explicitNames?.Contains(param.Name) != true && !sourceMembers.ContainsKey(param.Name) &&
+                if explicitNames?.Contains(param.Name) != true &&
+                    !sourceMembers.ContainsKey(param.Name) &&
                     param.IsOptional {
                     let clrDefaultParam ParameterInfo? = if paramIndex < resolvedClrCtorParams.Length {
                         resolvedClrCtorParams[paramIndex]
@@ -1350,7 +1346,8 @@ internal shared class StructuralProjectionPlanner {
             return result
         }
         for property in ClrTypeUtilities.SafeGetProperties(clrType, PublicInstance) {
-            if property.GetIndexParameters().Length == 0 && property.GetGetMethod(nonPublic: false) != nil &&
+            if property.GetIndexParameters().Length == 0 &&
+                property.GetGetMethod(nonPublic: false) != nil &&
                 !result.ContainsKey(property.Name) {
                 result.Add(
                     property.Name,

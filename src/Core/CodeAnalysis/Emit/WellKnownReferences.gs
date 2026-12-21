@@ -2145,10 +2145,8 @@ internal class WellKnownReferences {
             handle = default(MemberReferenceHandle)
             return false
         }
-        let resolved = emitter.ImageSet.WellKnown.TryGet(typeFullName) ?? emitter.ImageSet.TryResolveVisibleName(
-            typeFullName,
-            false
-        )
+        let resolved = emitter.ImageSet.WellKnown.TryGet(typeFullName) ??
+            emitter.ImageSet.TryResolveVisibleName(typeFullName, false)
         if resolved == nil || emitter.ImageSet.GetTypeSymbol(resolved) is not{} definition {
             handle = default(MemberReferenceHandle)
             return false

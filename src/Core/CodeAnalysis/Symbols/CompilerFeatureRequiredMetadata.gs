@@ -80,7 +80,8 @@ internal shared class CompilerFeatureRequiredMetadata {
             }
             current = element
         }
-        if current.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(current) ||
+        if current.IsGenericParameter ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(current) ||
             ClrTypeUtilities.IsUnfinishedEmitType(current) {
             return false
         }
@@ -100,7 +101,9 @@ internal shared class CompilerFeatureRequiredMetadata {
     /// Checks a reflection type recursively, including element types and generic type arguments.
     internal func TryGetUnsupportedTypeFeature(type Type?, out unsupported UnsupportedCompilerFeature) bool {
         unsupported = default(UnsupportedCompilerFeature)
-        if type == nil || type.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(type) ||
+        if type == nil ||
+            type.IsGenericParameter ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(type) ||
             ClrTypeUtilities.IsUnfinishedEmitType(type) {
             return false
         }
@@ -230,12 +233,14 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(property), feature)
             return true
         }
-        if checkGetter && property.GetGetMethod(nonPublic: true) is {} getter &&
+        if checkGetter &&
+            property.GetGetMethod(nonPublic: true) is {} getter &&
             TryGetDirectUnsupportedFeature(getter, out var getterFeature) {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(getter), getterFeature)
             return true
         }
-        if checkSetter && property.GetSetMethod(nonPublic: true) is {} setter &&
+        if checkSetter &&
+            property.GetSetMethod(nonPublic: true) is {} setter &&
             TryGetDirectUnsupportedFeature(setter, out var setterFeature) {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(setter), setterFeature)
             return true
@@ -272,12 +277,14 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(eventInfo), feature)
             return true
         }
-        if checkAdd && eventInfo.GetAddMethod(nonPublic: true) is {} adder &&
+        if checkAdd &&
+            eventInfo.GetAddMethod(nonPublic: true) is {} adder &&
             TryGetDirectUnsupportedFeature(adder, out var addFeature) {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(adder), addFeature)
             return true
         }
-        if checkRemove && eventInfo.GetRemoveMethod(nonPublic: true) is {} remover &&
+        if checkRemove &&
+            eventInfo.GetRemoveMethod(nonPublic: true) is {} remover &&
             TryGetDirectUnsupportedFeature(remover, out var removeFeature) {
             unsupported = UnsupportedCompilerFeature(FormatMemberName(remover), removeFeature)
             return true
@@ -716,7 +723,8 @@ internal shared class CompilerFeatureRequiredMetadata {
             }
             definition = element
         }
-        if definition.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(definition) ||
+        if definition.IsGenericParameter ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(definition) ||
             ClrTypeUtilities.IsUnfinishedEmitType(definition) {
             return false
         }
@@ -777,7 +785,8 @@ internal shared class CompilerFeatureRequiredMetadata {
             }
             current = element
         }
-        if current.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(current) ||
+        if current.IsGenericParameter ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(current) ||
             ClrTypeUtilities.IsUnfinishedEmitType(current) {
             return false
         }
@@ -877,10 +886,8 @@ internal shared class CompilerFeatureRequiredMetadata {
             return type
         }
         var current = member
-        if current is MethodInfo mappedMethod && ClrTypeUtilities.TryGetMappedOpenMethod(
-            mappedMethod,
-            out var mappedOpen
-        ) {
+        if current is MethodInfo mappedMethod &&
+            ClrTypeUtilities.TryGetMappedOpenMethod(mappedMethod, out var mappedOpen) {
             current = mappedOpen
         }
         if current is MethodInfo genericMethod &&
@@ -892,9 +899,8 @@ internal shared class CompilerFeatureRequiredMetadata {
         if declaringType == nil || !declaringType.IsGenericType || declaringType.IsGenericTypeDefinition {
             return current
         }
-        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            declaringType
-        ) {
+        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) {
             return nil
         }
         try {
@@ -907,12 +913,12 @@ internal shared class CompilerFeatureRequiredMetadata {
     }
 
     private func IsUnfinishedOrGenericParameter(member MemberInfo) bool -> if member is Type type {
-        type.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(type) ||
+        type.IsGenericParameter ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(type) ||
             ClrTypeUtilities.IsUnfinishedEmitType(type)
     } else {
-        ClrTypeUtilities.IsTypeBuilderInstantiation(member.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            member.DeclaringType
-        )
+        ClrTypeUtilities.IsTypeBuilderInstantiation(member.DeclaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(member.DeclaringType)
     }
 
     private func ReadDirectMemberFeature(member MemberInfo) CachedString ->
@@ -948,15 +954,13 @@ internal shared class CompilerFeatureRequiredMetadata {
             let ctor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
             if ctor.Parent.Kind == HandleKind.TypeReference {
                 let tr = reader.GetTypeReference(cast[TypeReferenceHandle](ctor.Parent))
-                return reader.GetString(tr.Namespace) == AttributeNamespace && reader.GetString(
-                    tr.Name
-                ) == AttributeName
+                return reader.GetString(tr.Namespace) == AttributeNamespace &&
+                    reader.GetString(tr.Name) == AttributeName
             }
             if ctor.Parent.Kind == HandleKind.TypeDefinition {
                 let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](ctor.Parent))
-                return reader.GetString(td.Namespace) == AttributeNamespace && reader.GetString(
-                    td.Name
-                ) == AttributeName
+                return reader.GetString(td.Namespace) == AttributeNamespace &&
+                    reader.GetString(td.Name) == AttributeName
             }
             return false
         }

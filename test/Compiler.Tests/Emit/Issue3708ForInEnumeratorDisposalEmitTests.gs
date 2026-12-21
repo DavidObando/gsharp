@@ -228,7 +228,7 @@ stderr:
                 .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))
                 .Where((type TypeDefinition) -> metadata.GetString(type.Name) == typeName)
                 .SelectMany(
-                    func (type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                    func(type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
                         return type.GetMethods()
                     }
                 )

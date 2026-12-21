@@ -169,9 +169,10 @@ True
             let constructions = instructions.Count(
                 (instruction IlInstruction) ->
                 (
-                    instruction.OpCode == OpCodes.Initobj && main.Module.ResolveType(
-                        BitConverter.ToInt32(il!!, instruction.Offset + instruction.OpCode.Size)
-                    ) == point
+                    instruction.OpCode == OpCodes.Initobj &&
+                        main.Module.ResolveType(
+                            BitConverter.ToInt32(il!!, instruction.Offset + instruction.OpCode.Size)
+                        ) == point
                 ) ||
                     (
                         instruction.OpCode == OpCodes.Newobj &&

@@ -91,10 +91,8 @@ public sealed class ReportBox
             } else {
                 "Read(value)!!"
             }
-            if expression.StartsWith("checked", StringComparison.Ordinal) || expression.StartsWith(
-                "unchecked",
-                StringComparison.Ordinal
-            ) {
+            if expression.StartsWith("checked", StringComparison.Ordinal) ||
+                expression.StartsWith("unchecked", StringComparison.Ordinal) {
                 operand = expression.Substring(0, expression.IndexOf('(')) + "(" + operand + ")!!"
             }
             Assert.Contains("ReportBox?(" + operand + ")!!", printed)

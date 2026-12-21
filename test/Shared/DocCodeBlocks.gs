@@ -439,11 +439,8 @@ internal shared class DocCodeBlocks {
         "gsharp",
         StringComparison.OrdinalIgnoreCase
     ) ||
-        string.Equals(language, "gs", StringComparison.OrdinalIgnoreCase) || string.Equals(
-        language,
-        "g#",
-        StringComparison.OrdinalIgnoreCase
-    )
+        string.Equals(language, "gs", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(language, "g#", StringComparison.OrdinalIgnoreCase)
 
     private let AnyOpenFence Regex = Regex("^(\\s*)(`{3,}|~{3,})(.*)$")
     private let ResultLine Regex = Regex("^=\\s+(.*)$")

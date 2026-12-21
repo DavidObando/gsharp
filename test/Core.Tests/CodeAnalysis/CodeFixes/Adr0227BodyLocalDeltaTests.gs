@@ -493,10 +493,8 @@ open class Adr0227BodyLocalDeltaTests {
         Assert.Contains(local.Persisting, (d Diagnostic) -> d.Id == "TA0001")
         Assert.DoesNotContain(
             local.Added,
-            (d Diagnostic) -> d.Id == "TA0001" && d.Location.Span.Start > source.IndexOf(
-                "@Suppress",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Id == "TA0001" &&
+                d.Location.Span.Start > source.IndexOf("@Suppress", StringComparison.Ordinal)
         )
         AssertSameDelta(full, local, "body-local analyzers")
     }

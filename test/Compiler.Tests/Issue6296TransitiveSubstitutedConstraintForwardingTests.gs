@@ -456,10 +456,11 @@ func Bad(dict Dictionary[Key, List[string]]) int32 ->
             let nativeEmit = nativeCs.Emit(Path.Combine(tempDir, "GoodNativeConstructedMulti.dll"))
             Assert.True(
                 nativeEmit.Success,
-                "native C# constructed multi-projection must compile:\n" + string.Join(
-                    "\n",
-                    nativeEmit.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "native C# constructed multi-projection must compile:\n" +
+                    string.Join(
+                        "\n",
+                        nativeEmit.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
 
             let goodPath = Path.Combine(tempDir, "GoodConstructedMulti.dll")
@@ -2752,10 +2753,11 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "C# producer must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "C# producer must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }
@@ -2776,10 +2778,11 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "oblivious C# producer must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "oblivious C# producer must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }
@@ -2798,10 +2801,11 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "mixed C# producer must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "mixed C# producer must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }
@@ -2823,10 +2827,11 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
             let result = compilation.Emit(exePath)
             Assert.True(
                 result.Success,
-                "native C# consumer must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "native C# consumer must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             let runtimeConfigPath = Path.Combine(tempDir, "NativeConsumer.runtimeconfig.json")
             File.WriteAllText(runtimeConfigPath, `{

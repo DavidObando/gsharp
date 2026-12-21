@@ -474,11 +474,10 @@ internal shared class ImportedExtensionBlockMetadata {
                         continue
                     }
                     let indexParamCount = prop.GetIndexParameters().Length
-                    if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
-                        prop.Name,
-                        defaultMemberName,
-                        StringComparison.Ordinal
-                    ) {
+                    if !isStatic &&
+                        indexParamCount > 0 &&
+                        defaultMemberName != nil &&
+                        string.Equals(prop.Name, defaultMemberName, StringComparison.Ordinal) {
                         instanceIndexers.Add(
                             ImportedExtensionIndexer(
                                 prop.Name,
@@ -544,9 +543,8 @@ internal shared class ImportedExtensionBlockMetadata {
                         )
                         allStaticMethods.Add(staticEntry)
                         AddStaticMethodCandidate(staticMethodsByName, method.Name, staticEntry)
-                    } else if !HasCustomAttribute(impl, ExtensionAttributeFullName) && seenExtraTokens.Add(
-                        impl.MetadataToken
-                    ) {
+                    } else if !HasCustomAttribute(impl, ExtensionAttributeFullName) &&
+                        seenExtraTokens.Add(impl.MetadataToken) {
                         extraInstanceMethods.Add(impl)
                     }
                 }
@@ -723,11 +721,10 @@ internal shared class ImportedExtensionBlockMetadata {
                     continue
                 }
                 let indexParamCount = prop.Signature.Parameters.Length
-                if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
-                    prop.Name,
-                    defaultMemberName,
-                    StringComparison.Ordinal
-                ) {
+                if !isStatic &&
+                    indexParamCount > 0 &&
+                    defaultMemberName != nil &&
+                    string.Equals(prop.Name, defaultMemberName, StringComparison.Ordinal) {
                     instanceIndexers.Add(
                         MetadataExtensionIndexer(
                             prop.Name,
@@ -788,7 +785,8 @@ internal shared class ImportedExtensionBlockMetadata {
                     )
                 } else if !MetadataMemberLookup.HasResolvedExtensionAttribute(holder.Module, impl.Handle) &&
                     MetadataMemberLookup.HasCompleteReadableSignature(impl) &&
-                    MetadataMemberLookup.HasCompleteReadableSignature(method) && seenExtraHandles.Add(impl.Handle) {
+                    MetadataMemberLookup.HasCompleteReadableSignature(method) &&
+                    seenExtraHandles.Add(impl.Handle) {
                     extraInstanceMethods.Add(impl)
                 }
             }
@@ -831,7 +829,10 @@ internal shared class ImportedExtensionBlockMetadata {
         }
         for idx in members.InstanceIndexers {
             lines.Add(
-                "inst-idx|" + idx.Name + "|" + idx.IndexParameterCount.ToString() +
+                "inst-idx|" +
+                    idx.Name +
+                    "|" +
+                    idx.IndexParameterCount.ToString() +
                     "|" +
                     FormatToken(idx.Getter?.MetadataToken ?? 0) +
                     "|" +
@@ -882,7 +883,10 @@ internal shared class ImportedExtensionBlockMetadata {
         }
         for idx in members.InstanceIndexers {
             lines.Add(
-                "inst-idx|" + idx.Name + "|" + idx.IndexParameterCount.ToString() +
+                "inst-idx|" +
+                    idx.Name +
+                    "|" +
+                    idx.IndexParameterCount.ToString() +
                     "|" +
                     FormatHandleToken(idx.Getter?.Handle) +
                     "|" +
@@ -930,11 +934,8 @@ internal shared class ImportedExtensionBlockMetadata {
             markerType,
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
         ) {
-            if method.IsSpecialName && string.Equals(
-                method.Name,
-                ExtensionMarkerMethodName,
-                StringComparison.Ordinal
-            ) &&
+            if method.IsSpecialName &&
+                string.Equals(method.Name, ExtensionMarkerMethodName, StringComparison.Ordinal) &&
                 method.GetParameters().Length == 1 {
                 return method
             }
@@ -1127,11 +1128,8 @@ internal shared class ImportedExtensionBlockMetadata {
                 let markerSig = reader
                     .GetMethodDefinition(markerHandle)
                     .DecodeSignature(provider, (IsSkeleton: true, GroupingArity: groupingArity))
-                if markerSig.ParameterTypes.Length != 1 || !string.Equals(
-                    markerSig.ParameterTypes[0],
-                    candSig.ParameterTypes[0],
-                    StringComparison.Ordinal
-                ) {
+                if markerSig.ParameterTypes.Length != 1 ||
+                    !string.Equals(markerSig.ParameterTypes[0], candSig.ParameterTypes[0], StringComparison.Ordinal) {
                     return true
                 }
             }
@@ -1181,7 +1179,9 @@ internal shared class ImportedExtensionBlockMetadata {
 
         func GetSZArrayType(elementType string) string -> elementType + "[]"
 
-        func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[r" + shape.Rank.ToString() +
+        func GetArrayType(elementType string, shape ArrayShape) string -> elementType +
+            "[r" +
+            shape.Rank.ToString() +
             "]"
 
         func GetByReferenceType(elementType string) string -> elementType + "&"
@@ -1192,7 +1192,8 @@ internal shared class ImportedExtensionBlockMetadata {
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericTypeParameter(
             genericContext(IsSkeleton bool, GroupingArity int32),
@@ -1221,10 +1222,11 @@ internal shared class ImportedExtensionBlockMetadata {
         func GetFunctionPointerType(signature MethodSignature[string]) string -> "fnptr(" +
             signature.Header.RawValue.ToString() +
             ":" +
-            signature.RequiredParameterCount.ToString() + ":" + signature.ReturnType + ":" + string.Join(
-            ",",
-            signature.ParameterTypes
-        ) +
+            signature.RequiredParameterCount.ToString() +
+            ":" +
+            signature.ReturnType +
+            ":" +
+            string.Join(",", signature.ParameterTypes) +
             ")"
     }
 
@@ -1240,12 +1242,16 @@ internal shared class ImportedExtensionBlockMetadata {
         // Preserve modified compound wrappers (ByRef, Pointer, Array, GenericType, FunctionPointer)
         // so element/argument types keep function-pointer calling conventions and custom modifiers (#6335).
         if skeletonType.IsByRef || implType.IsByRef {
-            return skeletonType.IsByRef && implType.IsByRef && skeletonType.GetElementType() is {} se &&
+            return skeletonType.IsByRef &&
+                implType.IsByRef &&
+                skeletonType.GetElementType() is {} se &&
                 implType.GetElementType() is {} ie &&
                 ReflectionSignatureTypesMatch(se, ie, groupingArity, compareModifiers)
         }
         if skeletonType.IsPointer || implType.IsPointer {
-            return skeletonType.IsPointer && implType.IsPointer && skeletonType.GetElementType() is {} se &&
+            return skeletonType.IsPointer &&
+                implType.IsPointer &&
+                skeletonType.GetElementType() is {} se &&
                 implType.GetElementType() is {} ie &&
                 ReflectionSignatureTypesMatch(se, ie, groupingArity, compareModifiers)
         }
@@ -1288,9 +1294,12 @@ internal shared class ImportedExtensionBlockMetadata {
             return true
         }
         if skeletonType.IsArray || implType.IsArray {
-            return skeletonType.IsArray && implType.IsArray && skeletonType.GetArrayRank() == implType.GetArrayRank() &&
+            return skeletonType.IsArray &&
+                implType.IsArray &&
+                skeletonType.GetArrayRank() == implType.GetArrayRank() &&
                 skeletonType.IsSZArray == implType.IsSZArray &&
-                skeletonType.GetElementType() is {} se && implType.GetElementType() is {} ie &&
+                skeletonType.GetElementType() is {} se &&
+                implType.GetElementType() is {} ie &&
                 ReflectionSignatureTypesMatch(se, ie, groupingArity, compareModifiers)
         }
         let sLeaf = skeletonType.UnderlyingSystemType
@@ -1501,7 +1510,8 @@ internal shared class ImportedExtensionBlockMetadata {
             if (method.Flags & MethodAttributes.Static) != 0 &&
                 (method.Flags & MethodAttributes.SpecialName) != 0 &&
                 string.Equals(method.Name, ExtensionMarkerMethodName, StringComparison.Ordinal) &&
-                MetadataMemberLookup.HasCompleteReadableSignature(method) && method.Signature.Parameters.Length == 1 {
+                MetadataMemberLookup.HasCompleteReadableSignature(method) &&
+                method.Signature.Parameters.Length == 1 {
                 return method
             }
         }
@@ -1701,7 +1711,8 @@ internal shared class ImportedExtensionBlockMetadata {
             return true
         }
         if s.IsStatedNullable || i.IsStatedNullable {
-            return s.TryGetStatedNullableUnderlying(out var sn) && i.TryGetStatedNullableUnderlying(out var in_) &&
+            return s.TryGetStatedNullableUnderlying(out var sn) &&
+                i.TryGetStatedNullableUnderlying(out var in_) &&
                 MetadataSignatureTypesMatch(sn, in_, groupingArity, compareModifiers)
         }
         return object.ReferenceEquals(s, i)

@@ -146,9 +146,10 @@ shared class GsgenProgram {
             }
             if result != nil {
                 EmitDiagnostics(stdout, result)
-                if result.HostDiagnostics.Count > 0 || result.GeneratorDiagnostics.Any(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                ) {
+                if result.HostDiagnostics.Count > 0 ||
+                    result.GeneratorDiagnostics.Any(
+                        (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+                    ) {
                     return 1
                 }
             }

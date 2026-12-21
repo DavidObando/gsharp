@@ -613,14 +613,16 @@ class AnalyzerAssemblyLoader : IDisposable {
             let exportedTypes = assembly.GetExportedTypes()
             let analyzerTypes = exportedTypes
                 .Where(
-                    (type Type) -> !type.IsAbstract && typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
+                    (type Type) -> !type.IsAbstract &&
+                        typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
                         type.GetCustomAttribute[GSharpDiagnosticAnalyzerAttribute]() != nil
                 )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
                 .ToImmutableArray()
             let providerTypes = exportedTypes
                 .Where(
-                    (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
+                    (type Type) -> !type.IsAbstract &&
+                        typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
                         type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
                 )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
@@ -1033,10 +1035,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                     yield prefix + "lib" + fileName
                 }
             } else {
-                let hasExt = fileName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || fileName.Contains(
-                    ".so.",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                let hasExt = fileName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.Contains(".so.", StringComparison.OrdinalIgnoreCase)
                 let hasLib = fileName.StartsWith("lib", StringComparison.Ordinal)
                 if !hasLib && !hasExt {
                     yield prefix + "lib" + fileName + ".so"
@@ -1094,7 +1094,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                     }
                     let key = blob.ReadSerializedString()
                     let value = blob.ReadSerializedString()
-                    if blob.RemainingBytes == 2 && blob.ReadUInt16() == uint16(0) &&
+                    if blob.RemainingBytes == 2 &&
+                        blob.ReadUInt16() == uint16(0) &&
                         key == WorkerReuseMetadataKey &&
                         value == WorkerReuseStatelessValue {
                         return true
@@ -1115,16 +1116,14 @@ class AnalyzerAssemblyLoader : IDisposable {
                     return false
                 }
                 let parent = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
-                return reader.GetString(parent.Namespace) == "System.Reflection" && reader.GetString(
-                    parent.Name
-                ) == "AssemblyMetadataAttribute"
+                return reader.GetString(parent.Namespace) == "System.Reflection" &&
+                    reader.GetString(parent.Name) == "AssemblyMetadataAttribute"
             }
             if ctor.Kind == HandleKind.MethodDefinition {
                 let methodDef = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor))
                 let typeDef = reader.GetTypeDefinition(methodDef.GetDeclaringType())
-                return reader.GetString(typeDef.Namespace) == "System.Reflection" && reader.GetString(
-                    typeDef.Name
-                ) == "AssemblyMetadataAttribute"
+                return reader.GetString(typeDef.Namespace) == "System.Reflection" &&
+                    reader.GetString(typeDef.Name) == "AssemblyMetadataAttribute"
             }
             return false
         }

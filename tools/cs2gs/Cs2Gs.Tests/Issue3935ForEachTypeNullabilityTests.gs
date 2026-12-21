@@ -243,10 +243,8 @@ Translated G#:
             let result = IlVerifyRunner().Verify(dllPath)
             Assert.True(
                 result.Errors.Count == 0,
-                "ilverify reported findings:\n" + string.Join(
-                    Environment.NewLine,
-                    result.Errors.Select((e IlVerifyError) -> e.RawLine)
-                )
+                "ilverify reported findings:\n" +
+                    string.Join(Environment.NewLine, result.Errors.Select((e IlVerifyError) -> e.RawLine))
             )
         }
 

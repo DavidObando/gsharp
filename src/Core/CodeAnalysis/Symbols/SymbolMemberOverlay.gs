@@ -180,10 +180,9 @@ internal class SymbolMemberOverlay {
             object.ReferenceEquals(existing.Parent, parentIndex) {
             return existing
         }
-        let built = if baseCachedIndex != nil && baseCachedIndex.OwnCount == ownCount && object.ReferenceEquals(
-            baseCachedIndex.Parent,
-            parentIndex
-        ) &&
+        let built = if baseCachedIndex != nil &&
+            baseCachedIndex.OwnCount == ownCount &&
+            object.ReferenceEquals(baseCachedIndex.Parent, parentIndex) &&
             !repointedTrees.IsDefaultOrEmpty {
             var current = baseCachedIndex
             for pair in repointedTrees {
@@ -197,9 +196,9 @@ internal class SymbolMemberOverlay {
         return built
     }
 
-    internal func HasMappedSyntax(node SyntaxNode?) bool -> node != nil && syntaxMap.Count > 0 && syntaxMap.ContainsKey(
-        node
-    )
+    internal func HasMappedSyntax(node SyntaxNode?) bool -> node != nil &&
+        syntaxMap.Count > 0 &&
+        syntaxMap.ContainsKey(node)
 
     internal func ResolveSyntax[TNode SyntaxNode](node TNode?) TNode? {
         if node == nil || syntaxMap.Count == 0 {
@@ -534,10 +533,8 @@ internal class SymbolMemberOverlay {
             case m is MapTypeSymbol {
                 let unwrappedK = UnwrapType_Locked(m.KeyType)
                 let unwrappedV = UnwrapType_Locked(m.ValueType)
-                return if object.ReferenceEquals(unwrappedK, m.KeyType) && object.ReferenceEquals(
-                    unwrappedV,
-                    m.ValueType
-                ) {
+                return if object.ReferenceEquals(unwrappedK, m.KeyType) &&
+                    object.ReferenceEquals(unwrappedV, m.ValueType) {
                     type
                 } else {
                     MapTypeSymbol.Get(unwrappedK, unwrappedV)
@@ -554,10 +551,8 @@ internal class SymbolMemberOverlay {
             case fn is FunctionTypeSymbol {
                 let unwrappedParams = UnwrapTypeArray_Locked(fn.ParameterTypes)
                 let unwrappedRet = UnwrapType_Locked(fn.ReturnType)
-                return if unwrappedParams.Equals(fn.ParameterTypes) && object.ReferenceEquals(
-                    unwrappedRet,
-                    fn.ReturnType
-                ) {
+                return if unwrappedParams.Equals(fn.ParameterTypes) &&
+                    object.ReferenceEquals(unwrappedRet, fn.ReturnType) {
                     type
                 } else {
                     FunctionTypeSymbol.Get(unwrappedParams, fn.IsVariadic, unwrappedRet)
@@ -577,10 +572,8 @@ internal class SymbolMemberOverlay {
             case fp is FunctionPointerTypeSymbol {
                 let unwrappedParams = UnwrapTypeArray_Locked(fp.ParameterTypes)
                 let unwrappedRet = UnwrapType_Locked(fp.ReturnType)
-                return if unwrappedParams.Equals(fp.ParameterTypes) && object.ReferenceEquals(
-                    unwrappedRet,
-                    fp.ReturnType
-                ) {
+                return if unwrappedParams.Equals(fp.ParameterTypes) &&
+                    object.ReferenceEquals(unwrappedRet, fp.ReturnType) {
                     type
                 } else {
                     fp.WithSignature(unwrappedParams, unwrappedRet)
@@ -1181,8 +1174,10 @@ internal class SymbolMemberOverlay {
         switch type {
             case s is StructSymbol {
                 let target = s.Definition ?? s
-                if HasMappedSyntax(target.RawDeclaration) || structMethods.ContainsKey(target) ||
-                    staticInitializers.ContainsKey(s) || structStaticFieldInitializers.ContainsKey(s) ||
+                if HasMappedSyntax(target.RawDeclaration) ||
+                    structMethods.ContainsKey(target) ||
+                    staticInitializers.ContainsKey(s) ||
+                    structStaticFieldInitializers.ContainsKey(s) ||
                     structInstanceFieldInitializers.ContainsKey(s) {
                     return true
                 }
@@ -1250,7 +1245,8 @@ internal class SymbolMemberOverlay {
                 }
                 if !target.Events.IsDefaultOrEmpty {
                     for ev in target.Events {
-                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                        if HasMappedSyntax(ev.RawDeclaration) ||
+                            eventAccessors.ContainsKey(ev) ||
                             NeedsTypeMaterialization(ev.Type, seen) {
                             return true
                         }
@@ -1258,7 +1254,8 @@ internal class SymbolMemberOverlay {
                 }
                 if !target.StaticEvents.IsDefaultOrEmpty {
                     for ev in target.StaticEvents {
-                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                        if HasMappedSyntax(ev.RawDeclaration) ||
+                            eventAccessors.ContainsKey(ev) ||
                             NeedsTypeMaterialization(ev.Type, seen) {
                             return true
                         }
@@ -1347,7 +1344,8 @@ internal class SymbolMemberOverlay {
                 }
                 if !target.Events.IsDefaultOrEmpty {
                     for ev in target.Events {
-                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                        if HasMappedSyntax(ev.RawDeclaration) ||
+                            eventAccessors.ContainsKey(ev) ||
                             NeedsTypeMaterialization(ev.Type, seen) {
                             return true
                         }
@@ -1497,7 +1495,8 @@ internal class SymbolMemberOverlay {
         if fn == nil {
             return false
         }
-        if HasMappedSyntax(fn.RawDeclaration) || stateMachineTypes.ContainsKey(fn) ||
+        if HasMappedSyntax(fn.RawDeclaration) ||
+            stateMachineTypes.ContainsKey(fn) ||
             NeedsTypeMaterialization(fn.Type, seen) ||
             NeedsTypeMaterialization(fn.ExplicitInterfaceClauseTarget, seen) ||
             NeedsTypeMaterialization(fn.ExplicitInterfaceSlotContainingType, seen) ||
@@ -1521,7 +1520,8 @@ internal class SymbolMemberOverlay {
     }
 
     private func PropertyNeedsTypeMaterialization(prop PropertySymbol, seen HashSet[TypeSymbol]) bool {
-        if HasMappedSyntax(prop.RawDeclaration) || propertyAccessors.ContainsKey(prop) ||
+        if HasMappedSyntax(prop.RawDeclaration) ||
+            propertyAccessors.ContainsKey(prop) ||
             NeedsTypeMaterialization(prop.Type, seen) ||
             NeedsTypeMaterialization(prop.ExplicitInterfaceClauseTarget, seen) ||
             NeedsTypeMaterialization(prop.ExplicitInterfaceSlotContainingType, seen) ||
@@ -1601,7 +1601,8 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(f.Type)
             }
             case prop is PropertySymbol {
-                if HasMappedSyntax(prop.RawDeclaration) || propertyAccessors.ContainsKey(prop) ||
+                if HasMappedSyntax(prop.RawDeclaration) ||
+                    propertyAccessors.ContainsKey(prop) ||
                     NeedsTypeMaterialization(prop.RawAnchoredContainingType) ||
                     NeedsTypeMaterialization(prop.Type) ||
                     NeedsTypeMaterialization(prop.ExplicitInterfaceClauseTarget) ||
@@ -1631,7 +1632,8 @@ internal class SymbolMemberOverlay {
                 return false
             }
             case ev is EventSymbol {
-                return HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                return HasMappedSyntax(ev.RawDeclaration) ||
+                    eventAccessors.ContainsKey(ev) ||
                     NeedsTypeMaterialization(ev.RawAnchoredContainingType) ||
                     NeedsTypeMaterialization(ev.Type) ||
                     NeedsTypeMaterialization(ev.ExplicitInterfaceClauseTarget) ||
@@ -1713,10 +1715,8 @@ internal class SymbolMemberOverlay {
             if node is BoundTypeOfExpression typeOfExpr {
                 let operandType = MatType(typeOfExpr.OperandType)
                 let sysType = MatType(typeOfExpr.Type)
-                rewritten = if object.ReferenceEquals(operandType, typeOfExpr.OperandType) && object.ReferenceEquals(
-                    sysType,
-                    typeOfExpr.Type
-                ) {
+                rewritten = if object.ReferenceEquals(operandType, typeOfExpr.OperandType) &&
+                    object.ReferenceEquals(sysType, typeOfExpr.Type) {
                     node
                 } else {
                     BoundTypeOfExpression(typeOfExpr.Syntax, operandType, sysType)
@@ -1732,10 +1732,8 @@ internal class SymbolMemberOverlay {
                 let method = MatSym(fpExpr.Method)
                 let fpType = MatType(fpExpr.FunctionPointerType) as FunctionPointerTypeSymbol ??
                     fpExpr.FunctionPointerType
-                rewritten = if object.ReferenceEquals(method, fpExpr.Method) && object.ReferenceEquals(
-                    fpType,
-                    fpExpr.FunctionPointerType
-                ) {
+                rewritten = if object.ReferenceEquals(method, fpExpr.Method) &&
+                    object.ReferenceEquals(fpType, fpExpr.FunctionPointerType) {
                     node
                 } else {
                     BoundFunctionPointerFromMethodExpression(fpExpr.Syntax, method, fpType)
@@ -1917,10 +1915,8 @@ internal class SymbolMemberOverlay {
             let copy = BoundConversionExpression(node.Syntax, type, expr, node.IsChecked){
                 IsPatternInputConversion = node.IsPatternInputConversion
             }
-            if node.ImplicitConversionOperand != nil && object.ReferenceEquals(
-                node.ImplicitConversionOperand,
-                node.Expression
-            ) {
+            if node.ImplicitConversionOperand != nil &&
+                object.ReferenceEquals(node.ImplicitConversionOperand, node.Expression) {
                 copy.ImplicitConversionOperand = expr
             }
             return copy
@@ -1934,15 +1930,13 @@ internal class SymbolMemberOverlay {
             let ownerIface = MatSymOpt(node.StaticGenericInterfaceOwnerType)
             let typeArgs = MatTypeArray(node.MethodTypeArguments)
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if object.ReferenceEquals(fn, node.Function) && args.Equals(node.Arguments) && object.ReferenceEquals(
-                retType,
-                node.ReturnType
-            ) &&
-                object.ReferenceEquals(ownerStruct, node.StaticGenericOwnerType) && object.ReferenceEquals(
-                ownerIface,
-                node.StaticGenericInterfaceOwnerType
-            ) &&
-                typeArgs.Equals(node.MethodTypeArguments) && elidedStmts.Equals(node.ElidedSourceStatements) {
+            if object.ReferenceEquals(fn, node.Function) &&
+                args.Equals(node.Arguments) &&
+                object.ReferenceEquals(retType, node.ReturnType) &&
+                object.ReferenceEquals(ownerStruct, node.StaticGenericOwnerType) &&
+                object.ReferenceEquals(ownerIface, node.StaticGenericInterfaceOwnerType) &&
+                typeArgs.Equals(node.MethodTypeArguments) &&
+                elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
             let copy = BoundCallExpression(node.Syntax, fn, args, retType, node.IsConditionalElided){
@@ -1968,11 +1962,11 @@ internal class SymbolMemberOverlay {
                 MatType(node.Type)
             }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(method, node.Method) &&
-                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) && object.ReferenceEquals(
-                constrainedIface,
-                node.ConstrainedInterfaceType
-            ) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(method, node.Method) &&
+                args.Equals(node.Arguments) &&
+                typeArgs.Equals(node.MethodTypeArguments) &&
+                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) &&
                 (node.IsElidedConditionalCall || object.ReferenceEquals(matReturn, node.Type)) &&
                 elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
@@ -2005,9 +1999,12 @@ internal class SymbolMemberOverlay {
                 MatType(node.Type)
             }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(iface, node.Interface) &&
-                object.ReferenceEquals(method, node.Method) && object.ReferenceEquals(propSym, node.Property) &&
-                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(iface, node.Interface) &&
+                object.ReferenceEquals(method, node.Method) &&
+                object.ReferenceEquals(propSym, node.Property) &&
+                args.Equals(node.Arguments) &&
+                typeArgs.Equals(node.MethodTypeArguments) &&
                 (node.IsElidedConditionalCall || object.ReferenceEquals(matReturn, node.Type)) &&
                 elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
@@ -2034,12 +2031,13 @@ internal class SymbolMemberOverlay {
             let args = MatExprArray(node.Arguments)
             let typeArgs = MatTypeArray(node.MethodTypeArguments)
             let matReturn = MatType(node.Type)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(baseClass, node.BaseClass) &&
-                object.ReferenceEquals(method, node.Method) && object.ReferenceEquals(propSym, node.Property) &&
-                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) && object.ReferenceEquals(
-                matReturn,
-                node.Type
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(baseClass, node.BaseClass) &&
+                object.ReferenceEquals(method, node.Method) &&
+                object.ReferenceEquals(propSym, node.Property) &&
+                args.Equals(node.Arguments) &&
+                typeArgs.Equals(node.MethodTypeArguments) &&
+                object.ReferenceEquals(matReturn, node.Type) {
                 return node
             }
             let copy = BoundBaseClassCallExpression(
@@ -2067,12 +2065,12 @@ internal class SymbolMemberOverlay {
             let field = MatSym(node.Field)
             let substType = MatTypeOpt(node.SubstitutedType)
             let narrowed = MatTypeOpt(node.NarrowedType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(structType, node.StructType) &&
-                object.ReferenceEquals(ifaceType, node.InterfaceType) && object.ReferenceEquals(field, node.Field) &&
-                object.ReferenceEquals(substType, node.SubstitutedType) && object.ReferenceEquals(
-                narrowed,
-                node.NarrowedType
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) &&
+                object.ReferenceEquals(field, node.Field) &&
+                object.ReferenceEquals(substType, node.SubstitutedType) &&
+                object.ReferenceEquals(narrowed, node.NarrowedType) {
                 return node
             }
             return if ifaceType != nil {
@@ -2093,15 +2091,12 @@ internal class SymbolMemberOverlay {
             let propSym = MatSym(node.Property)
             let substType = MatTypeOpt(node.SubstitutedType)
             let narrowed = MatTypeOpt(node.NarrowedType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(structType, node.StructType) &&
-                object.ReferenceEquals(ifaceType, node.InterfaceType) && object.ReferenceEquals(
-                propSym,
-                node.Property
-            ) &&
-                object.ReferenceEquals(substType, node.SubstitutedType) && object.ReferenceEquals(
-                narrowed,
-                node.NarrowedType
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) &&
+                object.ReferenceEquals(propSym, node.Property) &&
+                object.ReferenceEquals(substType, node.SubstitutedType) &&
+                object.ReferenceEquals(narrowed, node.NarrowedType) {
                 return node
             }
             return BoundPropertyAccessExpression(
@@ -2123,8 +2118,10 @@ internal class SymbolMemberOverlay {
             let whenNotNull = RewriteExpression(node.WhenNotNull)
             let type = MatType(node.Type)
             let resultSlot = MatSymOpt(node.ResultSlot)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(capture, node.Capture) &&
-                object.ReferenceEquals(whenNotNull, node.WhenNotNull) && object.ReferenceEquals(type, node.Type) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(capture, node.Capture) &&
+                object.ReferenceEquals(whenNotNull, node.WhenNotNull) &&
+                object.ReferenceEquals(type, node.Type) &&
                 object.ReferenceEquals(resultSlot, node.ResultSlot) {
                 return node
             }
@@ -2139,10 +2136,9 @@ internal class SymbolMemberOverlay {
             } else {
                 default(BoundExpression?)
             }
-            if stmts.Equals(node.Statements) && object.ReferenceEquals(expr, node.Expression) && object.ReferenceEquals(
-                captured,
-                node.CapturedIndexExpression
-            ) {
+            if stmts.Equals(node.Statements) &&
+                object.ReferenceEquals(expr, node.Expression) &&
+                object.ReferenceEquals(captured, node.CapturedIndexExpression) {
                 return node
             }
             return BoundBlockExpression(node.Syntax, stmts, expr){CapturedIndexExpression = captured}
@@ -2156,7 +2152,8 @@ internal class SymbolMemberOverlay {
             } else {
                 default(ConstructorSymbol?)
             }
-            if object.ReferenceEquals(structType, node.StructType) && args.Equals(node.Arguments) &&
+            if object.ReferenceEquals(structType, node.StructType) &&
+                args.Equals(node.Arguments) &&
                 object.ReferenceEquals(ctor, node.SelectedConstructor) {
                 return node
             }
@@ -2171,7 +2168,8 @@ internal class SymbolMemberOverlay {
             if container is RectangularArrayTypeSymbol rectangular {
                 let dims = MatExprArray(node.DimensionExpressions)
                 let elems = MatExprArray(node.Elements)
-                if object.ReferenceEquals(container, node.ContainerType) && dims.Equals(node.DimensionExpressions) &&
+                if object.ReferenceEquals(container, node.ContainerType) &&
+                    dims.Equals(node.DimensionExpressions) &&
                     elems.Equals(node.Elements) {
                     return node
                 }
@@ -2185,10 +2183,8 @@ internal class SymbolMemberOverlay {
             }
             if node.LengthExpression != nil {
                 let len = RewriteExpression(node.LengthExpression)
-                if object.ReferenceEquals(container, node.ContainerType) && object.ReferenceEquals(
-                    len,
-                    node.LengthExpression
-                ) {
+                if object.ReferenceEquals(container, node.ContainerType) &&
+                    object.ReferenceEquals(len, node.LengthExpression) {
                     return node
                 }
                 return BoundArrayCreationExpression(node.Syntax, container, len)
@@ -2224,10 +2220,9 @@ internal class SymbolMemberOverlay {
             let target = RewriteExpression(node.Target)
             let indices = MatExprArray(node.Indices)
             let resultType = MatType(node.Type)
-            if object.ReferenceEquals(target, node.Target) && indices.Equals(node.Indices) && object.ReferenceEquals(
-                resultType,
-                node.Type
-            ) {
+            if object.ReferenceEquals(target, node.Target) &&
+                indices.Equals(node.Indices) &&
+                object.ReferenceEquals(resultType, node.Type) {
                 return node
             }
             return BoundIndexExpression(node.Syntax, target, indices, resultType)
@@ -2238,8 +2233,10 @@ internal class SymbolMemberOverlay {
             let whenTrue = RewriteExpression(node.WhenTrue)
             let whenFalse = RewriteExpression(node.WhenFalse)
             let type = MatType(node.Type)
-            if object.ReferenceEquals(cond, node.Condition) && object.ReferenceEquals(whenTrue, node.WhenTrue) &&
-                object.ReferenceEquals(whenFalse, node.WhenFalse) && object.ReferenceEquals(type, node.Type) {
+            if object.ReferenceEquals(cond, node.Condition) &&
+                object.ReferenceEquals(whenTrue, node.WhenTrue) &&
+                object.ReferenceEquals(whenFalse, node.WhenFalse) &&
+                object.ReferenceEquals(type, node.Type) {
                 return node
             }
             return BoundConditionalExpression(node.Syntax, cond, whenTrue, whenFalse, type)
@@ -2256,11 +2253,10 @@ internal class SymbolMemberOverlay {
             let fnType = MatTypeOpt(node.FunctionType) as FunctionTypeSymbol?
             let typeArgs = MatTypeArray(node.MethodTypeArguments)
             if fnType != nil && fn != nil {
-                if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(
-                    owner,
-                    node.StaticOwnerType
-                ) &&
-                    object.ReferenceEquals(fn, node.Function) && object.ReferenceEquals(fnType, node.FunctionType) &&
+                if object.ReferenceEquals(receiver, node.Receiver) &&
+                    object.ReferenceEquals(owner, node.StaticOwnerType) &&
+                    object.ReferenceEquals(fn, node.Function) &&
+                    object.ReferenceEquals(fnType, node.FunctionType) &&
                     typeArgs.Equals(node.MethodTypeArguments) {
                     return node
                 }
@@ -2270,7 +2266,8 @@ internal class SymbolMemberOverlay {
                 }
             }
             let candidates = overlay.MaterializeFunctionArray(node.Candidates)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(owner, node.StaticOwnerType) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(owner, node.StaticOwnerType) &&
                 candidates.Equals(node.Candidates) {
                 return node
             }
@@ -2284,7 +2281,8 @@ internal class SymbolMemberOverlay {
             let target = RewriteExpression(node.Target)
             let fnType = MatType(node.FunctionType) as FunctionTypeSymbol ?? node.FunctionType
             let args = MatExprArray(node.Arguments)
-            if object.ReferenceEquals(target, node.Target) && object.ReferenceEquals(fnType, node.FunctionType) &&
+            if object.ReferenceEquals(target, node.Target) &&
+                object.ReferenceEquals(fnType, node.FunctionType) &&
                 args.Equals(node.Arguments) {
                 return node
             }
@@ -2307,7 +2305,8 @@ internal class SymbolMemberOverlay {
             let left = RewriteExpression(node.Left)
             let right = RewriteExpression(node.Right)
             let op = node.Op.WithTypes(MatType(node.Op.LeftType), MatType(node.Op.RightType), MatType(node.Op.Type))
-            if object.ReferenceEquals(left, node.Left) && object.ReferenceEquals(right, node.Right) &&
+            if object.ReferenceEquals(left, node.Left) &&
+                object.ReferenceEquals(right, node.Right) &&
                 object.ReferenceEquals(op, node.Op) {
                 return node
             }
@@ -2333,9 +2332,9 @@ internal class SymbolMemberOverlay {
                 MatType(node.Type)
             }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if args.Equals(node.Arguments) && object.ReferenceEquals(retType, node.Type) && elidedStmts.Equals(
-                node.ElidedSourceStatements
-            ) {
+            if args.Equals(node.Arguments) &&
+                object.ReferenceEquals(retType, node.Type) &&
+                elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
             let copy = BoundClrStaticCallExpression(node.Syntax, node.Method, retType, args, node.ArgumentRefKinds)
@@ -2350,13 +2349,11 @@ internal class SymbolMemberOverlay {
             let staticContainer = MatTypeOpt(node.StaticContainerType)
             let rawType = MatType(node.RawType)
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if object.ReferenceEquals(fn, node.Function) && args.Equals(node.Arguments) && typeArgs.Equals(
-                node.TypeArgumentSymbols
-            ) &&
-                object.ReferenceEquals(staticContainer, node.StaticContainerType) && object.ReferenceEquals(
-                rawType,
-                node.RawType
-            ) &&
+            if object.ReferenceEquals(fn, node.Function) &&
+                args.Equals(node.Arguments) &&
+                typeArgs.Equals(node.TypeArgumentSymbols) &&
+                object.ReferenceEquals(staticContainer, node.StaticContainerType) &&
+                object.ReferenceEquals(rawType, node.RawType) &&
                 elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
@@ -2378,13 +2375,11 @@ internal class SymbolMemberOverlay {
                 MatType(node.Type)
             }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if object.ReferenceEquals(receiver, node.Receiver) && args.Equals(node.Arguments) && typeArgs.Equals(
-                node.TypeArgumentSymbols
-            ) &&
-                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) && object.ReferenceEquals(
-                retType,
-                node.Type
-            ) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                args.Equals(node.Arguments) &&
+                typeArgs.Equals(node.TypeArgumentSymbols) &&
+                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) &&
+                object.ReferenceEquals(retType, node.Type) &&
                 elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
@@ -2414,12 +2409,12 @@ internal class SymbolMemberOverlay {
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
             let typeArgs = MatNullableTypeArray(node.TypeArgumentSymbols)
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if args.Equals(node.Arguments) && object.ReferenceEquals(retType, node.ReturnType) &&
-                object.ReferenceEquals(ifaceMethod, node.InterfaceMethod) && object.ReferenceEquals(
-                constrainedIface,
-                node.ConstrainedInterfaceType
-            ) &&
-                typeArgs.Equals(node.TypeArgumentSymbols) && elidedStmts.Equals(node.ElidedSourceStatements) {
+            if args.Equals(node.Arguments) &&
+                object.ReferenceEquals(retType, node.ReturnType) &&
+                object.ReferenceEquals(ifaceMethod, node.InterfaceMethod) &&
+                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) &&
+                typeArgs.Equals(node.TypeArgumentSymbols) &&
+                elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
             let copy = if ifaceMethod != nil {
@@ -2453,15 +2448,12 @@ internal class SymbolMemberOverlay {
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
             let narrowed = MatTypeOpt(node.NarrowedType)
             let declared = MatTypeOpt(node.DeclaredType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(type, node.Type) &&
-                object.ReferenceEquals(staticContainer, node.StaticContainerType) && object.ReferenceEquals(
-                constrainedIface,
-                node.ConstrainedInterfaceType
-            ) &&
-                object.ReferenceEquals(narrowed, node.NarrowedType) && object.ReferenceEquals(
-                declared,
-                node.DeclaredType
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(type, node.Type) &&
+                object.ReferenceEquals(staticContainer, node.StaticContainerType) &&
+                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) &&
+                object.ReferenceEquals(narrowed, node.NarrowedType) &&
+                object.ReferenceEquals(declared, node.DeclaredType) {
                 return node
             }
             return BoundClrPropertyAccessExpression(
@@ -2489,11 +2481,10 @@ internal class SymbolMemberOverlay {
             let type = MatType(node.Type)
             let staticContainer = MatTypeOpt(node.StaticContainerType)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(value, node.Value) &&
-                object.ReferenceEquals(type, node.Type) && object.ReferenceEquals(
-                staticContainer,
-                node.StaticContainerType
-            ) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(type, node.Type) &&
+                object.ReferenceEquals(staticContainer, node.StaticContainerType) &&
                 object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) {
                 return node
             }
@@ -2514,10 +2505,9 @@ internal class SymbolMemberOverlay {
             let args = MatExprArray(node.Arguments)
             let type = MatType(node.Type)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
-            if object.ReferenceEquals(target, node.Target) && args.Equals(node.Arguments) && object.ReferenceEquals(
-                type,
-                node.Type
-            ) &&
+            if object.ReferenceEquals(target, node.Target) &&
+                args.Equals(node.Arguments) &&
+                object.ReferenceEquals(type, node.Type) &&
                 object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) {
                 return node
             }
@@ -2545,14 +2535,11 @@ internal class SymbolMemberOverlay {
             let value = RewriteExpression(node.Value)
             let type = MatType(node.Type)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
-            if object.ReferenceEquals(targetExpr, node.TargetExpression) && object.ReferenceEquals(
-                targetVar,
-                node.Target
-            ) &&
-                args.Equals(node.Arguments) && object.ReferenceEquals(value, node.Value) && object.ReferenceEquals(
-                type,
-                node.Type
-            ) &&
+            if object.ReferenceEquals(targetExpr, node.TargetExpression) &&
+                object.ReferenceEquals(targetVar, node.Target) &&
+                args.Equals(node.Arguments) &&
+                object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(type, node.Type) &&
                 object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) {
                 return node
             }
@@ -2591,11 +2578,10 @@ internal class SymbolMemberOverlay {
             let handler = RewriteExpression(node.Handler)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
             let eventContaining = MatTypeOpt(node.EventContainingType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(handler, node.Handler) &&
-                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) && object.ReferenceEquals(
-                eventContaining,
-                node.EventContainingType
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(handler, node.Handler) &&
+                object.ReferenceEquals(constrainedIface, node.ConstrainedInterfaceType) &&
+                object.ReferenceEquals(eventContaining, node.EventContainingType) {
                 return node
             }
             return BoundClrEventSubscriptionExpression(
@@ -2618,8 +2604,10 @@ internal class SymbolMemberOverlay {
             let fn = MatSymOpt(node.Function)
             let owner = MatSymOpt(node.FunctionOwnerType)
             let type = MatType(node.Type)
-            if object.ReferenceEquals(left, node.Left) && object.ReferenceEquals(right, node.Right) &&
-                object.ReferenceEquals(fn, node.Function) && object.ReferenceEquals(owner, node.FunctionOwnerType) &&
+            if object.ReferenceEquals(left, node.Left) &&
+                object.ReferenceEquals(right, node.Right) &&
+                object.ReferenceEquals(fn, node.Function) &&
+                object.ReferenceEquals(owner, node.FunctionOwnerType) &&
                 object.ReferenceEquals(type, node.Type) {
                 return node
             }
@@ -2648,8 +2636,10 @@ internal class SymbolMemberOverlay {
             let fn = MatSymOpt(node.Function)
             let owner = MatSymOpt(node.FunctionOwnerType)
             let type = MatType(node.Type)
-            if object.ReferenceEquals(source, node.Source) && object.ReferenceEquals(fn, node.Function) &&
-                object.ReferenceEquals(owner, node.FunctionOwnerType) && object.ReferenceEquals(type, node.Type) {
+            if object.ReferenceEquals(source, node.Source) &&
+                object.ReferenceEquals(fn, node.Function) &&
+                object.ReferenceEquals(owner, node.FunctionOwnerType) &&
+                object.ReferenceEquals(type, node.Type) {
                 return node
             }
             return node.WithMaterialized(source, fn, owner, type)
@@ -2664,13 +2654,10 @@ internal class SymbolMemberOverlay {
             let delegateType = MatTypeOpt(node.DelegateType)
             let declaringTypeSym = MatTypeOpt(node.DeclaringTypeSymbol)
             let symTypeArgs = MatNullableTypeArray(node.SymbolicMethodTypeArguments)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(
-                delegateType,
-                node.DelegateType
-            ) &&
-                object.ReferenceEquals(declaringTypeSym, node.DeclaringTypeSymbol) && symTypeArgs.Equals(
-                node.SymbolicMethodTypeArguments
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(delegateType, node.DelegateType) &&
+                object.ReferenceEquals(declaringTypeSym, node.DeclaringTypeSymbol) &&
+                symTypeArgs.Equals(node.SymbolicMethodTypeArguments) {
                 return node
             }
             return if node.ResolvedMethod != nil {
@@ -2696,11 +2683,10 @@ internal class SymbolMemberOverlay {
             if node.ReceiverExpression != nil {
                 let receiverExpr = RewriteExpression(node.ReceiverExpression)
                 let value = RewriteExpression(node.Value)
-                if object.ReferenceEquals(receiverExpr, node.ReceiverExpression) && object.ReferenceEquals(
-                    value,
-                    node.Value
-                ) &&
-                    object.ReferenceEquals(field, node.Field) && object.ReferenceEquals(structType, node.StructType) &&
+                if object.ReferenceEquals(receiverExpr, node.ReceiverExpression) &&
+                    object.ReferenceEquals(value, node.Value) &&
+                    object.ReferenceEquals(field, node.Field) &&
+                    object.ReferenceEquals(structType, node.StructType) &&
                     object.ReferenceEquals(resultType, node.ResultType) {
                     return node
                 }
@@ -2715,12 +2701,12 @@ internal class SymbolMemberOverlay {
             }
             let receiverVar = MatSymOpt(node.Receiver)
             let value = RewriteExpression(node.Value)
-            if object.ReferenceEquals(receiverVar, node.Receiver) && object.ReferenceEquals(value, node.Value) &&
-                object.ReferenceEquals(field, node.Field) && object.ReferenceEquals(structType, node.StructType) &&
-                object.ReferenceEquals(ifaceType, node.InterfaceType) && object.ReferenceEquals(
-                resultType,
-                node.ResultType
-            ) {
+            if object.ReferenceEquals(receiverVar, node.Receiver) &&
+                object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(field, node.Field) &&
+                object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) &&
+                object.ReferenceEquals(resultType, node.ResultType) {
                 return node
             }
             return if ifaceType != nil {
@@ -2743,15 +2729,12 @@ internal class SymbolMemberOverlay {
             let ifaceType = MatSymOpt(node.InterfaceType)
             let propSym = MatSym(node.Property)
             let substType = MatTypeOpt(node.SubstitutedType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(value, node.Value) &&
-                object.ReferenceEquals(structType, node.StructType) && object.ReferenceEquals(
-                ifaceType,
-                node.InterfaceType
-            ) &&
-                object.ReferenceEquals(propSym, node.Property) && object.ReferenceEquals(
-                substType,
-                node.SubstitutedType
-            ) {
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) &&
+                object.ReferenceEquals(propSym, node.Property) &&
+                object.ReferenceEquals(substType, node.SubstitutedType) {
                 return node
             }
             return BoundPropertyAssignmentExpression(
@@ -2777,8 +2760,10 @@ internal class SymbolMemberOverlay {
             let structType = MatType(node.StructType)
             let ev = MatSym(node.Event)
             let eventType = MatType(node.EventType)
-            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(handler, node.Handler) &&
-                object.ReferenceEquals(structType, node.StructType) && object.ReferenceEquals(ev, node.Event) &&
+            if object.ReferenceEquals(receiver, node.Receiver) &&
+                object.ReferenceEquals(handler, node.Handler) &&
+                object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ev, node.Event) &&
                 object.ReferenceEquals(eventType, node.EventType) {
                 return node
             }
@@ -2803,14 +2788,11 @@ internal class SymbolMemberOverlay {
             let indices = MatExprArray(node.Indices)
             let value = RewriteExpression(node.Value)
             let type = MatType(node.Type)
-            if object.ReferenceEquals(targetExpr, node.TargetExpression) && object.ReferenceEquals(
-                targetVar,
-                node.Target
-            ) &&
-                indices.Equals(node.Indices) && object.ReferenceEquals(value, node.Value) && object.ReferenceEquals(
-                type,
-                node.Type
-            ) {
+            if object.ReferenceEquals(targetExpr, node.TargetExpression) &&
+                object.ReferenceEquals(targetVar, node.Target) &&
+                indices.Equals(node.Indices) &&
+                object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(type, node.Type) {
                 return node
             }
             if targetExpr != nil {
@@ -2840,14 +2822,10 @@ internal class SymbolMemberOverlay {
                 let newDeclaring = MatSymOpt(initItem.FieldDeclaringType)
                 let newProp = MatSymOpt(initItem.Property)
                 let newValue = RewriteExpression(initItem.Value)
-                let changed = !object.ReferenceEquals(newField, initItem.Field) || !object.ReferenceEquals(
-                    newDeclaring,
-                    initItem.FieldDeclaringType
-                ) ||
-                    !object.ReferenceEquals(newProp, initItem.Property) || !object.ReferenceEquals(
-                    newValue,
-                    initItem.Value
-                )
+                let changed = !object.ReferenceEquals(newField, initItem.Field) ||
+                    !object.ReferenceEquals(newDeclaring, initItem.FieldDeclaringType) ||
+                    !object.ReferenceEquals(newProp, initItem.Property) ||
+                    !object.ReferenceEquals(newValue, initItem.Value)
                 if changed && initBuilder == nil {
                     initBuilder = ImmutableArray.CreateBuilder[BoundFieldInitializer](node.Initializers.Length)
                     for var j = 0; j < i; j++ {
@@ -2868,11 +2846,10 @@ internal class SymbolMemberOverlay {
                     }
                 )
             }
-            if object.ReferenceEquals(structType, node.StructType) && object.ReferenceEquals(
-                resultType,
-                node.ResultType
-            ) &&
-                object.ReferenceEquals(copySource, node.CopySource) && initBuilder == nil {
+            if object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(resultType, node.ResultType) &&
+                object.ReferenceEquals(copySource, node.CopySource) &&
+                initBuilder == nil {
                 return node
             }
             return node.Rebuild(
@@ -2902,10 +2879,9 @@ internal class SymbolMemberOverlay {
             let pointer = RewriteExpression(node.Pointer)
             let args = MatExprArray(node.Arguments)
             let fpType = MatType(node.FunctionPointerType) as FunctionPointerTypeSymbol ?? node.FunctionPointerType
-            if object.ReferenceEquals(pointer, node.Pointer) && args.Equals(node.Arguments) && object.ReferenceEquals(
-                fpType,
-                node.FunctionPointerType
-            ) {
+            if object.ReferenceEquals(pointer, node.Pointer) &&
+                args.Equals(node.Arguments) &&
+                object.ReferenceEquals(fpType, node.FunctionPointerType) {
                 return node
             }
             return BoundFunctionPointerInvocationExpression(node.Syntax, pointer, args, fpType)
@@ -2915,7 +2891,8 @@ internal class SymbolMemberOverlay {
             let expr = RewriteExpression(node.Expression)
             let type = MatType(node.Type)
             let awaiterType = MatTypeOpt(node.AwaiterTypeSymbol)
-            if object.ReferenceEquals(expr, node.Expression) && object.ReferenceEquals(type, node.Type) &&
+            if object.ReferenceEquals(expr, node.Expression) &&
+                object.ReferenceEquals(type, node.Type) &&
                 object.ReferenceEquals(awaiterType, node.AwaiterTypeSymbol) {
                 return node
             }
@@ -2942,7 +2919,8 @@ internal class SymbolMemberOverlay {
                 let result = RewriteExpression(arm.Result)
                 if builder == nil &&
                     (
-                        !object.ReferenceEquals(pattern, arm.Pattern) || !object.ReferenceEquals(guard_, arm.Guard) ||
+                        !object.ReferenceEquals(pattern, arm.Pattern) ||
+                            !object.ReferenceEquals(guard_, arm.Guard) ||
                             !object.ReferenceEquals(result, arm.Result)
                     ) {
                     builder = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](node.Arms.Length)
@@ -2953,10 +2931,9 @@ internal class SymbolMemberOverlay {
                 builder?.Add(BoundSwitchExpressionArm(arm.Syntax, pattern, guard_, result))
             }
             let type = MatType(node.Type)
-            if object.ReferenceEquals(discriminant, node.Discriminant) && builder == nil && object.ReferenceEquals(
-                type,
-                node.Type
-            ) {
+            if object.ReferenceEquals(discriminant, node.Discriminant) &&
+                builder == nil &&
+                object.ReferenceEquals(type, node.Type) {
                 return node
             }
             return BoundSwitchExpression(node.Syntax, discriminant, builder?.MoveToImmutable() ?? node.Arms, type)
@@ -2980,11 +2957,10 @@ internal class SymbolMemberOverlay {
             let whenTrue = RewriteExpression(node.WhenTrueOperand)
             let whenFalse = RewriteExpression(node.WhenFalseOperand)
             let pointee = MatType(node.PointeeType)
-            if object.ReferenceEquals(cond, node.Condition) && object.ReferenceEquals(whenTrue, node.WhenTrueOperand) &&
-                object.ReferenceEquals(whenFalse, node.WhenFalseOperand) && object.ReferenceEquals(
-                pointee,
-                node.PointeeType
-            ) {
+            if object.ReferenceEquals(cond, node.Condition) &&
+                object.ReferenceEquals(whenTrue, node.WhenTrueOperand) &&
+                object.ReferenceEquals(whenFalse, node.WhenFalseOperand) &&
+                object.ReferenceEquals(pointee, node.PointeeType) {
                 return node
             }
             return BoundConditionalAddressExpression(node.Syntax, cond, whenTrue, whenFalse, pointee, node.IsReadOnly)
@@ -2995,11 +2971,10 @@ internal class SymbolMemberOverlay {
             let elems = MatExprArray(node.InitializerElements)
             let resultType = MatType(node.ResultType)
             let elemType = MatType(node.ElementType)
-            if object.ReferenceEquals(count, node.Count) && elems.Equals(node.InitializerElements) &&
-                object.ReferenceEquals(resultType, node.ResultType) && object.ReferenceEquals(
-                elemType,
-                node.ElementType
-            ) {
+            if object.ReferenceEquals(count, node.Count) &&
+                elems.Equals(node.InitializerElements) &&
+                object.ReferenceEquals(resultType, node.ResultType) &&
+                object.ReferenceEquals(elemType, node.ElementType) {
                 return node
             }
             return BoundStackAllocExpression(node.Syntax, resultType, elemType, count, node.IsPointerForm, elems)
@@ -3037,10 +3012,9 @@ internal class SymbolMemberOverlay {
             let locals = MatSymArray(node.Locals)
             let sideEffects = MatStmtArray(node.SideEffects)
             let value = RewriteExpression(node.Value)
-            if locals.Equals(node.Locals) && sideEffects.Equals(node.SideEffects) && object.ReferenceEquals(
-                value,
-                node.Value
-            ) {
+            if locals.Equals(node.Locals) &&
+                sideEffects.Equals(node.SideEffects) &&
+                object.ReferenceEquals(value, node.Value) {
                 return node
             }
             return BoundSpillSequenceExpression(node.Syntax, locals, sideEffects, value)
@@ -3076,12 +3050,12 @@ internal class SymbolMemberOverlay {
             }
             let runtimeStaticOwner = MatTypeOpt(node.RuntimeInternStaticOwner)
             let runtimeTypeArgs = MatNullableTypeArray(node.RuntimeInternStaticMethodTypeArguments)
-            if object.ReferenceEquals(fn, node.Function) && object.ReferenceEquals(fnType, node.FunctionType) &&
-                object.ReferenceEquals(body, node.Body) && captured.Equals(node.CapturedVariables) &&
-                object.ReferenceEquals(closedArg, node.ClosedFirstArgument) && object.ReferenceEquals(
-                runtimeStaticOwner,
-                node.RuntimeInternStaticOwner
-            ) &&
+            if object.ReferenceEquals(fn, node.Function) &&
+                object.ReferenceEquals(fnType, node.FunctionType) &&
+                object.ReferenceEquals(body, node.Body) &&
+                captured.Equals(node.CapturedVariables) &&
+                object.ReferenceEquals(closedArg, node.ClosedFirstArgument) &&
+                object.ReferenceEquals(runtimeStaticOwner, node.RuntimeInternStaticOwner) &&
                 runtimeTypeArgs.Equals(node.RuntimeInternStaticMethodTypeArguments) {
                 return node
             }
@@ -3101,8 +3075,10 @@ internal class SymbolMemberOverlay {
             let lower = RewriteExpression(node.LowerBound)
             let upper = RewriteExpression(node.UpperBound)
             let body = RewriteStatement(node.Body)
-            if object.ReferenceEquals(variable, node.Variable) && object.ReferenceEquals(lower, node.LowerBound) &&
-                object.ReferenceEquals(upper, node.UpperBound) && object.ReferenceEquals(body, node.Body) {
+            if object.ReferenceEquals(variable, node.Variable) &&
+                object.ReferenceEquals(lower, node.LowerBound) &&
+                object.ReferenceEquals(upper, node.UpperBound) &&
+                object.ReferenceEquals(body, node.Body) {
                 return node
             }
             return BoundForEllipsisStatement(
@@ -3121,11 +3097,10 @@ internal class SymbolMemberOverlay {
             let valueVar = MatSym(node.ValueVariable)
             let collection = RewriteExpression(node.Collection)
             let body = RewriteStatement(node.Body)
-            if object.ReferenceEquals(keyVar, node.KeyVariable) && object.ReferenceEquals(
-                valueVar,
-                node.ValueVariable
-            ) &&
-                object.ReferenceEquals(collection, node.Collection) && object.ReferenceEquals(body, node.Body) {
+            if object.ReferenceEquals(keyVar, node.KeyVariable) &&
+                object.ReferenceEquals(valueVar, node.ValueVariable) &&
+                object.ReferenceEquals(collection, node.Collection) &&
+                object.ReferenceEquals(body, node.Body) {
                 return node
             }
             return BoundForRangeStatement(
@@ -3145,7 +3120,8 @@ internal class SymbolMemberOverlay {
             let valueVar = MatSym(node.ValueVariable)
             let stream = RewriteExpression(node.Stream)
             let body = RewriteStatement(node.Body)
-            if object.ReferenceEquals(valueVar, node.ValueVariable) && object.ReferenceEquals(stream, node.Stream) &&
+            if object.ReferenceEquals(valueVar, node.ValueVariable) &&
+                object.ReferenceEquals(stream, node.Stream) &&
                 object.ReferenceEquals(body, node.Body) {
                 return node
             }
@@ -3158,14 +3134,10 @@ internal class SymbolMemberOverlay {
             let sourceVar = MatSymOpt(node.SourceVariable)
             let source = RewriteExpression(node.PinnedSource)
             let body = RewriteStatement(node.Body)
-            if object.ReferenceEquals(pinnedVar, node.PinnedVariable) && object.ReferenceEquals(
-                ptrVar,
-                node.PointerVariable
-            ) &&
-                object.ReferenceEquals(sourceVar, node.SourceVariable) && object.ReferenceEquals(
-                source,
-                node.PinnedSource
-            ) &&
+            if object.ReferenceEquals(pinnedVar, node.PinnedVariable) &&
+                object.ReferenceEquals(ptrVar, node.PointerVariable) &&
+                object.ReferenceEquals(sourceVar, node.SourceVariable) &&
+                object.ReferenceEquals(source, node.PinnedSource) &&
                 object.ReferenceEquals(body, node.Body) {
                 return node
             }
@@ -3188,11 +3160,10 @@ internal class SymbolMemberOverlay {
                     default(BoundExpression?)
                 }
                 let body = RewriteStatement(clause.Body)
-                if !object.ReferenceEquals(exType, clause.ExceptionType) || !object.ReferenceEquals(
-                    variable,
-                    clause.Variable
-                ) ||
-                    !object.ReferenceEquals(filter, clause.Filter) || !object.ReferenceEquals(body, clause.Body) {
+                if !object.ReferenceEquals(exType, clause.ExceptionType) ||
+                    !object.ReferenceEquals(variable, clause.Variable) ||
+                    !object.ReferenceEquals(filter, clause.Filter) ||
+                    !object.ReferenceEquals(body, clause.Body) {
                     clausesChanged = true
                     rewrittenClauses.Add(BoundCatchClause(exType, variable, filter, body, clause.ExitsThroughFinally))
                 } else {
@@ -3204,10 +3175,9 @@ internal class SymbolMemberOverlay {
             } else {
                 default(BoundStatement?)
             }
-            if object.ReferenceEquals(tryBlock, node.TryBlock) && !clausesChanged && object.ReferenceEquals(
-                finallyBlock,
-                node.FinallyBlock
-            ) {
+            if object.ReferenceEquals(tryBlock, node.TryBlock) &&
+                !clausesChanged &&
+                object.ReferenceEquals(finallyBlock, node.FinallyBlock) {
                 return node
             }
             return BoundTryStatement(node.Syntax, tryBlock, rewrittenClauses.MoveToImmutable(), finallyBlock){
@@ -3229,11 +3199,10 @@ internal class SymbolMemberOverlay {
             }
             let resultType = MatTypeOpt(node.ResultType)
             let enclosingType = MatTypeOpt(node.LexicalEnclosingType)
-            if object.ReferenceEquals(expr, node.Expression) && object.ReferenceEquals(sink, node.Sink) &&
-                object.ReferenceEquals(resultCell, node.ResultCell) && object.ReferenceEquals(
-                resultType,
-                node.ResultType
-            ) &&
+            if object.ReferenceEquals(expr, node.Expression) &&
+                object.ReferenceEquals(sink, node.Sink) &&
+                object.ReferenceEquals(resultCell, node.ResultCell) &&
+                object.ReferenceEquals(resultType, node.ResultType) &&
                 object.ReferenceEquals(enclosingType, node.LexicalEnclosingType) {
                 return node
             }
@@ -3270,14 +3239,10 @@ internal class SymbolMemberOverlay {
                     } else {
                         default(BoundPropertyPattern?)
                     }
-                    if !object.ReferenceEquals(patType, node.Type) || !object.ReferenceEquals(
-                        targetType,
-                        tp.TargetType
-                    ) ||
-                        !object.ReferenceEquals(variable, tp.Variable) || !object.ReferenceEquals(
-                        propPat,
-                        tp.PropertyPattern
-                    ) {
+                    if !object.ReferenceEquals(patType, node.Type) ||
+                        !object.ReferenceEquals(targetType, tp.TargetType) ||
+                        !object.ReferenceEquals(variable, tp.Variable) ||
+                        !object.ReferenceEquals(propPat, tp.PropertyPattern) {
                         rewritten = BoundTypePattern(
                             node.Syntax,
                             patType,
@@ -3293,7 +3258,8 @@ internal class SymbolMemberOverlay {
                     if rel.Test is {} test {
                         let relTest = RewriteExpression(test)
                         let inputVar = MatSym(rel.InputVariable!!)
-                        if !object.ReferenceEquals(patType, node.Type) || !object.ReferenceEquals(relTest, test) ||
+                        if !object.ReferenceEquals(patType, node.Type) ||
+                            !object.ReferenceEquals(relTest, test) ||
                             !object.ReferenceEquals(inputVar, rel.InputVariable) {
                             rewritten = BoundRelationalPattern(
                                 node.Syntax,
@@ -3323,14 +3289,10 @@ internal class SymbolMemberOverlay {
                         let declType = MatTypeOpt(field.DeclaringType)
                         let matProp = MatSymOpt(field.Property)
                         let matField = MatSymOpt(field.Field)
-                        let changed = !object.ReferenceEquals(subPat, field.Pattern) || !object.ReferenceEquals(
-                            fieldType,
-                            field.Type
-                        ) ||
-                            !object.ReferenceEquals(declType, field.DeclaringType) || !object.ReferenceEquals(
-                            matProp,
-                            field.Property
-                        ) ||
+                        let changed = !object.ReferenceEquals(subPat, field.Pattern) ||
+                            !object.ReferenceEquals(fieldType, field.Type) ||
+                            !object.ReferenceEquals(declType, field.DeclaringType) ||
+                            !object.ReferenceEquals(matProp, field.Property) ||
                             !object.ReferenceEquals(matField, field.Field)
                         if changed && fieldsBuilder == nil {
                             fieldsBuilder = ImmutableArray.CreateBuilder[BoundPropertyPatternField](pp.Fields.Length)
@@ -3373,11 +3335,10 @@ internal class SymbolMemberOverlay {
                         }
                         elemsBuilder?.Add(el)
                     }
-                    if !object.ReferenceEquals(patType, node.Type) || !object.ReferenceEquals(
-                        elemType,
-                        list.ElementType
-                    ) ||
-                        !object.ReferenceEquals(inputVar, list.InputVariable) || elemsBuilder != nil {
+                    if !object.ReferenceEquals(patType, node.Type) ||
+                        !object.ReferenceEquals(elemType, list.ElementType) ||
+                        !object.ReferenceEquals(inputVar, list.InputVariable) ||
+                        elemsBuilder != nil {
                         rewritten = BoundListPattern(
                             node.Syntax,
                             patType,
@@ -3398,14 +3359,10 @@ internal class SymbolMemberOverlay {
                     } else {
                         default(BoundPattern?)
                     }
-                    if !object.ReferenceEquals(patType, node.Type) || !object.ReferenceEquals(
-                        elemType,
-                        slice.ElementType
-                    ) ||
-                        !object.ReferenceEquals(variable, slice.Variable) || !object.ReferenceEquals(
-                        inner,
-                        slice.Pattern
-                    ) {
+                    if !object.ReferenceEquals(patType, node.Type) ||
+                        !object.ReferenceEquals(elemType, slice.ElementType) ||
+                        !object.ReferenceEquals(variable, slice.Variable) ||
+                        !object.ReferenceEquals(inner, slice.Pattern) {
                         rewritten = BoundSlicePattern(node.Syntax, patType, elemType, variable, inner)
                     }
                 }
@@ -3414,11 +3371,10 @@ internal class SymbolMemberOverlay {
                     let left = RewritePattern(bin.Left)
                     let right = RewritePattern(bin.Right)
                     let rightInput = MatSymOpt(bin.RightInputVariable)
-                    if !object.ReferenceEquals(patType, node.Type) || !object.ReferenceEquals(left, bin.Left) ||
-                        !object.ReferenceEquals(right, bin.Right) || !object.ReferenceEquals(
-                        rightInput,
-                        bin.RightInputVariable
-                    ) {
+                    if !object.ReferenceEquals(patType, node.Type) ||
+                        !object.ReferenceEquals(left, bin.Left) ||
+                        !object.ReferenceEquals(right, bin.Right) ||
+                        !object.ReferenceEquals(rightInput, bin.RightInputVariable) {
                         rewritten = BoundBinaryPattern(node.Syntax, patType, bin.IsConjunction, left, right, rightInput)
                     }
                 }

@@ -1500,9 +1500,13 @@ func F() {
             declaration,
             "GS0148",
             name,
-            "Generic function '" + name + "' requires " + expectedArity.ToString() +
+            "Generic function '" +
+                name +
+                "' requires " +
+                expectedArity.ToString() +
                 " type arguments but was given " +
-                actualArity.ToString() + "."
+                actualArity.ToString() +
+                "."
         )
     }
 

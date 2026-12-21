@@ -32,10 +32,9 @@ internal class InterceptorLocations : CSharpSyntaxRewriter {
                 .ContainingType
                 .ToDisplayString() == "System.Runtime.CompilerServices.InterceptsLocationAttribute" {
             let arguments = node.ArgumentList?.Arguments
-            if arguments is {} args && args.Count == 2 && model.GetConstantValue(args[0].Expression) is {
-                HasValue: true,
-                Value: int32 value
-            } &&
+            if arguments is {} args &&
+                args.Count == 2 &&
+                model.GetConstantValue(args[0].Expression) is {HasValue: true, Value: int32 value} &&
                 value == 1 &&
                 model.GetConstantValue(args[1].Expression) is {HasValue: true, Value: string encoded} {
                 if !locations.TryGetValue(encoded, out var mapped) {

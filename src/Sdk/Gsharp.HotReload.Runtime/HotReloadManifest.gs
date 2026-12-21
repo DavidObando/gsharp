@@ -159,10 +159,10 @@ internal class HotReloadManifest {
                     }
                 }
             }
-            if string.IsNullOrWhiteSpace(manifest.ProjectPath) || string.IsNullOrWhiteSpace(manifest.TargetFramework) ||
-                string.IsNullOrWhiteSpace(manifest.AssemblyName) || string.IsNullOrWhiteSpace(
-                manifest.UpdateDirectory
-            ) {
+            if string.IsNullOrWhiteSpace(manifest.ProjectPath) ||
+                string.IsNullOrWhiteSpace(manifest.TargetFramework) ||
+                string.IsNullOrWhiteSpace(manifest.AssemblyName) ||
+                string.IsNullOrWhiteSpace(manifest.UpdateDirectory) {
                 throw InvalidDataException("Incomplete G# hot-reload manifest '$path'.")
             }
             manifest.WatchedFiles = watchedFiles

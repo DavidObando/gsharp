@@ -432,10 +432,8 @@ internal shared class DeclarationBinderHandleQueries {
             return false
         }
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var legacyA) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var legacyB) && ClrTypeUtilities.AreSame(
-            legacyA,
-            legacyB
-        )
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var legacyB) &&
+            ClrTypeUtilities.AreSame(legacyA, legacyB)
     }
 
     /// Tells whether [`type`](paramref) matches reflection [`clrType`](paramref) for exact storage checks.
@@ -472,7 +470,9 @@ internal shared class DeclarationBinderHandleQueries {
             }
             return true
         }
-        if bare is MetadataArrayTypeSymbol arr && clrType.IsArray && clrType.GetArrayRank() == 1 &&
+        if bare is MetadataArrayTypeSymbol arr &&
+            clrType.IsArray &&
+            clrType.GetArrayRank() == 1 &&
             arr.IsVector == clrType.IsSZArray &&
             clrType.GetElementType() is {} elemClr {
             return MetadataTypeMatchesReflectionType(arr.ElementType, elemClr, references)
@@ -505,9 +505,8 @@ internal shared class DeclarationBinderHandleQueries {
             return string.Equals(md.FullName, CancellationTokenFullName, StringComparison.Ordinal) &&
                 md.GenericParameters.IsEmpty
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var legacyClr) && legacyClr.IsSameAs(
-            typeof(System.Threading.CancellationToken)
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var legacyClr) &&
+            legacyClr.IsSameAs(typeof(System.Threading.CancellationToken))
     }
 
     /// Tells whether [`type`](paramref) denotes `System.Decimal`.
@@ -520,11 +519,8 @@ internal shared class DeclarationBinderHandleQueries {
             return true
         }
         if bare is MetadataTypeSymbol md {
-            return md.Module.Set.IsWellKnown(md.Module, md.Handle, SpecialType.Decimal) || string.Equals(
-                md.FullName,
-                "System.Decimal",
-                StringComparison.Ordinal
-            )
+            return md.Module.Set.IsWellKnown(md.Module, md.Handle, SpecialType.Decimal) ||
+                string.Equals(md.FullName, "System.Decimal", StringComparison.Ordinal)
         }
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsSameAs(typeof(decimal))
     }
@@ -536,11 +532,8 @@ internal shared class DeclarationBinderHandleQueries {
             return false
         }
         if bare is MetadataTypeSymbol md {
-            return md.GenericParameters.IsEmpty && string.Equals(
-                md.FullName,
-                SystemTypeFullName,
-                StringComparison.Ordinal
-            )
+            return md.GenericParameters.IsEmpty &&
+                string.Equals(md.FullName, SystemTypeFullName, StringComparison.Ordinal)
         }
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsSameAs(typeof(Type))
     }
@@ -594,21 +587,20 @@ internal shared class DeclarationBinderHandleQueries {
                 special == SpecialType.Object
         }
         if current is MetadataTypeSymbol md {
-            return md.GenericParameters.IsEmpty && string.Equals(
-                md.FullName,
-                SystemTypeFullName,
-                StringComparison.Ordinal
-            )
+            return md.GenericParameters.IsEmpty &&
+                string.Equals(md.FullName, SystemTypeFullName, StringComparison.Ordinal)
         }
         if current is ConstructedMetadataTypeSymbol {
             return false
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) && !clr.IsSameAs(typeof(nint)) &&
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) &&
+            !clr.IsSameAs(typeof(nint)) &&
             !clr.IsSameAs(typeof(nuint)) &&
             (
-                clr.IsPrimitive || clr.IsSameAs(typeof(string)) || clr.IsSameAs(typeof(Type)) || clr.IsSameAs(
-                    typeof(object)
-                )
+                clr.IsPrimitive ||
+                    clr.IsSameAs(typeof(string)) ||
+                    clr.IsSameAs(typeof(Type)) ||
+                    clr.IsSameAs(typeof(object))
             )
     }
 
@@ -723,11 +715,8 @@ internal shared class DeclarationBinderHandleQueries {
         if bare == nil {
             return false
         }
-        if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bare, out var defName) && string.Equals(
-            defName,
-            GenericValueTaskFullName,
-            StringComparison.Ordinal
-        ) {
+        if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bare, out var defName) &&
+            string.Equals(defName, GenericValueTaskFullName, StringComparison.Ordinal) {
             return true
         }
         return MetadataTypeSymbolQueries.HasFullName(bare, ValueTaskFullName)
@@ -1031,11 +1020,12 @@ internal shared class DeclarationBinderHandleQueries {
                 parameterNames[i] = parameters[i].Name
             }
             for param in parameters {
-                if param.Name == name || SyntaxFacts.GetEmittedIdentifier(
-                    param.Name,
-                    IdentifierNameContext.Parameter,
-                    parameterNames
-                ) == name {
+                if param.Name == name ||
+                    SyntaxFacts.GetEmittedIdentifier(
+                        param.Name,
+                        IdentifierNameContext.Parameter,
+                        parameterNames
+                    ) == name {
                     return true
                 }
             }
@@ -1133,10 +1123,11 @@ internal shared class DeclarationBinderHandleQueries {
                 unsupportedAttrType.SymbolName,
                 unsupportedAttrType.FeatureName
             )
-        } else if resolvedCtor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataMethodFeature(
-            resolvedCtor,
-            out var unsupportedAttrCtor
-        ) {
+        } else if resolvedCtor != nil &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataMethodFeature(
+                resolvedCtor,
+                out var unsupportedAttrCtor
+            ) {
             diagnostics.ReportUnsupportedCompilerFeatureRequired(
                 attrLocation,
                 unsupportedAttrCtor.SymbolName,
@@ -1365,11 +1356,12 @@ internal shared class DeclarationBinderHandleQueries {
             var paramIndex = -1
             if arg.Name is {} argName {
                 for var i = 0; i < parameters.Length; i++ {
-                    if parameters[i].Name == argName || SyntaxFacts.GetEmittedIdentifier(
-                        parameters[i].Name,
-                        IdentifierNameContext.Parameter,
-                        parameterNames
-                    ) == argName {
+                    if parameters[i].Name == argName ||
+                        SyntaxFacts.GetEmittedIdentifier(
+                            parameters[i].Name,
+                            IdentifierNameContext.Parameter,
+                            parameterNames
+                        ) == argName {
                         paramIndex = i
                         break
                     }
@@ -1483,7 +1475,8 @@ internal shared class DeclarationBinderHandleQueries {
         parameterType TypeSymbol,
         argumentType TypeSymbol?
     ) AttrArgConvKind {
-        let argIsTyped = argumentType != nil && !object.ReferenceEquals(argumentType, TypeSymbol.Null) &&
+        let argIsTyped = argumentType != nil &&
+            !object.ReferenceEquals(argumentType, TypeSymbol.Null) &&
             !object.ReferenceEquals(argumentType, TypeSymbol.Error)
         if MetadataAssignability.TryGetValueNullableUnderlying(imageSet, parameterType, out var nullableUnderlying) &&
             nullableUnderlying != nil {
@@ -1492,9 +1485,8 @@ internal shared class DeclarationBinderHandleQueries {
             } else {
                 default(TypeSymbol?)
             }
-            if argKeepingNullable != nil && argKeepingNullable.TryGetStatedNullableUnderlying(
-                out var suppliedUnderlying
-            ) {
+            if argKeepingNullable != nil &&
+                argKeepingNullable.TryGetStatedNullableUnderlying(out var suppliedUnderlying) {
                 if value == nil {
                     return if AreSameImportedType(nullableUnderlying, suppliedUnderlying) {
                         AttrArgConvKind.Exact
@@ -2449,11 +2441,8 @@ internal shared class DeclarationBinderHandleQueries {
                 elementTypes = builder.ToImmutable()
                 return true
             }
-            if args.Length != 8 || !string.Equals(
-                current.Definition.FullName,
-                "System.ValueTuple`8",
-                StringComparison.Ordinal
-            ) {
+            if args.Length != 8 ||
+                !string.Equals(current.Definition.FullName, "System.ValueTuple`8", StringComparison.Ordinal) {
                 return false
             }
             for var i = 0; i < 7; i++ {
@@ -2484,11 +2473,13 @@ internal shared class DeclarationBinderHandleQueries {
             valueType = mapSymbol.ValueType
             return true
         }
-        if stripped is ConstructedMetadataTypeSymbol con && con.TypeArguments.Length == 2 && string.Equals(
-            con.Definition.FullName,
-            "System.Collections.Generic.Dictionary`2",
-            StringComparison.Ordinal
-        ) {
+        if stripped is ConstructedMetadataTypeSymbol con &&
+            con.TypeArguments.Length == 2 &&
+            string.Equals(
+                con.Definition.FullName,
+                "System.Collections.Generic.Dictionary`2",
+                StringComparison.Ordinal
+            ) {
             keyType = con.TypeArguments[0]
             valueType = con.TypeArguments[1]
             return true
@@ -2565,12 +2556,11 @@ internal shared class DeclarationBinderHandleQueries {
         if !TryGetMetadataDefinition(type, out var def) {
             return false
         }
-        return !def.IsInterface && !def.Kinds.IsValueType && !MetadataTypeSymbolQueries.IsObjectType(def) &&
-            !string.Equals(def.FullName, "System.ValueType", StringComparison.Ordinal) && !string.Equals(
-            def.FullName,
-            "System.Enum",
-            StringComparison.Ordinal
-        )
+        return !def.IsInterface &&
+            !def.Kinds.IsValueType &&
+            !MetadataTypeSymbolQueries.IsObjectType(def) &&
+            !string.Equals(def.FullName, "System.ValueType", StringComparison.Ordinal) &&
+            !string.Equals(def.FullName, "System.Enum", StringComparison.Ordinal)
     }
 
     /// Checks whether [`source`](paramref) implements [`targetInterface`](paramref) using
@@ -2595,12 +2585,8 @@ internal shared class DeclarationBinderHandleQueries {
         let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, source)
         let allInterfaces = MetadataAssignability.GetAllInterfaces(imageSet, source, context)
         for candidate in allInterfaces {
-            if exactInterfaceMatches(candidate, targetInterface) || MetadataAssignability.AreStructurallyEqual(
-                imageSet,
-                candidate,
-                targetInterface,
-                context
-            ) {
+            if exactInterfaceMatches(candidate, targetInterface) ||
+                MetadataAssignability.AreStructurallyEqual(imageSet, candidate, targetInterface, context) {
                 return true
             }
         }

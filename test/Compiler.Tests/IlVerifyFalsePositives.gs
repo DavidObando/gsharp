@@ -61,12 +61,13 @@ internal shared class IlVerifyFalsePositives {
             )
             if summary.Success {
                 var count = 0
-                if reportedCount != nil || !int32.TryParse(
-                    summary.Groups[1].Value,
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out count
-                ) {
+                if reportedCount != nil ||
+                    !int32.TryParse(
+                        summary.Groups[1].Value,
+                        NumberStyles.None,
+                        CultureInfo.InvariantCulture,
+                        out count
+                    ) {
                     return (false, []string{}, []string{"Malformed verifier summary."})
                 }
                 reportedCount = count
@@ -95,10 +96,8 @@ internal shared class IlVerifyFalsePositives {
             } else if (allowFilterInFinally && filterRule.Matches(errorCode: nil, line)) ||
                 IlVerifyStaticInterfaceRule.Matches(assemblyPath, line) {
                 accepted.Add(line)
-            } else if allowUnmanagedConstraint && line.StartsWith(
-                "[IL]: Error [BadTypeSpec]:",
-                StringComparison.Ordinal
-            ) {
+            } else if allowUnmanagedConstraint &&
+                line.StartsWith("[IL]: Error [BadTypeSpec]:", StringComparison.Ordinal) {
                 unmanagedRule ??= IlVerifyUnmanagedConstraintRule.Load(
                     assemblyPath,
                     references,
@@ -120,12 +119,14 @@ internal shared class IlVerifyFalsePositives {
     }
 
     private func ApprovedReturnMatches(assemblyPath string, line string)(Matches bool, RequiredCount int32) {
-        let literal = line == "[IL]: Error [ReturnPtrToStack]: [" + Path.GetFullPath(assemblyPath) +
+        let literal = line == "[IL]: Error [ReturnPtrToStack]: [" +
+            Path.GetFullPath(assemblyPath) +
             " : Utf8Proof.Utf8Candidate::Get()][offset 0x00000014] " +
             "Return type is ByRef, TypedReference, ArgHandle, or ArgIterator."
         let prefix = "[IL]: Error [ReturnPtrToStack]: [" + Path.GetFullPath(assemblyPath) + " : Gsharp.Values."
         let suffix = "] Return type is ByRef, TypedReference, ArgHandle, or ArgIterator."
-        let productPrefix = "[IL]: Error [ReturnPtrToStack]: [" + Path.GetFullPath(assemblyPath) +
+        let productPrefix = "[IL]: Error [ReturnPtrToStack]: [" +
+            Path.GetFullPath(assemblyPath) +
             " : Utf8LiteralProof.Literals::"
         let product = line == productPrefix +
             "Get()][offset 0x00000014" +

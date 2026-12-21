@@ -233,10 +233,8 @@ public static class B
         let app = Assert.Single(result.Apps)
         Assert.True(
             app.Succeeded,
-            "Cross-package anonymous shapes must compile without GS0144. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Cross-package anonymous shapes must compile without GS0144. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 
@@ -262,10 +260,8 @@ Console.WriteLine(Endpoint.Run())
             .ToArray()
         let assembly = Path.Combine(workDir, "Issue2598.dll")
         let (compileExit, compileOutput) = RunDotnet(
-            "\"$compiler\" /target:exe /out:\"$assembly\" " + string.Join(
-                " ",
-                paths.Select((path string) -> "\"$path\"")
-            )
+            "\"$compiler\" /target:exe /out:\"$assembly\" " +
+                string.Join(" ", paths.Select((path string) -> "\"$path\""))
         )
         Assert.True(compileExit == 0, "Translated fixture must compile without GS0144:\n" + compileOutput)
         let (runExit, output) = RunDotnet("\"$assembly\"")

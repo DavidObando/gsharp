@@ -278,11 +278,12 @@ open class GsharpTestProjectRunner {
             if IsConfiguredSourceRoot(repoRoot) {
                 let canonicalRepoRoot string? = CanonicalRootPath.Resolve(Path.GetFullPath(repoRoot))
                 let assemblyRoot string? = FindAssemblyRepoRoot()
-                if !string.IsNullOrEmpty(assemblyRoot) && !string.Equals(
-                    CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
-                    canonicalRepoRoot,
-                    StringComparison.Ordinal
-                ) {
+                if !string.IsNullOrEmpty(assemblyRoot) &&
+                    !string.Equals(
+                        CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
+                        canonicalRepoRoot,
+                        StringComparison.Ordinal
+                    ) {
                     yield assemblyRoot
                 }
             }
@@ -370,10 +371,11 @@ open class GsharpTestProjectRunner {
                             (
                                 versionComparison > 0 ||
                                     (
-                                        versionComparison == 0 && string.CompareOrdinal(
-                                            Path.GetFileName(file),
-                                            Path.GetFileName(best.Path)
-                                        ) > 0
+                                        versionComparison == 0 &&
+                                            string.CompareOrdinal(
+                                                Path.GetFileName(file),
+                                                Path.GetFileName(best.Path)
+                                            ) > 0
                                     )
                             )
                     ) {
@@ -478,10 +480,8 @@ open class GsharpTestProjectRunner {
         internal func ParseVersion(fileName string) string? -> ParseVersion(fileName, SdkPackagePrefix)
 
         internal func ParseVersion(fileName string, packagePrefix string) string? {
-            if !fileName.StartsWith(packagePrefix, StringComparison.Ordinal) || !fileName.EndsWith(
-                ".nupkg",
-                StringComparison.Ordinal
-            ) {
+            if !fileName.StartsWith(packagePrefix, StringComparison.Ordinal) ||
+                !fileName.EndsWith(".nupkg", StringComparison.Ordinal) {
                 return nil
             }
             let version = fileName.Substring(
@@ -662,11 +662,12 @@ open class GsharpTestProjectRunner {
                 `
   <ItemGroup>
 ` + string.Concat(
-                    project.LibraryFriendAssemblies.Select(
-                        (name string) -> "    <InternalsVisibleTo Include=\"" + SecurityElement.Escape(name) + "\" />\n"
-                    )
-                ) +
-                    "  </ItemGroup>\n"
+                        project.LibraryFriendAssemblies.Select(
+                            (name string) -> "    <InternalsVisibleTo Include=\"" +
+                                SecurityElement.Escape(name) +
+                                "\" />\n"
+                        )
+                    ) + "  </ItemGroup>\n"
             }
             return (`<Project Sdk="` + "$SdkPackageId" + `/` + "$sdkVersion" + `">
 `) + "\n" + "  <PropertyGroup>\n" + "    <OutputType>Library</OutputType>\n" + "    <TargetFramework>net10.0</TargetFramework>\n" + (

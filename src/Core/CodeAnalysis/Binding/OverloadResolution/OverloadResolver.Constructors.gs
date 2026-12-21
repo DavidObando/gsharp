@@ -58,9 +58,8 @@ internal partial class OverloadResolver {
         // CLR-ctor call instead would surface a bare ImportedTypeSymbol here
         // while the type clause / return / member paths surface the aggregate,
         // reintroducing the dual identity that breaks `with` non-deterministically.
-        if bound is BoundConstructorCallExpression ctorCall && MetadataTypeSymbolQueries.IsImportedAggregate(
-            ctorCall.StructType
-        ) &&
+        if bound is BoundConstructorCallExpression ctorCall &&
+            MetadataTypeSymbolQueries.IsImportedAggregate(ctorCall.StructType) &&
             ctorCall.StructType.IsData &&
             (ctorCall.StructType.IsClass || ctorCall.StructType.UsesConstructorOwnedDataConstruction) {
             return LowerImportedDataClassConstruction(ctorCall)
@@ -450,7 +449,8 @@ internal partial class OverloadResolver {
             }
             if classType.IsInline ||
                 (
-                    classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                    classType.IsData &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
                         classType.HasDeclaredPrimaryConstructor
                 ) {
                 return BoundConstructorCallExpression(syntax, classType, packedArgs)
@@ -798,7 +798,8 @@ internal partial class OverloadResolver {
         )
         if classType.IsInline ||
             (
-                classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                classType.IsData &&
+                    !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
                     classType.HasDeclaredPrimaryConstructor
             ) {
             return BoundConstructorCallExpression(syntax, classType, finalArguments)
@@ -1382,13 +1383,14 @@ internal partial class OverloadResolver {
                 if pointee == TypeSymbol.Error ||
                     paramType == TypeSymbol.Error ||
                     (
-                        pointee != nil && conversions.CheckByRefArgumentStorage(
-                            refArgumentLocation,
-                            parameter,
-                            pointee,
-                            paramType,
-                            addrCtor
-                        )
+                        pointee != nil &&
+                            conversions.CheckByRefArgumentStorage(
+                                refArgumentLocation,
+                                parameter,
+                                pointee,
+                                paramType,
+                                addrCtor
+                            )
                     ) {
                     convertedArguments.Add(argument)
                     continue
@@ -1570,11 +1572,12 @@ internal partial class OverloadResolver {
         // constructor the same way BindUserInstanceCall enforces it on regular
         // method calls (issue #2058) — a separate binder path resolves
         // constructor calls, so it needs its own accessibility gate.
-        if selectedCtor.DeclaringType is StructSymbol ctorDeclaringType && !AccessibilityChecker.IsAccessible(
-            selectedCtor.Function.Accessibility,
-            ctorDeclaringType,
-            getCurrentFunction()
-        ) {
+        if selectedCtor.DeclaringType is StructSymbol ctorDeclaringType &&
+            !AccessibilityChecker.IsAccessible(
+                selectedCtor.Function.Accessibility,
+                ctorDeclaringType,
+                getCurrentFunction()
+            ) {
             Diagnostics.ReportMemberInaccessible(
                 syntax.Identifier.Location,
                 "init",
@@ -2453,13 +2456,14 @@ internal partial class OverloadResolver {
                 if pointee == TypeSymbol.Error ||
                     parameter.Type == TypeSymbol.Error ||
                     (
-                        pointee != nil && conversions.CheckByRefArgumentStorage(
-                            argLocation,
-                            parameter,
-                            pointee,
-                            parameter.Type,
-                            addrInit
-                        )
+                        pointee != nil &&
+                            conversions.CheckByRefArgumentStorage(
+                                argLocation,
+                                parameter,
+                                pointee,
+                                parameter.Type,
+                                addrInit
+                            )
                     ) {
                     convertedArgs.Add(argument)
                     continue
@@ -2755,7 +2759,8 @@ internal partial class OverloadResolver {
         private func LowerImportedDataClassConstruction(ctorCall BoundConstructorCallExpression) BoundExpression {
             let classType = ctorCall.StructType
             let parameters = classType.PrimaryConstructorParameters
-            if classType.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clrType) &&
+            if classType.IsClass &&
+                MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clrType) &&
                 ctorCall.Arguments.Length == parameters.Length &&
                 ImportedTypeSymbol.FindPrimaryConstructor(clrType, parameters) is {} primaryConstructor {
                 return BoundClrConstructorCallExpression(

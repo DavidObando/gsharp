@@ -82,7 +82,7 @@ var z = Bad[int32]("42")`
 
     shared {
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 return TrustedPlatformAssemblies().ToArray()
             }
         )

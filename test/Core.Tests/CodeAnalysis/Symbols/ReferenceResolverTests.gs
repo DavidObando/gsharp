@@ -31,7 +31,7 @@ open class ReferenceResolverTests {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let runtimeVersion = DirectoryInfo(runtime).Name
             let dotnetRoot = DirectoryInfo(runtime).Parent!!.Parent!!.Parent!!.FullName
-            let CopyTree = func (source string, destination string) {
+            let CopyTree = func(source string, destination string) {
                 for file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) {
                     let target = Path.Combine(destination, Path.GetRelativePath(source, file))
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!!)
@@ -189,7 +189,7 @@ public static class Probe {
     func PackRootEnumerationFault_PreservesDiscoveredRuntimeImagesAndCache(access bool) {
         let supported = HashSet[string](StringComparer.Ordinal){typeof(Console).Assembly.GetName().Name!!}
         let directories = List[string]{Path.GetDirectoryName(typeof(Console).Assembly.Location)!!}
-        let enumerate = func (path string) sequence[string] {
+        let enumerate = func(path string) sequence[string] {
             yield path
             if access {
                 throw UnauthorizedAccessException("root listing denied")
@@ -647,7 +647,7 @@ public static class Probe {
         Assert.True(resolver.TryResolveType("System.Threading.Tasks.Task`1", out var openTask))
         // Sanity check: the bug. A host-runtime type argument is rejected.
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return openTask.MakeGenericType(elementType)
             }
         )
@@ -740,7 +740,7 @@ public static class Probe {
         // type, which would fail opaquely later inside MakeGenericType.
         let resolver = BuildMetadataLoadContextResolver()
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return resolver.MapClrTypeToReferences(typeof(ReferenceResolverTests))
             }
         )
@@ -1006,7 +1006,7 @@ public static class Probe {
             coldPayload[i] = uint8(i & 0xff)
         }
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     coldPath,
                     (p string) -> cast[Stream](TruncatingStream(coldPayload, reportedLength: 4096))
@@ -1035,7 +1035,7 @@ public static class Probe {
         Assert.True(ReferenceResolver.ContainsSharedReferenceImageEntry(verifyPath))
         let matchingPrefix = fullBytes.AsSpan(0, 1024).ToArray()
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     verifyPath,
                     (p string) -> cast[Stream](
@@ -1071,7 +1071,7 @@ public static class Probe {
         let mismatchPrefix = [1024]uint8
         mismatchPrefix[0] = uint8(largeFull[0] ^ 0xff)
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     mismatchPath,
                     (p string) -> cast[Stream](
@@ -1102,7 +1102,7 @@ public static class Probe {
         }
         // First Length query reports 4096; any subsequent Length query drops to 1024.
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     dropPath,
                     (p string) -> cast[Stream](

@@ -105,7 +105,8 @@ shared class AnalyzerProjectDetector {
                     continue
                 }
                 let declaring IAssemblySymbol? = created.ContainingAssembly
-                if declaring == nil || SymbolEqualityComparer.Default.Equals(declaring, compilation.Assembly) ||
+                if declaring == nil ||
+                    SymbolEqualityComparer.Default.Equals(declaring, compilation.Assembly) ||
                     IsRoslynAssembly(declaring) {
                     continue
                 }

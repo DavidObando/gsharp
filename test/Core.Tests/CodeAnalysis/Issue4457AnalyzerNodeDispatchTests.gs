@@ -222,7 +222,7 @@ let nested = func() int32 {
 
     @Fact
     func MixedTopLevelTrees_FilterGeneratedNodesIndividually() {
-        let AssertMixedTreeDispatch = func (probe ProbeAnalyzer) {
+        let AssertMixedTreeDispatch = func(probe ProbeAnalyzer) {
             Assert.Equal([]string{"call:Mark", "call:Mark"}, probe.Events)
             Assert.Equal([]string{"<Main>$$", "<Main>$$"}, probe.MarkContainingFunctions)
             Assert.Equal(2, probe.TopLevelBlockCount)

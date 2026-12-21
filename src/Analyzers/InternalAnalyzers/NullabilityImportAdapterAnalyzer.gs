@@ -827,7 +827,10 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 }
                 break
             }
-            if ns != nil && trimmed.Length > ns.Length + 1 && trimmed.StartsWith(ns, StringComparison.Ordinal) &&
+            if ns != nil &&
+                trimmed.Length > ns.Length +
+                1 &&
+                trimmed.StartsWith(ns, StringComparison.Ordinal) &&
                 trimmed[ns.Length] == '.' {
                 trimmed = trimmed.Substring(ns.Length + 1)
             }
@@ -870,19 +873,16 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
         }
 
         private func IsInTranslator(symbol Symbol?) bool {
-            let ns string? = if symbol is DelegateTypeSymbol delegateSym && !string.IsNullOrEmpty(
-                delegateSym.PackageName
-            ) {
+            let ns string? = if symbol is DelegateTypeSymbol delegateSym &&
+                !string.IsNullOrEmpty(delegateSym.PackageName) {
                 delegateSym.PackageName
             } else {
                 symbol?.ContainingNamespace
             }
             return ns != nil &&
                 (
-                    ns == TranslatorNamespacePrefix || ns.StartsWith(
-                        TranslatorNamespacePrefix + ".",
-                        StringComparison.Ordinal
-                    )
+                    ns == TranslatorNamespacePrefix ||
+                        ns.StartsWith(TranslatorNamespacePrefix + ".", StringComparison.Ordinal)
                 )
         }
 

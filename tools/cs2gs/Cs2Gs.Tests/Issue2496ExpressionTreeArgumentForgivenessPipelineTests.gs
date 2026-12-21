@@ -55,10 +55,8 @@ class Issue2496ExpressionTreeArgumentForgivenessPipelineTests {
         Assert.DoesNotContain("child.Name!!", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected default --via-sdk/gsc compilation to accept all expression-tree sinks. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected default --via-sdk/gsc compilation to accept all expression-tree sinks. Stages: " +
+                string.Join("; ", appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 
@@ -193,7 +191,7 @@ public sealed class Context
         /// @param expected The construct, written unwrapped.
         /// @param actual The emitted G#, raw and unnormalised.
         private func ContainsIgnoringWrap(expected string, actual string) {
-            let IsToken = func (c char) bool {
+            let IsToken = func(c char) bool {
                 return char.IsLetterOrDigit(c) || (c == '_' || c == '.' || c == '!' || c == '?')
             }
             let pattern = StringBuilder()

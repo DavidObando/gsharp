@@ -87,7 +87,7 @@ Console.WriteLine(v.Count())
 // (5) lambda (function-literal form). The body sees []int32; the
 // indirect call through a function-typed variable supplies a single
 // []T argument explicitly (see ADR-0102 §5 caveat).
-let pack = func (xs ...int32) int32 {
+let pack = func(xs ...int32) int32 {
     return xs.Length
 }
 Console.WriteLine(pack([]int32{7, 8, 9}))

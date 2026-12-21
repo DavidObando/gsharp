@@ -81,14 +81,13 @@ unsafe async func f(h Holder, b Bone) int32 {
         b }).Name
     return int32(p[0])
 }`.Replace(
-            "PARAMETER",
-            if parameter {
-                "b Bone"
-            } else {
-                string.Empty
-            }
-        )
-            .Replace(
+                "PARAMETER",
+                if parameter {
+                    "b Bone"
+                } else {
+                    string.Empty
+                }
+            ).Replace(
                 "LOCAL",
                 if parameter {
                     string.Empty

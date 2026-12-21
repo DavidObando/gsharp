@@ -68,11 +68,8 @@ internal shared class FriendAssemblyDeclarations {
                 let name = annotation.GetNameText()
                 if annotation.Target?.KindIdentifier.ValueText == "assembly" &&
                     (
-                        string.Equals(name, AnnotationName, StringComparison.Ordinal) || string.Equals(
-                            name,
-                            AnnotationNameWithSuffix,
-                            StringComparison.Ordinal
-                        )
+                        string.Equals(name, AnnotationName, StringComparison.Ordinal) ||
+                            string.Equals(name, AnnotationNameWithSuffix, StringComparison.Ordinal)
                     ) {
                     continue
                 }
@@ -105,11 +102,8 @@ internal shared class FriendAssemblyDeclarations {
             let annotations = tree.Root?.AssemblyAttributes ?? ImmutableArray[AnnotationSyntax].Empty
             for annotation in annotations {
                 let name = annotation.GetNameText()
-                if !string.Equals(name, AnnotationName, StringComparison.Ordinal) && !string.Equals(
-                    name,
-                    AnnotationNameWithSuffix,
-                    StringComparison.Ordinal
-                ) {
+                if !string.Equals(name, AnnotationName, StringComparison.Ordinal) &&
+                    !string.Equals(name, AnnotationNameWithSuffix, StringComparison.Ordinal) {
                     // Issue #2237: no longer unsupported — every other
                     // `@assembly:` annotation is bound generically by
                     // `Binder.BindGlobalScope` via `CollectOtherAnnotations`.

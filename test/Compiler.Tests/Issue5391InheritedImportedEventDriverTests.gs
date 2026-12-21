@@ -220,7 +220,7 @@ namespace Constructed5262 {
 
         private func Check(sourceText string, consumer string, expected string, generic bool) {
             WithDirectory(
-                func (directory string, references []string) {
+                func(directory string, references []string) {
                     Produce(directory, references)
                     let source = Path.Combine(directory, "ImportedEvents.gs")
                     let image = Path.Combine(directory, "Events.dll")
@@ -316,9 +316,9 @@ namespace Constructed5262 {
                             }
                             Assert.Equal(0, signature.RemainingBytes)
                             metadata.Add(
-                                reader.GetString(accessor.Name) + ":" + Convert.ToHexString(
-                                    reader.GetBlobBytes(accessor.Signature)
-                                )
+                                reader.GetString(accessor.Name) +
+                                    ":" +
+                                    Convert.ToHexString(reader.GetBlobBytes(accessor.Signature))
                             )
                         }
                         if generic {

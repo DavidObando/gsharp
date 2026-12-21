@@ -24,7 +24,8 @@ internal partial class DeclarationBinder {
 
     // Attribute applications need headers now and complete usage contracts before validation (issue #5975).
     private func ValidateAttributeUsageWhenReady(attributeType TypeSymbol, validate() -> bool) bool {
-        if attributeType is StructSymbol source && nestedStructPackages.ContainsKey(source.Definition ?? source) &&
+        if attributeType is StructSymbol source &&
+            nestedStructPackages.ContainsKey(source.Definition ?? source) &&
             !boundStructBodies.Contains(source.Definition ?? source) {
             pendingAttributeUsageChecks.Add(
                 () -> {
@@ -363,10 +364,10 @@ internal partial class DeclarationBinder {
         for var i = 0; i < count; i++ {
             let implParam = implementationParameters[i + implementationParamOffset]
             let slotParam = slotParameters[i]
-            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(
-                slotParam
-            ) &&
-                !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                RefCapabilities.UsesUpdatedEscapeRules(slotParam) &&
+                !RefCapabilities.HasUnscopedRef(slotParam) &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
                 let slotParamName = slotParam.Name ?? "arg$i"
                 Diagnostics.ReportUnscopedRefInvalidTarget(
                     paramAttr.Syntax.Location,
@@ -755,9 +756,8 @@ internal partial class DeclarationBinder {
         // type-identity based on the resolved CLR type so renaming or
         // shadowing the source-level name cannot bypass the rule.
         if (
-            KnownAttributes.IsReservedForCompiler(attrType) || EmbeddedAttributeSource.IsSourceNullabilityAttribute(
-                attrType
-            )
+            KnownAttributes.IsReservedForCompiler(attrType) ||
+                EmbeddedAttributeSource.IsSourceNullabilityAttribute(attrType)
         ) &&
             !EmbeddedAttributeSource.IsSyntheticTree(annotation.SyntaxTree) {
             Diagnostics.ReportAttributeReservedForCompiler(GetAnnotationNameLocation(annotation), nameText)
@@ -896,11 +896,12 @@ internal partial class DeclarationBinder {
                     unsupportedAttrType.SymbolName,
                     unsupportedAttrType.FeatureName
                 )
-            } else if resolvedCtor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                resolvedCtor,
-                out var unsupportedAttrCtor,
-                checkDeclaringType: false
-            ) {
+            } else if resolvedCtor != nil &&
+                CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                    resolvedCtor,
+                    out var unsupportedAttrCtor,
+                    checkDeclaringType: false
+                ) {
                 Diagnostics.ReportUnsupportedCompilerFeatureRequired(
                     attrLocation,
                     unsupportedAttrCtor.SymbolName,
@@ -1183,13 +1184,14 @@ internal partial class DeclarationBinder {
                 }
                 if containingType == nil ||
                     (
-                        nestedClrType == nil && !$scope.TryResolveNestedClrType(
-                            containingType,
-                            segments[i],
-                            out nestedClrType,
-                            out nestedDeclaring,
-                            canAccessProtected
-                        )
+                        nestedClrType == nil &&
+                            !$scope.TryResolveNestedClrType(
+                                containingType,
+                                segments[i],
+                                out nestedClrType,
+                                out nestedDeclaring,
+                                canAccessProtected
+                            )
                     ) {
                     resolved = false
                     break
@@ -1415,9 +1417,8 @@ internal partial class DeclarationBinder {
             ) &&
             IsSerialisableAttributeConstant(constantType) {
             var unwrappedExpr = bound
-            while unwrappedExpr is BoundConversionExpression objConv && MetadataTypeSymbolQueries.IsObjectType(
-                UnwrapAttributeConversionType(objConv.Type)
-            ) {
+            while unwrappedExpr is BoundConversionExpression objConv &&
+                MetadataTypeSymbolQueries.IsObjectType(UnwrapAttributeConversionType(objConv.Type)) {
                 unwrappedExpr = objConv.Expression
             }
             if !object.ReferenceEquals(unwrappedExpr, bound) &&
@@ -1599,10 +1600,8 @@ internal partial class DeclarationBinder {
                 continue
             }
             // Match the InlineDataAttribute by CLR type name (handles any xunit version).
-            if !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) || !fullName.EndsWith(
-                "InlineDataAttribute",
-                StringComparison.Ordinal
-            ) {
+            if !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+                !fullName.EndsWith("InlineDataAttribute", StringComparison.Ordinal) {
                 continue
             }
             let positional = attr.PositionalArguments
@@ -1813,11 +1812,11 @@ internal partial class DeclarationBinder {
                     parameter.RefKind is RefKind.Ref or RefKind.In or RefKind.RefReadOnly or RefKind.Out
                 )
             )
-            return byReferenceParameterCount >= requiredByReferenceParameters || parameters.Any(
-                (parameter ParameterSymbol) -> parameter.RefKind == RefKind.None && TypeSymbol.IsByRefLike(
-                    parameter.Type
+            return byReferenceParameterCount >= requiredByReferenceParameters ||
+                parameters.Any(
+                    (parameter ParameterSymbol) -> parameter.RefKind == RefKind.None &&
+                        TypeSymbol.IsByRefLike(parameter.Type)
                 )
-            )
         }
 
         /// ADR-0184: returns the `@UnscopedRef` entry of a bound attribute list,
@@ -1940,20 +1939,17 @@ internal partial class DeclarationBinder {
                 return false
             }
             let name = annotation.GetNameText()
-            return string.Equals(name, "ExtensionOwner", StringComparison.Ordinal) || string.Equals(
-                name,
-                "ExtensionOwnerAttribute",
-                StringComparison.Ordinal
-            )
+            return string.Equals(name, "ExtensionOwner", StringComparison.Ordinal) ||
+                string.Equals(name, "ExtensionOwnerAttribute", StringComparison.Ordinal)
         }
 
         private func IsAttributeConstructorParameterName(attributeType TypeSymbol, name string) bool {
-            if attributeType is StructSymbol userAttribute && !MetadataTypeSymbolQueries.IsImportedAggregate(
-                userAttribute
-            ) {
-                if userAttribute.HasPrimaryConstructor && userAttribute.PrimaryConstructorParameters.Any(
-                    (parameter ParameterSymbol) -> parameter.Name == name
-                ) {
+            if attributeType is StructSymbol userAttribute &&
+                !MetadataTypeSymbolQueries.IsImportedAggregate(userAttribute) {
+                if userAttribute.HasPrimaryConstructor &&
+                    userAttribute.PrimaryConstructorParameters.Any(
+                        (parameter ParameterSymbol) -> parameter.Name == name
+                    ) {
                     return true
                 }
                 if userAttribute.EffectiveExplicitConstructors.Any(
@@ -1991,11 +1987,12 @@ internal partial class DeclarationBinder {
                     .Select((parameter ParameterInfo) -> parameter.Name ?? string.Empty)
                     .ToArray()
                 if parameters.Any(
-                    (parameter ParameterInfo) -> parameter.Name == name || SyntaxFacts.GetEmittedIdentifier(
-                        parameter.Name ?? string.Empty,
-                        IdentifierNameContext.Parameter,
-                        parameterNames
-                    ) == name
+                    (parameter ParameterInfo) -> parameter.Name == name ||
+                        SyntaxFacts.GetEmittedIdentifier(
+                            parameter.Name ?? string.Empty,
+                            IdentifierNameContext.Parameter,
+                            parameterNames
+                        ) == name
                 ) {
                     return true
                 }

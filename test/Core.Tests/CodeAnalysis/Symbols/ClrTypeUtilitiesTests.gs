@@ -62,7 +62,7 @@ open class ClrTypeUtilitiesTests {
         let rawBad = fixture!!.GetProperties(InstanceFlags).Single((p PropertyInfo) -> p.Name == "BadProperty")
         Assert.False(ClrTypeUtilities.CanLoadSignature(rawBad))
         Assert.Throws[FileNotFoundException](
-            func () object? {
+            func() object? {
                 return rawBad.PropertyType
             }
         )
@@ -133,7 +133,7 @@ open class ClrTypeUtilitiesTests {
         let constructed = typeof(TypeBuilderMethodFixture[_]).MakeGenericType(argument)
         Assert.Equal("TypeBuilderInstantiation", constructed.GetType().Name)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return constructed.GetMethod("Accept", []Type{argument})
             }
         )
@@ -159,7 +159,7 @@ open class ClrTypeUtilitiesTests {
         }
         for (name, parameterType) in cases {
             Assert.Throws[NotSupportedException](
-                func () object? {
+                func() object? {
                     return constructed.GetMethod(name, []Type{parameterType})
                 }
             )
@@ -178,7 +178,7 @@ open class ClrTypeUtilitiesTests {
         let constructed = typeof(TypeBuilderPointerMethodFixture[_]).MakeGenericType(argument)
         let parameterType = argument.MakePointerType()
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return constructed.GetMethod("AcceptPointer", []Type{parameterType})
             }
         )
@@ -195,12 +195,12 @@ open class ClrTypeUtilitiesTests {
         let argument = module.DefineType("Argument", TypeAttributes.Public)
         let constructed = typeof(TypeBuilderPairMethodFixture[_, _]).MakeGenericType(argument, argument)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return constructed.GetMethod("Second", []Type{argument})
             }
         )
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return constructed.GetMethod("Both", []Type{argument, argument})
             }
         )
@@ -221,7 +221,7 @@ open class ClrTypeUtilitiesTests {
         )
         let ambiguous = typeof(TypeBuilderAmbiguousMethodFixture[_, _]).MakeGenericType(argument, argument)
         Assert.Throws[AmbiguousMatchException](
-            func () object? {
+            func() object? {
                 return ClrTypeInspector.GetMethodSafe(ambiguous, "Accept", []Type{argument})
             }
         )
@@ -237,7 +237,7 @@ open class ClrTypeUtilitiesTests {
         let argument = module.DefineType("Argument", TypeAttributes.Public)
         let constructed = typeof(TypeBuilderDerivedMethodFixture[_]).MakeGenericType(argument)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return constructed.GetMethod("Accept", []Type{argument})
             }
         )

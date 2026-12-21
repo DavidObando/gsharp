@@ -171,11 +171,10 @@ internal shared class SmartCastStability {
         target = nil
         underlying = nil
         nonNilWhenTrue = false
-        let UnwrapFlowTransparentConversions = func (expression BoundExpression) BoundExpression {
+        let UnwrapFlowTransparentConversions = func(expression BoundExpression) BoundExpression {
             var expression = expression
-            while expression is BoundConversionExpression conversion && StatementBinder.IsFlowTransparentConversion(
-                conversion
-            ) {
+            while expression is BoundConversionExpression conversion &&
+                StatementBinder.IsFlowTransparentConversion(conversion) {
                 expression = conversion.Expression
             }
             return expression
@@ -323,9 +322,8 @@ internal shared class SmartCastStability {
                 declaredCore is TypeParameterSymbol ||
                     IsInterfaceType(declaredCore) ||
                     (
-                        Conversion.IsClassLikeReferenceType(declaredCore) && !Conversion.IsSealedReferenceType(
-                            declaredCore
-                        )
+                        Conversion.IsClassLikeReferenceType(declaredCore) &&
+                            !Conversion.IsSealedReferenceType(declaredCore)
                     )
             ) {
             let toCandidate = Conversion.Classify(declaredCore, candidate)
@@ -340,9 +338,9 @@ internal shared class SmartCastStability {
         if member is FieldInfo field {
             return !field.IsStatic && field.IsInitOnly
         }
-        if member is not PropertyInfo property || property.GetIndexParameters().Length != 0 || property.GetGetMethod(
-            nonPublic: false
-        ) is not MethodInfo getter ||
+        if member is not PropertyInfo property ||
+            property.GetIndexParameters().Length != 0 ||
+            property.GetGetMethod(nonPublic: false) is not MethodInfo getter ||
             getter.IsStatic ||
             getter.IsVirtual ||
             property.GetSetMethod(nonPublic: true) != nil {

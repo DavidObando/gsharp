@@ -77,7 +77,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         File.Delete(Path.Combine(fixture.Source, missing))
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -140,7 +140,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -169,7 +169,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let driverError = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -276,7 +276,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let legacyError = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -393,7 +393,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -410,7 +410,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let error = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -432,7 +432,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -517,7 +517,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         )
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -555,7 +555,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         File.CreateSymbolicLink(source, outside)
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -671,7 +671,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             migrated,
             TriageBuilder("capture", "ts", "gsc", app.Id)
         )
-        let Add = func (gs string, cs string, referenced bool) {
+        let Add = func(gs string, cs string, referenced bool) {
             let gsPath = Path.Combine(migrated, gs)
             Write(gsPath, "package Fixture\n")
             context.EmittedFiles.Add(
@@ -790,10 +790,9 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             return compiler
         }
 
-        private func Facts(count int32) string -> "public class Tests {\n" + string.Concat(
-            Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
-`))
-        ) +
+        private func Facts(count int32) string -> "public class Tests {\n" +
+            string.Concat(Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
+`))) +
             "}\n"
 
         private func Write(path string, text string) {

@@ -1489,7 +1489,8 @@ public static class LifetimeOracle6575 {
             let finished = thread.Join(timeoutMs)
             Assert.True(
                 finished,
-                "Compiled entry-point did not complete within " + timeoutMs.ToString() +
+                "Compiled entry-point did not complete within " +
+                    timeoutMs.ToString() +
                     " ms — possible incomplete async-iterator promise."
             )
             if captured != nil {

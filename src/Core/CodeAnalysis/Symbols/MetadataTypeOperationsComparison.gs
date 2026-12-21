@@ -260,9 +260,10 @@ internal shared class MetadataTypeOperationsComparison {
     // NullableTypeSymbol canonicalizes System.Nullable<T> across all core libraries in the set, so its base resolves
     // through WellKnown.Get(SpecialType.ValueType) even when the tested definition came from a secondary core library.
     private func AreSameCoreLibValueType(set ReferenceImageSet, expected Type?, actual TypeSymbol?) bool ->
-    expected != nil && actual != nil && expected.FullName == "System.ValueType" && MetadataTypeKeys.IsCoreLibrary(
-        expected.Assembly
-    ) &&
+    expected != nil &&
+        actual != nil &&
+        expected.FullName == "System.ValueType" &&
+        MetadataTypeKeys.IsCoreLibrary(expected.Assembly) &&
         MetadataTypeSubstitution.TryGetSpecialType(set, actual) == SpecialType.ValueType
 
     private func CompareSubstitutedInterfaces(

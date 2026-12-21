@@ -225,7 +225,8 @@ open class Issue6176SpeculativeStatementTests {
                 for child in node.GetChildren() {
                     pending.Push(child)
                 }
-                if node is StatementSyntax statement && tree.GetParent(node) is BlockStatementSyntax block &&
+                if node is StatementSyntax statement &&
+                    tree.GetParent(node) is BlockStatementSyntax block &&
                     block.OpenBraceToken.Span.Length > 0 &&
                     InFunction(tree, node) {
                     cuts.Add(statement.Span.End)

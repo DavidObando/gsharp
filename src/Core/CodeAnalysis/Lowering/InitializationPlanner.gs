@@ -89,9 +89,10 @@ internal shared class InitializationPlanner {
                 node.StructType.HasDeclaredPrimaryConstructor == true &&
                 node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
             if node is BoundFunctionLiteralExpression literal {
-                if this.includeCapturedLambdas && literal.CapturedVariables.Any(
-                    (variable VariableSymbol) -> variable is not ParameterSymbol{Name: "this"}
-                ) {
+                if this.includeCapturedLambdas &&
+                    literal.CapturedVariables.Any(
+                        (variable VariableSymbol) -> variable is not ParameterSymbol{Name: "this"}
+                    ) {
                     Found = true
                 }
                 Visit(literal.Body)
@@ -279,15 +280,16 @@ internal shared class InitializationPlanner {
             for field in owner.Fields {
                 if field.Declaration is FieldDeclarationSyntax{Initializer: not nil} ||
                     (
-                        primaryStores && owner.PrimaryConstructorParameters.Any(
-                            (parameter ParameterSymbol) ->
-                            ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(
-                                owner,
-                                parameter.Name,
-                                out var primaryField
-                            ) &&
-                                primaryField == field
-                        )
+                        primaryStores &&
+                            owner.PrimaryConstructorParameters.Any(
+                                (parameter ParameterSymbol) ->
+                                ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(
+                                    owner,
+                                    parameter.Name,
+                                    out var primaryField
+                                ) &&
+                                    primaryField == field
+                            )
                     ) {
                     continue
                 }

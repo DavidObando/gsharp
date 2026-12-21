@@ -122,7 +122,7 @@ internal shared class FinallyExitRewriter {
             }
             let currentOrdinal = ordinal++
             let plan = ExitPlan(currentOrdinal)
-            let NewLabel = func () BoundLabel {
+            let NewLabel = func() BoundLabel {
                 return BoundLabel("<>finally_skip_${currentOrdinal}_${ordinal++}")
             }
             let tryBody = FinallyExitRewriter

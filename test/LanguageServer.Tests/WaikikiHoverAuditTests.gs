@@ -780,7 +780,7 @@ open class WaikikiHoverAuditTests {
         )
 
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return ReadLspResponseForIdAsync(readerStream, 2, TimeSpan.FromMilliseconds(150))
             }
         )
@@ -2336,10 +2336,8 @@ class Consumer {
         }
 
         private func IsPlaceholderTypeSignature(signature string) bool {
-            return signature.EndsWith(" ?", StringComparison.Ordinal) || signature.Contains(
-                " ? ",
-                StringComparison.Ordinal
-            )
+            return signature.EndsWith(" ?", StringComparison.Ordinal) ||
+                signature.Contains(" ? ", StringComparison.Ordinal)
         }
 
         private func ExtractSignature(hover Hover?) string {
@@ -2529,7 +2527,8 @@ class Consumer {
             }
             if !root.TryGetProperty("id", out var idProp) ||
                 idProp.ValueKind != JsonValueKind.Number ||
-                !idProp.TryGetInt32(out var id) || id != expectedId {
+                !idProp.TryGetInt32(out var id) ||
+                id != expectedId {
                 return false
             }
             let hasResult = root.TryGetProperty("result", out _)

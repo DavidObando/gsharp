@@ -109,7 +109,7 @@ open class Issue3705LoadContextDifferentialTests {
         /// @returns The xUnit member-data rows.
         func Rows() TheoryData[string, Issue3705LoadContextDifferentialTests.Query, string] {
             let data = TheoryData[string, Issue3705LoadContextDifferentialTests.Query, string]()
-            let Add = func (hostType Type, query Issue3705LoadContextDifferentialTests.Query, expected string) {
+            let Add = func(hostType Type, query Issue3705LoadContextDifferentialTests.Query, expected string) {
                 data.Add(hostType.AssemblyQualifiedName!!, query, expected)
             }
             // --- IDisposable: #3708's predicate. The `for x in imported` disposal
@@ -243,7 +243,8 @@ open class Issue3705LoadContextDifferentialTests {
                 .Query
                 .DelegateSignature: if ClrLoadContext
                 .TryGetDelegateSignature(type, out var ps, out var ret) {
-                "(" + string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
+                "(" +
+                    string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
                     ") -> " +
                     (ret.FullName ?? ret.Name)
             } else {

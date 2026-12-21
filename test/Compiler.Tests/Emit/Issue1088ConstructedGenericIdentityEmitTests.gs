@@ -101,7 +101,7 @@ Console.WriteLine(h.WriteOne())`
                 // reference set, so pass the relevant framework assemblies
                 // explicitly (mirrors the binder test's reference resolver).
                 let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                let Ref = func (name string) string {
+                let Ref = func(name string) string {
                     return "/r:" + Path.Combine(runtimeDir, name)
                 }
                 using let compileOut = StringWriter()

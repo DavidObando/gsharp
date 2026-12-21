@@ -493,7 +493,7 @@ namespace Demo
         }
     }
 }`)
-        let CountForgiveness = func (printed string) int32 {
+        let CountForgiveness = func(printed string) int32 {
             return printed.Split("!!").Length - 1
         }
         // ADR-0186 step 6 (PR 0): both shapes still agree. Neither needs a

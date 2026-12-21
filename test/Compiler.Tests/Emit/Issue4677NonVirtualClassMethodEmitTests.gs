@@ -371,10 +371,11 @@ class ExplicitLeaf : ExplicitBase, ISelected {
             )
             Assert.True(
                 result.Success,
-                "G# fixture should compile: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "G# fixture should compile: " +
+                    string.Join(
+                        "; ",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    )
             )
             return if referenceAssembly {
                 referenceStream.ToArray()
@@ -404,18 +405,19 @@ class ExplicitLeaf : ExplicitBase, ISelected {
             let result = compilation.Emit(stream)
             Assert.True(
                 result.Success,
-                "C# fixture should compile: " + string.Join(
-                    "; ",
-                    result
-                        .Diagnostics
-                        .Where(
-                            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
-                                .CodeAnalysis
-                                .DiagnosticSeverity
-                                .Error
-                        )
-                        .Select((d Microsoft.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "C# fixture should compile: " +
+                    string.Join(
+                        "; ",
+                        result
+                            .Diagnostics
+                            .Where(
+                                (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                                    .CodeAnalysis
+                                    .DiagnosticSeverity
+                                    .Error
+                            )
+                            .Select((d Microsoft.CodeAnalysis.Diagnostic) -> d.ToString())
+                    )
             )
             return stream.ToArray()
         }

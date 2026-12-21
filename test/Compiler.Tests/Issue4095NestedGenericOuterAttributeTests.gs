@@ -413,7 +413,8 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
                 "@" +
                 definition.Assembly.GetName().Name +
                 "[" +
-                string.Join(",", arguments) + "]"
+                string.Join(",", arguments) +
+                "]"
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
@@ -430,10 +431,11 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "helper library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "helper library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

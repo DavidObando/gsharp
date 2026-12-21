@@ -310,7 +310,8 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             // Clear working storage, including structs and generic values that can contain references.
             // Replay captures survive; GetResult releases the promise after terminal consumption.
             for field in smClass.Fields {
-                if object.ReferenceEquals(field, stateField) || object.ReferenceEquals(field, promiseField) ||
+                if object.ReferenceEquals(field, stateField) ||
+                    object.ReferenceEquals(field, promiseField) ||
                     (plan.IsEnumerable && field.Name.StartsWith("<>3__", StringComparison.Ordinal)) {
                     continue
                 }
@@ -661,10 +662,11 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 if !ctx.symbolicAwaiterPoolFields.TryGetValue(symbolicPoolKey, out awaiterField) {
                     if ctx.awaiterPoolFields.TryGetValue(clrPoolKey, out var fallbackField) &&
                         (
-                            !awaiterClrType.IsValueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                fallbackField.Type,
-                                awaiterTypeSymbol
-                            )
+                            !awaiterClrType.IsValueType ||
+                                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                    fallbackField.Type,
+                                    awaiterTypeSymbol
+                                )
                         ) {
                         awaiterField = fallbackField
                     }

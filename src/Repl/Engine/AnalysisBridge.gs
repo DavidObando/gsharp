@@ -328,10 +328,8 @@ shared class AnalysisBridge {
         if token.Parent is not NameExpressionSyntax nameExpr {
             return nil
         }
-        if nameExpr.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-            accessor.RightPart,
-            nameExpr
-        ) {
+        if nameExpr.Parent is AccessorExpressionSyntax accessor &&
+            object.ReferenceEquals(accessor.RightPart, nameExpr) {
             return nil
         }
         let name = token.ValueText

@@ -37,7 +37,8 @@ internal shared class DataPrintMembersModel {
     /// @param type The type to test.
     /// @returns `true` when the type is a declared source data type.
     internal func IsDeclaredDataType(type StructSymbol) bool -> type.IsData &&
-        !MetadataTypeSymbolQueries.IsImportedAggregate(type) && !type.IsAnonymousLiteral
+        !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
+        !type.IsAnonymousLiteral
 
     /// Gets the user-declared `PrintMembers(StringBuilder)` slot, when
     /// the type declares one (ADR-0199: it replaces the synthesized member).
@@ -91,10 +92,8 @@ internal shared class DataPrintMembersModel {
         if bare is MetadataTypeSymbol meta {
             return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(meta, "System.Text.StringBuilder")
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && ClrTypeUtilities.AreSame(
-            clr,
-            typeof(StringBuilder)
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            ClrTypeUtilities.AreSame(clr, typeof(StringBuilder))
     }
 
     /// Resolves the base slot this type's print-members overrides.
@@ -415,10 +414,11 @@ internal shared class DataPrintMembersModel {
                     property.Declaration == nil &&
                         property.BackingField is {} backingField &&
                         (
-                            !property.OwnsBackingField(owner) || owner.Fields.Any(
-                                (field FieldSymbol) -> field.Accessibility == Accessibility.Public &&
-                                    object.ReferenceEquals(field, backingField)
-                            ) ||
+                            !property.OwnsBackingField(owner) ||
+                                owner.Fields.Any(
+                                    (field FieldSymbol) -> field.Accessibility == Accessibility.Public &&
+                                        object.ReferenceEquals(field, backingField)
+                                ) ||
                                 declaredFields.Any(
                                     (field FieldSymbol) -> field.Accessibility == Accessibility.Public &&
                                         object.ReferenceEquals(field, backingField)

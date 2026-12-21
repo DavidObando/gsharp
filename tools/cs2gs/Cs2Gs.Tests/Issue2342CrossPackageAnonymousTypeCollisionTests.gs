@@ -150,10 +150,8 @@ namespace Oahu.BooksDatabase.Migrations
             let emittedType Type? = asm.GetType(fullTypeName, throwOnError: false)
             Assert.True(
                 emittedType != nil,
-                "Expected emitted type '$fullTypeName' not found. Available types: " + string.Join(
-                    ", ",
-                    Array.ConvertAll(asm.GetTypes(), (t Type) -> t.FullName!!)
-                )
+                "Expected emitted type '$fullTypeName' not found. Available types: " +
+                    string.Join(", ", Array.ConvertAll(asm.GetTypes(), (t Type) -> t.FullName!!))
             )
             Assert.Null(emittedType!!.GetProperty("EqualityContract", BindingFlags.Instance | BindingFlags.NonPublic))
         }

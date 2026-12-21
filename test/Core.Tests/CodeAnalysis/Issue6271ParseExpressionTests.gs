@@ -109,12 +109,12 @@ func Use(a Host, c int32) {
         let nullText string = default(string)
         let nullSource SourceText = default(SourceText)
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return SyntaxTree.ParseExpression(nullText, out _)
             }
         )
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return SyntaxTree.ParseExpression(nullSource, out _)
             }
         )

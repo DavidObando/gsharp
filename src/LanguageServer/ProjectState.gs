@@ -386,7 +386,8 @@ open class ProjectState {
             }
             let text = loadedSource.ToString()
             let rawBytes = loadedSource.RawBytes
-            if existing.Text?.FileName == filePath && existing.Text.ToString() == text &&
+            if existing.Text?.FileName == filePath &&
+                existing.Text.ToString() == text &&
                 (
                     if rawBytes == nil {
                         existing.Text.RawBytes == nil || !HasRawByteEncodingDiagnostic(existing)
@@ -1113,10 +1114,9 @@ open class ProjectState {
         // empty instances when there is no `.rsp`). Check the cache before
         // bootstrapping from disk so a cached bootstrapped resolver is neither
         // re-read nor detached while the current compilation still references it (issue #5134).
-        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) && object.ReferenceEquals(
-            resolverTargetingPacks,
-            targetingPacks
-        ) {
+        if cachedResolver != nil &&
+            object.ReferenceEquals(resolverReferences, references) &&
+            object.ReferenceEquals(resolverTargetingPacks, targetingPacks) {
             return cachedResolver!!
         }
         var effectiveReferences = references

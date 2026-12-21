@@ -168,9 +168,9 @@ open class GsgenTask : Task, ICancelableTask {
         let outputDir = (this.OutputDir ?? string.Empty)
         let manifestPath = (this.ManifestPath ?? string.Empty)
         let responseFilePath = (this.ResponseFilePath ?? string.Empty)
-        if string.IsNullOrEmpty(gsgenToolFullPath) || string.IsNullOrEmpty(outputDir) || string.IsNullOrEmpty(
-            manifestPath
-        ) ||
+        if string.IsNullOrEmpty(gsgenToolFullPath) ||
+            string.IsNullOrEmpty(outputDir) ||
+            string.IsNullOrEmpty(manifestPath) ||
             string.IsNullOrEmpty(responseFilePath) {
             this.Log.LogError("GsgenTask requires GsgenToolFullPath, OutputDir, ManifestPath, and ResponseFilePath.")
             return false
@@ -227,10 +227,8 @@ open class GsgenTask : Task, ICancelableTask {
             }
             let full = Path.GetFullPath(path)
             let destination = Path.Combine(outputDir, Path.GetFileName(full))
-            if !comparer.Equals(Path.GetDirectoryName(full), stagingDirectory) || !full.EndsWith(
-                ".g.gs",
-                StringComparison.Ordinal
-            ) ||
+            if !comparer.Equals(Path.GetDirectoryName(full), stagingDirectory) ||
+                !full.EndsWith(".g.gs", StringComparison.Ordinal) ||
                 !keep.Add(Path.GetFullPath(destination)) {
                 throw IOException("Invalid generated-file entry in staged manifest: '$path'.")
             }
@@ -240,11 +238,8 @@ open class GsgenTask : Task, ICancelableTask {
         for var index = 0; index < staged.Count; index++ {
             let content = File.ReadAllText(staged[index])
             let destination = written[index]
-            if !File.Exists(destination) || !string.Equals(
-                File.ReadAllText(destination),
-                content,
-                StringComparison.Ordinal
-            ) {
+            if !File.Exists(destination) ||
+                !string.Equals(File.ReadAllText(destination), content, StringComparison.Ordinal) {
                 File.WriteAllText(destination, content)
             }
         }

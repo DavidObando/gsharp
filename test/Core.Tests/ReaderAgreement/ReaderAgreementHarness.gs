@@ -352,7 +352,7 @@ internal class ReaderAgreementHarness {
                 shapes,
                 position,
                 "projection",
-                func () TypeSymbol? {
+                func() TypeSymbol? {
                     let projected = ClrNullability.SymbolFromLayoutFlags(closedType, openType, flags)
                     return if position.OptionalNullDefault {
                         NullabilityImportRule.ApplyNullDefaultLift(projected)
@@ -366,7 +366,7 @@ internal class ReaderAgreementHarness {
             shapes,
             position,
             "merge-symbolic",
-            func () TypeSymbol? {
+            func() TypeSymbol? {
                 let merged = NullableFlagsBuilder.MergeDeclarationNullability(
                     this.MapSymbolic(context, openType),
                     openType,
@@ -384,7 +384,7 @@ internal class ReaderAgreementHarness {
                 shapes,
                 position,
                 "member-symbolic",
-                func () TypeSymbol? {
+                func() TypeSymbol? {
                     return position.MemberSymbolic!!(context.Receiver!!)
                 }
             )
@@ -400,13 +400,13 @@ internal class ReaderAgreementHarness {
             !(context.Argument.Symbolic is TypeParameterSymbol) &&
             !closedType.IsValueType &&
             this.MapSymbolic(context, openType) is ImportedTypeSymbol{
-            TypeArguments: {IsDefaultOrEmpty: false}
-        } symbolicBase {
+                TypeArguments: {IsDefaultOrEmpty: false}
+            } symbolicBase {
             this.Read(
                 shapes,
                 position,
                 "lazy-symbolic",
-                func () TypeSymbol? {
+                func() TypeSymbol? {
                     let projected = if ClrTypeUtilities.AreSame(closedType, openType) {
                         flags
                     } else {
@@ -586,7 +586,7 @@ internal class ReaderAgreementHarness {
         shared {
             internal func Parse(shape string) ShapeNode {
                 var index = 0
-                let Read = func () ShapeNode {
+                let Read = func() ShapeNode {
                     let root = shape[index++]
                     let children = List[ShapeNode]()
                     if index < shape.Length && shape[index] == '<' {
@@ -795,7 +795,7 @@ internal class ReaderAgreementHarness {
         /// @returns The shape.
         internal func Shape(type TypeSymbol) string {
             let builder = StringBuilder()
-            let Append = func (current TypeSymbol, depth int32) {
+            let Append = func(current TypeSymbol, depth int32) {
                 builder.Append(
                     switch current.ReferenceNullability {
                         case ReferenceNullabilityKind.NotNull: 'n'
@@ -898,7 +898,7 @@ internal class ReaderAgreementHarness {
         /// in-scope type parameter is unconstrained, so it only closes a slot that
         /// carries no constraint at all.
         private func SatisfiesConstraints(parameters []Type, argument ArgumentSpec) bool {
-            let Substitute = func (type Type, argument Type) Type {
+            let Substitute = func(type Type, argument Type) Type {
                 if type.IsGenericParameter {
                     return argument
                 }
@@ -995,27 +995,29 @@ internal class ReaderAgreementHarness {
         /// parameter.
         /// - `optional-null-default`: a reference parameter with a `null` default.
         private func Tags(openType Type, position Position, shapes IReadOnlyList[string]) ImmutableArray[string] {
-            let IsConcreteArrayOrValueTuple = func (type Type) bool {
+            let IsConcreteArrayOrValueTuple = func(type Type) bool {
                 return !type.ContainsGenericParameters &&
                     (
                         type.IsArray ||
                             (
-                                type.IsGenericType && GenericDefinitionName(type).StartsWith(
-                                    "System.ValueTuple`",
-                                    StringComparison.Ordinal
-                                )
+                                type.IsGenericType &&
+                                    GenericDefinitionName(type).StartsWith(
+                                        "System.ValueTuple`",
+                                        StringComparison.Ordinal
+                                    )
                             )
                     )
             }
-            let AllWithin = func (differing List[string], nodes List[string]) bool {
-                return differing.Count > 0 && nodes.Count > 0 && differing.All(
-                    (path string) -> nodes.Any(
-                        (node string) -> node.Length == 0 || path == node || path.StartsWith(
-                            node + "/",
-                            StringComparison.Ordinal
+            let AllWithin = func(differing List[string], nodes List[string]) bool {
+                return differing.Count > 0 &&
+                    nodes.Count > 0 &&
+                    differing.All(
+                        (path string) -> nodes.Any(
+                            (node string) -> node.Length == 0 ||
+                                path == node ||
+                                path.StartsWith(node + "/", StringComparison.Ordinal)
                         )
                     )
-                )
             }
             // A structural tag applies only when EVERY place the readers differ
             // lies inside a node of that kind, so a known cause in one subtree
@@ -1048,7 +1050,7 @@ internal class ReaderAgreementHarness {
         /// tuple's rest is spliced in. A generic parameter is a leaf: whatever
         /// substitutes it hangs below the same path.
         private func NodePaths(type Type, match(Type) -> bool) List[string] {
-            let Children = func (current Type) List[Type] {
+            let Children = func(current Type) List[Type] {
                 if current.IsGenericParameter {
                     return List[Type]()
                 }
@@ -1071,7 +1073,7 @@ internal class ReaderAgreementHarness {
                 return arguments
             }
             let paths = List[string]()
-            let Walk = func (current Type, path string) {
+            let Walk = func(current Type, path string) {
                 if current.IsByRef && current.GetElementType() is {} referent {
                     Walk(referent, path)
                     return
@@ -1106,7 +1108,7 @@ internal class ReaderAgreementHarness {
         private func DifferingPaths(shapes IReadOnlyList[string]) List[string] {
             let trees = shapes.Select(ShapeNode.Parse).ToList()
             let differing = List[string]()
-            let Compare = func (nodes List[ShapeNode], path string) {
+            let Compare = func(nodes List[ShapeNode], path string) {
                 if nodes.Select((n ShapeNode) -> n.Root).Distinct().Count() > 1 ||
                     nodes.Select((n ShapeNode) -> n.Children.Count).Distinct().Count() > 1 {
                     differing.Add(path)

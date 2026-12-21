@@ -296,7 +296,8 @@ class TranslationContext {
             return NoOpScope.Instance
         }
         let currentKey(Owner Compilation, Tree SyntaxTree) = (this.Compilation, tree)
-        let ownerCompilation = owner ?? if this.suppliedModels.ContainsKey(currentKey) ||
+        let ownerCompilation = owner ??
+            if this.suppliedModels.ContainsKey(currentKey) ||
             this.Compilation.ContainsSyntaxTree(tree) {
             this.Compilation
         } else {
@@ -314,10 +315,8 @@ class TranslationContext {
         let key(Owner Compilation, Tree SyntaxTree) = (ownerCompilation, tree)
         let model = if this.suppliedModels.TryGetValue(key, out var supplied) {
             supplied
-        } else if this.specialModelDomain is {} domain && object.ReferenceEquals(
-            domain.Model.Compilation,
-            ownerCompilation
-        ) &&
+        } else if this.specialModelDomain is {} domain &&
+            object.ReferenceEquals(domain.Model.Compilation, ownerCompilation) &&
             object.ReferenceEquals(domain.Model.SyntaxTree, tree) {
             domain.Model
         } else {
@@ -367,10 +366,8 @@ class TranslationContext {
             (
                 !owner.ContainsSyntaxTree(tree) &&
                     !(
-                        this.SuppliedNonstandardModel is {} supplied && object.ReferenceEquals(
-                            supplied.Compilation,
-                            owner
-                        ) &&
+                        this.SuppliedNonstandardModel is {} supplied &&
+                            object.ReferenceEquals(supplied.Compilation, owner) &&
                             object.ReferenceEquals(supplied.SyntaxTree, tree)
                     )
             ) {
@@ -1064,10 +1061,9 @@ class TranslationContext {
         ) bool {
             reference = nil
             let key = Path.GetFullPath(path)
-            if snapshots != nil && snapshots.TryGetValue(key, out var snapshot) && OwnedEffectImages.TryGetValue(
-                snapshot,
-                out var fingerprint
-            ) {
+            if snapshots != nil &&
+                snapshots.TryGetValue(key, out var snapshot) &&
+                OwnedEffectImages.TryGetValue(snapshot, out var fingerprint) {
                 if snapshot.Properties.Equals(properties) {
                     reference = snapshot
                     return true
@@ -1150,7 +1146,8 @@ class TranslationContext {
         /// Reads the scoped supplied model only for its actual compilation and tree.
         internal func GetEffectiveSemanticModel(compilation Compilation, tree SyntaxTree) SemanticModel {
             let supplied = ObliviousNullabilityAnalyzer.ScopedSemanticModel
-            return if supplied != nil && object.ReferenceEquals(supplied.Compilation, compilation) &&
+            return if supplied != nil &&
+                object.ReferenceEquals(supplied.Compilation, compilation) &&
                 object.ReferenceEquals(supplied.SyntaxTree, tree) {
                 supplied
             } else {
@@ -1169,21 +1166,22 @@ class TranslationContext {
             return SpeculativeBodies.GetValue(
                 model,
                 (current SemanticModel) -> {
-                    if current.ParentModel is not{} parent || current.SyntaxTree.GetRoot() is not Microsoft
-                        .CodeAnalysis
-                        .CSharp
-                        .Syntax
-                        .BaseMethodDeclarationSyntax{Body: not nil} replacement ||
+                    if current.ParentModel is not{} parent ||
+                        current.SyntaxTree.GetRoot() is not Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .BaseMethodDeclarationSyntax{Body: not nil} replacement ||
                         parent.GetEnclosingSymbol(current.OriginalPositionForSpeculation) is not IMethodSymbol method {
                         return StrongBox[SpeculativeBody?](nil)
                     }
                     for reference in method.DeclaringSyntaxReferences {
                         if object.ReferenceEquals(reference.SyntaxTree, parent.SyntaxTree) &&
                             reference.GetSyntax() is Microsoft
-                            .CodeAnalysis
-                            .CSharp
-                            .Syntax
-                            .BaseMethodDeclarationSyntax{Body: not nil} original {
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .BaseMethodDeclarationSyntax{Body: not nil} original {
                             return StrongBox[SpeculativeBody?](SpeculativeBody(current, original, replacement))
                         }
                     }
@@ -1219,7 +1217,8 @@ class TranslationContext {
             descendIntoChildren Func[SyntaxNode, bool]
         ) IEnumerable[SyntaxNode] {
             // The traversal root owns its scope; child predicates only restrict descendants.
-            if ActiveSpeculativeBody() is {} overlay && object.ReferenceEquals(owner, overlay.Model.Compilation) &&
+            if ActiveSpeculativeBody() is {} overlay &&
+                object.ReferenceEquals(owner, overlay.Model.Compilation) &&
                 object.ReferenceEquals(root.SyntaxTree, overlay.Original.SyntaxTree) {
                 if object.ReferenceEquals(root, overlay.Original.Body) {
                     return Enumerable.Empty[SyntaxNode]()
@@ -1266,7 +1265,8 @@ class TranslationContext {
             node SyntaxNode,
             owner Compilation?
         ) SyntaxNode -> if ActiveSpeculativeBody() is {} overlay &&
-            object.ReferenceEquals(owner, overlay.Model.Compilation) && object.ReferenceEquals(node, overlay.Original) {
+            object.ReferenceEquals(owner, overlay.Model.Compilation) &&
+            object.ReferenceEquals(node, overlay.Original) {
             overlay.Replacement
         } else {
             node
@@ -1286,10 +1286,8 @@ class TranslationContext {
                 if object.ReferenceEquals(node, overlay.Replacement) {
                     return owner
                 }
-                if node is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax parameter && object.ReferenceEquals(
-                    parameter.Parent,
-                    overlay.Replacement.ParameterList
-                ) &&
+                if node is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax parameter &&
+                    object.ReferenceEquals(parameter.Parent, overlay.Replacement.ParameterList) &&
                     owner != nil {
                     let index = overlay.Replacement.ParameterList.Parameters.IndexOf(parameter)
                     if index >= 0 && index < owner.Parameters.Length {
@@ -1301,10 +1299,9 @@ class TranslationContext {
         }
 
         internal func CacheSemanticModel(compilation Compilation, model SemanticModel) {
-            if model.IgnoresAccessibility || model.IsSpeculativeSemanticModel || !object.ReferenceEquals(
-                model.Compilation,
-                compilation
-            ) {
+            if model.IgnoresAccessibility ||
+                model.IsSpeculativeSemanticModel ||
+                !object.ReferenceEquals(model.Compilation, compilation) {
                 return
             }
             let models = SemanticModelsByCompilation.GetOrCreateValue(compilation)

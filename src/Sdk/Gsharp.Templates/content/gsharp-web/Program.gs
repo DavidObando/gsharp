@@ -18,7 +18,7 @@ import System
 var builder = WebApplication.CreateBuilder()
 var app = builder.Build()
 
-var hello Func[string] = func () string {
+var hello Func[string] = func() string {
     return "Hello from GSharp on ASP.NET Core!"
 }
 app.MapGet("/", hello)

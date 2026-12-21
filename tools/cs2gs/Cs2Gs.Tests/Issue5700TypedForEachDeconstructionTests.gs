@@ -209,10 +209,8 @@ namespace TypedForEach {
                 }
             )
         let printed = Verify(
-            if shape.StartsWith("by-reference", StringComparison.Ordinal) && !shape.EndsWith(
-                "oblivious",
-                StringComparison.Ordinal
-            ) {
+            if shape.StartsWith("by-reference", StringComparison.Ordinal) &&
+                !shape.EndsWith("oblivious", StringComparison.Ordinal) {
                 "#nullable enable\n" + source
             } else {
                 source
@@ -547,10 +545,8 @@ namespace TypedForEach {
             shape == "single foreach query select into" ||
             shape == "single foreach switch query let" {
             Assert.Contains("text!!.Length", printed)
-        } else if shape.StartsWith("reassigned", StringComparison.Ordinal) || shape.StartsWith(
-            "single foreach",
-            StringComparison.Ordinal
-        ) ||
+        } else if shape.StartsWith("reassigned", StringComparison.Ordinal) ||
+            shape.StartsWith("single foreach", StringComparison.Ordinal) ||
             shape == "primary constructor method capture" ||
             shape == "in-closure local reassignment" ||
             shape == "query clause assignment invalidates guard" ||

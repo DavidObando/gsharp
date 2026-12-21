@@ -158,7 +158,8 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 

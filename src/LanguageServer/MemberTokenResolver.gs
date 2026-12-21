@@ -207,12 +207,10 @@ internal shared class MemberTokenResolver {
         } else {
             usable
         }
-        return pool.FirstOrDefault((c Symbol) -> c is PropertySymbol) ?? pool.FirstOrDefault(
-            (c Symbol) -> c is FieldSymbol
-        ) ??
-            pool.FirstOrDefault((c Symbol) -> c is EventSymbol) ?? pool.FirstOrDefault(
-            (c Symbol) -> c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)
-        ) ??
+        return pool.FirstOrDefault((c Symbol) -> c is PropertySymbol) ??
+            pool.FirstOrDefault((c Symbol) -> c is FieldSymbol) ??
+            pool.FirstOrDefault((c Symbol) -> c is EventSymbol) ??
+            pool.FirstOrDefault((c Symbol) -> c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)) ??
             pool.FirstOrDefault()
     }
 
@@ -300,11 +298,8 @@ internal shared class MemberTokenResolver {
                         return ResolvedReceiver(memberType, StaticMembers: false)
                     }
                 }
-                if accessor.RightPart is NameExpressionSyntax rightName && SemanticLookup.ResolveImportedType(
-                    tree,
-                    compilation,
-                    rightName.IdentifierToken
-                ) is {} nestedType {
+                if accessor.RightPart is NameExpressionSyntax rightName &&
+                    SemanticLookup.ResolveImportedType(tree, compilation, rightName.IdentifierToken) is {} nestedType {
                     return ResolvedReceiver(nestedType, StaticMembers: true)
                 }
                 return nil
@@ -415,9 +410,8 @@ internal shared class MemberTokenResolver {
         }
         for collection in FindNodes[CollectionInitializerExpressionSyntax](tree.Root) {
             for member in collection.Elements.OfType[MemberCollectionElementSyntax]() {
-                if MatchesToken(member.Initializer.FieldIdentifier, token) && SemanticLookup.GetInitializerTarget(
-                    collection
-                ) is {} target {
+                if MatchesToken(member.Initializer.FieldIdentifier, token) &&
+                    SemanticLookup.GetInitializerTarget(collection) is {} target {
                     yield (target, member.Initializer.FieldIdentifier.ValueText)
                 }
             }

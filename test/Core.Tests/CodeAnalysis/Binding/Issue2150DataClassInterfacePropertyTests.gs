@@ -404,10 +404,8 @@ open data class Quality(SampleRate int32?) : IQuality {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             let _ = EmittedFixture.Load(peStream.ToArray()).GetTypes()
         }

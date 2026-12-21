@@ -91,10 +91,8 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         let unquoted = argument.Trim('"')
         let body = if unquoted.StartsWith("--", StringComparison.Ordinal) {
             unquoted.Substring(2)
-        } else if unquoted.StartsWith("/", StringComparison.Ordinal) || unquoted.StartsWith(
-            "-",
-            StringComparison.Ordinal
-        ) {
+        } else if unquoted.StartsWith("/", StringComparison.Ordinal) ||
+            unquoted.StartsWith("-", StringComparison.Ordinal) {
             unquoted.Substring(1)
         } else {
             unquoted

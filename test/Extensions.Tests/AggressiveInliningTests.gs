@@ -99,13 +99,13 @@ open class AggressiveInliningTests {
         }
 
         func InlinedMethodCases() IEnumerable[[]object] -> InlinedMethods.Select(
-            func (pair(Type Type, Method string)) []object {
+            func(pair(Type Type, Method string)) []object {
                 return []object{pair.Type, pair.Method}
             }
         )
 
         func NotInlinedMethodCases() IEnumerable[[]object] -> NotInlinedMethods.Select(
-            func (pair(Type Type, Method string)) []object {
+            func(pair(Type Type, Method string)) []object {
                 return []object{pair.Type, pair.Method}
             }
         )

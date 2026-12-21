@@ -69,10 +69,9 @@ namespace RootRemapping;
 public static class Remapper {
     public static ISymbol Remap(Compilation target, ISymbol symbol) =>
         RemapToCompilation(target, symbol);` + sourceTrees.ToFullString() + string.Join(
-            Environment.NewLine,
-            methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
-        ) +
-            "\n}"
+                Environment.NewLine,
+                methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
+            ) + "\n}"
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Concat(
@@ -113,9 +112,8 @@ public static class Remapper {
                 "Actual production source SHA256=" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))
             )
             this.output.WriteLine(
-                "Actual extracted methods SHA256=" + Convert.ToHexString(
-                    SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(gs, ".cs")))
-                )
+                "Actual extracted methods SHA256=" +
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(gs, ".cs"))))
             )
             let translated = Path.Combine(directory, "RootRemappingTranslated.dll")
             let runtimeReferences = references
@@ -138,7 +136,7 @@ public static class Remapper {
                 let verify = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
                 verify.AddRange(
                     runtimeReferences.SelectMany(
-                        func (reference string) IEnumerable[string] {
+                        func(reference string) IEnumerable[string] {
                             return []string{"-r", reference}
                         }
                     )

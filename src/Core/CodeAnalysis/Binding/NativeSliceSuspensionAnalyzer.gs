@@ -52,7 +52,8 @@ internal class NativeSliceSuspensionAnalyzer : BoundTreeWalker {
     }
 
     private func Check(location BoundExpression?, value BoundExpression) {
-        if location != nil && !Binder.IsReferenceTypeForConstraint(location.Type) &&
+        if location != nil &&
+            !Binder.IsReferenceTypeForConstraint(location.Type) &&
             IsNativeLocation(location) &&
             AsyncBoundTreeQueries.HasAwait(value) {
             let syntax SyntaxNode? = value.Syntax ?? location.Syntax

@@ -592,11 +592,8 @@ class LspServer : IDisposable {
         }
         cancellationToken.ThrowIfCancellationRequested()
         let resultId = ComputeResultId(result.Diagnostics)
-        if request.PreviousResultId != nil && string.Equals(
-            request.PreviousResultId,
-            resultId,
-            StringComparison.Ordinal
-        ) {
+        if request.PreviousResultId != nil &&
+            string.Equals(request.PreviousResultId, resultId, StringComparison.Ordinal) {
             return UnchangedDocumentDiagnosticReport{ResultId: resultId}
         }
         return FullDocumentDiagnosticReport{ResultId: resultId, Items: result.Diagnostics.ToList()}
@@ -659,7 +656,7 @@ class LspServer : IDisposable {
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []Location {
+            func(content DocumentContent, ct CancellationToken) []Location {
                 return DefinitionComputer
                     .ComputeDefinitions(request.TextDocument.Uri, content, request.Position, ct)
                     .ToArray()
@@ -676,7 +673,7 @@ class LspServer : IDisposable {
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []Location {
+            func(content DocumentContent, ct CancellationToken) []Location {
                 return ReferencesComputer
                     .ComputeReferences(
                         request.TextDocument.Uri,
@@ -699,7 +696,7 @@ class LspServer : IDisposable {
     ) Task[[]DocumentHighlight] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []DocumentHighlight {
+            func(content DocumentContent, ct CancellationToken) []DocumentHighlight {
                 let tokens = ReferencesComputer.ComputeReferenceTokens(
                     content,
                     request.Position,
@@ -727,7 +724,7 @@ class LspServer : IDisposable {
     ) Task[[]SymbolInformationOrDocumentSymbol] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []SymbolInformationOrDocumentSymbol {
+            func(content DocumentContent, ct CancellationToken) []SymbolInformationOrDocumentSymbol {
                 return DocumentSymbolComputer.ComputeDocumentSymbols(content, ct).ToArray()
             },
             Array.Empty[SymbolInformationOrDocumentSymbol](),
@@ -813,7 +810,7 @@ class LspServer : IDisposable {
     ) Task[Range?] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
+            func(content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
                 return this.ComputePrepareRename(content, request, ct)
             },
             nil,
@@ -950,7 +947,7 @@ class LspServer : IDisposable {
     } else {
         this.ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []CodeLens {
+            func(content DocumentContent, ct CancellationToken) []CodeLens {
                 return CodeLensComputer.ComputeLenses(content, request.TextDocument.Uri?.ToString(), ct).ToArray()
             },
             Array.Empty[CodeLens](),
@@ -970,7 +967,7 @@ class LspServer : IDisposable {
     } else {
         this.ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []ReferenceCodeLens {
+            func(content DocumentContent, ct CancellationToken) []ReferenceCodeLens {
                 return CodeLensComputer
                     .ComputeReferenceLenses(content, request.TextDocument.Uri?.ToString(), ct)
                     .ToArray()
@@ -998,7 +995,7 @@ class LspServer : IDisposable {
     ] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []InlayHint {
+            func(content DocumentContent, ct CancellationToken) []InlayHint {
                 return InlayHintComputer
                     .ComputeHints(
                         content,
@@ -1020,7 +1017,7 @@ class LspServer : IDisposable {
     ) Task[[]FoldingRange] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) []FoldingRange {
+            func(content DocumentContent, ct CancellationToken) []FoldingRange {
                 return FoldingComputer.ComputeFoldings(content, ct).ToArray()
             },
             Array.Empty[FoldingRange](),
@@ -1165,7 +1162,7 @@ class LspServer : IDisposable {
     ) Task[LinkedEditingRanges?] -> this
         .ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken) LinkedEditingRanges? {
+            func(content DocumentContent, ct CancellationToken) LinkedEditingRanges? {
                 return this.ComputeLinkedEditingRanges(content, request, ct)
             },
             nil,
@@ -1370,7 +1367,8 @@ class LspServer : IDisposable {
             let projectLabel = ProjectLabel(project)
             for file in project.SourceFiles {
                 if object.ReferenceEquals(this.workspaceState.GetProjectForFile(file), project) &&
-                    project.TryGetSyntaxTree(file, out var tree) && tree != nil {
+                    project.TryGetSyntaxTree(file, out var tree) &&
+                    tree != nil {
                     let path = PathKeyFor(tree, file)
                     byPath[path] = TestSource(
                         DocumentUri.FromFileSystemPath(file)!!.ToString(),
@@ -1537,7 +1535,7 @@ class LspServer : IDisposable {
         this.pushBindCts.AddOrUpdate(
             key,
             cts,
-            func (_ string, previous CancellationTokenSource) CancellationTokenSource {
+            func(_ string, previous CancellationTokenSource) CancellationTokenSource {
                 previous.Cancel()
                 previous.Dispose()
                 return cts
@@ -1589,7 +1587,8 @@ class LspServer : IDisposable {
                     try {
                         // Mutations cancel/replace push binds while holding this same gate. Keep
                         // the final freshness check and notification enqueue atomic with them.
-                        if token.IsCancellationRequested || !this.pushBindCts.TryGetValue(key, out var current) ||
+                        if token.IsCancellationRequested ||
+                            !this.pushBindCts.TryGetValue(key, out var current) ||
                             !object.ReferenceEquals(current, cts) {
                             return
                         }
@@ -1700,10 +1699,9 @@ class LspServer : IDisposable {
             }
             // Issue #5024: adopt a matching project tree without changing project source during watcher refreshes.
             // A regenerated file can differ from the buffer until the client synchronizes it.
-            let syntaxTree = if project != nil && !string.IsNullOrEmpty(filePath) && project.TryGetSyntaxTree(
-                filePath,
-                out var projectTree
-            ) &&
+            let syntaxTree = if project != nil &&
+                !string.IsNullOrEmpty(filePath) &&
+                project.TryGetSyntaxTree(filePath, out var projectTree) &&
                 projectTree != nil &&
                 projectTree.Text.ToString() == document.Value.SyntaxTree.Text.ToString() {
                 projectTree
@@ -1775,10 +1773,9 @@ class LspServer : IDisposable {
             }
             let uri DocumentUri? = DocumentUri.From(document.Key)
             let filePath = uri?.GetFileSystemPath()
-            if uri == nil || string.IsNullOrEmpty(filePath) || !object.ReferenceEquals(
-                this.workspaceState.GetProjectForFile(filePath),
-                changedProject
-            ) {
+            if uri == nil ||
+                string.IsNullOrEmpty(filePath) ||
+                !object.ReferenceEquals(this.workspaceState.GetProjectForFile(filePath), changedProject) {
                 continue
             }
             this.SchedulePushDiagnosticsBind(
@@ -1902,9 +1899,8 @@ class LspServer : IDisposable {
                 ct.ThrowIfCancellationRequested()
                 // Every part of a partial type answers the same symbol, which is reported once at its
                 // declaration's identifier.
-                if model.GetDeclaredSymbol(declaration, ct) is StructSymbol structSym && structSym.Interfaces.Contains(
-                    iface
-                ) &&
+                if model.GetDeclaredSymbol(declaration, ct) is StructSymbol structSym &&
+                    structSym.Interfaces.Contains(iface) &&
                     structSym.Declaration is {} structDeclaration &&
                     reported.Add(structSym) {
                     // The location belongs to the tree that declares the struct, not to the request's document.
@@ -1912,9 +1908,8 @@ class LspServer : IDisposable {
                     // than the part visited here, so the URI comes from that declaration's own tree.
                     let declaringTree = structDeclaration.SyntaxTree
                     let declaringFile = declaringTree.Text?.FileName
-                    let uri = if object.ReferenceEquals(declaringTree, content.SyntaxTree) || string.IsNullOrEmpty(
-                        declaringFile
-                    ) {
+                    let uri = if object.ReferenceEquals(declaringTree, content.SyntaxTree) ||
+                        string.IsNullOrEmpty(declaringFile) {
                         request.TextDocument.Uri
                     } else {
                         DocumentUri.FromFileSystemPath(declaringFile) ?? request.TextDocument.Uri
@@ -2040,9 +2035,8 @@ class LspServer : IDisposable {
     private func HandleSourceFileChange(filePath string, changeType FileChangeType) {
         switch changeType {
             case FileChangeType.Created, FileChangeType.Changed {
-                let project ProjectState? = this.workspaceState.GetProjectForFile(filePath) ?? this.FindOwningProject(
-                    filePath
-                )
+                let project ProjectState? = this.workspaceState.GetProjectForFile(filePath) ??
+                    this.FindOwningProject(filePath)
                 if project != nil {
                     if this.workspaceState.TryGetOpenBuffer(filePath, out var text) {
                         project.UpdateFile(filePath, text!!)

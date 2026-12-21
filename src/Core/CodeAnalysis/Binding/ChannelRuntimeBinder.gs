@@ -538,7 +538,8 @@ internal class ChannelRuntimeBinder {
         let isWrapTask = (hasTaskShape && !isValueTask) ||
             (
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(type, references, out var taskClr) &&
-                    AwaitableShape.Resolve(taskClr) != nil && IsTask(taskClr)
+                    AwaitableShape.Resolve(taskClr) != nil &&
+                    IsTask(taskClr)
             )
         if isWrapTask {
             let wrap = runtime.GetMethod("Wrap", BindingFlags.Public | BindingFlags.Static) ??

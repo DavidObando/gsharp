@@ -107,10 +107,8 @@ True
         Assert.DoesNotContain("Maybe[string]()!!", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected nullable initializer values to compile and remain null at runtime. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected nullable initializer values to compile and remain null at runtime. Stages: " +
+                string.Join("; ", appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

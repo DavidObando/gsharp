@@ -146,7 +146,8 @@ internal shared class MetadataAssignability {
             unwrapped is MetadataFunctionPointerTypeSymbol ||
             unwrapped is FunctionPointerTypeSymbol ||
             unwrapped is MissingTypeSymbol ||
-            object.ReferenceEquals(unwrapped, TypeSymbol.Error) || object.ReferenceEquals(unwrapped, TypeSymbol.Null) ||
+            object.ReferenceEquals(unwrapped, TypeSymbol.Error) ||
+            object.ReferenceEquals(unwrapped, TypeSymbol.Null) ||
             object.ReferenceEquals(unwrapped, TypeSymbol.Never) {
             return false
         }
@@ -745,10 +746,9 @@ internal shared class MetadataAssignability {
         if AreStructurallyEqual(set, source, target, context) {
             return true
         }
-        if source is MissingTypeSymbol || target is MissingTypeSymbol || object.ReferenceEquals(
-            source,
-            TypeSymbol.Error
-        ) ||
+        if source is MissingTypeSymbol ||
+            target is MissingTypeSymbol ||
+            object.ReferenceEquals(source, TypeSymbol.Error) ||
             object.ReferenceEquals(target, TypeSymbol.Error) {
             return false
         }
@@ -1230,10 +1230,9 @@ internal shared class MetadataAssignability {
     // interface synthesis (RuntimeType.CoreCLR.cs:962-966).
     private func CanBeSzArrayGenericInterfaceElement(set ReferenceImageSet, elementType TypeSymbol) bool {
         let unwrapped = UnwrapStructural(set, elementType)
-        if IsNonAssignableSpecialShape(unwrapped) || unwrapped is MissingTypeSymbol || object.ReferenceEquals(
-            unwrapped,
-            TypeSymbol.Error
-        ) ||
+        if IsNonAssignableSpecialShape(unwrapped) ||
+            unwrapped is MissingTypeSymbol ||
+            object.ReferenceEquals(unwrapped, TypeSymbol.Error) ||
             MetadataTypeSubstitution.TryGetSpecialType(set, unwrapped) == SpecialType.Void ||
             IsByRefLike(set, unwrapped) {
             return false

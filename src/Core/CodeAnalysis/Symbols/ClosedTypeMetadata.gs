@@ -274,10 +274,8 @@ internal shared class ClosedTypeMetadata {
             } else {
                 candidate
             }
-            if !object.ReferenceEquals(derivedDef.Assembly, baseDefinition.Assembly) || !object.ReferenceEquals(
-                derivedDef.Module,
-                baseDefinition.Module
-            ) {
+            if !object.ReferenceEquals(derivedDef.Assembly, baseDefinition.Assembly) ||
+                !object.ReferenceEquals(derivedDef.Module, baseDefinition.Module) {
                 return true
             }
             if derivedDef.BaseType is not{} directBase {
@@ -403,15 +401,13 @@ internal shared class ClosedTypeMetadata {
             let ctor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
             if ctor.Parent.Kind == HandleKind.TypeReference {
                 let tr = reader.GetTypeReference(cast[TypeReferenceHandle](ctor.Parent))
-                return reader.GetString(tr.Namespace) == AttributeNamespace && reader.GetString(
-                    tr.Name
-                ) == AttributeName
+                return reader.GetString(tr.Namespace) == AttributeNamespace &&
+                    reader.GetString(tr.Name) == AttributeName
             }
             if ctor.Parent.Kind == HandleKind.TypeDefinition {
                 let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](ctor.Parent))
-                return reader.GetString(td.Namespace) == AttributeNamespace && reader.GetString(
-                    td.Name
-                ) == AttributeName
+                return reader.GetString(td.Namespace) == AttributeNamespace &&
+                    reader.GetString(td.Name) == AttributeName
             }
             return false
         }

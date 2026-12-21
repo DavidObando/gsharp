@@ -388,7 +388,7 @@ internal shared class PartialTypeMerger {
                 .Select((p StructDeclarationSyntax) -> p.SharedModifier)
                 .FirstOrDefault((t SyntaxToken?) -> t != nil),
             SharedInitializers = parts.SelectMany(
-                func (p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
+                func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
                     return p.SharedInitializers
                 }
             )

@@ -479,7 +479,7 @@ public class Concrete<A, B, C> where A : Animal where B : A where C : B { }`)},
         let emit = compilation.Emit(stream)
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let assembly = Assembly.Load(stream.ToArray())
-        let Parameter = func (type string, index int32) Type {
+        let Parameter = func(type string, index int32) Type {
             return (assembly.GetType(type) ?? throw XunitException(type + " not emitted")).GetGenericArguments()[index]
         }
         Assert.Equal(TypeArgumentKind.Reference, NullabilityImportRule.ClassifyArgument(Parameter("Chain`2", 0)))

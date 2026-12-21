@@ -25,9 +25,8 @@ partial class CSharpToGSharpTranslator {
         /// `null` when the enclosing condition does not qualify,
         /// in which case the caller continues with the legacy lowering.
         private func TryTranslateNativePatternVariables(isPattern IsPatternExpressionSyntax) GExpression? {
-            if !PatternUsesNativeVariableSyntax(isPattern.Pattern) || !this.ConditionUsesNativePatternVariables(
-                GetConditionRoot(isPattern)
-            ) {
+            if !PatternUsesNativeVariableSyntax(isPattern.Pattern) ||
+                !this.ConditionUsesNativePatternVariables(GetConditionRoot(isPattern)) {
                 return nil
             }
             let receiver GExpression? = this.TranslateExpression(isPattern.Expression)
@@ -42,10 +41,8 @@ partial class CSharpToGSharpTranslator {
                 .effectiveTypes
                 .GetExpressionType(isPattern.Expression)
                 .StructuralProjectedRoslynType ??
-                this.GetProjectedReceiverType(isPattern.Expression) ?? this.context.GetRawCSharpExpressionType(
-                isPattern.Expression,
-                RawRoslynTypeReason.SyntaxDispatch
-            )
+                this.GetProjectedReceiverType(isPattern.Expression) ??
+                this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch)
             this.RegisterProjectedNativePatternBindings(
                 pattern,
                 effectiveReceiverType,
@@ -464,10 +461,8 @@ partial class CSharpToGSharpTranslator {
                         .effectiveTypes
                         .GetExpressionType(patternInput)
                         .StructuralProjectedRoslynType ??
-                        this.GetProjectedReceiverType(patternInput) ?? this.context.GetRawCSharpExpressionType(
-                        patternInput,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    )
+                        this.GetProjectedReceiverType(patternInput) ??
+                        this.context.GetRawCSharpExpressionType(patternInput, RawRoslynTypeReason.SyntaxDispatch)
                     return this.FindProjectedPatternBindingType(
                         rootPattern,
                         designation,
@@ -522,10 +517,8 @@ partial class CSharpToGSharpTranslator {
                 .effectiveTypes
                 .GetExpressionType(receiver)
                 .StructuralProjectedRoslynType ??
-                this.GetProjectedReceiverType(receiver) ?? this.context.GetRawCSharpExpressionType(
-                receiver,
-                RawRoslynTypeReason.SyntaxDispatch
-            )
+                this.GetProjectedReceiverType(receiver) ??
+                this.context.GetRawCSharpExpressionType(receiver, RawRoslynTypeReason.SyntaxDispatch)
             this.RegisterProjectedNativePatternBindings(pattern, receiverType, this.GetMappedArrayElementType(receiver))
         }
 
@@ -590,16 +583,17 @@ partial class CSharpToGSharpTranslator {
                 return GetEffectiveTupleElementType(tuple, index)
             }
             let subs = recursive.PositionalPatternClause!!.Subpatterns
-            if index < subs.Count && this.TryResolvePositionalSlot(
-                subs[index],
-                index,
-                positional,
-                positionalFailure,
-                receiverType,
-                out _,
-                out var memberSymbol,
-                out _
-            ) &&
+            if index < subs.Count &&
+                this.TryResolvePositionalSlot(
+                    subs[index],
+                    index,
+                    positional,
+                    positionalFailure,
+                    receiverType,
+                    out _,
+                    out var memberSymbol,
+                    out _
+                ) &&
                 memberSymbol != nil {
                 return this.GetProjectedPatternMemberType(receiverType, memberSymbol)
             }
@@ -698,10 +692,8 @@ partial class CSharpToGSharpTranslator {
                 condition.Parent is WhileStatementSyntax ||
                     condition.Parent is DoStatementSyntax ||
                     (
-                        condition.Parent is ForStatementSyntax forStmt && object.ReferenceEquals(
-                            forStmt.Condition,
-                            condition
-                        )
+                        condition.Parent is ForStatementSyntax forStmt &&
+                            object.ReferenceEquals(forStmt.Condition, condition)
                     )
             ) &&
                 this.ClauseRequiresOutPredeclaration(condition) {
@@ -733,13 +725,17 @@ partial class CSharpToGSharpTranslator {
 
         private func IsPatternQualifiesForNativeVariables(isPattern IsPatternExpressionSyntax) bool {
             if !IsNativelyExpressiblePattern(isPattern.Pattern, topLevel: true) ||
-                this.PatternScrutineeMayChangeDuringMatch(isPattern) || this.PatternRequiresLoweredListTest(
-                isPattern.Pattern,
-                this.ResolveDeclaredReceiverType(
-                    this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch),
-                    isPattern.Expression
-                )
-            ) {
+                this.PatternScrutineeMayChangeDuringMatch(isPattern) ||
+                this.PatternRequiresLoweredListTest(
+                    isPattern.Pattern,
+                    this.ResolveDeclaredReceiverType(
+                        this.context.GetRawCSharpExpressionType(
+                            isPattern.Expression,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        isPattern.Expression
+                    )
+                ) {
                 return false
             }
             let regions = this.ComputeNativePatternVariableRegions(isPattern)
@@ -760,10 +756,8 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 for identifier in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
-                    if identifier.Identifier.ValueText != local.Name || !SymbolEqualityComparer.Default.Equals(
-                        this.context.GetSymbolInfo(identifier).Symbol,
-                        local
-                    ) {
+                    if identifier.Identifier.ValueText != local.Name ||
+                        !SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(identifier).Symbol, local) {
                         continue
                     }
                     if !regions.Any((region SyntaxNode) -> region.Span.Contains(identifier.Span)) {
@@ -792,7 +786,8 @@ partial class CSharpToGSharpTranslator {
                     declaredType is INamedTypeSymbol nullableValue &&
                         nullableValue.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
                 )
-            if !nullableScrutinee || !this.IsSmartCastableScrutinee(isPattern.Expression) ||
+            if !nullableScrutinee ||
+                !this.IsSmartCastableScrutinee(isPattern.Expression) ||
                 PatternIntroducesBinding(isPattern.Pattern) ||
                 this.PatternMentionsConditionalAccessType(isPattern.Pattern, out _) ||
                 !this.IsNativelyExpressiblePattern(isPattern.Pattern, topLevel: true) ||
@@ -806,14 +801,10 @@ partial class CSharpToGSharpTranslator {
             // narrowing changes the G# type of later reads to the underlying type, which changes overload
             // resolution and rejects `HasValue` (`!= nil`). gsc binds no string constant on an interface input.
             let underlyingType = this.GetPatternScrutineeUnderlyingType(isPattern.Expression)
-            return underlyingType?.SpecialType == SpecialType.System_String && this.IsTestOnlyPattern(
-                isPattern.Pattern
-            ) &&
-                this.HasOnlyUnambiguousNativeConstants(isPattern.Pattern) && this.GetNativePatternNarrowedType(
-                isPattern.Pattern,
-                underlyingType,
-                whenTrue
-            ) != nil &&
+            return underlyingType?.SpecialType == SpecialType.System_String &&
+                this.IsTestOnlyPattern(isPattern.Pattern) &&
+                this.HasOnlyUnambiguousNativeConstants(isPattern.Pattern) &&
+                this.GetNativePatternNarrowedType(isPattern.Pattern, underlyingType, whenTrue) != nil &&
                 this.GetGSharpPatternNarrowedType(isPattern.Pattern, underlyingType, whenTrue) == nil
         }
 
@@ -831,23 +822,26 @@ partial class CSharpToGSharpTranslator {
         private func GSharpPatternPreservesNonNullNarrowing(isPattern IsPatternExpressionSyntax, whenTrue bool) bool {
             let underlyingType = this.GetPatternScrutineeUnderlyingType(isPattern.Expression)
             let native = (
-                PatternUsesNativeVariableSyntax(isPattern.Pattern) && this.ConditionUsesNativePatternVariables(
-                    GetConditionRoot(isPattern)
-                )
+                PatternUsesNativeVariableSyntax(isPattern.Pattern) &&
+                    this.ConditionUsesNativePatternVariables(GetConditionRoot(isPattern))
             ) ||
                 this.UsesNativeBooleanPatternTest(isPattern)
-            if !native && !PatternReadsScrutineeAtMostOnce(isPattern.Pattern) && !this.PatternReceiverCanBeDuplicated(
-                isPattern.Expression
-            ) {
+            if !native &&
+                !PatternReadsScrutineeAtMostOnce(isPattern.Pattern) &&
+                !this.PatternReceiverCanBeDuplicated(isPattern.Expression) {
                 return false
             }
-            if !native && this.NeedsNullableValueListSnapshot(
-                isPattern.Pattern,
-                this.ResolveDeclaredReceiverType(
-                    this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch),
-                    isPattern.Expression
-                )
-            ) {
+            if !native &&
+                this.NeedsNullableValueListSnapshot(
+                    isPattern.Pattern,
+                    this.ResolveDeclaredReceiverType(
+                        this.context.GetRawCSharpExpressionType(
+                            isPattern.Expression,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        isPattern.Expression
+                    )
+                ) {
                 return false
             }
             return if native {
@@ -862,9 +856,8 @@ partial class CSharpToGSharpTranslator {
         private func IsTestOnlyPattern(pattern PatternSyntax) bool -> switch pattern {
             case parenthesized is ParenthesizedPatternSyntax: this.IsTestOnlyPattern(parenthesized.Pattern)
             case unary is UnaryPatternSyntax: this.IsTestOnlyPattern(unary.Pattern)
-            case binary is BinaryPatternSyntax: this.IsTestOnlyPattern(binary.Left) && this.IsTestOnlyPattern(
-                binary.Right
-            )
+            case binary is BinaryPatternSyntax: this.IsTestOnlyPattern(binary.Left) &&
+                this.IsTestOnlyPattern(binary.Right)
             case constant is ConstantPatternSyntax: !this.PatternMentionsConditionalAccessType(constant, out _)
             case typePattern is TypePatternSyntax: !this.PatternMentionsConditionalAccessType(typePattern, out _)
             case RelationalPatternSyntax: true
@@ -1375,9 +1368,8 @@ partial class CSharpToGSharpTranslator {
         // Records the local a designation declares and returns its sanitized G#
         // name; a discard or missing designation is `_`.
         private func NativeDesignator(designation VariableDesignationSyntax?, binders List[ILocalSymbol]) string? {
-            if designation is SingleVariableDesignationSyntax single && this.context.GetDeclaredSymbol(
-                single
-            ) is ILocalSymbol local {
+            if designation is SingleVariableDesignationSyntax single &&
+                this.context.GetDeclaredSymbol(single) is ILocalSymbol local {
                 binders.Add(local)
                 return if this.state.NativePatternVariableAliases.TryGetValue(local, out var alias) {
                     alias
@@ -1502,9 +1494,8 @@ partial class CSharpToGSharpTranslator {
                             if whenClause.Parent is CasePatternSwitchLabelSyntax label &&
                                 label.Parent is SwitchSectionSyntax section &&
                                 !(
-                                    section.Parent is SwitchStatementSyntax switchStmt && this.HasGotoIntoSwitchSection(
-                                        switchStmt
-                                    )
+                                    section.Parent is SwitchStatementSyntax switchStmt &&
+                                        this.HasGotoIntoSwitchSection(switchStmt)
                                 ) &&
                                 object.ReferenceEquals(this.ActiveSwitchSectionLabel(section), label) {
                                 regions.AddRange(section.Statements)
@@ -1582,7 +1573,8 @@ partial class CSharpToGSharpTranslator {
         private func ScopeSynthesizesLoopContinueLabel(body SyntaxNode) bool {
             for node in this.GetScopeGotoIndex(body).LoopLabelCandidates {
                 GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements.Count("translation.guard_candidate_visits")
-                if node is DoStatementSyntax doLoop && this.LoopConditionLowersOutOfHeader(doLoop, doLoop.Condition) &&
+                if node is DoStatementSyntax doLoop &&
+                    this.LoopConditionLowersOutOfHeader(doLoop, doLoop.Condition) &&
                     BodyContainsOwnLoopContinue(doLoop.Statement) {
                     return true
                 }
@@ -1590,17 +1582,18 @@ partial class CSharpToGSharpTranslator {
                     ifStatement.Else != nil &&
                     !this.ConditionUsesNativePatternVariables(ifStatement.Condition) {
                     DecomposeConjunction(ifStatement.Condition, out var leftmost, out var guards)
-                    if guards.Count > 0 && !guards.Any(
-                        ($guard ExpressionSyntax) -> ContainsSpillHoistingConstruct(
-                            $guard,
-                            includeOutVarDeclarations: false
-                        )
-                    ) &&
+                    if guards.Count > 0 &&
+                        !guards.Any(
+                            ($guard ExpressionSyntax) -> ContainsSpillHoistingConstruct(
+                                $guard,
+                                includeOutVarDeclarations: false
+                            )
+                        ) &&
                         leftmost is IsPatternExpressionSyntax isPattern &&
                         TryExtractSingleVarTypePattern(isPattern.Pattern, out var typeSyntax, out var single) &&
                         this.context.GetRawCSharpExpressionType(typeSyntax, RawRoslynTypeReason.SyntaxDispatch) is {
-                        IsValueType: true
-                    } &&
+                            IsValueType: true
+                        } &&
                         this.context.GetDeclaredSymbol(single) is ILocalSymbol &&
                         !this.TryResolveSharedNodeGuardHoistType(typeSyntax, out _, out _, out _) {
                         return true
@@ -1609,7 +1602,8 @@ partial class CSharpToGSharpTranslator {
                 if node is ForStatementSyntax forLoop &&
                     forLoop.Incrementors.Count > 0 &&
                     BodyContainsOwnLoopContinue(forLoop.Statement) &&
-                    this.ForRequiresWhileLowering(forLoop) && this.ForUsesSharedContinueIncrementors(forLoop) {
+                    this.ForRequiresWhileLowering(forLoop) &&
+                    this.ForUsesSharedContinueIncrementors(forLoop) {
                     return true
                 }
             }
@@ -1637,11 +1631,8 @@ partial class CSharpToGSharpTranslator {
             if !this.ClauseRequiresOutPredeclaration(condition) && this.ConditionUsesNativePatternVariables(condition) {
                 return false
             }
-            if loop is WhileStatementSyntax whileLoop && this.TryBuildWhileLetLoop(
-                condition,
-                whileLoop.Statement,
-                out _
-            ) {
+            if loop is WhileStatementSyntax whileLoop &&
+                this.TryBuildWhileLetLoop(condition, whileLoop.Statement, out _) {
                 return true
             }
             return this.ForConditionRequiresHoist(condition)
@@ -1720,7 +1711,8 @@ partial class CSharpToGSharpTranslator {
                 while pattern is ParenthesizedPatternSyntax parenthesized {
                     pattern = parenthesized.Pattern
                 }
-                if pattern is not UnaryPatternSyntax unary || !unary.OperatorToken.IsKind(SyntaxKind.NotKeyword) ||
+                if pattern is not UnaryPatternSyntax unary ||
+                    !unary.OperatorToken.IsKind(SyntaxKind.NotKeyword) ||
                     !PatternIntroducesBinding(unary.Pattern) {
                     return false
                 }

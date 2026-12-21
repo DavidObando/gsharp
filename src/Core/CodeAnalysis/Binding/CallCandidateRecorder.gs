@@ -434,10 +434,9 @@ internal shared class CallCandidateRecorder {
         if candidate is FunctionSymbol function {
             return object.ReferenceEquals(function, called) ||
                 (
-                    called is FunctionSymbol other && function.Declaration != nil && object.ReferenceEquals(
-                        function.Declaration,
-                        other.Declaration
-                    )
+                    called is FunctionSymbol other &&
+                        function.Declaration != nil &&
+                        object.ReferenceEquals(function.Declaration, other.Declaration)
                 )
         }
         if candidate is MethodBase method && called is ImportedFunctionSymbol imported {

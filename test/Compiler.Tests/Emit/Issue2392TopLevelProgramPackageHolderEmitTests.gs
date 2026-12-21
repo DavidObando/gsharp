@@ -121,7 +121,7 @@ stderr:
                     .Select(reader.GetTypeDefinition)
                     .Where((td TypeDefinition) -> reader.GetString(td.Name) == "<Program>")
                     .ToDictionary(
-                        func (td TypeDefinition) string {
+                        func(td TypeDefinition) string {
                             return reader.GetString(td.Namespace)
                         },
                         (td TypeDefinition) -> td
@@ -239,7 +239,7 @@ stderr:
                     .Select(reader.GetTypeDefinition)
                     .Where((td TypeDefinition) -> reader.GetString(td.Name) == "<Program>")
                     .ToDictionary(
-                        func (td TypeDefinition) string {
+                        func(td TypeDefinition) string {
                             return reader.GetString(td.Namespace)
                         },
                         (td TypeDefinition) -> td

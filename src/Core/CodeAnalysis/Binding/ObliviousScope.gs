@@ -448,11 +448,8 @@ internal shared class ObliviousScope {
             return false
         }
         let text = annotation.GetNameText()
-        return string.Equals(text, InteropNamespace + name, StringComparison.Ordinal) || string.Equals(
-            text,
-            InteropNamespace + name + "Attribute",
-            StringComparison.Ordinal
-        )
+        return string.Equals(text, InteropNamespace + name, StringComparison.Ordinal) ||
+            string.Equals(text, InteropNamespace + name + "Attribute", StringComparison.Ordinal)
     }
 
     private func HasName(annotation AnnotationSyntax, name string) bool {
@@ -460,10 +457,7 @@ internal shared class ObliviousScope {
             return false
         }
         let text = annotation.GetNameText()
-        return string.Equals(text, name, StringComparison.Ordinal) || string.Equals(
-            text,
-            name + "Attribute",
-            StringComparison.Ordinal
-        )
+        return string.Equals(text, name, StringComparison.Ordinal) ||
+            string.Equals(text, name + "Attribute", StringComparison.Ordinal)
     }
 }

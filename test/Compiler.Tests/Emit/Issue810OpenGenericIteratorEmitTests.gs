@@ -232,7 +232,8 @@ class Sequences {
         let implementsIEnumerableOfT = smType
             .GetInterfaces()
             .Any(
-                (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
+                (i Type) -> i.IsGenericType &&
+                    i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
                     i.GetGenericArguments()[0] == typeParams[0]
             )
         Assert.True(

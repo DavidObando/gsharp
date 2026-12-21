@@ -107,7 +107,7 @@ internal partial class DeclarationBinder {
             let ordered = List[InterfaceSymbol]()
             let seen = HashSet[InterfaceSymbol]()
             let clrSeen = List[TypeSymbol]()
-            let HasSeenClrInterface = func (candidate TypeSymbol) bool {
+            let HasSeenClrInterface = func(candidate TypeSymbol) bool {
                 for existing in clrSeen {
                     if TypeSignaturesEquivalent(existing, candidate) {
                         return true
@@ -159,7 +159,7 @@ internal partial class DeclarationBinder {
         // nothing after the cut, a later part of a partial type can too.
         for (syntax, structSymbol) in pendingInterfaceImplementationChecks {
             Diagnostics.MissingMembersCanFollow = PrefixBindingContext.IsIncompleteType(syntax)
-            let ResolveExplicitClrInterfaceImplementations = func (structSymbol StructSymbol) {
+            let ResolveExplicitClrInterfaceImplementations = func(structSymbol StructSymbol) {
                 for method in structSymbol.Methods {
                     let rawTarget = method.ExplicitInterfaceClauseTarget
                     if !method.HasExplicitInterfaceClause ||
@@ -188,10 +188,9 @@ internal partial class DeclarationBinder {
                         continue
                     }
                     for slot in targetClr.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
-                        if !slot.IsSpecialName && slot.Name == method.Name && MemberLookup.MethodMatchesClrSignature(
-                            method,
-                            slot
-                        ) {
+                        if !slot.IsSpecialName &&
+                            slot.Name == method.Name &&
+                            MemberLookup.MethodMatchesClrSignature(method, slot) {
                             method.ExplicitInterfaceSlot = slot
                             method.ExplicitInterfaceSlotContainingType = target
                             ReportUnsupportedClrInterfaceMethod(
@@ -929,12 +928,14 @@ internal partial class DeclarationBinder {
                     }
                 }
             }
-            if !found && !iprop.IsIndexer && TypeMemberModel.TryGetInheritedDataPositionalProperty(
-                structSymbol,
-                iprop.Name,
-                out var reusedProp,
-                out _
-            ) &&
+            if !found &&
+                !iprop.IsIndexer &&
+                TypeMemberModel.TryGetInheritedDataPositionalProperty(
+                    structSymbol,
+                    iprop.Name,
+                    out var reusedProp,
+                    out _
+                ) &&
                 reusedProp is {} resolvedReusedProp &&
                 resolvedReusedProp.ImportedMember != nil &&
                 resolvedReusedProp.Accessibility == Accessibility.Public &&
@@ -1024,11 +1025,8 @@ internal partial class DeclarationBinder {
         interfaceIsInitOnly bool,
         implementation PropertySymbol
     ) {
-        let isPositionalMember = implementation.Declaration == nil && TypeMemberModel.TryGetPrimaryConstructorParameter(
-            structSymbol,
-            implementation.Name,
-            out _
-        )
+        let isPositionalMember = implementation.Declaration == nil &&
+            TypeMemberModel.TryGetPrimaryConstructorParameter(structSymbol, implementation.Name, out _)
         ReportInterfacePropertySetterKindMismatch(
             syntax,
             structSymbol,
@@ -1715,11 +1713,8 @@ internal partial class DeclarationBinder {
         for (symbolicIface, concreteIface) in closure {
             var openIface Type? = nil
             var symbolicArgs = default(ImmutableArray[TypeSymbol])
-            if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
-                symbolicIface,
-                out openIface,
-                out symbolicArgs
-            ) {
+            if symbolicIface != nil &&
+                !MemberLookup.TryGetSymbolicClrGenericInterface(symbolicIface, out openIface, out symbolicArgs) {
                 continue
             }
             let slotOwner Type? = if symbolicIface != nil {
@@ -1734,10 +1729,8 @@ internal partial class DeclarationBinder {
             if slotOwner == nil {
                 continue
             }
-            let slotOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                slotOwner,
-                NullabilityFreeReason.TypeStructure
-            )
+            let slotOwnerSymbol = symbolicIface ??
+                TypeSymbol.FromClrTypeWithoutNullability(slotOwner, NullabilityFreeReason.TypeStructure)
             let interfaceName = if symbolicIface != nil {
                 SymbolDisplay.ToTypeDisplayString(symbolicIface)
             } else {
@@ -2389,11 +2382,8 @@ internal partial class DeclarationBinder {
         for (symbolicIface, concreteIface, annotatedIface) in EnumerateAnnotatedClrInterfaceClosure(structSymbol) {
             var openIface Type? = nil
             var symbolicArgs = default(ImmutableArray[TypeSymbol])
-            if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
-                symbolicIface,
-                out openIface,
-                out symbolicArgs
-            ) {
+            if symbolicIface != nil &&
+                !MemberLookup.TryGetSymbolicClrGenericInterface(symbolicIface, out openIface, out symbolicArgs) {
                 continue
             }
             let slotOwner Type? = if symbolicIface != nil {
@@ -2630,12 +2620,14 @@ internal partial class DeclarationBinder {
         let slotArity = slot.GenericParameters.Parameters.Length
         var walk TypeSymbol? = importedBase
         var depth = 0
-        while walk != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            walk,
-            out var walkDef,
-            out var walkArgs,
-            out _
-        ) &&
+        while walk != nil &&
+            depth < 64 &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                walk,
+                out var walkDef,
+                out var walkArgs,
+                out _
+            ) &&
             !MetadataTypeSymbolQueries.AreSameDefinition(walkDef, importedOrigin) {
             for candidate in walkDef.GetMethods(slot.Name) {
                 if (candidate.Flags & MethodAttributes.SpecialName) != 0 ||
@@ -2707,10 +2699,9 @@ internal partial class DeclarationBinder {
         var current TypeSymbol? = importedBase
         var fallback MetadataTypeSymbol? = nil
         var depth = 0
-        while current != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinition(
-            current,
-            out var curDef
-        ) {
+        while current != nil &&
+            depth < 64 &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinition(current, out var curDef) {
             for rel in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(imageSet, current, context) {
                 if ExactInterfaceTypeMatches(rel, slotOwner) || ClrTypeImplementsInterface(rel, slotOwner) {
                     return curDef
@@ -2745,7 +2736,8 @@ internal partial class DeclarationBinder {
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         visited.Add(introducedDef)
         var walk TypeSymbol? = introducedDef.BaseType
-        while walk != nil && DeclarationBinderHandleQueries.TryGetMetadataDefinition(walk, out var walkDef) &&
+        while walk != nil &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinition(walk, out var walkDef) &&
             visited.Add(walkDef) {
             if MetadataTypeSymbolQueries.AreSameDefinition(walkDef, originDef) {
                 return true
@@ -3041,7 +3033,8 @@ internal partial class DeclarationBinder {
             }
             // C# records implement IEquatable<Self> with the typed Equals
             // overload synthesized by data-type emission.
-            if structSymbol.IsData && ClrTypeUtilities.AreSame(openDefinition, typeof(System.IEquatable[_])) &&
+            if structSymbol.IsData &&
+                ClrTypeUtilities.AreSame(openDefinition, typeof(System.IEquatable[_])) &&
                 symbolicArgs.Length == 1 &&
                 symbolicArgs[0] is StructSymbol equatableSelf &&
                 (
@@ -3392,20 +3385,22 @@ internal partial class DeclarationBinder {
             ) {
                 continue
             }
-            if getter != nil && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                getter,
-                $scope.References,
-                out var bridgedGetter
-            ) {
+            if getter != nil &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    getter,
+                    $scope.References,
+                    out var bridgedGetter
+                ) {
                 property.ExplicitInterfaceGetterSlot = bridgedGetter
             }
-            if setter != nil && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                setter,
-                $scope.References,
-                out var bridgedSetter
-            ) {
+            if setter != nil &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    setter,
+                    $scope.References,
+                    out var bridgedSetter
+                ) {
                 property.ExplicitInterfaceSetterSlot = bridgedSetter
             }
             property.ExplicitInterfaceSlotContainingType = target
@@ -3478,28 +3473,31 @@ internal partial class DeclarationBinder {
             if !ConformanceSignaturesEquivalent(eventSymbol.Type, slotHandlerType) {
                 continue
             }
-            if adder != nil && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                adder,
-                $scope.References,
-                out var bridgedAdder
-            ) {
+            if adder != nil &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    adder,
+                    $scope.References,
+                    out var bridgedAdder
+                ) {
                 eventSymbol.ExplicitInterfaceAddSlot = bridgedAdder
             }
-            if remover != nil && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                remover,
-                $scope.References,
-                out var bridgedRemover
-            ) {
+            if remover != nil &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    remover,
+                    $scope.References,
+                    out var bridgedRemover
+                ) {
                 eventSymbol.ExplicitInterfaceRemoveSlot = bridgedRemover
             }
-            if raiser != nil && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                raiser,
-                $scope.References,
-                out var bridgedRaiser
-            ) {
+            if raiser != nil &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    raiser,
+                    $scope.References,
+                    out var bridgedRaiser
+                ) {
                 eventSymbol.ExplicitInterfaceRaiseSlot = bridgedRaiser
             }
             eventSymbol.ExplicitInterfaceSlotContainingType = target
@@ -3600,20 +3598,22 @@ internal partial class DeclarationBinder {
             ) {
                 continue
             }
-            if getterVirtual && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                getter!!,
-                $scope.References,
-                out var bridgedGetter
-            ) {
+            if getterVirtual &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    getter!!,
+                    $scope.References,
+                    out var bridgedGetter
+                ) {
                 property.ExplicitInterfaceGetterSlot = bridgedGetter
             }
-            if setterVirtual && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                setter!!,
-                $scope.References,
-                out var bridgedSetter
-            ) {
+            if setterVirtual &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    setter!!,
+                    $scope.References,
+                    out var bridgedSetter
+                ) {
                 property.ExplicitInterfaceSetterSlot = bridgedSetter
             }
             property.ExplicitInterfaceSlotContainingType = target
@@ -3682,20 +3682,22 @@ internal partial class DeclarationBinder {
             if !ConformanceSignaturesEquivalent(eventSymbol.Type, slotHandlerType) {
                 continue
             }
-            if adderVirtual && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                adder!!,
-                $scope.References,
-                out var bridgedAdder
-            ) {
+            if adderVirtual &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    adder!!,
+                    $scope.References,
+                    out var bridgedAdder
+                ) {
                 eventSymbol.ExplicitInterfaceAddSlot = bridgedAdder
             }
-            if removerVirtual && DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                remover!!,
-                $scope.References,
-                out var bridgedRemover
-            ) {
+            if removerVirtual &&
+                DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
+                    target,
+                    remover!!,
+                    $scope.References,
+                    out var bridgedRemover
+                ) {
                 eventSymbol.ExplicitInterfaceRemoveSlot = bridgedRemover
             }
             if raiser != nil &&
@@ -3777,11 +3779,8 @@ internal partial class DeclarationBinder {
                 (mdMethod.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
                 continue
             }
-            if structSymbol.IsData && string.Equals(
-                ifaceDef.FullName,
-                "System.IEquatable`1",
-                StringComparison.Ordinal
-            ) &&
+            if structSymbol.IsData &&
+                string.Equals(ifaceDef.FullName, "System.IEquatable`1", StringComparison.Ordinal) &&
                 ifaceArgs.Length == 1 &&
                 ifaceArgs[0] is StructSymbol equatableSelf &&
                 (
@@ -4240,10 +4239,8 @@ internal partial class DeclarationBinder {
             let candCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, candidateOwner)
             let rows = MetadataOverrideSlots.GetMethodImplRows(imageSet, candidateOwner, out _, candCtx)
             for row in rows {
-                if row.Declaration.Handle != slot.Handle || !MetadataTypeSymbolQueries.AreSameDefinition(
-                    row.Declaration.Owner,
-                    slot.Owner
-                ) {
+                if row.Declaration.Handle != slot.Handle ||
+                    !MetadataTypeSymbolQueries.AreSameDefinition(row.Declaration.Owner, slot.Owner) {
                     continue
                 }
                 if !ExactInterfaceTypeMatches(row.DeclarationOwner, slotOwnerSymbol) &&
@@ -4326,11 +4323,12 @@ internal partial class DeclarationBinder {
         } else if method.IsAsyncVoid {
             slotReturnRef == RefKind.None && MetadataTypeSymbolQueries.IsVoidType(slotReturnType)
         } else {
-            slotReturnRef == RefKind.None && DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(
-                slotReturnType,
-                out var awaitedReturn,
-                out var isValueTask
-            ) &&
+            slotReturnRef == RefKind.None &&
+                DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(
+                    slotReturnType,
+                    out var awaitedReturn,
+                    out var isValueTask
+                ) &&
                 isValueTask == method.AsyncReturnsValueTask &&
                 ConformanceSignaturesEquivalent(method.Type, awaitedReturn, typeParamMap)
         }
@@ -4494,11 +4492,8 @@ internal partial class DeclarationBinder {
         if implementation != nil || !isRequired {
             return implementation
         }
-        if !slot.Signature.Parameters.IsEmpty || !structSymbol.TryGetFieldIncludingInherited(
-            slot.Name,
-            out var field,
-            out var matchingDeclaringType
-        ) {
+        if !slot.Signature.Parameters.IsEmpty ||
+            !structSymbol.TryGetFieldIncludingInherited(slot.Name, out var field, out var matchingDeclaringType) {
             return nil
         }
         if field.Accessibility != Accessibility.Public {
@@ -4837,12 +4832,14 @@ internal partial class DeclarationBinder {
         let baseContext = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
         var current TypeSymbol? = importedBase
         var depth = 0
-        while current != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            current,
-            out var curDef,
-            out var curArgs,
-            out _
-        ) {
+        while current != nil &&
+            depth < 64 &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                current,
+                out var curDef,
+                out var curArgs,
+                out _
+            ) {
             for candidate in curDef.GetMethods(slot.Name) {
                 if (candidate.Flags & MethodAttributes.SpecialName) != 0 ||
                     (candidate.Flags & MethodAttributes.Static) != 0 ||
@@ -4936,12 +4933,14 @@ internal partial class DeclarationBinder {
         let baseContext = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
         var current TypeSymbol? = importedBase
         var depth = 0
-        while current != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            current,
-            out var curDef,
-            out var curArgs,
-            out _
-        ) {
+        while current != nil &&
+            depth < 64 &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                current,
+                out var curDef,
+                out var curArgs,
+                out _
+            ) {
             for candidate in curDef.GetProperties(slot.Name) {
                 let candGetter = if !candidate.Getter.IsNil {
                     curDef.Module.GetMethodSymbol(candidate.Getter)
@@ -4962,9 +4961,10 @@ internal partial class DeclarationBinder {
                 if (slotGetter != nil && !hasPubGetter) || (slotSetter != nil && !hasPubSetter) {
                     continue
                 }
-                if slotSetter != nil && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
-                    candSetter
-                ) != DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(slotSetter) {
+                if slotSetter != nil &&
+                    DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
+                        candSetter
+                    ) != DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(slotSetter) {
                     continue
                 }
                 let candRawPropType = MetadataNullability.ApplyPropertyType(candidate, curArgs, baseContext)
@@ -5016,23 +5016,26 @@ internal partial class DeclarationBinder {
         slotHandlerType TypeSymbol
     ) bool {
         let importedBase = DeclarationBinderHandleQueries.GetNearestImportedBase(structSymbol)
-        if importedBase == nil || !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            importedBase,
-            out _,
-            out _,
-            out var imageSet
-        ) {
+        if importedBase == nil ||
+            !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                importedBase,
+                out _,
+                out _,
+                out var imageSet
+            ) {
             return false
         }
         let baseContext = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
         var current TypeSymbol? = importedBase
         var depth = 0
-        while current != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            current,
-            out var curDef,
-            out var curArgs,
-            out _
-        ) {
+        while current != nil &&
+            depth < 64 &&
+            DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                current,
+                out var curDef,
+                out var curArgs,
+                out _
+            ) {
             for candidate in curDef.GetEvents(eventName) {
                 let adder = if !candidate.Adder.IsNil {
                     curDef.Module.GetMethodSymbol(candidate.Adder)
@@ -5258,9 +5261,8 @@ internal partial class DeclarationBinder {
                             !prop.IsIndexer &&
                             prop.Name == name
                     )
-                    let hasPositionalField = !c.IsData && c.Fields.Any(
-                        (field FieldSymbol) -> !field.IsStatic && field.Name == name
-                    )
+                    let hasPositionalField = !c.IsData &&
+                        c.Fields.Any((field FieldSymbol) -> !field.IsStatic && field.Name == name)
                     if hasSynthesizedPositionalProperty || hasPositionalField {
                         parameter = p
                         return true
@@ -5369,9 +5371,8 @@ internal partial class DeclarationBinder {
             }
             for candidate in ClrTypeUtilities.SafeGetProperties(baseClr, BindingFlags.Public | BindingFlags.Instance) {
                 let candidateParameters = candidate.GetIndexParameters()
-                if candidate.Name != interfaceProperty.Name || RefCapabilities.GetReturnRefKind(
-                    candidate
-                ) != interfaceProperty.ReturnRefKind ||
+                if candidate.Name != interfaceProperty.Name ||
+                    RefCapabilities.GetReturnRefKind(candidate) != interfaceProperty.ReturnRefKind ||
                     candidateParameters.Length != interfaceProperty.Parameters.Length ||
                     (interfaceProperty.HasGetter && candidate.GetGetMethod(nonPublic: false) == nil) ||
                     (interfaceProperty.HasSetter && candidate.GetSetMethod(nonPublic: false) == nil) ||
@@ -5564,10 +5565,8 @@ internal partial class DeclarationBinder {
                 if candidateOwner == nil {
                     continue
                 }
-                let candidateOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    candidateOwner,
-                    NullabilityFreeReason.TypeStructure
-                )
+                let candidateOwnerSymbol = symbolicIface ??
+                    TypeSymbol.FromClrTypeWithoutNullability(candidateOwner, NullabilityFreeReason.TypeStructure)
                 if ExactInterfaceTypeMatches(candidateOwnerSymbol, slotOwnerSymbol) ||
                     !ClrTypeImplementsInterface(candidateOwnerSymbol, slotOwnerSymbol) {
                     continue
@@ -5632,7 +5631,7 @@ internal partial class DeclarationBinder {
             let concreteSeen = HashSet[Type]()
             let symbolicSeen = List[TypeSymbol]()
             let pending = Queue[TypeSymbol]()
-            let TryEnqueue = func (iface TypeSymbol)(Added bool, IsSymbolic bool) {
+            let TryEnqueue = func(iface TypeSymbol)(Added bool, IsSymbolic bool) {
                 if MemberLookup.TryGetSymbolicClrGenericInterface(iface, out _, out _) {
                     for existing in symbolicSeen {
                         if ExactInterfaceTypeMatches(existing, iface) {
@@ -5657,10 +5656,8 @@ internal partial class DeclarationBinder {
                 }
                 let (added, isSymbolic) = TryEnqueue(declared)
                 if added {
-                    let declaredClr Type? = if !isSymbolic && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                        declared,
-                        out var dc
-                    ) {
+                    let declaredClr Type? = if !isSymbolic &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(declared, out var dc) {
                         dc
                     } else {
                         nil
@@ -5682,10 +5679,8 @@ internal partial class DeclarationBinder {
                     if MetadataTypeSymbolQueries.IsImportedInterface(rel) {
                         let (added, isSymbolic) = TryEnqueue(rel)
                         if added {
-                            let relClr Type? = if !isSymbolic && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                                rel,
-                                out var rc
-                            ) {
+                            let relClr Type? = if !isSymbolic &&
+                                MetadataTypeSymbolQueries.TryGetLegacyClrType(rel, out var rc) {
                                 rc
                             } else {
                                 nil
@@ -6054,10 +6049,8 @@ internal partial class DeclarationBinder {
                 for candidate in defCurrent.Properties {
                     if object.ReferenceEquals(candidate, targetDef) ||
                         (
-                            targetDef.Declaration != nil && object.ReferenceEquals(
-                                candidate.Declaration,
-                                targetDef.Declaration
-                            )
+                            targetDef.Declaration != nil &&
+                                object.ReferenceEquals(candidate.Declaration, targetDef.Declaration)
                         ) {
                         return current
                     }
@@ -6128,17 +6121,15 @@ internal partial class DeclarationBinder {
                 return false
             }
             let visited = HashSet[(Module, int32)]()
-            if !ClrTypeUtilities.IsUnfinishedEmitType(introducedDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-                introducedDef
-            ) {
+            if !ClrTypeUtilities.IsUnfinishedEmitType(introducedDef) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(introducedDef) {
                 visited.Add((introducedDef.Module, introducedDef.MetadataToken))
             }
             var walk = ClrTypeUtilities.SafeGetBaseType(introducedDef)
             while walk != nil {
                 let walkDef = NormalizeGenericTypeDefinition(walk)
-                if !ClrTypeUtilities.IsUnfinishedEmitType(walkDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-                    walkDef
-                ) &&
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walkDef) &&
+                    !ClrTypeUtilities.IsTypeBuilderInstantiation(walkDef) &&
                     !visited.Add((walkDef.Module, walkDef.MetadataToken)) {
                     break
                 }
@@ -6230,9 +6221,9 @@ internal partial class DeclarationBinder {
         private func IsValueTaskTypeSymbol(type TypeSymbol) bool -> DeclarationBinderHandleQueries.IsValueTaskType(type)
 
         private func AsyncReturnEnvelopeMatches(interfaceMethod FunctionSymbol, candidate FunctionSymbol) bool {
-            if interfaceMethod.IsAsyncVoid || candidate.IsAsyncVoid || AsyncIteratorDetection.IsAsyncIteratorReturnType(
-                interfaceMethod.Type
-            ) ||
+            if interfaceMethod.IsAsyncVoid ||
+                candidate.IsAsyncVoid ||
+                AsyncIteratorDetection.IsAsyncIteratorReturnType(interfaceMethod.Type) ||
                 AsyncIteratorDetection.IsAsyncIteratorReturnType(candidate.Type) {
                 return true
             }
@@ -6496,8 +6487,10 @@ internal partial class DeclarationBinder {
                 return ClrTypeUtilities.AreSame(first, second)
             }
             if first.IsArray && second.IsArray {
-                return first.GetArrayRank() == second.GetArrayRank() && first.GetElementType() is {} firstElem &&
-                    second.GetElementType() is {} secondElem && ClrConstraintTypesEquivalent(firstElem, secondElem)
+                return first.GetArrayRank() == second.GetArrayRank() &&
+                    first.GetElementType() is {} firstElem &&
+                    second.GetElementType() is {} secondElem &&
+                    ClrConstraintTypesEquivalent(firstElem, secondElem)
             }
             if first.IsConstructedGenericType && second.IsConstructedGenericType {
                 if !ClrTypeUtilities.AreSame(first.GetGenericTypeDefinition(), second.GetGenericTypeDefinition()) {
@@ -6782,16 +6775,13 @@ internal partial class DeclarationBinder {
                     ConstraintTypeListsEquivalent(argsA, argsB, firstMap, secondMap)
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var clrA) &&
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) && !MemberLookup.IsSymbolicTypeArgument(
-                a
-            ) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) &&
+                !MemberLookup.IsSymbolicTypeArgument(a) &&
                 !MemberLookup.IsSymbolicTypeArgument(b) {
                 return ClrConstraintTypesEquivalent(clrA, clrB)
             }
-            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out _) || MetadataTypeSymbolQueries.TryGetOwnerImageSet(
-                b,
-                out _
-            ) {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out _) ||
+                MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out _) {
                 return DeclarationBinderHandleQueries.AreSameImportedType(a, b)
             }
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b)
@@ -7040,10 +7030,8 @@ internal partial class DeclarationBinder {
             @NotNullWhen(true) out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
-            if type.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                type,
-                out var annotatedClr
-            ) &&
+            if type.HasNullabilityAnnotation &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var annotatedClr) &&
                 annotatedClr.IsConstructedGenericType {
                 let positions = type.GetElementPositions()
                 if !positions.IsDefaultOrEmpty {
@@ -7412,9 +7400,8 @@ internal partial class DeclarationBinder {
                     // Traverse both annotated base classes and interfaces so interfaces
                     // inherited through an imported class hierarchy are discovered with nullability intact.
                     for rel in MemberLookup.GetClrRelationshipTypeSymbols(candidate) {
-                        if MetadataTypeSymbolQueries.HasLegacyClrType(rel) && !MetadataTypeSymbolQueries.IsObjectType(
-                            rel
-                        ) {
+                        if MetadataTypeSymbolQueries.HasLegacyClrType(rel) &&
+                            !MetadataTypeSymbolQueries.IsObjectType(rel) {
                             pending.Enqueue(rel)
                         }
                     }
@@ -7491,7 +7478,8 @@ internal partial class DeclarationBinder {
                 }
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var candClr) &&
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(required, out var reqClr) && reqClr.IsClass {
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(required, out var reqClr) &&
+                reqClr.IsClass {
                 var walk = candClr.BaseType
                 while walk != nil {
                     if ConstraintTypesEquivalent(
@@ -8010,9 +7998,8 @@ internal partial class DeclarationBinder {
                         (
                             slotSetter != nil &&
                                 (
-                                    !candidate.HasSetter || candidate.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
-                                        slotSetter
-                                    )
+                                    !candidate.HasSetter ||
+                                        candidate.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(slotSetter)
                                 )
                         ) ||
                         !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
@@ -8291,9 +8278,8 @@ internal partial class DeclarationBinder {
             }
             for current in structSymbol.GetHierarchy() {
                 for candidate in current.StaticProperties {
-                    if candidate.Name == slotProperty.Name && MemberLookup.IsImplicitInterfaceImplementationCandidate(
-                        candidate
-                    ) &&
+                    if candidate.Name == slotProperty.Name &&
+                        MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) &&
                         (
                             object.ReferenceEquals(current, structSymbol) ||
                                 candidate.Accessibility == Accessibility.Public
@@ -8350,9 +8336,8 @@ internal partial class DeclarationBinder {
             let slotType = MemberLookup.GetClrEventHandlerTypeSymbol(slotOwnerSymbol, slotEvent)
             for current in structSymbol.GetHierarchy() {
                 for candidate in current.StaticEvents {
-                    if candidate.Name == slotEvent.Name && MemberLookup.IsImplicitInterfaceImplementationCandidate(
-                        candidate
-                    ) &&
+                    if candidate.Name == slotEvent.Name &&
+                        MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) &&
                         (
                             object.ReferenceEquals(current, structSymbol) ||
                                 candidate.Accessibility == Accessibility.Public
@@ -8645,13 +8630,14 @@ internal partial class DeclarationBinder {
             if matchingField == nil {
                 return nil
             }
-            let contractIsInitOnly = requiresSetter && ImportedTypeSymbol.IsInitOnlySetter(
-                Invariant.Required(
-                    clrProperty.SetMethod,
-                    "a property requiring a setter exposes its setter",
-                    expression: "clrProperty.SetMethod"
+            let contractIsInitOnly = requiresSetter &&
+                ImportedTypeSymbol.IsInitOnlySetter(
+                    Invariant.Required(
+                        clrProperty.SetMethod,
+                        "a property requiring a setter exposes its setter",
+                        expression: "clrProperty.SetMethod"
+                    )
                 )
-            )
             let synthesized = PropertySymbol(
                 name: clrProperty.Name,
                 type: matchingField.Type,
@@ -8802,9 +8788,8 @@ internal partial class DeclarationBinder {
         ) bool {
             switch node {
                 case nameExpr is NameExpressionSyntax {
-                    if forbiddenNames.Contains(nameExpr.IdentifierToken.ValueText) && !shadowedNames.Contains(
-                        nameExpr.IdentifierToken.ValueText
-                    ) {
+                    if forbiddenNames.Contains(nameExpr.IdentifierToken.ValueText) &&
+                        !shadowedNames.Contains(nameExpr.IdentifierToken.ValueText) {
                         offendingName = nameExpr.IdentifierToken.ValueText
                         offendingLocation = nameExpr.IdentifierToken.Location
                         return true

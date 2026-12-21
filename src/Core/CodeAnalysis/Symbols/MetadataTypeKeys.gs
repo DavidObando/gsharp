@@ -239,12 +239,12 @@ internal shared class MetadataTypeKeys {
     private func FunctionPointer(returnType string, parameters List[string]) string -> "fnptr(" +
         returnType +
         ";" +
-        string.Join(";", parameters) + ")"
+        string.Join(";", parameters) +
+        ")"
 
-    private func Generic(definition string, arguments List[string]) string -> definition + "<" + string.Join(
-        ",",
-        arguments
-    ) +
+    private func Generic(definition string, arguments List[string]) string -> definition +
+        "<" +
+        string.Join(",", arguments) +
         ">"
 
     private func Parameter(isMethod bool, ordinal int32) string -> if isMethod {

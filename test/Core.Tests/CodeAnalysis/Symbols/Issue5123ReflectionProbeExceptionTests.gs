@@ -33,7 +33,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         let instantiation = BuildTypeBuilderInstantiation()
         var answer = true
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 answer = instantiation.IsEnumSafe()
             }
         )
@@ -46,7 +46,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         let instantiation = BuildTypeBuilderInstantiation()
         var answer = true
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 answer = ClrTypeUtilities.IsByRefLike(instantiation)
             }
         )
@@ -60,7 +60,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         var byName MethodInfo? = nil
         var bySignature MethodInfo? = nil
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 byName = instantiation.GetMethodSafe("Accept")
                 bySignature = instantiation.GetMethodSafe("Accept", []Type{typeof(int32)})
             }
@@ -76,7 +76,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         let sibling = DefineSiblingInSameAssembly(instantiation)
         var answer = true
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 answer = ClrTypeUtilities.IsAssignableByName(instantiation, sibling)
             }
         )
@@ -89,7 +89,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         let instantiation = BuildTypeBuilderInstantiation()
         var interfaces []Type = []Type{typeof(object)}
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 interfaces = ClrTypeUtilities.SafeGetInterfaces(instantiation)
             }
         )
@@ -111,7 +111,7 @@ open class Issue5123ReflectionProbeExceptionTests {
             // The host int32 cannot close a definition loaded by the context: the call throws.
             Assert.True(ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(contextList, []Type{typeof(int32)}))
             Assert.Throws[ArgumentException](
-                func () {
+                func() {
                     contextList.MakeGenericType(typeof(int32))
                 }
             )
@@ -146,7 +146,7 @@ open class Issue5123ReflectionProbeExceptionTests {
             var introducedAnswer = true
             var overriddenAnswer = false
             let thrown = CountFirstChanceExceptions(
-                func () {
+                func() {
                     introducedAnswer = ClrTypeUtilities.SafeIsOverride(introduced)
                     overriddenAnswer = ClrTypeUtilities.SafeIsOverride(overridden)
                 }
@@ -166,7 +166,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         let receiver = typeof(List[Issue5123Marker])
         var methods IReadOnlyList[MethodInfo]? = nil
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 methods = MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(receiver, "Add")
             }
         )
@@ -181,7 +181,7 @@ open class Issue5123ReflectionProbeExceptionTests {
         private func CountFirstChanceExceptions(probe Action) List[string] {
             let thrown = List[string]()
             let thread = Environment.CurrentManagedThreadId
-            let handler = func (sender object?, args FirstChanceExceptionEventArgs) {
+            let handler = func(sender object?, args FirstChanceExceptionEventArgs) {
                 if Environment.CurrentManagedThreadId == thread {
                     thrown.Add(args.Exception.GetType().Name)
                 }

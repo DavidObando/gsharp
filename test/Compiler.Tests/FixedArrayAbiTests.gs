@@ -3299,10 +3299,8 @@ public static class ValidDecimalOptionalApi {
         let diagnostics = compilation.GetDiagnostics()
         Assert.Contains(
             diagnostics,
-            (diag GSharp.Core.CodeAnalysis.Diagnostic) -> diag.Id == "GS0630" && diag.Message.Contains(
-                "metadata image is unavailable",
-                StringComparison.Ordinal
-            )
+            (diag GSharp.Core.CodeAnalysis.Diagnostic) -> diag.Id == "GS0630" &&
+                diag.Message.Contains("metadata image is unavailable", StringComparison.Ordinal)
         )
     }
 
@@ -3853,10 +3851,15 @@ using System.Runtime.CompilerServices;
         sb.AppendLine("public class PWrap<T> { }")
         sb.AppendLine("public class PBase<A, B> { }")
         sb.AppendLine("public class PC<T, U> : PBase<PPair<T, T>, PPair<U, U>> { }")
-        let emitInflator = func (prefix string, targetBase string) {
+        let emitInflator = func(prefix string, targetBase string) {
             for var i = 0; i < 11; i++ {
                 sb.AppendLine(
-                    "public class " + prefix + i.ToString() + "<X> : " + prefix + (i + 1).ToString() +
+                    "public class " +
+                        prefix +
+                        i.ToString() +
+                        "<X> : " +
+                        prefix +
+                        (i + 1).ToString() +
                         "<PPair<X, X>> { }"
                 )
             }
@@ -12058,7 +12061,10 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
                     text.AppendLine("if values.Count != 1 { return -1 }\nvar value = values[0]")
                     for var index = 0; index < length; index++ {
                         text.AppendLine(
-                            "if value" + ElementPath(length, index) + " != " + (length * 100 + index).ToString() +
+                            "if value" +
+                                ElementPath(length, index) +
+                                " != " +
+                                (length * 100 + index).ToString() +
                                 " { return -2 }"
                         )
                     }
@@ -12069,7 +12075,8 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
                                 " = -1\nif values[0]" +
                                 ElementPath(length, 0) +
                                 " != " +
-                                (length * 100).ToString() + " { return -3 }"
+                                (length * 100).ToString() +
+                                " { return -3 }"
                         )
                     }
                     text.AppendLine("return 1\n}")
@@ -12097,9 +12104,11 @@ public static class FixedClient {
 `)
             for var length = 0; length <= 32; length++ {
                 text.AppendLine(
-                    "count += FixedConsumer.Consumer.Take" + length.ToString() +
+                    "count += FixedConsumer.Consumer.Take" +
+                        length.ToString() +
                         "(FixedProducer.Producer.Make" +
-                        length.ToString() + "());"
+                        length.ToString() +
+                        "());"
                 )
             }
             return text.AppendLine(`

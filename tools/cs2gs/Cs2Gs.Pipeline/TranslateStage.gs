@@ -345,10 +345,8 @@ class TranslateStage : IMigrationStage {
                         }
                     )
                     let ext = Path.GetExtension(additionalFile)
-                    if ext.Equals(".axaml", StringComparison.OrdinalIgnoreCase) || ext.Equals(
-                        ".xaml",
-                        StringComparison.OrdinalIgnoreCase
-                    ) ||
+                    if ext.Equals(".axaml", StringComparison.OrdinalIgnoreCase) ||
+                        ext.Equals(".xaml", StringComparison.OrdinalIgnoreCase) ||
                         ext.Equals(".paml", StringComparison.OrdinalIgnoreCase) {
                         spec += ";SourceItemGroup=AvaloniaXaml"
                     }
@@ -381,16 +379,14 @@ class TranslateStage : IMigrationStage {
             // the migrated tests hand a GSharpDiagnosticAnalyzer to a
             // parameter still typed Microsoft's DiagnosticAnalyzer (GS0154).
             let isAnalyzerProject = AnalyzerProjectDetector.IsAnalyzerProject(currentProject.Compilation)
-            let isAnalyzerTestProject = !isAnalyzerProject && AnalyzerProjectDetector.IsAnalyzerTestProject(
-                currentProject.Compilation
-            )
+            let isAnalyzerTestProject = !isAnalyzerProject &&
+                AnalyzerProjectDetector.IsAnalyzerTestProject(currentProject.Compilation)
             let analyzerApiMode = isAnalyzerProject || isAnalyzerTestProject
             if !isReferencedProject {
                 context.IsAnalyzerProject = analyzerApiMode
                 context.IsAnalyzerTestProject = isAnalyzerTestProject
-                if context.Options.OutputLayout == MigrationOutputLayout.Repository && !string.IsNullOrEmpty(
-                    context.Options.RepositorySdkMoniker
-                ) &&
+                if context.Options.OutputLayout == MigrationOutputLayout.Repository &&
+                    !string.IsNullOrEmpty(context.Options.RepositorySdkMoniker) &&
                     context
                         .Options
                         .GeneratedProjectPaths
@@ -398,9 +394,8 @@ class TranslateStage : IMigrationStage {
                     // Issue #3780: only an analyzer test project needs the
                     // verifier package version; a repository migration with
                     // none never has to have the package built locally.
-                    if isAnalyzerTestProject && string.IsNullOrEmpty(
-                        context.Options.RepositoryAnalyzerVerifierPackageVersion
-                    ) {
+                    if isAnalyzerTestProject &&
+                        string.IsNullOrEmpty(context.Options.RepositoryAnalyzerVerifierPackageVersion) {
                         throw InvalidOperationException(
                             "Could not resolve a local GSharp.CodeAnalysis.Analyzers.Testing " +
                                 "package for the mirrored analyzer test project '" +
@@ -509,7 +504,7 @@ class TranslateStage : IMigrationStage {
                 translatedDocuments.Add(translatedDocument)
             }
             let allUnits = translatedDocuments.SelectMany(
-                func (d TranslatedDocument) IEnumerable[TranslatedUnit] {
+                func(d TranslatedDocument) IEnumerable[TranslatedUnit] {
                     return d.Units
                 }
             )
@@ -560,7 +555,7 @@ class TranslateStage : IMigrationStage {
             for var i = 0; i < allUnits.Count; i++ {
                 allUnits[i].Unit = stableUnits[i]
             }
-            let RenderUnit = func (unit TranslatedUnit) {
+            let RenderUnit = func(unit TranslatedUnit) {
                 cancellationToken.ThrowIfCancellationRequested()
                 var printed string
                 try {
@@ -575,12 +570,13 @@ class TranslateStage : IMigrationStage {
                     if format.Diagnostics.IsEmpty {
                         printed = format.Text!!.ToString()
                     } else {
-                        formatFailure = "gsfmt post-pass: " + string.Join(
-                            "; ",
-                            format.Diagnostics.Select(
-                                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Message
+                        formatFailure = "gsfmt post-pass: " +
+                            string.Join(
+                                "; ",
+                                format.Diagnostics.Select(
+                                    (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Message
+                                )
                             )
-                        )
                     }
                 }
                 unit.Printed = printed
@@ -678,10 +674,9 @@ class TranslateStage : IMigrationStage {
                         context.Options.RepositoryEmittedOutputs!![fullGsPath] = (fullSourcePath, printed)
                     }
                     File.WriteAllText(gsPath, printed)
-                    let relativeGsPath = MigrationPipeline.SanitizeAppId(context.App.Id) + "/" + gsRelativePath.Replace(
-                        Path.DirectorySeparatorChar,
-                        '/'
-                    )
+                    let relativeGsPath = MigrationPipeline.SanitizeAppId(context.App.Id) +
+                        "/" +
+                        gsRelativePath.Replace(Path.DirectorySeparatorChar, '/')
                     let emitted = EmittedGsFile(gsPath, relativeGsPath, document.FilePath, printed){
                         IsFromReferencedProject = isReferencedProject
                     }
@@ -843,10 +838,9 @@ class TranslateStage : IMigrationStage {
                 let gsPath = Path.Combine(context.ProjectOutputDir, gsRelativePath)
                 Directory.CreateDirectory(Path.GetDirectoryName(gsPath)!!)
                 File.WriteAllText(gsPath, generated)
-                let relativeGsPath = MigrationPipeline.SanitizeAppId(context.App.Id) + "/" + gsRelativePath.Replace(
-                    Path.DirectorySeparatorChar,
-                    '/'
-                )
+                let relativeGsPath = MigrationPipeline.SanitizeAppId(context.App.Id) +
+                    "/" +
+                    gsRelativePath.Replace(Path.DirectorySeparatorChar, '/')
                 let emittedResx = EmittedGsFile(gsPath, relativeGsPath, resxPath, generated){
                     IsFromReferencedProject = isReferencedProject
                 }
@@ -880,10 +874,8 @@ class TranslateStage : IMigrationStage {
                 .Select((f EmittedGsFile) -> Path.GetFullPath(f.GsPath!!))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
             context.Options.ProjectEmittedGsPaths!![projectPath] = ownGsPaths
-            if context.Options.GeneratedProjectPaths != nil && context.Options.GeneratedProjectPaths!!.TryGetValue(
-                projectPath,
-                out var generatedAppProjectPath
-            ) {
+            if context.Options.GeneratedProjectPaths != nil &&
+                context.Options.GeneratedProjectPaths!!.TryGetValue(projectPath, out var generatedAppProjectPath) {
                 context.Options.ProjectEmittedGsPaths!![Path.GetFullPath(generatedAppProjectPath)] = ownGsPaths
             }
         }
@@ -1008,10 +1000,8 @@ class TranslateStage : IMigrationStage {
             out resolved IReadOnlyList[LoadedCSharpProject]
         ) bool {
             let fullRootPath = Path.GetFullPath(projectPath)
-            if repositoryLoadedProjects == nil || !repositoryLoadedProjects.TryGetValue(
-                fullRootPath,
-                out var rootProject
-            ) {
+            if repositoryLoadedProjects == nil ||
+                !repositoryLoadedProjects.TryGetValue(fullRootPath, out var rootProject) {
                 resolved = Array.Empty[LoadedCSharpProject]()
                 return false
             }
@@ -1130,7 +1120,8 @@ class TranslateStage : IMigrationStage {
             let source = string.Join(
                 Environment.NewLine,
                 friendAssemblies.Select(
-                    (name string) -> "@assembly:InternalsVisibleTo(" + SymbolDisplay.FormatLiteral(name, quote: true) +
+                    (name string) -> "@assembly:InternalsVisibleTo(" +
+                        SymbolDisplay.FormatLiteral(name, quote: true) +
                         ")"
                 )
             ) +
@@ -1142,10 +1133,9 @@ class TranslateStage : IMigrationStage {
             let path = Path.Combine(context.ProjectOutputDir, relativePath)
             Directory.CreateDirectory(Path.GetDirectoryName(path)!!)
             File.WriteAllText(path, source)
-            let emittedRelativePath = MigrationPipeline.SanitizeAppId(context.App.Id) + "/" + relativePath.Replace(
-                Path.DirectorySeparatorChar,
-                '/'
-            )
+            let emittedRelativePath = MigrationPipeline.SanitizeAppId(context.App.Id) +
+                "/" +
+                relativePath.Replace(Path.DirectorySeparatorChar, '/')
             context.EmittedFiles.Add(
                 EmittedGsFile(path, emittedRelativePath, context.App.ProjectPath, source){
                     IsFromReferencedProject = isReferencedProject
@@ -1249,10 +1239,8 @@ class TranslateStage : IMigrationStage {
             .CodeAnalysis
             .DiagnosticSeverity
             .Error &&
-            diagnostic.Id.StartsWith("CS", StringComparison.Ordinal) && !diagnostic.Id.StartsWith(
-            "CS2GS",
-            StringComparison.Ordinal
-        )
+            diagnostic.Id.StartsWith("CS", StringComparison.Ordinal) &&
+            !diagnostic.Id.StartsWith("CS2GS", StringComparison.Ordinal)
 
         /// A best-effort, append-only per-app text log — the Translate-stage
         /// counterpart of (cref:TestParityStage)'s identical `Note`
@@ -1426,11 +1414,9 @@ class TranslateStage : IMigrationStage {
                     let priorLines = priorGenerated.Split('\n')
                     let currentLines = generated.Split('\n')
                     var line = 0
-                    while line < priorLines.Length && line < currentLines.Length && string.Equals(
-                        priorLines[line],
-                        currentLines[line],
-                        StringComparison.Ordinal
-                    ) {
+                    while line < priorLines.Length &&
+                        line < currentLines.Length &&
+                        string.Equals(priorLines[line], currentLines[line], StringComparison.Ordinal) {
                         line++
                     }
                     // Issue #3804: one line of each side is not enough to act on —
@@ -1558,13 +1544,12 @@ class TranslateStage : IMigrationStage {
                 []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
                 StringSplitOptions.RemoveEmptyEntries
             )
-            return RepositoryFileInventory.IsPythonBytecodePath(relativePath) || segments.Any(
-                (s string) -> s.Equals("bin", StringComparison.OrdinalIgnoreCase) || s.Equals(
-                    "obj",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
-                    s.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
-            )
+            return RepositoryFileInventory.IsPythonBytecodePath(relativePath) ||
+                segments.Any(
+                    (s string) -> s.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                        s.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                        s.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
+                )
         }
 
         private func IsExcludedOrPassthroughProject(projectPath string, options PipelineOptions) bool {
@@ -1611,9 +1596,8 @@ class TranslateStage : IMigrationStage {
                     default(List[string]?)
                 }
                 let isAnalyzerProject = AnalyzerProjectDetector.IsAnalyzerProject(referencedProject.Compilation)
-                let isAnalyzerTestProject = !isAnalyzerProject && AnalyzerProjectDetector.IsAnalyzerTestProject(
-                    referencedProject.Compilation
-                )
+                let isAnalyzerTestProject = !isAnalyzerProject &&
+                    AnalyzerProjectDetector.IsAnalyzerTestProject(referencedProject.Compilation)
                 let analyzerApiMode = isAnalyzerProject || isAnalyzerTestProject
                 let preserveEntryType = context.Options.ProjectsReferencedByOtherApps?.Contains(referencedPath) == true
                 let translatedFilePaths = referencedProject
@@ -1722,10 +1706,8 @@ class TranslateStage : IMigrationStage {
         }
 
         private func IsOutsideDirectory(relativePath string) bool -> Path.IsPathRooted(relativePath) ||
-            relativePath.Equals("..", StringComparison.Ordinal) || relativePath.StartsWith(
-            ".." + Path.DirectorySeparatorChar,
-            StringComparison.Ordinal
-        ) ||
+            relativePath.Equals("..", StringComparison.Ordinal) ||
+            relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
             relativePath.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
 
         private func IsUnderDirectory(path string, directory string) bool {
@@ -1805,9 +1787,10 @@ class TranslateStage : IMigrationStage {
                 var outName = baseName
                 var suffix = 1
                 while !usedNames.Add(outName) {
-                    outName = Path.GetFileNameWithoutExtension(baseName) + "." + suffix.ToString() + Path.GetExtension(
-                        baseName
-                    )
+                    outName = Path.GetFileNameWithoutExtension(baseName) +
+                        "." +
+                        suffix.ToString() +
+                        Path.GetExtension(baseName)
                     suffix++
                 }
                 File.WriteAllText(Path.Combine(outputDir, outName), bumped)
@@ -1820,7 +1803,8 @@ class TranslateStage : IMigrationStage {
                     Environment.NewLine +
                     "# Each line: <emitted file> <- <original source file>." +
                     Environment.NewLine +
-                    string.Join(Environment.NewLine, manifest) + Environment.NewLine
+                    string.Join(Environment.NewLine, manifest) +
+                    Environment.NewLine
                 File.WriteAllText(Path.Combine(outputDir, "manifest.txt"), manifestText)
             }
             if nbgvFound {

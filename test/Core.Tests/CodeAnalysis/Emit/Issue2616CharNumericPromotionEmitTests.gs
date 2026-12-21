@@ -37,7 +37,7 @@ func tabIndex(key ConsoleKeyInfo) int32 {
             let method = assembly
                 .GetTypes()
                 .SelectMany(
-                    func (t Type) IEnumerable[MethodInfo] {
+                    func(t Type) IEnumerable[MethodInfo] {
                         return t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
                     }
                 )
@@ -50,9 +50,9 @@ func tabIndex(key ConsoleKeyInfo) int32 {
 
     @Fact
     func CheckedLiftedCharCompound_EmitsOverflowCheck() {
-        let AssertOverflow = func (method MethodInfo, arguments ...object?) {
+        let AssertOverflow = func(method MethodInfo, arguments ...object?) {
             let exception = Assert.Throws[TargetInvocationException](
-                func () object? {
+                func() object? {
                     return method.Invoke(nil, arguments)
                 }
             )
@@ -91,7 +91,7 @@ func addDecimal(charValue char?, amount decimal?) char? {
         try {
             let assembly = context.LoadFromStream(pe)
             let methods = assembly.GetTypes().SelectMany(
-                func (t Type) IEnumerable[MethodInfo] {
+                func(t Type) IEnumerable[MethodInfo] {
                     return t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
                 }
             )

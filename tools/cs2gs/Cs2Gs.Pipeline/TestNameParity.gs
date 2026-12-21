@@ -54,9 +54,10 @@ shared class TestNameParity {
         if actual == nil {
             throw ArgumentNullException("actual")
         }
-        if oracle.TestsByFramework != nil && oracle.TestsByFramework!!.Count > 0 && actual.Count > 0 && actual.All(
-            (result TestCaseOutcome) -> !string.IsNullOrWhiteSpace(result?.TargetFramework)
-        ) {
+        if oracle.TestsByFramework != nil &&
+            oracle.TestsByFramework!!.Count > 0 &&
+            actual.Count > 0 &&
+            actual.All((result TestCaseOutcome) -> !string.IsNullOrWhiteSpace(result?.TargetFramework)) {
             return CompareByFramework(oracle.TestsByFramework!!, actual)
         }
         return Compare(oracle.Tests, actual)
@@ -84,7 +85,7 @@ shared class TestNameParity {
                 StringComparer.Ordinal
             )
             .ToDictionary(
-                func (group IGrouping[string, TestCaseOutcome]) string {
+                func(group IGrouping[string, TestCaseOutcome]) string {
                     return group.Key
                 },
                 (group IGrouping[string, TestCaseOutcome]) -> cast[IReadOnlyList[TestCaseOutcome]](group.ToList()),
@@ -161,7 +162,7 @@ shared class TestNameParity {
             .Where((tally NameTally) -> tally.Remaining > 0 && tally.Key!!.IndexOf('(') > 0)
             .GroupBy((tally NameTally) -> MethodPart(tally.Key)!!, StringComparer.Ordinal)
             .ToDictionary(
-                func (group IGrouping[string, NameTally]) string {
+                func(group IGrouping[string, NameTally]) string {
                     return group.Key
                 },
                 (group IGrouping[string, NameTally]) -> group.ToList(),

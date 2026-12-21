@@ -607,10 +607,11 @@ namespace Consumer
             let result = compilation.Emit(stream)
             Assert.True(
                 result.Success,
-                "Imported library must emit: " + string.Join(
-                    Environment.NewLine,
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "Imported library must emit: " +
+                    string.Join(
+                        Environment.NewLine,
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return ImmutableArray.Create(stream.ToArray())
         }

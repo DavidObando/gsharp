@@ -403,7 +403,12 @@ class Issue6072ReturnMarshalAsDriverTests {
             .ToArray()
         Assert.Equal(
             []string{
-                "GS0349@" + line.ToString() + "," + column.ToString() + "," + line.ToString() +
+                "GS0349@" +
+                    line.ToString() +
+                    "," +
+                    column.ToString() +
+                    "," +
+                    line.ToString() +
                     "," +
                     (column + "Payload".Length).ToString()
             },
@@ -1300,9 +1305,10 @@ public static class NativeControl {
                         return false
                     }
                     let constructor = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                    return constructor.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                        md.GetTypeReference(TypeReferenceHandle(constructor.Parent)).Name
-                    ) == "MarshalAsAttribute"
+                    return constructor.Parent.Kind == HandleKind.TypeReference &&
+                        md.GetString(
+                            md.GetTypeReference(TypeReferenceHandle(constructor.Parent)).Name
+                        ) == "MarshalAsAttribute"
                 }
             )
         }

@@ -225,7 +225,10 @@ internal shared class XmlDocMarkdownConverter {
                 joined.Add(line)
                 continue
             }
-            if !inFence && IsStrayTagStart(line) && joined.Count > 0 && !string.IsNullOrWhiteSpace(joined[^1]) &&
+            if !inFence &&
+                IsStrayTagStart(line) &&
+                joined.Count > 0 &&
+                !string.IsNullOrWhiteSpace(joined[^1]) &&
                 !joined[^1].TrimStart().StartsWith("```", StringComparison.Ordinal) {
                 joined[^1] = joined[^1].TrimEnd() + " " + line.TrimStart()
                 continue
@@ -318,12 +321,12 @@ internal shared class XmlDocMarkdownConverter {
     private func RenderBlockLines(nodes IEnumerable[XNode]) List[string] {
         let lines = List[string]()
         let inline = StringBuilder()
-        let FlushInline = func () {
+        let FlushInline = func() {
             let text = inline.ToString()
             inline.Clear()
             lines.AddRange(SplitInlineIntoLines(text))
         }
-        let BlankSeparator = func () {
+        let BlankSeparator = func() {
             if lines.Count > 0 && !string.IsNullOrWhiteSpace(lines[^1]) {
                 lines.Add(string.Empty)
             }

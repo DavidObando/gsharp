@@ -81,10 +81,10 @@ internal shared class SuspensionInference {
         while changed {
             changed = false
             for function in ordered {
-                if function.IsSuspending || function.IsAsync || rejected.Contains(function) || object.ReferenceEquals(
-                    function,
-                    entryPoint
-                ) ||
+                if function.IsSuspending ||
+                    function.IsAsync ||
+                    rejected.Contains(function) ||
+                    object.ReferenceEquals(function, entryPoint) ||
                     IsBoundary(function, bodies[function]) {
                     continue
                 }
@@ -378,11 +378,11 @@ internal shared class SuspensionInference {
             return true
         }
         let name = function.Name
-        if name == ".ctor" || name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith(
-            "set_",
-            StringComparison.Ordinal
-        ) ||
-            name.StartsWith("op_", StringComparison.Ordinal) || name.StartsWith("add_", StringComparison.Ordinal) ||
+        if name == ".ctor" ||
+            name.StartsWith("get_", StringComparison.Ordinal) ||
+            name.StartsWith("set_", StringComparison.Ordinal) ||
+            name.StartsWith("op_", StringComparison.Ordinal) ||
+            name.StartsWith("add_", StringComparison.Ordinal) ||
             name.StartsWith("remove_", StringComparison.Ordinal) {
             return true
         }

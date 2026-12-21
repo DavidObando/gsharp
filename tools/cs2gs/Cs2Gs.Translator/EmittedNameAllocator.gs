@@ -149,9 +149,9 @@ internal class EmittedNameAllocator {
             // neighbor. Locals and other body-scoped names without a CLR
             // metadata slot keep the #3461 rename below, where readability wins.
             let sourceName = SourceName(symbol)
-            if sourceName == "_" && (symbol is ILocalSymbol || symbol is IParameterSymbol) && !contract.Any(
-                (member ISymbol) -> member is IPropertySymbol
-            ) &&
+            if sourceName == "_" &&
+                (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
+                !contract.Any((member ISymbol) -> member is IPropertySymbol) &&
                 this.GetReferencedBindingScopeNames(symbol!!) is {} referencedNames {
                 let taken = HashSet[string](contract.SelectMany(this.GetScopeNames), StringComparer.Ordinal)
                 taken.UnionWith(referencedNames)
@@ -344,8 +344,9 @@ internal class EmittedNameAllocator {
             return nil
         }
         let parts = Stack[string]()
-        for var current INamespaceSymbol? = namespaceSymbol; current != nil &&
-            !current.IsGlobalNamespace; current = current!!.ContainingNamespace {
+        for var current INamespaceSymbol? = namespaceSymbol;
+            current != nil && !current.IsGlobalNamespace;
+            current = current!!.ContainingNamespace {
             parts.Push(this.GetName(current)!!)
         }
         return string.Join(".", parts)
@@ -572,9 +573,9 @@ internal class EmittedNameAllocator {
             names.UnionWith(this.GetVisibleTypeMemberNames(containingType))
         }
         names.UnionWith(this.GetStaticUsingMemberNames())
-        for var current ISymbol? = parameter.ContainingSymbol; current != nil &&
-            current is not INamespaceSymbol &&
-            current is not INamedTypeSymbol; current = current!!.ContainingSymbol {
+        for var current ISymbol? = parameter.ContainingSymbol;
+            current != nil && current is not INamespaceSymbol && current is not INamedTypeSymbol;
+            current = current!!.ContainingSymbol {
             let candidates = switch current {
                 case currentMethod is IMethodSymbol: currentMethod.Parameters.AsEnumerable()
                 case currentProperty is IPropertySymbol: currentProperty.Parameters.AsEnumerable()
@@ -694,7 +695,7 @@ internal class EmittedNameAllocator {
 
     private func CollectContractGroups() {
         let parent = Dictionary[ISymbol, ISymbol](SymbolEqualityComparer.Default)
-        let Find = func (symbol ISymbol?) ISymbol? {
+        let Find = func(symbol ISymbol?) ISymbol? {
             var symbol = symbol
             symbol = Canonical(symbol)
             if !parent.TryGetValue(symbol!!, out var current) {
@@ -706,7 +707,7 @@ internal class EmittedNameAllocator {
             }
             return parent[symbol!!]
         }
-        let Union = func (left ISymbol, right ISymbol) {
+        let Union = func(left ISymbol, right ISymbol) {
             let leftRoot ISymbol? = Find(left)
             let rightRoot ISymbol? = Find(right)
             if !SymbolEqualityComparer.Default.Equals(leftRoot, rightRoot) {
@@ -791,9 +792,8 @@ internal class EmittedNameAllocator {
                     )
                     .ToList()
                 if instanceConstructors.Count > 0 {
-                    if instanceConstructors.Count == 1 && model.GetDeclaredSymbol(record) is INamedTypeSymbol{
-                        IsValueType: true
-                    } recordStruct {
+                    if instanceConstructors.Count == 1 &&
+                        model.GetDeclaredSymbol(record) is INamedTypeSymbol{IsValueType: true} recordStruct {
                         this.CollectRecordStructConstructorContexts(instanceConstructors[0], recordStruct, model)
                     }
                     continue
@@ -832,16 +832,17 @@ internal class EmittedNameAllocator {
                         ) -> candidate.Item2 != nil
                     )
                     .ToList()
-                if candidates.Count == 0 || candidates.Any(
-                    (
-                        candidate(
-                            Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
-                            Symbol IPropertySymbol
-                        )
-                    ) -> this
-                        .GetContractGroup(Canonical(candidate.Item2))
-                        .Count > 1
-                ) {
+                if candidates.Count == 0 ||
+                    candidates.Any(
+                        (
+                            candidate(
+                                Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
+                                Symbol IPropertySymbol
+                            )
+                        ) -> this
+                            .GetContractGroup(Canonical(candidate.Item2))
+                            .Count > 1
+                    ) {
                     continue
                 }
                 var abort = false
@@ -878,9 +879,9 @@ internal class EmittedNameAllocator {
     ) {
         var constructor = constructor
         var model = model
-        if constructor.Body == nil || constructor.Initializer != nil || model.GetDeclaredSymbol(
-            constructor
-        ) is not IMethodSymbol constructorSymbol {
+        if constructor.Body == nil ||
+            constructor.Initializer != nil ||
+            model.GetDeclaredSymbol(constructor) is not IMethodSymbol constructorSymbol {
             return
         }
         constructor = TranslationContext.GetEffectiveDeclaration(constructor, this.compilation, out var bodyModel) as
@@ -954,10 +955,8 @@ internal class EmittedNameAllocator {
                 if GSharpSyntaxFacts.IsReservedIdentifier(name, GSharpIdentifierNameContext.Invocation) {
                     this.invocationSensitive.Add(Canonical(constructor.ContainingType)!!)
                 }
-                if HasGenericRightmostName(creation.Type) && GSharpSyntaxFacts.IsReservedIdentifier(
-                    name,
-                    GSharpIdentifierNameContext.Index
-                ) {
+                if HasGenericRightmostName(creation.Type) &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(name, GSharpIdentifierNameContext.Index) {
                     this.AddPrecomputedContext(constructor.ContainingType, GSharpIdentifierNameContext.Index)
                 }
             }
@@ -969,10 +968,8 @@ internal class EmittedNameAllocator {
                     creation,
                     RawRoslynTypeReason.SyntaxDispatch
                 )
-                if createdType is INamedTypeSymbol type && GSharpSyntaxFacts.IsReservedIdentifier(
-                    type.Name,
-                    GSharpIdentifierNameContext.Invocation
-                ) {
+                if createdType is INamedTypeSymbol type &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(type.Name, GSharpIdentifierNameContext.Invocation) {
                     this.invocationSensitive.Add(Canonical(type)!!)
                 }
                 if createdType is INamedTypeSymbol{IsGenericType: true} genericType &&
@@ -983,10 +980,11 @@ internal class EmittedNameAllocator {
             for access in TranslationContext
                 .GetEffectiveNodes(root, this.compilation)
                 .OfType[ElementAccessExpressionSyntax]() {
-                if access.Expression is IdentifierNameSyntax identifier && GSharpSyntaxFacts.IsReservedIdentifier(
-                    identifier.Identifier.ValueText,
-                    GSharpIdentifierNameContext.Index
-                ) &&
+                if access.Expression is IdentifierNameSyntax identifier &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(
+                        identifier.Identifier.ValueText,
+                        GSharpIdentifierNameContext.Index
+                    ) &&
                     model.GetSymbolInfo(identifier).Symbol is {} symbol &&
                     !symbol.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     this.AddPrecomputedContext(symbol, GSharpIdentifierNameContext.Index)
@@ -1080,10 +1078,11 @@ internal class EmittedNameAllocator {
         private func IsVisibleInheritedMember(member ISymbol, derivedType INamedTypeSymbol) bool -> switch member
             .DeclaredAccessibility {
             case Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal: true
-            case Accessibility.Internal or Accessibility.ProtectedAndInternal: SymbolEqualityComparer.Default.Equals(
-                member.ContainingAssembly,
-                derivedType.ContainingAssembly
-            ) ||
+            case Accessibility.Internal or
+                Accessibility.ProtectedAndInternal: SymbolEqualityComparer.Default.Equals(
+                    member.ContainingAssembly,
+                    derivedType.ContainingAssembly
+                ) ||
                 member.ContainingAssembly?.GivesAccessTo(derivedType.ContainingAssembly!!) == true
             default: false
         }

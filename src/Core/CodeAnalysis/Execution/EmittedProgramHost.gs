@@ -131,7 +131,8 @@ shared class EmittedProgramHost {
             // under `dotnet exec` and the in-memory drivers. IsSameAs keeps
             // the issue-#835 typeof-identity guard clean even though these
             // are runtime-loaded (never MetadataLoadContext) types.
-            if !entryPoint.ReturnType.IsSameAs(typeof(Void)) && !entryPoint.ReturnType.IsSameAs(typeof(int32)) &&
+            if !entryPoint.ReturnType.IsSameAs(typeof(Void)) &&
+                !entryPoint.ReturnType.IsSameAs(typeof(int32)) &&
                 !entryPoint.ReturnType.IsSameAs(typeof(uint32)) {
                 let invalidEntryPoint = MethodAccessException(
                     "Entry point must have a return type of void, integer, or unsigned integer."
@@ -184,11 +185,12 @@ shared class EmittedProgramHost {
         if referencePaths != nil && assemblyName.Name != nil {
             var match string? = nil
             for path in referencePaths {
-                if !string.IsNullOrWhiteSpace(path) && string.Equals(
-                    Path.GetFileNameWithoutExtension(path),
-                    assemblyName.Name,
-                    StringComparison.OrdinalIgnoreCase
-                ) &&
+                if !string.IsNullOrWhiteSpace(path) &&
+                    string.Equals(
+                        Path.GetFileNameWithoutExtension(path),
+                        assemblyName.Name,
+                        StringComparison.OrdinalIgnoreCase
+                    ) &&
                     File.Exists(path) {
                     match = path
                     break

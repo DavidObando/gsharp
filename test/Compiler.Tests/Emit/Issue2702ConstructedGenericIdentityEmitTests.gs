@@ -115,7 +115,7 @@ func Wrong() {
                 var exitCode int32
                 try {
                     let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                    let Reference = func (name string) string {
+                    let Reference = func(name string) string {
                         return "/reference:" + Path.Combine(runtimeDirectory, name)
                     }
                     exitCode = Program.Main(

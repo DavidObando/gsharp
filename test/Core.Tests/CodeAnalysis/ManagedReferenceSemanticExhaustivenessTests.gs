@@ -132,14 +132,10 @@ class ManagedReferenceSemanticExhaustivenessTests {
             "AssignmentExpression",
             StringComparison.Ordinal
         ) ||
-            type.Name.Contains("CallExpression", StringComparison.Ordinal) || type.Name.Contains(
-            "InvocationExpression",
-            StringComparison.Ordinal
-        ) ||
-            type.Name.Contains("MethodGroupExpression", StringComparison.Ordinal) || type.GetProperty(
-            "Arguments",
-            BindingFlags.Instance | BindingFlags.Public
-        ) != nil ||
+            type.Name.Contains("CallExpression", StringComparison.Ordinal) ||
+            type.Name.Contains("InvocationExpression", StringComparison.Ordinal) ||
+            type.Name.Contains("MethodGroupExpression", StringComparison.Ordinal) ||
+            type.GetProperty("Arguments", BindingFlags.Instance | BindingFlags.Public) != nil ||
             (
                 type.Name is "BoundDefaultExpression" or
                     "BoundArrayCreationExpression" or

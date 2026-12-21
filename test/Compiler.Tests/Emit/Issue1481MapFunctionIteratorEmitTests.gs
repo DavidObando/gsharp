@@ -145,7 +145,8 @@ class Issue1481MapListRows {
                 if dictArgs[0] != typeof(string) {
                     return false
                 }
-                return dictArgs[1].IsGenericType && dictArgs[1].GetGenericTypeDefinition() == typeof(List[_]) &&
+                return dictArgs[1].IsGenericType &&
+                    dictArgs[1].GetGenericTypeDefinition() == typeof(List[_]) &&
                     dictArgs[1].GetGenericArguments()[0] == typeParameter
             }
         )
@@ -239,7 +240,8 @@ for f in Issue1481FuncRun.FuncRunEntries[int32]([]int32{1, 2, 3}) {
             let ok = smType
                 .GetInterfaces()
                 .Any(
-                    (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
+                    (i Type) -> i.IsGenericType &&
+                        i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
                         elementMatches(i.GetGenericArguments()[0])
                 )
             Assert.True(

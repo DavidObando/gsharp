@@ -584,9 +584,8 @@ internal class TypeDefEmitter {
                 // Phase 4 of #141 / ADR-0047 §5: @Attribute sugar — base is
                 // System.Attribute, regardless of any other resolution.
                 baseType = this.wellKnown.GetSystemAttributeTypeRef()
-            } else if structSym.BaseClass != nil && ReflectionMetadataEmitter.IsUserGenericTypeReference(
-                structSym.BaseClass
-            ) {
+            } else if structSym.BaseClass != nil &&
+                ReflectionMetadataEmitter.IsUserGenericTypeReference(structSym.BaseClass) {
                 // Issue #1055: the base is a CONSTRUCTED generic user class
                 // (e.g. `Derived : Base[int32]`). Reference it via a TypeSpec
                 // naming the generic instantiation so the runtime sees the

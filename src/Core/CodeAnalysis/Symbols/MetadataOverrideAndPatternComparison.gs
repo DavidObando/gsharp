@@ -260,11 +260,8 @@ internal shared class MetadataOverrideAndPatternComparison {
         var int32Clr Type? = nil
         var stringClr Type? = nil
         var voidClr Type? = nil
-        if !resolver.TryResolveType("System.Int32", false, out int32Clr) || !resolver.TryResolveType(
-            "System.String",
-            false,
-            out stringClr
-        ) ||
+        if !resolver.TryResolveType("System.Int32", false, out int32Clr) ||
+            !resolver.TryResolveType("System.String", false, out stringClr) ||
             !resolver.TryResolveType("System.Void", false, out voidClr) ||
             int32Clr == nil ||
             stringClr == nil ||
@@ -282,8 +279,10 @@ internal shared class MetadataOverrideAndPatternComparison {
             "System.IO.StringReader"
         }
         for fullName in nonGenericProbes {
-            if set.TryResolveName(fullName) is {} resolved && set.GetTypeSymbol(resolved) is {} sym &&
-                resolver.TryResolveType(fullName, false, out var clr) && clr != nil {
+            if set.TryResolveName(fullName) is {} resolved &&
+                set.GetTypeSymbol(resolved) is {} sym &&
+                resolver.TryResolveType(fullName, false, out var clr) &&
+                clr != nil {
                 CompareEnumerablePair(set, "bcl:" + fullName, sym, clr, result)
                 CompareAwaitablePair(set, "bcl:" + fullName, sym, clr, result)
                 CompareAsyncMethodBuilderPair(resolver, set, "bcl:" + fullName, sym, clr, result)
@@ -299,7 +298,8 @@ internal shared class MetadataOverrideAndPatternComparison {
             "System.Collections.Generic.IAsyncEnumerable`1"
         }
         for fullName in singleArgProbes {
-            if set.TryResolveName(fullName) is {} resolved && set.GetTypeSymbol(resolved) is {} defSym &&
+            if set.TryResolveName(fullName) is {} resolved &&
+                set.GetTypeSymbol(resolved) is {} defSym &&
                 MetadataTypeSubstitution.TryConstruct(
                     set,
                     defSym,
@@ -307,7 +307,8 @@ internal shared class MetadataOverrideAndPatternComparison {
                     out var sym
                 ) &&
                 sym != nil &&
-                resolver.TryResolveType(fullName, false, out var openClr) && openClr != nil {
+                resolver.TryResolveType(fullName, false, out var openClr) &&
+                openClr != nil {
                 try {
                     let closedClr = openClr.MakeGenericType([]Type{int32Clr})
                     let label = "bcl:" + fullName + "<int32>"
@@ -319,9 +320,8 @@ internal shared class MetadataOverrideAndPatternComparison {
             }
         }
 
-        if set.TryResolveName("System.Collections.Generic.Dictionary`2") is {} dictResolved && set.GetTypeSymbol(
-            dictResolved
-        ) is {} dictDef &&
+        if set.TryResolveName("System.Collections.Generic.Dictionary`2") is {} dictResolved &&
+            set.GetTypeSymbol(dictResolved) is {} dictDef &&
             MetadataTypeSubstitution.TryConstruct(
                 set,
                 dictDef,
@@ -499,12 +499,14 @@ internal shared class MetadataOverrideAndPatternComparison {
             return
         }
         if expected != nil && actual != nil {
-            let expectedDesc = MetadataTypeKeys.Of(expected.AwaiterType) + "|" + MetadataTypeKeys.Of(
-                expected.ResultType
-            ) +
+            let expectedDesc = MetadataTypeKeys.Of(expected.AwaiterType) +
+                "|" +
+                MetadataTypeKeys.Of(expected.ResultType) +
                 "|" +
                 expected.ImplementsCriticalNotifyCompletion.ToString()
-            let actualDesc = MetadataTypeKeys.Of(actual.AwaiterType) + "|" + MetadataTypeKeys.Of(actual.ResultType) +
+            let actualDesc = MetadataTypeKeys.Of(actual.AwaiterType) +
+                "|" +
+                MetadataTypeKeys.Of(actual.ResultType) +
                 "|" +
                 actual.ImplementsCriticalNotifyCompletion.ToString()
             if expectedDesc != actualDesc {
@@ -564,9 +566,8 @@ internal shared class MetadataOverrideAndPatternComparison {
         var expectedAsync = false
         try {
             let ifaces = ClrTypeUtilities.SafeGetInterfaces(clrType)
-            let isSyncIface = (clrType.IsInterface && clrType.FullName == "System.IDisposable") || ifaces.Any(
-                (i Type) -> i.FullName == "System.IDisposable"
-            )
+            let isSyncIface = (clrType.IsInterface && clrType.FullName == "System.IDisposable") ||
+                ifaces.Any((i Type) -> i.FullName == "System.IDisposable")
             if isSyncIface {
                 expectedSync = true
             } else {
@@ -580,9 +581,8 @@ internal shared class MetadataOverrideAndPatternComparison {
                     disposeMethod.ReturnType.IsSameAs(typeof(Void))
             }
 
-            let isAsyncIface = (clrType.IsInterface && clrType.FullName == "System.IAsyncDisposable") || ifaces.Any(
-                (i Type) -> i.FullName == "System.IAsyncDisposable"
-            )
+            let isAsyncIface = (clrType.IsInterface && clrType.FullName == "System.IAsyncDisposable") ||
+                ifaces.Any((i Type) -> i.FullName == "System.IAsyncDisposable")
             if isAsyncIface {
                 expectedAsync = true
             } else {
@@ -621,12 +621,13 @@ internal shared class MetadataOverrideAndPatternComparison {
         var hasAny = false
         for method in symbol.Methods {
             for param in method.Signature.Parameters {
-                if !param.Handle.IsNil && MetadataAttributes.HasAttribute(
-                    reader,
-                    param.Handle,
-                    MetadataAttributes.CompilerServicesNamespace,
-                    "InterpolatedStringHandlerArgumentAttribute"
-                ) {
+                if !param.Handle.IsNil &&
+                    MetadataAttributes.HasAttribute(
+                        reader,
+                        param.Handle,
+                        MetadataAttributes.CompilerServicesNamespace,
+                        "InterpolatedStringHandlerArgumentAttribute"
+                    ) {
                     hasAny = true
                     break
                 }

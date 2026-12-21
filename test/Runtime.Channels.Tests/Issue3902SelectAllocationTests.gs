@@ -37,7 +37,7 @@ open class Issue3902SelectAllocationTests {
         // and an earlier version of this test measured 448 B/select of its own
         // making. Correctness of the same path is asserted by the other tests
         // in this class; here the loop only has to exercise it.
-        let Drain = func (a Chan[int32], b Chan[int32], selects int32) int64 {
+        let Drain = func(a Chan[int32], b Chan[int32], selects int32) int64 {
             var observed int64 = 0
             for var i = 0; i < selects; i++ {
                 a.TrySend(i)

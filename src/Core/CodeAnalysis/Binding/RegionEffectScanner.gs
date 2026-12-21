@@ -377,10 +377,9 @@ internal sealed class RegionEffectScanner {
     // bare read of its name is taken to name other storage.
     private func DeclaringStorageFrame(name string) int32 {
         for var i = scopes.Count - 1; i >= 0; i-- {
-            if scopes[i].Kinds.TryGetValue(name, out var kind) && kind != "pattern" && !kind.StartsWith(
-                "leaked|",
-                StringComparison.Ordinal
-            ) {
+            if scopes[i].Kinds.TryGetValue(name, out var kind) &&
+                kind != "pattern" &&
+                !kind.StartsWith("leaked|", StringComparison.Ordinal) {
                 return i
             }
         }

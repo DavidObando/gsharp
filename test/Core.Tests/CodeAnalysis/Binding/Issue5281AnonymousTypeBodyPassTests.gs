@@ -61,14 +61,16 @@ func F() int32 {
             .Structs
             .Where((s StructSymbol) -> s.Name.StartsWith("<>AnonymousType", System.StringComparison.Ordinal))
             .Select(
-                (s StructSymbol) -> s.Name + ":" + string.Join(
-                    ",",
-                    s
-                        .Properties
-                        .Select((p PropertySymbol) -> p.Name)
-                        .Concat(s.Fields.Select((f FieldSymbol) -> f.Name))
-                        .Where((n string) -> !n.Contains('<'))
-                )
+                (s StructSymbol) -> s.Name +
+                    ":" +
+                    string.Join(
+                        ",",
+                        s
+                            .Properties
+                            .Select((p PropertySymbol) -> p.Name)
+                            .Concat(s.Fields.Select((f FieldSymbol) -> f.Name))
+                            .Where((n string) -> !n.Contains('<'))
+                    )
             )
             .ToArray()
 

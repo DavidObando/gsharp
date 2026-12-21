@@ -403,9 +403,8 @@ run()`)
                 .Select((line string) -> line.Trim())
                 .Where((line string) -> line.StartsWith("[IL]: Error", StringComparison.Ordinal))
                 .ToArray()
-            return errors.Length > 0 && errors.All(
-                (line string) -> line.EndsWith("ImportCalli not implemented", StringComparison.Ordinal)
-            )
+            return errors.Length > 0 &&
+                errors.All((line string) -> line.EndsWith("ImportCalli not implemented", StringComparison.Ordinal))
         }
 
         /// Compiles, verifies and runs the sample. The requested methods' IL

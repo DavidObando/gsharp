@@ -3573,9 +3573,8 @@ public sealed class ReimplPropValue : ReimplPropMid, ITaskProp { }
         let reimplPropDiags = TranslateConsumer(reimplPropSource)
         let reimplPropDiag = Assert.Single(
             reimplPropDiags,
-            (d TranslationDiagnostic) -> d.ConstructKind == "ClassDeclaration" && d.Message!!.Contains(
-                "ReimplPropMid.Current"
-            )
+            (d TranslationDiagnostic) -> d.ConstructKind == "ClassDeclaration" &&
+                d.Message!!.Contains("ReimplPropMid.Current")
         )
         Assert.True(reimplPropDiag.IsUnsupported)
         Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, reimplPropDiag.DiagnosticId)

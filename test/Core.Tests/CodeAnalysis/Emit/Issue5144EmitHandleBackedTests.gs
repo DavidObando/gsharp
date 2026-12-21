@@ -636,10 +636,8 @@ public class RefStructHost {
                                 reader.GetTypeReference(TypeReferenceHandle(openHandle)).Name
                             )
                             Assert.False(
-                                openName.StartsWith("Func`", StringComparison.Ordinal) || openName.StartsWith(
-                                    "Action`",
-                                    StringComparison.Ordinal
-                                ),
+                                openName.StartsWith("Func`", StringComparison.Ordinal) ||
+                                    openName.StartsWith("Action`", StringComparison.Ordinal),
                                 "Ref struct SpanBox must never appear as a cached System.Func/Action field type."
                             )
                         }

@@ -139,11 +139,11 @@ class Issue4777InheritedDataEqualityTranslationTests {
         }
         try {
             let images = []Assembly{LoadActualImage(contexts[0], native), LoadActualImage(contexts[1], translated)}
-            let Snapshot = func (assembly Assembly) []string {
+            let Snapshot = func(assembly Assembly) []string {
                 return assembly
                     .GetExportedTypes()
                     .SelectMany(
-                        func (type Type) IEnumerable[string] {
+                        func(type Type) IEnumerable[string] {
                             return type
                                 .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                                 .Where(
@@ -154,7 +154,9 @@ class Issue4777InheritedDataEqualityTranslationTests {
                                 .Select(
                                     (method MethodInfo) -> {
                                         let parameter = Assert.Single(method.GetParameters())
-                                        return type.FullName + "|" + method.ToString() +
+                                        return type.FullName +
+                                            "|" +
+                                            method.ToString() +
                                             "|" +
                                             method.Attributes.ToString() +
                                             "|" +
@@ -203,9 +205,14 @@ class Issue4777InheritedDataEqualityTranslationTests {
     }
 
     private class EqualitySignatureProvider : ISignatureTypeProvider[string, object] {
-        func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[" + shape.Rank.ToString() +
+        func GetArrayType(elementType string, shape ArrayShape) string -> elementType +
+            "[" +
+            shape.Rank.ToString() +
             ";" +
-            string.Join(",", shape.Sizes) + ";" + string.Join(",", shape.LowerBounds) + "]"
+            string.Join(",", shape.Sizes) +
+            ";" +
+            string.Join(",", shape.LowerBounds) +
+            "]"
 
         func GetByReferenceType(elementType string) string -> elementType + "&"
 
@@ -213,11 +220,13 @@ class Issue4777InheritedDataEqualityTranslationTests {
             "|" +
             signature.ReturnType +
             "(" +
-            string.Join(",", signature.ParameterTypes) + ")"
+            string.Join(",", signature.ParameterTypes) +
+            ")"
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "[" +
-            string.Join(",", typeArguments) + "]"
+            string.Join(",", typeArguments) +
+            "]"
 
         func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
 
@@ -308,9 +317,13 @@ class Issue4777InheritedDataEqualityTranslationTests {
                 for parameterHandle in type.GetGenericParameters() {
                     let parameter = metadata.GetGenericParameter(parameterHandle)
                     rows.Add(
-                        metadata.GetString(type.Name) + "|generic-parameter|" + parameter.Index.ToString() +
+                        metadata.GetString(type.Name) +
+                            "|generic-parameter|" +
+                            parameter.Index.ToString() +
                             "|" +
-                            metadata.GetString(parameter.Name) + "|" + parameter.Attributes.ToString()
+                            metadata.GetString(parameter.Name) +
+                            "|" +
+                            parameter.Attributes.ToString()
                     )
                 }
                 for implementationHandle in type.GetMethodImplementations() {
@@ -330,18 +343,25 @@ class Issue4777InheritedDataEqualityTranslationTests {
                     }
                     let signature = method.DecodeSignature(EqualitySignatureProvider(), default(object))
                     rows.Add(
-                        metadata.GetString(type.Name) + "|" + method.Attributes.ToString() +
+                        metadata.GetString(type.Name) +
+                            "|" +
+                            method.Attributes.ToString() +
                             "|" +
                             signature.ReturnType +
                             "(" +
-                            string.Join(",", signature.ParameterTypes) + ")" + "|" + signature.Header.ToString() +
+                            string.Join(",", signature.ParameterTypes) +
+                            ")" +
+                            "|" +
+                            signature.Header.ToString() +
                             "|" +
                             signature.GenericParameterCount.ToString()
                     )
                     for parameterHandle in method.GetParameters() {
                         let parameter = metadata.GetParameter(parameterHandle)
                         rows.Add(
-                            parameter.SequenceNumber.ToString() + "|" + metadata.GetString(parameter.Name) +
+                            parameter.SequenceNumber.ToString() +
+                                "|" +
+                                metadata.GetString(parameter.Name) +
                                 "|" +
                                 parameter.Attributes.ToString()
                         )
@@ -396,7 +416,13 @@ class Issue4777InheritedDataEqualityTranslationTests {
                 name = reader.GetString(method.Name)
                 signature = method.DecodeMethodSignature(provider, genericContext)
             }
-            return owner + "|" + name + "|" + signature.ReturnType + "(" + string.Join(",", signature.ParameterTypes) +
+            return owner +
+                "|" +
+                name +
+                "|" +
+                signature.ReturnType +
+                "(" +
+                string.Join(",", signature.ParameterTypes) +
                 ")|" +
                 signature.Header.ToString()
         }

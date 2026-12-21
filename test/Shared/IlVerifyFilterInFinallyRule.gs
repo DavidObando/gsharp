@@ -61,7 +61,8 @@ internal class IlVerifyFilterInFinallyRule {
             return false
         }
         for candidate in this.candidates {
-            if candidate.ParameterCount == parameterCount && candidate.FilterOffsets.Contains(offset) &&
+            if candidate.ParameterCount == parameterCount &&
+                candidate.FilterOffsets.Contains(offset) &&
                 NameMatches(typePart, candidate.TypeName) &&
                 NameMatches(methodPart, candidate.MethodName) {
                 return true
@@ -553,9 +554,10 @@ internal class IlVerifyFilterInFinallyRule {
                 !IsValidTypeToken(reader, BitConverter.ToInt32(il, filterOffset + 1)) {
                 return 0
             }
-            if filterOffset + 6 <= handlerOffset && il[filterOffset + 5] == uint8(0x00) && !allBranchTargets.Contains(
-                filterOffset + 5
-            ) {
+            if filterOffset +
+                6 <= handlerOffset &&
+                il[filterOffset + 5] == uint8(0x00) &&
+                !allBranchTargets.Contains(filterOffset + 5) {
                 return 6
             }
             var cursor = filterOffset + 5
@@ -931,12 +933,14 @@ internal class IlVerifyFilterInFinallyRule {
             parameterCount = 0
             offset = 0
             let match = ErrorLine.Match((errorLine ?? string.Empty).Trim())
-            if !match.Success || match.Groups["code"].Value != expectedCode || !int32.TryParse(
-                match.Groups["offset"].Value,
-                NumberStyles.HexNumber,
-                CultureInfo.InvariantCulture,
-                out offset
-            ) {
+            if !match.Success ||
+                match.Groups["code"].Value != expectedCode ||
+                !int32.TryParse(
+                    match.Groups["offset"].Value,
+                    NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture,
+                    out offset
+                ) {
                 return false
             }
             // location is `<assembly path> : <Type>::<Method>(<sig>)`; take the part
@@ -1014,9 +1018,9 @@ internal class IlVerifyFilterInFinallyRule {
             method.GetDeclaringType()
         ) +
             "::" +
-            reader.GetString(method.Name) + "/" + GetParameterCount(reader, method).ToString(
-            CultureInfo.InvariantCulture
-        )
+            reader.GetString(method.Name) +
+            "/" +
+            GetParameterCount(reader, method).ToString(CultureInfo.InvariantCulture)
 
         // The Param table can omit parameters or carry a return-value row, so read
         // the count from the method signature blob instead.

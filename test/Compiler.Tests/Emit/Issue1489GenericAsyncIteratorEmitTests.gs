@@ -110,7 +110,8 @@ class Issue1489MapRows {
             typeof(IAsyncEnumerable[_]),
             (args []Type) -> {
                 let element = args[0]
-                return element.IsGenericType && element.GetGenericTypeDefinition() == typeof(Dictionary[_, _]) &&
+                return element.IsGenericType &&
+                    element.GetGenericTypeDefinition() == typeof(Dictionary[_, _]) &&
                     element.GetGenericArguments()[0] == typeof(string) &&
                     element.GetGenericArguments()[1] == typeParams[0]
             }
@@ -154,7 +155,8 @@ class Issue1489FuncRows {
             typeof(IAsyncEnumerable[_]),
             (args []Type) -> {
                 let element = args[0]
-                return element.IsGenericType && element.GetGenericTypeDefinition() == typeof(Func[_, _]) &&
+                return element.IsGenericType &&
+                    element.GetGenericTypeDefinition() == typeof(Func[_, _]) &&
                     element.GetGenericArguments()[0] == typeParams[0] &&
                     element.GetGenericArguments()[1] == typeof(int32)
             }
@@ -410,7 +412,8 @@ for n in Issue1489SyncGeneric.Entries[int32]([]int32{7, 8, 9}) {
             let ok = smType
                 .GetInterfaces()
                 .Any(
-                    (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == openInterface &&
+                    (i Type) -> i.IsGenericType &&
+                        i.GetGenericTypeDefinition() == openInterface &&
                         argsMatch(i.GetGenericArguments())
                 )
             Assert.True(

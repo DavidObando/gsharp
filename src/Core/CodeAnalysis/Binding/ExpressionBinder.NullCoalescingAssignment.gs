@@ -103,7 +103,8 @@ internal partial class ExpressionBinder {
             nullableType = NullableTypeSymbol.Get(platformUnderlying)
         }
         let unwrappedRead = UnwrapSyntheticReceiverCaptureBlock(boundRead)
-        let isNonNullableReferenceTarget = nullableType == nil && Conversion.IsReferenceLikeTarget(boundRead.Type) &&
+        let isNonNullableReferenceTarget = nullableType == nil &&
+            Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
                 unwrappedRead is BoundIndexExpression or
                     BoundClrIndexExpression ||
@@ -180,9 +181,8 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
-            out var nullableUnderlying
-        ) {
+        let underlying TypeSymbol? = if nullableType != nil &&
+            nullableType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             nullableUnderlying
         } else {
             default(TypeSymbol?)
@@ -346,9 +346,8 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
-            out var nullableUnderlying
-        ) {
+        let underlying TypeSymbol? = if nullableType != nil &&
+            nullableType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             nullableUnderlying
         } else {
             default(TypeSymbol?)
@@ -510,9 +509,8 @@ internal partial class ExpressionBinder {
         if memberReceiver != nil &&
             !ReceiverTypeIsReference(memberReceiver.Type) &&
             !IsWritableStructFieldReceiver(memberReceiver) {
-            if ReceiverBlocksValueTypeMemberWrite(memberReceiver) || RefCapabilities.IsReadOnlyReference(
-                memberReceiver
-            ) {
+            if ReceiverBlocksValueTypeMemberWrite(memberReceiver) ||
+                RefCapabilities.IsReadOnlyReference(memberReceiver) {
                 Diagnostics.ReportCannotAssign(
                     syntax.OperatorToken.Location,
                     GetNullCoalescingReadOnlyReceiverName(memberReceiver, boundRead, syntax.Target)
@@ -528,7 +526,7 @@ internal partial class ExpressionBinder {
                 return (nil, nil)
             }
         }
-        let SnapshotsExpression = func (expression BoundExpression?) bool {
+        let SnapshotsExpression = func(expression BoundExpression?) bool {
             if snapshotReceivers {
                 return true
             }
@@ -536,7 +534,7 @@ internal partial class ExpressionBinder {
                 mayReassignVariable != nil &&
                 mayReassignVariable(variable.Variable)
         }
-        let SnapshotsReference = func (receiver BoundExpression?) bool {
+        let SnapshotsReference = func(receiver BoundExpression?) bool {
             return receiver != nil && ReceiverTypeIsReference(receiver.Type) && SnapshotsExpression(receiver)
         }
         switch boundRead {
@@ -850,7 +848,7 @@ internal partial class ExpressionBinder {
                         hasNonReconstructableClrArg |= RequiresSuspensionFreeAddressCapture(arg)
                     }
                     var argumentMutationCheckers []? ((VariableSymbol) -> bool)? = nil
-                    let ArgumentMayReassign = func (startIndex int32, variable VariableSymbol) bool {
+                    let ArgumentMayReassign = func(startIndex int32, variable VariableSymbol) bool {
                         if createVariableMutationChecker == nil {
                             return false
                         }
@@ -1104,10 +1102,9 @@ internal partial class ExpressionBinder {
                     let setter MethodInfo? = clrBaseProperty.SetMethod
                     let friendInternals = clrBaseProperty.DeclaringType?.Assembly is {} declaringAssembly &&
                         $scope.CanAccessInternalMembers(declaringAssembly)
-                    if setter == nil || setter.IsAbstract || !ClrMemberVisibility.IsVisibleFromDerived(
-                        setter,
-                        friendInternals
-                    ) {
+                    if setter == nil ||
+                        setter.IsAbstract ||
+                        !ClrMemberVisibility.IsVisibleFromDerived(setter, friendInternals) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrBaseProperty.Name)
                         return (nil, nil)
                     }
@@ -1165,8 +1162,7 @@ internal partial class ExpressionBinder {
         }
         for var level Type? = ExpressionBinder.GetInheritedClrBaseType(enclosing);
             level != nil;
-            level = level!!
-            .BaseType {
+            level = level!!.BaseType {
             let levelDefinition = if level.IsGenericType {
                 level.GetGenericTypeDefinition()
             } else {
@@ -1193,7 +1189,7 @@ internal partial class ExpressionBinder {
             storage,
             anchor,
             preStatements,
-            func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+            func(role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
                 let local = LocalVariableSymbol(
                     "<nca$role${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                     isReadOnly,
@@ -1452,7 +1448,9 @@ internal partial class ExpressionBinder {
         newResultVar = nil
         var changed = false
         for stmt in statements {
-            if !changed && stmt is BoundVariableDeclaration decl && object.ReferenceEquals(decl.Variable, resultVar) &&
+            if !changed &&
+                stmt is BoundVariableDeclaration decl &&
+                object.ReferenceEquals(decl.Variable, resultVar) &&
                 decl.Initializer is {} initializer &&
                 TryRewriteNonNilRhsToUnderlying(initializer, rhsTargetType, underlying, out var rewrittenInit) {
                 let updatedVar = LocalVariableSymbol(resultVar.Name, resultVar.IsReadOnly, underlying)
@@ -1634,10 +1632,8 @@ internal partial class ExpressionBinder {
                 for candidate in level.Properties {
                     if object.ReferenceEquals(candidate, property) ||
                         (
-                            candidate.Name == property.Name && object.ReferenceEquals(
-                                candidate.GetterSymbol,
-                                property.GetterSymbol
-                            ) &&
+                            candidate.Name == property.Name &&
+                                object.ReferenceEquals(candidate.GetterSymbol, property.GetterSymbol) &&
                                 candidate.GetterSymbol != nil
                         ) {
                         return level

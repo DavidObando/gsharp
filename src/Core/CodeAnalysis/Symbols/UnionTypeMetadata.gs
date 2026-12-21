@@ -210,9 +210,8 @@ internal shared class UnionTypeMetadata {
             } else {
                 type
             }
-            if definition is System.Reflection.Emit.TypeBuilder || ClrTypeUtilities.IsTypeBuilderInstantiation(
-                definition
-            ) {
+            if definition is System.Reflection.Emit.TypeBuilder ||
+                ClrTypeUtilities.IsTypeBuilderInstantiation(definition) {
                 return nil
             }
             if definition.IsInterface ||
@@ -985,10 +984,8 @@ internal shared class UnionTypeMetadata {
         if unionArity == 0 {
             return decoded is MetadataTypeSymbol sym && object.ReferenceEquals(sym, ifaceDef)
         }
-        if decoded is ConstructedMetadataTypeSymbol constructed && object.ReferenceEquals(
-            constructed.Definition,
-            ifaceDef
-        ) &&
+        if decoded is ConstructedMetadataTypeSymbol constructed &&
+            object.ReferenceEquals(constructed.Definition, ifaceDef) &&
             constructed.TypeArguments.Length == unionArity {
             for var i = 0; i < unionArity; i++ {
                 if constructed.TypeArguments[i] is not TypeParameterSymbol tp ||
@@ -1523,10 +1520,8 @@ internal shared class UnionTypeMetadata {
         if unionArity == 0 {
             return unwrapped is MetadataTypeSymbol sym && object.ReferenceEquals(sym, unionDef)
         }
-        if unwrapped is ConstructedMetadataTypeSymbol constructed && object.ReferenceEquals(
-            constructed.Definition,
-            unionDef
-        ) &&
+        if unwrapped is ConstructedMetadataTypeSymbol constructed &&
+            object.ReferenceEquals(constructed.Definition, unionDef) &&
             constructed.TypeArguments.Length == unionArity {
             for var i = 0; i < unionArity; i++ {
                 if constructed.TypeArguments[i] is not TypeParameterSymbol tp ||

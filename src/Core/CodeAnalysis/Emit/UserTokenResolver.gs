@@ -303,7 +303,7 @@ internal class UserTokenResolver {
         } else {
             ImmutableArray[TypeParameterSymbol].Empty
         }
-        let RemoveAlreadyInScope = func () {
+        let RemoveAlreadyInScope = func() {
             if !ownTypeParameters.IsDefaultOrEmpty {
                 referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
             }
@@ -1298,7 +1298,8 @@ internal class UserTokenResolver {
     /// `MemberRef` parented at the constructed (or self-) `TypeSpec`.
     internal func ResolveUserInstanceMethodToken(containingType StructSymbol, method FunctionSymbol) EntityHandle {
         var method = method
-        if containingType.Definition is {} definition && !object.ReferenceEquals(definition, containingType) &&
+        if containingType.Definition is {} definition &&
+            !object.ReferenceEquals(definition, containingType) &&
             (containingType.IsData || containingType.IsInline) {
             if object.ReferenceEquals(method, containingType.DataEqualsSelf) {
                 method = definition.DataEqualsSelf
@@ -1318,10 +1319,8 @@ internal class UserTokenResolver {
                     "a constructed typed-base slot has a definition",
                     expression: "definition.DataEqualsBase"
                 )
-            } else if method.Name == DataPrintMembersModel.Name && object.ReferenceEquals(
-                method,
-                containingType.DataPrintMembers
-            ) {
+            } else if method.Name == DataPrintMembersModel.Name &&
+                object.ReferenceEquals(method, containingType.DataPrintMembers) {
                 method = Invariant.Required(
                     definition.DataPrintMembers,
                     "a constructed print-members slot has a definition",
@@ -1590,11 +1589,12 @@ internal class UserTokenResolver {
                         }
                     }
                     let effectiveOwner = importedOwner ?? metaPositionalProp.Owner
-                    if this.TryGetMetadataResolver() is {} metaResolver && metaResolver.ResolvePropertyAccessorToken(
-                        metaPositionalProp,
-                        wantSetter,
-                        effectiveOwner
-                    ) is {} resolvedToken {
+                    if this.TryGetMetadataResolver() is {} metaResolver &&
+                        metaResolver.ResolvePropertyAccessorToken(
+                            metaPositionalProp,
+                            wantSetter,
+                            effectiveOwner
+                        ) is {} resolvedToken {
                         return resolvedToken
                     }
                     if this.memberRefs.TryGetSymbolEmitter(metaPositionalProp.Owner.Module.Set) is {} symbolEmitter {
@@ -2182,9 +2182,8 @@ internal class UserTokenResolver {
         if def.IsClass {
             return false
         }
-        let defField = structType.GetDefinitionField(field) ?? def.Fields.FirstOrDefault(
-            (f FieldSymbol) -> f.Name == field.Name
-        ) ??
+        let defField = structType.GetDefinitionField(field) ??
+            def.Fields.FirstOrDefault((f FieldSymbol) -> f.Name == field.Name) ??
             field
         if !this.cache.StructLetFieldCtorHandles.TryGetValue(defField, out var entry) {
             return false
@@ -2474,9 +2473,10 @@ internal class UserTokenResolver {
         @NotNullWhen(true) out substitutedReturn TypeSymbol?
     ) bool {
         substitutedReturn = nil
-        if method == nil || !method.IsGenericMethod || typeArgSymbols.IsDefaultOrEmpty || !typeArgSymbols.Any(
-            ReflectionMetadataEmitter.ArgIsSymbolicUserDefined
-        ) {
+        if method == nil ||
+            !method.IsGenericMethod ||
+            typeArgSymbols.IsDefaultOrEmpty ||
+            !typeArgSymbols.Any(ReflectionMetadataEmitter.ArgIsSymbolicUserDefined) {
             return false
         }
         let openMethod = if method.IsGenericMethodDefinition {
@@ -2545,7 +2545,8 @@ internal class UserTokenResolver {
             return false
         }
         for param in fnType.ParameterTypes {
-            if TypeSymbol.ContainsTypeParameter(param) || ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) ||
+            if TypeSymbol.ContainsTypeParameter(param) ||
+                ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) ||
                 MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(param) {
                 return true
             }
@@ -2775,9 +2776,8 @@ internal class UserTokenResolver {
                     }
                 }
             }
-            if formal.TryGetStatedNullableUnderlying(out var fnu) && actual.TryGetStatedNullableUnderlying(
-                out var anu
-            ) {
+            if formal.TryGetStatedNullableUnderlying(out var fnu) &&
+                actual.TryGetStatedNullableUnderlying(out var anu) {
                 return TryUnify(fnu, anu, tp, out inferred)
             }
             // Issue #813: unify value-tuple element types so the MethodSpec
@@ -2853,10 +2853,11 @@ internal class UserTokenResolver {
                 actualClrArray.IsArray {
                 var matched Type? = nil
                 for iface in actualClrArray.GetInterfaces() {
-                    if iface.IsGenericType && ClrTypeUtilities.AreSame(
-                        iface.GetGenericTypeDefinition(),
-                        formalIface.GetGenericTypeDefinition()
-                    ) {
+                    if iface.IsGenericType &&
+                        ClrTypeUtilities.AreSame(
+                            iface.GetGenericTypeDefinition(),
+                            formalIface.GetGenericTypeDefinition()
+                        ) {
                         matched = iface
                         break
                     }
@@ -2967,10 +2968,8 @@ internal class UserTokenResolver {
             if ns != "System" {
                 return false
             }
-            return name.StartsWith("Func`", StringComparison.Ordinal) || name.StartsWith(
-                "Action`",
-                StringComparison.Ordinal
-            )
+            return name.StartsWith("Func`", StringComparison.Ordinal) ||
+                name.StartsWith("Action`", StringComparison.Ordinal)
         }
 
         private func GetGenericTypeArguments(type TypeSymbol?) ImmutableArray[TypeSymbol] {
@@ -3027,14 +3026,14 @@ internal class UserTokenResolver {
             if openDef == nil {
                 return false
             }
-            return openDef.IsSameAs(typeof(ValueTuple[_])) || openDef.IsSameAs(typeof(ValueTuple[_, _])) ||
-                openDef.IsSameAs(typeof(ValueTuple[_, _, _])) || openDef.IsSameAs(typeof(ValueTuple[_, _, _, _])) ||
-                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _])) || openDef.IsSameAs(
-                typeof(ValueTuple[_, _, _, _, _, _])
-            ) ||
-                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _, _, _])) || openDef.IsSameAs(
-                typeof(ValueTuple[_, _, _, _, _, _, _, _])
-            )
+            return openDef.IsSameAs(typeof(ValueTuple[_])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _, _, _])) ||
+                openDef.IsSameAs(typeof(ValueTuple[_, _, _, _, _, _, _, _]))
         }
 
         private func IndexParametersMatch(
@@ -3137,11 +3136,13 @@ internal class UserTokenResolver {
                         )
                 }
                 case array is ArrayTypeSymbol {
-                    return clrParameterType.IsArray && clrParameterType.GetElementType() is {} arrayElement &&
+                    return clrParameterType.IsArray &&
+                        clrParameterType.GetElementType() is {} arrayElement &&
                         IndexParameterTypeMatches(arrayElement, array.ElementType, declaringTypeParameters)
                 }
                 case slice is SliceTypeSymbol {
-                    return clrParameterType.IsArray && clrParameterType.GetElementType() is {} sliceElement &&
+                    return clrParameterType.IsArray &&
+                        clrParameterType.GetElementType() is {} sliceElement &&
                         IndexParameterTypeMatches(sliceElement, slice.ElementType, declaringTypeParameters)
                 }
                 case structSymbol is StructSymbol {
@@ -3244,11 +3245,8 @@ internal class UserTokenResolver {
                     clrType.DeclaringType is {} declaringType &&
                     DeclarationChainMatches(declaringType, container, packageName)
             }
-            return !clrType.IsNested && string.Equals(
-                clrType.Namespace ?? string.Empty,
-                packageName ?? string.Empty,
-                StringComparison.Ordinal
-            )
+            return !clrType.IsNested &&
+                string.Equals(clrType.Namespace ?? string.Empty, packageName ?? string.Empty, StringComparison.Ordinal)
         }
 
         /// ADR-0187 / issue #4350: maps a property of a constructed type (or the

@@ -112,7 +112,8 @@ shared class ReplValueFormatter {
             }
             parts.Add(Format(element, path, depth + 1))
         }
-        return "[" + string.Join(", ", parts) +
+        return "[" +
+            string.Join(", ", parts) +
             (
                 if truncated {
                     ", " + Elision

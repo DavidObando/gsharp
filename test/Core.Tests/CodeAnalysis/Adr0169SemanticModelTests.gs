@@ -1703,7 +1703,7 @@ func Run() { let result = Box[ARGUMENT].Items }
         let foreign = SyntaxTree.Parse(SourceText.From(Source, "foreign.gs"))
         Assert.Same(compilation.GetSemanticModel(tree), compilation.GetSemanticModel(tree))
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return compilation.GetSemanticModel(foreign)
             }
         )
@@ -1817,7 +1817,7 @@ func Helper(item Widget) int32 -> item.First() + item.Second(3)
         Assert.Null(model2.GetDeclaredSymbol(updatedHelper))
         Assert.Null(model2.GetTypeInfo(updatedLiteral).Type)
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return compilation.GetSemanticModel(bodyOnlyTree2)
             }
         )

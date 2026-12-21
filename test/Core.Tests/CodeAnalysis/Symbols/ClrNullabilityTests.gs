@@ -645,7 +645,7 @@ public static class Sample
 
     @Fact
     func NullableOuterAnnotatedArrayAndGeneric_ReemitInnerFlags() {
-        let ReemitNullableOuter = func (clrType Type, flags ImmutableArray[uint8]) ImmutableArray[uint8] {
+        let ReemitNullableOuter = func(clrType Type, flags ImmutableArray[uint8]) ImmutableArray[uint8] {
             let annotated = NullabilityAnnotatedTypeSymbol(TypeSymbol.FromClrType(clrType), flags)
             return NullableFlagsBuilder.Build(NullableTypeSymbol.Get(annotated))
         }
@@ -694,7 +694,7 @@ public static class Sample
 
     @Fact
     func FlattenedLongTuples_EmitEveryPhysicalRestPlaceholder() {
-        let AssertTuple = func (arity int32, expected []uint8) {
+        let AssertTuple = func(arity int32, expected []uint8) {
             let elements = Enumerable
                 .Range(0, arity)
                 .Select(

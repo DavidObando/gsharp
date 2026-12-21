@@ -1109,13 +1109,14 @@ partial data class Point(X int32) {
                         let typeParameters = if method.ContainingType.TypeParameters.Length == 0 {
                             string.Empty
                         } else {
-                            "<" + string.Join(
-                                ", ",
-                                method
-                                    .ContainingType
-                                    .TypeParameters
-                                    .Select((parameter ITypeParameterSymbol) -> parameter.Name)
-                            ) +
+                            "<" +
+                                string.Join(
+                                    ", ",
+                                    method
+                                        .ContainingType
+                                        .TypeParameters
+                                        .Select((parameter ITypeParameterSymbol) -> parameter.Name)
+                                ) +
                                 ">"
                         }
                         builder
@@ -1173,11 +1174,9 @@ partial class P {
 
         private func CountOccurrences(text string, value string) int32 {
             var count = 0
-            for var index = text.IndexOf(value, StringComparison.Ordinal); index >= 0; index = text.IndexOf(
-                value,
-                index + value.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = text.IndexOf(value, StringComparison.Ordinal);
+                index >= 0;
+                index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

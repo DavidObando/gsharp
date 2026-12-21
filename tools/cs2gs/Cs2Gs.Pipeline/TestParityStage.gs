@@ -618,9 +618,9 @@ stderr:
             let counted = HashSet[string](StringComparer.OrdinalIgnoreCase)
             var facts = 0
             for file in context.EmittedFiles {
-                if file.IsFromReferencedProject || string.IsNullOrEmpty(file.CsFilePath) || !counted.Add(
-                    file.CsFilePath
-                ) ||
+                if file.IsFromReferencedProject ||
+                    string.IsNullOrEmpty(file.CsFilePath) ||
+                    !counted.Add(file.CsFilePath) ||
                     (file.GeneratedSource == nil && !File.Exists(file.CsFilePath)) {
                     continue
                 }
@@ -655,15 +655,14 @@ stderr:
         /// class only through its closures. Anything uncertain is left uncounted so
         /// the bound stays a bound.
         private func IsDiscoverableTestClass(type TypeDeclarationSyntax) bool -> type.TypeParameterList == nil &&
-            type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) && !type.Modifiers.Any(
-            (m SyntaxToken) -> m.IsKind(SyntaxKind.AbstractKeyword)
-        ) &&
+            type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) &&
+            !type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.AbstractKeyword)) &&
             !type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.StaticKeyword))
 
         private func HasFactAttribute(method MethodDeclarationSyntax) bool -> method
             .AttributeLists
             .SelectMany(
-                func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                func(list AttributeListSyntax) IEnumerable[AttributeSyntax] {
                     return list.Attributes
                 }
             )
@@ -676,20 +675,19 @@ stderr:
                 }
             )
             .Any(
-                (name string) -> string.Equals(name, "Fact", StringComparison.Ordinal) || string.Equals(
-                    name,
-                    "FactAttribute",
-                    StringComparison.Ordinal
-                )
+                (name string) -> string.Equals(name, "Fact", StringComparison.Ordinal) ||
+                    string.Equals(name, "FactAttribute", StringComparison.Ordinal)
             )
 
         private func IsStdoutEligible(context StageExecutionContext) bool -> context.App.TargetKind == TargetKind.Exe &&
-            !string.IsNullOrEmpty(context.App.StdoutGolden) && File.Exists(context.App.StdoutGolden)
+            !string.IsNullOrEmpty(context.App.StdoutGolden) &&
+            File.Exists(context.App.StdoutGolden)
 
         private func IsLibraryEligible(context StageExecutionContext) bool -> !string.IsNullOrEmpty(
             context.App.TestsProjectPath
         ) &&
-            File.Exists(context.App.TestsProjectPath) && !string.IsNullOrEmpty(context.App.TestsBaselinePath) &&
+            File.Exists(context.App.TestsProjectPath) &&
+            !string.IsNullOrEmpty(context.App.TestsBaselinePath) &&
             File.Exists(context.App.TestsBaselinePath)
 
         /// Issue #3501: this app's mirrored-test budget, derived from the number of
@@ -752,16 +750,14 @@ stderr:
                     []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
                     StringSplitOptions.RemoveEmptyEntries
                 )
-            return declaredTestProject || testPackage || projectName.EndsWith(
-                ".Tests",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                projectName.EndsWith(".Test", StringComparison.OrdinalIgnoreCase) || segments.Any(
-                (segment string) -> segment.Equals("tests", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                    "test",
-                    StringComparison.OrdinalIgnoreCase
+            return declaredTestProject ||
+                testPackage ||
+                projectName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase) ||
+                projectName.EndsWith(".Test", StringComparison.OrdinalIgnoreCase) ||
+                segments.Any(
+                    (segment string) -> segment.Equals("tests", StringComparison.OrdinalIgnoreCase) ||
+                        segment.Equals("test", StringComparison.OrdinalIgnoreCase)
                 )
-            )
         }
 
         private async func TranslateProjectAsync(

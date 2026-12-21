@@ -65,7 +65,8 @@ internal shared class CrossAssemblyDefinitionResolver {
         if type == nil || type.AssemblyPath is not{} assemblyPath || assemblyPath.Length == 0 {
             return false
         }
-        if workspace != nil && workspace.TryGetProjectByOutputAssembly(assemblyPath, out var siblingProject) &&
+        if workspace != nil &&
+            workspace.TryGetProjectByOutputAssembly(assemblyPath, out var siblingProject) &&
             TryResolveTypeInSiblingProject(siblingProject, type.MetadataFullName, out location) {
             return true
         }
@@ -77,11 +78,8 @@ internal shared class CrossAssemblyDefinitionResolver {
         if TryResolveTypeBySourceSearch(assemblyPath, type.SimpleName, out location) {
             return true
         }
-        if type.MetadataToken != 0 && PdbSourceLocator.TryGetTypeSourceLocation(
-            assemblyPath,
-            type.MetadataToken,
-            out var pdbLocation
-        ) {
+        if type.MetadataToken != 0 &&
+            PdbSourceLocator.TryGetTypeSourceLocation(assemblyPath, type.MetadataToken, out var pdbLocation) {
             location = ToLocation(pdbLocation)
             return true
         }
@@ -101,10 +99,9 @@ internal shared class CrossAssemblyDefinitionResolver {
         if declaringType?.AssemblyPath is not{} assemblyPath || assemblyPath.Length == 0 {
             return false
         }
-        if workspace != nil && declaringType != nil && workspace.TryGetProjectByOutputAssembly(
-            assemblyPath,
-            out var siblingProject
-        ) {
+        if workspace != nil &&
+            declaringType != nil &&
+            workspace.TryGetProjectByOutputAssembly(assemblyPath, out var siblingProject) {
             let resolvedSibling = switch member.Kind {
                 case ImportedMemberKind.Method: TryResolveMethodInSiblingProject(
                     siblingProject,
@@ -152,11 +149,8 @@ internal shared class CrossAssemblyDefinitionResolver {
             case ImportedMemberKind.Property or ImportedMemberKind.Event: member.AccessorMetadataToken
             default: default(int32?)
         }
-        if pdbMethodToken is {} token && PdbSourceLocator.TryGetMethodSourceLocation(
-            assemblyPath,
-            token,
-            out var pdbLocation
-        ) {
+        if pdbMethodToken is {} token &&
+            PdbSourceLocator.TryGetMethodSourceLocation(assemblyPath, token, out var pdbLocation) {
             location = ToLocation(pdbLocation)
             return true
         }
@@ -264,7 +258,8 @@ internal shared class CrossAssemblyDefinitionResolver {
         // a return/field type token, then the member name, then `(` (method), `<` (generic method),
         // `{` (property), `=` (expression body / field init), or `;` (field / abstract member).
         let memberRegex = Regex(
-            "(?m)^[ \\t]*(?:\\[[^\\]]*\\][ \\t]*)*(?:[\\w.<>\\[\\],?]+[ \\t]+)+" + Regex.Escape(memberName) +
+            "(?m)^[ \\t]*(?:\\[[^\\]]*\\][ \\t]*)*(?:[\\w.<>\\[\\],?]+[ \\t]+)+" +
+                Regex.Escape(memberName) +
                 "[ \\t]*(?:<[^>]*>)?[ \\t]*[({=;]"
         )
         for sourceFile in EnumerateProjectSources(projectDirectory) {
@@ -305,11 +300,8 @@ internal shared class CrossAssemblyDefinitionResolver {
         while !string.IsNullOrEmpty(directory) {
             let leaf = Path.GetFileName(directory)
             let parent = Path.GetDirectoryName(directory)
-            if string.Equals(leaf, "obj", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                leaf,
-                "bin",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if string.Equals(leaf, "obj", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(leaf, "bin", StringComparison.OrdinalIgnoreCase) {
                 return parent
             }
             directory = parent
@@ -410,11 +402,8 @@ internal shared class CrossAssemblyDefinitionResolver {
                 .Methods
                 .Concat(structSymbol.StaticMethods)
                 .Where(
-                    (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
-                        fs.Name,
-                        methodName,
-                        StringComparison.Ordinal
-                    )
+                    (fs FunctionSymbol) -> fs.Declaration != nil &&
+                        string.Equals(fs.Name, methodName, StringComparison.Ordinal)
                 )
                 .ToArray()
             let best = SelectMatchingMethod(candidates, parameterCount) ?? candidates.FirstOrDefault()
@@ -426,11 +415,8 @@ internal shared class CrossAssemblyDefinitionResolver {
         if TryFindInterfaceSymbol(compilation, declaringMetadataName, out var interfaceSymbol) &&
             interfaceSymbol != nil {
             let match = interfaceSymbol.Methods.FirstOrDefault(
-                (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
-                    fs.Name,
-                    methodName,
-                    StringComparison.Ordinal
-                )
+                (fs FunctionSymbol) -> fs.Declaration != nil &&
+                    string.Equals(fs.Name, methodName, StringComparison.Ordinal)
             )
             if match?.Declaration != nil {
                 location = ToLocation(match.Declaration!!.Identifier)
@@ -459,11 +445,8 @@ internal shared class CrossAssemblyDefinitionResolver {
             .Properties
             .Concat(structSymbol.StaticProperties)
             .FirstOrDefault(
-                (p PropertySymbol) -> p.Declaration != nil && string.Equals(
-                    p.Name,
-                    propertyName,
-                    StringComparison.Ordinal
-                )
+                (p PropertySymbol) -> p.Declaration != nil &&
+                    string.Equals(p.Name, propertyName, StringComparison.Ordinal)
             )
         if property?.Declaration != nil {
             location = ToLocation(property.Declaration!!.Identifier)

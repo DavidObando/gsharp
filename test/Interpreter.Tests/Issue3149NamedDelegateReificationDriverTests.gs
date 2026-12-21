@@ -419,14 +419,15 @@ Probe.Run()`)
                 default(string?)
             }
             if !string.Equals(inspection.ActualDefinition, expectedDefinition, StringComparison.Ordinal) ||
-                !string.Equals(inspection.ActualArgument, expectedArgument, StringComparison.Ordinal) || !object.Equals(
-                inspection.InvocationResult,
-                if generic {
-                    24
-                } else {
-                    13
-                }
-            ) ||
+                !string.Equals(inspection.ActualArgument, expectedArgument, StringComparison.Ordinal) ||
+                !object.Equals(
+                    inspection.InvocationResult,
+                    if generic {
+                        24
+                    } else {
+                        13
+                    }
+                ) ||
                 inspection.Error != nil {
                 failures.Add("delegate inspection failed:" + (`
   expected type: ` + "$expectedDefinition") + (`
@@ -477,11 +478,8 @@ Probe.Run()`)
         ) {
             let actualOutput = StripDiagnosticNoise(result.StandardOutput)
             let actualError = StripDiagnosticNoise(result.StandardError)
-            if result.ExitCode != 0 || !string.Equals(
-                Normalize(actualOutput),
-                expectedOutput,
-                StringComparison.Ordinal
-            ) ||
+            if result.ExitCode != 0 ||
+                !string.Equals(Normalize(actualOutput), expectedOutput, StringComparison.Ordinal) ||
                 actualError.Length != 0 {
                 failures.Add("$name failed:" + (`
   exit: ` + "${result.ExitCode}") + (`

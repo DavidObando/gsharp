@@ -643,22 +643,18 @@ import System.Diagnostics.CodeAnalysis
 import Issue4292.ScopedIdentity`
         Assert.Single(
             BindWithReferences(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "INTERFACE",
-                    "ILookalikeScoped",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("INTERFACE", "ILookalikeScoped", StringComparison.Ordinal),
                 contracts.Paths
             ),
             (d Diagnostic) -> d.Id == "GS0590"
         )
         Assert.Single(
             BindWithReferences(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "INTERFACE",
-                    "IRuntimeScoped",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("INTERFACE", "IRuntimeScoped", StringComparison.Ordinal),
                 contracts.Paths
             ),
             (d Diagnostic) -> d.Id == "GS0590"
@@ -670,7 +666,7 @@ import Issue4292.ScopedIdentity`
         var lookalikeDirectory = string.Empty
         var contractsDirectory = string.Empty
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Issue4292ScopedRefIdentityContracts(
                     (lookalike string, contracts string) -> {
                         lookalikeDirectory = lookalike
@@ -739,21 +735,17 @@ import System.Diagnostics.CodeAnalysis
 import Issue4292.Contracts`
         Assert.Empty(
             BindWithFixtures(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "$$INTERFACE$$",
-                    "IGetterIndexer",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("$$INTERFACE$$", "IGetterIndexer", StringComparison.Ordinal),
                 contracts
             )
         )
         Assert.Single(
             BindWithFixtures(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "$$INTERFACE$$",
-                    "IUnannotatedIndexer",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("$$INTERFACE$$", "IUnannotatedIndexer", StringComparison.Ordinal),
                 contracts
             ),
             (d Diagnostic) -> d.Id == "GS0590"

@@ -43,11 +43,8 @@ internal class MetadataSignatureDecoder : ISignatureTypeProvider[TypeSymbol, Met
             return genericType
         }
         // The canonical form: every construction of System.Nullable`1 is the nullable symbol.
-        if typeArguments.Length == 1 && module.Set.IsWellKnown(
-            definition.Module,
-            definition.Handle,
-            SpecialType.Nullable
-        ) {
+        if typeArguments.Length == 1 &&
+            module.Set.IsWellKnown(definition.Module, definition.Handle, SpecialType.Nullable) {
             return NullableTypeSymbol.Get(typeArguments[0])
         }
         return module.Set.GetConstructed(definition, typeArguments)

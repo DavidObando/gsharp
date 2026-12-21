@@ -69,7 +69,7 @@ open class Issue4219GenericLocalRecursionTests {
                     )
                 )
                 .ToDictionary(
-                    func (pair(Handle MethodDefinitionHandle, Method MethodDefinition)) string {
+                    func(pair(Handle MethodDefinitionHandle, Method MethodDefinition)) string {
                         return reader.GetString(pair.Item2.Name)
                     }
                 )

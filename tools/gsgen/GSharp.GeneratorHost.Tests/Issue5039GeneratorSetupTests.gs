@@ -503,10 +503,8 @@ func Test(app IEndpointRouteBuilder) {
         }
         Assert.Contains(
             generated,
-            (text string) -> text.Contains("prop Second ", StringComparison.Ordinal) && text.Contains(
-                secondValue,
-                StringComparison.Ordinal
-            )
+            (text string) -> text.Contains("prop Second ", StringComparison.Ordinal) &&
+                text.Contains(secondValue, StringComparison.Ordinal)
         )
     }
 
@@ -757,7 +755,8 @@ func Test(app IEndpointRouteBuilder) {
                 .Replace(
                     "var inputs =",
                     "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
-                        SymbolDisplay.FormatLiteral(helper, true) + " } })) { child.WaitForExit(); } var inputs ="
+                        SymbolDisplay.FormatLiteral(helper, true) +
+                        " } })) { child.WaitForExit(); } var inputs ="
                 ),
             generator,
             "Generator"
@@ -787,7 +786,8 @@ func Test(app IEndpointRouteBuilder) {
                     "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
                         SymbolDisplay.FormatLiteral(helper, true) +
                         " } })) { System.IO.File.WriteAllText(" +
-                        SymbolDisplay.FormatLiteral(pidFile, true) + ", child.Id.ToString()); } var inputs ="
+                        SymbolDisplay.FormatLiteral(pidFile, true) +
+                        ", child.Id.ToString()); } var inputs ="
                 ),
             generator,
             "Generator"

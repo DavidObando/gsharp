@@ -169,7 +169,7 @@ public static class NativeConsumer
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
                 let methods = images.Select(
-                    func (image Assembly) []MethodInfo {
+                    func(image Assembly) []MethodInfo {
                         return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
                             BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
                         )
@@ -665,7 +665,7 @@ public static class NativeConsumer {
     func WithProducts_DeletesWorkspaceAfterAssertions(failAssertion bool) {
         var workspace string? = nil
         let expected = InvalidOperationException("cleanup witness")
-        let Run = func () {
+        let Run = func() {
             WithProducts(
                 (native string, emitted string, consumer CSharpFixture) -> {
                     workspace = Path.GetDirectoryName(Path.GetDirectoryName(native))
@@ -782,7 +782,7 @@ public static class NativeConsumer
                         )
                 )
                 for var index = 0; index < nativeParameters.Length; index++ {
-                    let Attributes = func (parameter ParameterInfo) []string {
+                    let Attributes = func(parameter ParameterInfo) []string {
                         return parameter
                             .GetCustomAttributesData()
                             .Where(
@@ -795,14 +795,16 @@ public static class NativeConsumer
                             )
                             .Select(
                                 (attribute CustomAttributeData) -> (
-                                    attribute.AttributeType.FullName + ":" + string.Join(
-                                        ",",
-                                        attribute.ConstructorArguments.Select(
-                                            (argument CustomAttributeTypedArgument) -> FormatAttributeArgument(
-                                                argument.Value
+                                    attribute.AttributeType.FullName +
+                                        ":" +
+                                        string.Join(
+                                            ",",
+                                            attribute.ConstructorArguments.Select(
+                                                (argument CustomAttributeTypedArgument) -> FormatAttributeArgument(
+                                                    argument.Value
+                                                )
                                             )
-                                        )
-                                    ) +
+                                        ) +
                                         ":" +
                                         string.Join(
                                             ",",

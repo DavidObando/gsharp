@@ -473,10 +473,10 @@ partial class CSharpToGSharpTranslator {
             entryPoint.DeclaringSyntaxReferences.Length > 0 &&
             entryPoint.DeclaringSyntaxReferences[0].SyntaxTree == root.SyntaxTree &&
             entryPoint.DeclaringSyntaxReferences[0].GetSyntax() is Microsoft
-            .CodeAnalysis
-            .CSharp
-            .Syntax
-            .CompilationUnitSyntax
+                .CodeAnalysis
+                .CSharp
+                .Syntax
+                .CompilationUnitSyntax
         let members = List[GNode]()
         let trailingStatements = List[GNode]()
         if hasNativeTopLevelStatements {
@@ -597,7 +597,8 @@ partial class CSharpToGSharpTranslator {
             // binding whichever came first (now GS0547). The reference is G#'s;
             // the Roslyn namespace it was translated away from must not be
             // imported at all.
-            if this.analyzerApiMode && RoslynAnalyzerApiMap.IsRoslynNamespace(importName) &&
+            if this.analyzerApiMode &&
+                RoslynAnalyzerApiMap.IsRoslynNamespace(importName) &&
                 !RoslynAnalyzerApiMap.TryMapNamespace(importName, out importName) {
                 continue
             }
@@ -715,7 +716,7 @@ partial class CSharpToGSharpTranslator {
                 .DescendantNodes()
                 .OfType[BaseNamespaceDeclarationSyntax]()
                 .SelectMany(
-                    func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                    func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
                         return n.Usings
                     }
                 )
@@ -727,7 +728,7 @@ partial class CSharpToGSharpTranslator {
                     .DescendantNodes()
                     .OfType[BaseNamespaceDeclarationSyntax]()
                     .SelectMany(
-                        func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                        func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
                             return n.Usings
                         }
                     )
@@ -2030,7 +2031,8 @@ partial class CSharpToGSharpTranslator {
                     // itself, and it may carry type arguments (`Outer<Box>.Inner` names `Box`
                     // through the CONTAINING type's arguments, not Inner's own).
                     for var current INamedTypeSymbol? = named; current != nil; current = current!!.ContainingType {
-                        if !liftedDelegate && SymbolEqualityComparer.Default.Equals(current.ContainingType, owner) &&
+                        if !liftedDelegate &&
+                            SymbolEqualityComparer.Default.Equals(current.ContainingType, owner) &&
                             current.DeclaredAccessibility == Accessibility.Private {
                             return true
                         }
@@ -2282,7 +2284,9 @@ partial class CSharpToGSharpTranslator {
                     !NamespaceBelongsToPackage(type?.ContainingNamespace, packageFilter, includeGlobalNamespace) {
                     continue
                 }
-                if !preservePartialParts && type != nil && partialTypeParts.TryGetValue(type, out var parts) &&
+                if !preservePartialParts &&
+                    type != nil &&
+                    partialTypeParts.TryGetValue(type, out var parts) &&
                     (parts[0].SyntaxTree != declaration.SyntaxTree || parts[0].Span != declaration.Span) {
                     continue
                 }
@@ -2297,10 +2301,11 @@ partial class CSharpToGSharpTranslator {
                 trees.Add(declaration.SyntaxTree)
                 let model = TranslationContext.GetEffectiveSemanticModel(context.Compilation, declaration.SyntaxTree)
                 let type INamedTypeSymbol? = model.GetDeclaredSymbol(declaration)
-                let isFlattenedEntry = type != nil && SymbolEqualityComparer.Default.Equals(
-                    type.OriginalDefinition,
-                    flattenedEntryType?.OriginalDefinition
-                )
+                let isFlattenedEntry = type != nil &&
+                    SymbolEqualityComparer.Default.Equals(
+                        type.OriginalDefinition,
+                        flattenedEntryType?.OriginalDefinition
+                    )
                 if isFlattenedEntry {
                     continue
                 }
@@ -2380,7 +2385,7 @@ partial class CSharpToGSharpTranslator {
                     .DescendantNodes()
                     .OfType[BaseNamespaceDeclarationSyntax]()
                     .SelectMany(
-                        func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                        func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
                             return n.Usings
                         }
                     )
@@ -2415,9 +2420,7 @@ partial class CSharpToGSharpTranslator {
                                 .DescendantNodes()
                                 .OfType[BaseNamespaceDeclarationSyntax]()
                                 .SelectMany(
-                                    func (declaration BaseNamespaceDeclarationSyntax) IEnumerable[
-                                        UsingDirectiveSyntax
-                                    ] {
+                                    func(declaration BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
                                         return declaration.Usings
                                     }
                                 )

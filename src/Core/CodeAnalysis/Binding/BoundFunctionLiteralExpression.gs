@@ -168,7 +168,8 @@ class BoundFunctionLiteralExpression : BoundExpression {
         capturedVariables ImmutableArray[VariableSymbol],
         closedFirstArgument BoundExpression?
     ) BoundFunctionLiteralExpression {
-        if object.ReferenceEquals(body, Body) && capturedVariables.SequenceEqual(CapturedVariables) &&
+        if object.ReferenceEquals(body, Body) &&
+            capturedVariables.SequenceEqual(CapturedVariables) &&
             object.ReferenceEquals(closedFirstArgument, ClosedFirstArgument) {
             return this
         }

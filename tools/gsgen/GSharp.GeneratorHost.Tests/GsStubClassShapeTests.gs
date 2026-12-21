@@ -602,19 +602,20 @@ class Plain {
                 .DiagnosticSeverity
                 .Error
         )
-        let baseSymbol = compilation.GetTypeByMetadataName("App.Base") ?? compilation.GetTypeByMetadataName(
-            "App.Base`2"
-        )
+        let baseSymbol = compilation.GetTypeByMetadataName("App.Base") ??
+            compilation.GetTypeByMetadataName("App.Base`2")
         Assert.NotNull(baseSymbol)
         let actualBaseConstructors = string.Join(
             ";",
             baseSymbol!!
                 .InstanceConstructors
                 .Select(
-                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() + "(" + string.Join(
-                        ",",
-                        constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
-                    ) +
+                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() +
+                        "(" +
+                        string.Join(
+                            ",",
+                            constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
+                        ) +
                         ")"
                 )
                 .OrderBy((signature string) -> signature, StringComparer.Ordinal)
@@ -627,10 +628,12 @@ class Plain {
             symbol!!
                 .InstanceConstructors
                 .Select(
-                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() + "(" + string.Join(
-                        ",",
-                        constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
-                    ) +
+                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() +
+                        "(" +
+                        string.Join(
+                            ",",
+                            constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
+                        ) +
                         ")"
                 )
                 .OrderBy((signature string) -> signature, StringComparer.Ordinal)

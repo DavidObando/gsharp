@@ -86,7 +86,7 @@ class Issue3723PolishConvergenceTests {
             emittedAssemblyPath: "app.dll"
         )
         var recompiles = 0
-        let Recompile = func () SdkCompileResult {
+        let Recompile = func() SdkCompileResult {
             recompiles++
             return SdkCompileResult.Completed(
                 1,
@@ -107,7 +107,7 @@ class Issue3723PolishConvergenceTests {
         using let workspace = Issue3723PolishConvergenceTests.PolishWorkspace()
         let file = workspace.WriteFile("Stale.gs", "let a = b")
         var recompiles = 0
-        let Recompile = func () SdkCompileResult {
+        let Recompile = func() SdkCompileResult {
             recompiles++
             return SdkCompileResult.Completed(0, nil, Array.Empty[GscDiagnostic](), "app.dll")
         }

@@ -184,10 +184,8 @@ internal class SlotPlanner {
             // after MethodDef planning, so discover their lambdas here.
             let allInstanceInitializerPathsArePlanned = this.AllInstanceInitializerPathsArePlanned(type)
             for field in type.Fields {
-                if !allInstanceInitializerPathsArePlanned && type.InstanceFieldInitializers.TryGetValue(
-                    field,
-                    out var initializer
-                ) {
+                if !allInstanceInitializerPathsArePlanned &&
+                    type.InstanceFieldInitializers.TryGetValue(field, out var initializer) {
                     collector.Visit(initializer)
                 }
             }
@@ -449,7 +447,8 @@ internal class SlotPlanner {
             // Issue #191: top-level globals are emitted as static fields on
             // <Program>; do not allocate a local slot for them when they
             // appear nested inside a switch arm / scope.
-            if node.ConstantValue == nil && !this.locals.ContainsKey(node.Variable) &&
+            if node.ConstantValue == nil &&
+                !this.locals.ContainsKey(node.Variable) &&
                 !(node.Variable is GlobalVariableSymbol gv && this.cache.GlobalFieldDefs.ContainsKey(gv)) {
                 this.locals[node.Variable] = this.localTypes.Count
                 // Issue #491 (ADR-0060 follow-up): a ref-aliasing local's IL slot
@@ -804,7 +803,8 @@ internal class SlotPlanner {
 
         private func IsSystemFuncOrActionName(fullName string?) bool -> fullName != nil &&
             (
-                fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
+                fullName == "System.Action" ||
+                    fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
                     fullName.StartsWith("System.Func`", StringComparison.Ordinal)
             )
 
@@ -884,7 +884,8 @@ internal class SlotPlanner {
                     UnwrapDelegateTarget(eventType)
                 ) ??
                     UnwrapDelegateTarget(eventType)
-                if targetType is DelegateTypeSymbol || MethodBodyHandleQueries.IsHandleBackedDelegateType(targetType) ||
+                if targetType is DelegateTypeSymbol ||
+                    MethodBodyHandleQueries.IsHandleBackedDelegateType(targetType) ||
                     (targetType is ImportedTypeSymbol imported && ClrTypeUtilities.IsDelegateType(imported.Type)) {
                     this.VisitExpression(node.Receiver)
                     this.VisitLambdaWithTarget(literal, targetType)
@@ -1213,9 +1214,8 @@ internal class SlotPlanner {
             }
             // Pointer field syntax unwraps `*p` before emit. Cache the pointer
             // operand itself so both the field read and write reuse one value.
-            if receiver is BoundDereferenceExpression dereference && TypeSymbol.IsUnmanagedPointer(
-                dereference.Operand.Type
-            ) {
+            if receiver is BoundDereferenceExpression dereference &&
+                TypeSymbol.IsUnmanagedPointer(dereference.Operand.Type) {
                 this.sink.Add(dereference.Operand)
                 return
             }
@@ -1223,9 +1223,8 @@ internal class SlotPlanner {
             // caching the field value would turn the write into a temp-local
             // mutation. Cache the side-effecting owner instead, then let
             // EmitFieldAddress rebuild the same address for read and write.
-            if receiver is BoundFieldAccessExpression fieldAccess && ReflectionMetadataEmitter.IsValueTypeSymbol(
-                receiver.Type
-            ) &&
+            if receiver is BoundFieldAccessExpression fieldAccess &&
+                ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) &&
                 !this.needsRvalueReceiverSpill(receiver, this.function, this.locals, false) {
                 if fieldAccess.Receiver != nil {
                     this.AddIfCompoundReused(fieldAccess.Receiver, value)
@@ -1640,7 +1639,8 @@ internal class SlotPlanner {
             ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
                 target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
                 EmitMetadataHelpers.IsImportedOrBuiltInValueType(fromUnderlying) &&
-                EmitMetadataHelpers.IsImportedOrBuiltInValueType(toUnderlying) && fromUnderlying != toUnderlying
+                EmitMetadataHelpers.IsImportedOrBuiltInValueType(toUnderlying) &&
+                fromUnderlying != toUnderlying
         }
     }
 

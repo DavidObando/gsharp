@@ -93,10 +93,8 @@ open class EmitDeterminismRegressionTests {
             )
             Assert.True(
                 result.Success,
-                "Compilation of '$fileName' failed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "Compilation of '$fileName' failed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             return HashEmittedContent(peStream.ToArray())
         }

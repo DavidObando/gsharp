@@ -112,10 +112,8 @@ class ImportedFunctionSymbol : Symbol {
     /// @param parameterIndex The zero-based metadata parameter index.
     /// @returns The parameter type, including its declared nullability.
     internal func GetParameterType(parameterIndex int32) TypeSymbol -> MemberLookup.GetClrMethodParameterTypeSymbol(
-        SignatureReceiver ?? ImportedTypeSymbol.GetWithoutNullability(
-            ImportedClass.ClassType,
-            NullabilityFreeReason.TypeStructure
-        ),
+        SignatureReceiver ??
+            ImportedTypeSymbol.GetWithoutNullability(ImportedClass.ClassType, NullabilityFreeReason.TypeStructure),
         Method,
         parameterIndex,
         MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(Method, SignatureMethodTypeArguments)
@@ -134,10 +132,8 @@ class ImportedFunctionSymbol : Symbol {
 
     /// Gets the logical G# return type: for a suspending method the awaited `R` (or `void`), otherwise
     /// (cref:Type).
-    prop LogicalReturnType TypeSymbol -> if IsSuspending && AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
-        Type,
-        out var awaited
-    ) {
+    prop LogicalReturnType TypeSymbol -> if IsSuspending &&
+        AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(Type, out var awaited) {
         awaited
     } else {
         Type

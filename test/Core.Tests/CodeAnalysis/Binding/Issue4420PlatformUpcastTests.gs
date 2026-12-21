@@ -58,10 +58,8 @@ open class Issue4420PlatformUpcastTests {
         let diagnostics = CompileErrors(library, "Console.WriteLine(" + call + ")")
         Assert.True(
             diagnostics.Any(
-                (d string) -> d.StartsWith("GS0154", StringComparison.Ordinal) || d.StartsWith(
-                    "GS0155",
-                    StringComparison.Ordinal
-                )
+                (d string) -> d.StartsWith("GS0154", StringComparison.Ordinal) ||
+                    d.StartsWith("GS0155", StringComparison.Ordinal)
             ),
             string.Join(" / ", diagnostics)
         )
@@ -90,7 +88,7 @@ for s in Ob.Strings() {
 }
 Console.WriteLine(TakeRo(checked))`
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, bridge)
             }
         )

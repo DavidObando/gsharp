@@ -78,7 +78,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
     }
 
     internal func WithTypes(leftType TypeSymbol, rightType TypeSymbol, resultType TypeSymbol) BoundBinaryOperator ->
-    if object.ReferenceEquals(leftType, LeftType) && object.ReferenceEquals(rightType, RightType) &&
+    if object.ReferenceEquals(leftType, LeftType) &&
+        object.ReferenceEquals(rightType, RightType) &&
         object.ReferenceEquals(resultType, Type) {
         this
     } else {
@@ -206,7 +207,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // a table would add indirection without reducing duplication.
             if (syntaxKind == SyntaxKind.EqualsEqualsToken || syntaxKind == SyntaxKind.BangEqualsToken) &&
                 leftType.StripTopLevelPlatform() is TypeParameterSymbol ltp &&
-                ltp == rightType.StripTopLevelPlatform() && ltp.Constraint == TypeParameterConstraint.Comparable {
+                ltp == rightType.StripTopLevelPlatform() &&
+                ltp.Constraint == TypeParameterConstraint.Comparable {
                 let cmpKind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                     BoundBinaryOperatorKind.Equals
                 } else {
@@ -420,9 +422,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     }
                 }
             }
-            if leftType.TryGetStatedNullableUnderlying(out var lN) && rightType.TryGetStatedNullableUnderlying(
-                out var rN
-            ) &&
+            if leftType.TryGetStatedNullableUnderlying(out var lN) &&
+                rightType.TryGetStatedNullableUnderlying(out var rN) &&
                 leftType == rightType &&
                 StatementBinderHandleQueries.IsImportedOrBuiltInValueType(lN) {
                 let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lN, rN)
@@ -435,9 +436,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     return BoundBinaryOperator(syntaxKind, underlyingOp.Kind, leftType, rightType, liftedResult)
                 }
             }
-            if leftType.TryGetStatedNullableUnderlying(out var lHet) && rightType.TryGetStatedNullableUnderlying(
-                out var rHet
-            ) &&
+            if leftType.TryGetStatedNullableUnderlying(out var lHet) &&
+                rightType.TryGetStatedNullableUnderlying(out var rHet) &&
                 leftType != rightType &&
                 StatementBinderHandleQueries.IsImportedOrBuiltInValueType(lHet) &&
                 StatementBinderHandleQueries.IsImportedOrBuiltInValueType(rHet) {
@@ -702,9 +702,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // needed (or even expressible in a way that changes the CLR
             // storage: an interface reference is nullable at the CLR layer
             // regardless of the G# static-nullability annotation).
-            if nullableOrUnderlying is InterfaceSymbol || MetadataTypeSymbolQueries.IsImportedInterface(
-                nullableOrUnderlying
-            ) {
+            if nullableOrUnderlying is InterfaceSymbol ||
+                MetadataTypeSymbolQueries.IsImportedInterface(nullableOrUnderlying) {
                 return true
             }
             // Issue #2354 follow-up: a non-nullable G# `class` (as opposed to a

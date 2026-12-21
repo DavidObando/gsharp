@@ -38,18 +38,12 @@ internal shared class EmitMetadataHelpers {
             return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(cmd.Definition, expectedFullName)
         }
         if bare is ImportedTypeSymbol imp {
-            return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(imp.Type.Assembly) && string.Equals(
-                imp.Type.FullName,
-                expectedFullName,
-                StringComparison.Ordinal
-            )
+            return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(imp.Type.Assembly) &&
+                string.Equals(imp.Type.FullName, expectedFullName, StringComparison.Ordinal)
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) {
-            return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(legacyClr.Assembly) && string.Equals(
-                legacyClr.FullName,
-                expectedFullName,
-                StringComparison.Ordinal
-            )
+            return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(legacyClr.Assembly) &&
+                string.Equals(legacyClr.FullName, expectedFullName, StringComparison.Ordinal)
         }
         return false
     }
@@ -93,9 +87,8 @@ internal shared class EmitMetadataHelpers {
         if bare is ImportedTypeSymbol imp {
             return ClrTypeUtilities.IsByRefLike(imp.Type)
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) && ClrTypeUtilities.IsByRefLike(
-            legacyClr
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) &&
+            ClrTypeUtilities.IsByRefLike(legacyClr)
     }
 
     /// Tells whether [`type`](paramref) is a handle-backed or legacy imported value type.

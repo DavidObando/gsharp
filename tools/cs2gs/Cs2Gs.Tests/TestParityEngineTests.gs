@@ -43,7 +43,7 @@ open class TestParityEngineTests {
     @Fact
     func BaselineOracle_Parse_RejectsMalformedJson() {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return BaselineTestsOracle.Parse("{ this is not json")
             }
         )

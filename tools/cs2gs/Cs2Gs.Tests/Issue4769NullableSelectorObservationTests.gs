@@ -174,7 +174,7 @@ namespace Issue4769
             assertMetadata: (assembly Assembly) -> {
                 let selector = Assert.Single(
                     assembly.GetTypes().SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods()
                         }
                     ),

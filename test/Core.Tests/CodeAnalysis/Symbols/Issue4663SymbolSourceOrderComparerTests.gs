@@ -34,7 +34,7 @@ open class Issue4663SymbolSourceOrderComparerTests {
             let constructors = bound
                 .Structs
                 .SelectMany(
-                    func (s StructSymbol) IEnumerable[ConstructorSymbol] {
+                    func(s StructSymbol) IEnumerable[ConstructorSymbol] {
                         return s.ExplicitConstructors
                     }
                 )
@@ -224,10 +224,13 @@ class Holder {
             )
         }
 
-        private func UnrelatedFunctions(count int32) string -> "package Noise4663\n" + string.Concat(
-            Enumerable.Range(0, count).Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+        private func UnrelatedFunctions(count int32) string -> "package Noise4663\n" +
+            string.Concat(
+                Enumerable
+                    .Range(0, count)
+                    .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
 `))
-        )
+            )
 
         private func AssertSourceOrder(first FunctionSymbol, second FunctionSymbol, expectedDirection int32) {
             let forward = SymbolSourceOrderComparer.Instance.Compare(first, second)

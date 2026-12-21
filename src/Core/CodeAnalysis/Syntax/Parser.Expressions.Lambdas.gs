@@ -229,10 +229,8 @@ open partial class Parser {
         if this.unsafeDepth > 0 &&
             Peek(offset + 2).Kind == SyntaxKind.IdentifierToken &&
             (
-                Peek(offset + 3).Kind == SyntaxKind.EqualsToken || SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-                    Peek(offset + 3).Kind,
-                    out _
-                )
+                Peek(offset + 3).Kind == SyntaxKind.EqualsToken ||
+                    SyntaxFacts.TryGetCompoundAssignmentBaseOperator(Peek(offset + 3).Kind, out _)
             ) {
             return false
         }

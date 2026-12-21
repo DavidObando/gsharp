@@ -658,17 +658,13 @@ internal class MetadataSymbolEmitter {
 
     private func EncodeTypeParameter(encoder SignatureTypeEncoder, tp TypeParameterSymbol, applyRemaps bool) {
         if applyRemaps && this.remaps is {} activeRemaps {
-            if activeRemaps.ActiveIteratorStateMachineRemap is {} smRemap && smRemap.TryGetValue(
-                tp,
-                out var classOrdinal
-            ) {
+            if activeRemaps.ActiveIteratorStateMachineRemap is {} smRemap &&
+                smRemap.TryGetValue(tp, out var classOrdinal) {
                 encoder.GenericTypeParameter(classOrdinal)
                 return
             }
-            if activeRemaps.ActiveLambdaMethodTypeParamRemap is {} lambdaRemap && lambdaRemap.TryGetValue(
-                tp,
-                out var lambdaMethodOrdinal
-            ) {
+            if activeRemaps.ActiveLambdaMethodTypeParamRemap is {} lambdaRemap &&
+                lambdaRemap.TryGetValue(tp, out var lambdaMethodOrdinal) {
                 encoder.GenericMethodTypeParameter(lambdaMethodOrdinal)
                 return
             }
@@ -1065,13 +1061,20 @@ internal class MetadataSymbolEmitter {
         }
 
         private func IsBuiltInValueType(type TypeSymbol) bool -> object.ReferenceEquals(type, TypeSymbol.Bool) ||
-            object.ReferenceEquals(type, TypeSymbol.Char) || object.ReferenceEquals(type, TypeSymbol.Int8) ||
-            object.ReferenceEquals(type, TypeSymbol.UInt8) || object.ReferenceEquals(type, TypeSymbol.Int16) ||
-            object.ReferenceEquals(type, TypeSymbol.UInt16) || object.ReferenceEquals(type, TypeSymbol.Int32) ||
-            object.ReferenceEquals(type, TypeSymbol.UInt32) || object.ReferenceEquals(type, TypeSymbol.Int64) ||
-            object.ReferenceEquals(type, TypeSymbol.UInt64) || object.ReferenceEquals(type, TypeSymbol.NInt) ||
-            object.ReferenceEquals(type, TypeSymbol.NUInt) || object.ReferenceEquals(type, TypeSymbol.Float32) ||
-            object.ReferenceEquals(type, TypeSymbol.Float64) || object.ReferenceEquals(type, TypeSymbol.Decimal)
+            object.ReferenceEquals(type, TypeSymbol.Char) ||
+            object.ReferenceEquals(type, TypeSymbol.Int8) ||
+            object.ReferenceEquals(type, TypeSymbol.UInt8) ||
+            object.ReferenceEquals(type, TypeSymbol.Int16) ||
+            object.ReferenceEquals(type, TypeSymbol.UInt16) ||
+            object.ReferenceEquals(type, TypeSymbol.Int32) ||
+            object.ReferenceEquals(type, TypeSymbol.UInt32) ||
+            object.ReferenceEquals(type, TypeSymbol.Int64) ||
+            object.ReferenceEquals(type, TypeSymbol.UInt64) ||
+            object.ReferenceEquals(type, TypeSymbol.NInt) ||
+            object.ReferenceEquals(type, TypeSymbol.NUInt) ||
+            object.ReferenceEquals(type, TypeSymbol.Float32) ||
+            object.ReferenceEquals(type, TypeSymbol.Float64) ||
+            object.ReferenceEquals(type, TypeSymbol.Decimal)
 
         private func IsCoreVoidDefinition(type TypeSymbol) bool -> type is MetadataTypeSymbol md &&
             md.Module.IsCoreLibrary &&

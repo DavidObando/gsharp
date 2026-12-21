@@ -113,10 +113,8 @@ r.Take(ch) + first[int32](ch) + viaLambda(2)`)
         Assert.Contains(resolved, (name string) -> name.StartsWith("<Take>d__", StringComparison.Ordinal))
         Assert.Contains(
             resolved,
-            (name string) -> name.StartsWith("<first>d__", StringComparison.Ordinal) && name.EndsWith(
-                "`1",
-                StringComparison.Ordinal
-            )
+            (name string) -> name.StartsWith("<first>d__", StringComparison.Ordinal) &&
+                name.EndsWith("`1", StringComparison.Ordinal)
         )
         Assert.Equal(3, resolved.Count)
     }

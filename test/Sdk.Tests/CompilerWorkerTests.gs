@@ -1900,9 +1900,8 @@ open class CompilerWorkerTests : IDisposable {
                 Enumerable
                     .Range(0, 16)
                     .Select(
-                        (method int32) -> "func Value$method(x int32) int32 {\nlet n0 = x + 1\n" + string.Concat(
-                            Enumerable.Range(1, 64).Select((n int32) -> "let n$n = n${n - 1} + $n\n")
-                        ) +
+                        (method int32) -> "func Value$method(x int32) int32 {\nlet n0 = x + 1\n" +
+                            string.Concat(Enumerable.Range(1, 64).Select((n int32) -> "let n$n = n${n - 1} + $n\n")) +
                             "return n63\n}\n"
                     )
             )
@@ -2222,11 +2221,8 @@ open class CompilerWorkerTests : IDisposable {
 
     @Fact
     func TargetFrameworkReferenceIdentityIsIsolated() {
-        let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".nuget",
-            "packages"
-        )
+        let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages")
         let netstandard = Path.Combine(packages, "netstandard.library", "2.0.3", "build", "netstandard2.0", "ref")
         Assert.True(Directory.Exists(netstandard), netstandard)
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { func Get() string -> \"value\" }")

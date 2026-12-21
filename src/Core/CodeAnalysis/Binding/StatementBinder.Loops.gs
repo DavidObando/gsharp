@@ -179,12 +179,8 @@ internal partial class StatementBinder {
         // ADR-0174 D3: `for v in ch` drains a channel until it is closed. Decided
         // before the enumerator probe: a channel handle has no GetEnumerator,
         // and a foreign `Channel<T>` must take the same receive path as `chan[T]`.
-        if collection.Type != TypeSymbol.Error && ChannelTypeSymbol.TryGetChannelShape(
-            collection.Type,
-            out _,
-            out _,
-            out _
-        ) {
+        if collection.Type != TypeSymbol.Error &&
+            ChannelTypeSymbol.TryGetChannelShape(collection.Type, out _, out _, out _) {
             return BindForInChannelStatement(syntax, collection, labelName, originatingSyntax, bindLoopPrelude)
         }
         if StatementBinderHandleQueries.IsGetEnumeratorAmbiguous(collection.Type) {
@@ -233,10 +229,8 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case var annotated when annotated.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                annotated,
-                out var annotatedClr
-            ) {
+            case var annotated when annotated.HasNullabilityAnnotation &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
                 if annotatedClr.IsArray && annotatedClr.GetArrayRank() == 1 {
                     iterationKind = if annotatedClr.IsSZArray {
                         ForRangeKind.Indexed
@@ -392,14 +386,15 @@ internal partial class StatementBinder {
                         ForRangeKind.PatternEnumerator
                     }
                     keyType = TypeSymbol.Int32
-                    valueType = ExpressionBinder.GetIndexElementType(imp) ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        Invariant.Required(
-                            impClr.GetElementType(),
-                            "a single-dimensional CLR array has an element type",
-                            expression: "impClr.GetElementType()"
-                        ),
-                        NullabilityFreeReason.TypeStructure
-                    )
+                    valueType = ExpressionBinder.GetIndexElementType(imp) ??
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            Invariant.Required(
+                                impClr.GetElementType(),
+                                "a single-dimensional CLR array has an element type",
+                                expression: "impClr.GetElementType()"
+                            ),
+                            NullabilityFreeReason.TypeStructure
+                        )
                 } else if MemberLookup.TryGetClrDictionaryTypes(impClr, out var dKey, out var dVal) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = TypeSymbol.FromClrTypeWithoutNullability(dKey, NullabilityFreeReason.TypeStructure)
@@ -837,7 +832,7 @@ internal partial class StatementBinder {
             out breakLabel,
             out continueLabel,
             loopSyntax: loopSyntax,
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 // The header executes on every iteration, so it is bound inside the loop's
                 // label scope under the lower bound of the loop (ADR-0213 section 6, I6).
                 $scope = BoundScope(headerParentScope)
@@ -960,7 +955,7 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             loopSyntax: UnwrapLoopSyntax(originatingSyntax),
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 $scope = BoundScope(enclosingScope)
                 let loopScope = $scope
                 let loopFrame = binderCtx.PushNarrowingFrame(Dictionary[AccessPath, TypeSymbol]())
@@ -1174,7 +1169,7 @@ internal partial class StatementBinder {
         )
         $scope.TryDeclareVariable(tempVar)
         let tempDecl = BoundVariableDeclaration(syntax, tempVar, target)
-        let TempAsObject = func () BoundExpression {
+        let TempAsObject = func() BoundExpression {
             let read = BoundVariableExpression(syntax, tempVar)
             return if read.Type == TypeSymbol.Object {
                 cast[BoundExpression](read)
@@ -1244,7 +1239,7 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             loopSyntax: UnwrapLoopSyntax(originatingSyntax),
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 $scope = BoundScope(headerParentScope)
                 try {
                     let boundBody = Invariant.Required(

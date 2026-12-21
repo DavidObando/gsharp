@@ -81,10 +81,9 @@ partial class SemanticModel {
         }
         using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
-        if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
-            token.SyntaxTree,
-            syntaxTree
-        ) {
+        if token.Kind != SyntaxKind.IdentifierToken ||
+            token.IsMissing ||
+            !object.ReferenceEquals(token.SyntaxTree, syntaxTree) {
             return nil
         }
         return Unwrap(FindReferencedNode(token))
@@ -464,7 +463,8 @@ partial class SemanticModel {
                 return current
             }
             let argument = CapturedIndexArgument(current)
-            if argument == nil || object.ReferenceEquals(argument, current) ||
+            if argument == nil ||
+                object.ReferenceEquals(argument, current) ||
                 argument.Syntax is not ExpressionSyntax syntax ||
                 !object.ReferenceEquals(TerminalSegment(syntax), TerminalSegment(expression)) {
                 return nil
@@ -499,10 +499,9 @@ partial class SemanticModel {
         for var depth = 0; depth < segments.Count; depth++ {
             let syntax = AssignmentTargetSyntaxFacts.UnwrapParentheses(segments[depth])
             let member = Unwrap(ReadReceiverSegments(segments, source, depth, syntax, captures), captures)
-            if member != nil && object.ReferenceEquals(member.Syntax, syntax) && object.ReferenceEquals(
-                member,
-                Unwrap(this.GetDirectBoundNode(syntax) as BoundExpression)
-            ) {
+            if member != nil &&
+                object.ReferenceEquals(member.Syntax, syntax) &&
+                object.ReferenceEquals(member, Unwrap(this.GetDirectBoundNode(syntax) as BoundExpression)) {
                 return true
             }
             if member != nil &&
@@ -525,13 +524,8 @@ partial class SemanticModel {
             case syntax is CallExpressionSyntax: syntax.Identifier.Text
             default: default(string?)
         }
-        if name == nil || !this.TryGetStaticTypeQualifier(
-            root,
-            member,
-            out var sourceType,
-            out var qualifier,
-            out var selected
-        ) ||
+        if name == nil ||
+            !this.TryGetStaticTypeQualifier(root, member, out var sourceType, out var qualifier, out var selected) ||
             qualifier == nil ||
             !object.ReferenceEquals(selected, read) {
             return false
@@ -544,35 +538,28 @@ partial class SemanticModel {
                     out var expectedProperty,
                     out var propertyOwner
                 ) {
-                return object.ReferenceEquals(property.Property, expectedProperty) && object.ReferenceEquals(
-                    property.StructType,
-                    propertyOwner
-                )
+                return object.ReferenceEquals(property.Property, expectedProperty) &&
+                    object.ReferenceEquals(property.StructType, propertyOwner)
             }
         }
         if read is BoundFieldAccessExpression{Receiver: nil, Field: {IsStatic: true}} field {
             return SourceStaticFieldOwnsPrefix(sourceType, name, field)
         }
         if read is BoundLiteralExpression folded && folded.StaticConstantFieldRead is {} foldedField {
-            return foldedField.Field.IsConst && object.Equals(folded.Value, foldedField.Field.ConstantValue) &&
-                object.ReferenceEquals(foldedField.StaticQualifierType, sourceType) && object.ReferenceEquals(
-                foldedField.StaticQualifierSyntax,
-                qualifier
-            ) &&
+            return foldedField.Field.IsConst &&
+                object.Equals(folded.Value, foldedField.Field.ConstantValue) &&
+                object.ReferenceEquals(foldedField.StaticQualifierType, sourceType) &&
+                object.ReferenceEquals(foldedField.StaticQualifierSyntax, qualifier) &&
                 object.ReferenceEquals(foldedField.StaticMemberSyntax, member) &&
                 SourceStaticFieldOwnsPrefix(sourceType, name, foldedField)
         }
         if read is BoundLiteralExpression literal &&
             literal.StaticEnumMember is {} enumMember &&
             sourceType is EnumSymbol enumOwner {
-            return object.ReferenceEquals(enumMember.EnumType, enumOwner) && object.ReferenceEquals(
-                literal.Type,
-                enumOwner
-            ) &&
-                enumOwner.TryGetMember(name, out var selectedMember) && object.ReferenceEquals(
-                selectedMember,
-                enumMember
-            )
+            return object.ReferenceEquals(enumMember.EnumType, enumOwner) &&
+                object.ReferenceEquals(literal.Type, enumOwner) &&
+                enumOwner.TryGetMember(name, out var selectedMember) &&
+                object.ReferenceEquals(selectedMember, enumMember)
         }
         if read is BoundConstrainedStaticCallExpression constrained && sourceType is TypeParameterSymbol parameter {
             return ConstrainedStaticOwnsPrefix(parameter, member, name, constrained)
@@ -582,10 +569,8 @@ partial class SemanticModel {
                 member is NameExpressionSyntax &&
                 TryGetStaticGetterProperty(propertyContract, name, out var interfaceProperty, out var interfaceOwner) {
                 return object.ReferenceEquals(interfaceProperty!!.GetterSymbol, call.Function) &&
-                    object.ReferenceEquals(interfaceOwner, propertyContract) && object.ReferenceEquals(
-                    call.StaticGenericInterfaceOwnerType,
-                    interfaceOwner
-                )
+                    object.ReferenceEquals(interfaceOwner, propertyContract) &&
+                    object.ReferenceEquals(call.StaticGenericInterfaceOwnerType, interfaceOwner)
             }
             if !TypeMemberModel
                 .GetMethods(sourceType, name, MemberQuery.InheritedStatic(MemberKinds.Method))
@@ -624,10 +609,8 @@ partial class SemanticModel {
         }
         if read is BoundLiteralExpression literal {
             // Folded CLR fields retain the selected read/qualifier record, not FieldInfo.
-            return object.ReferenceEquals(literal.StaticQualifierType, sourceType) && object.ReferenceEquals(
-                literal.StaticQualifierSyntax,
-                qualifier
-            ) &&
+            return object.ReferenceEquals(literal.StaticQualifierType, sourceType) &&
+                object.ReferenceEquals(literal.StaticQualifierSyntax, qualifier) &&
                 object.ReferenceEquals(literal.StaticMemberSyntax, member)
         }
         if read is BoundClrPropertyAccessExpression{Receiver: nil} imported {
@@ -665,15 +648,12 @@ partial class SemanticModel {
         if field.Receiver != nil || !field.Field.IsStatic {
             return false
         }
-        if sourceType is StructSymbol owner && TypeMemberModel.TryGetStaticFieldIncludingInherited(
-            owner,
-            name,
-            out var expected,
-            out var declaring
-        ) {
+        if sourceType is StructSymbol owner &&
+            TypeMemberModel.TryGetStaticFieldIncludingInherited(owner, name, out var expected, out var declaring) {
             return object.ReferenceEquals(field.Field, expected) && object.ReferenceEquals(field.StructType, declaring)
         }
-        return sourceType is InterfaceSymbol contract && object.ReferenceEquals(field.InterfaceType, contract) &&
+        return sourceType is InterfaceSymbol contract &&
+            object.ReferenceEquals(field.InterfaceType, contract) &&
             object.ReferenceEquals(field.Field, (contract.Definition ?? contract).GetStaticField(name))
     }
 
@@ -701,7 +681,8 @@ partial class SemanticModel {
                     .GetMethods(contract, name, MemberQuery.Static(MemberKinds.Method))
                     .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, selected))
         }
-        if call.ClrMethod is {} imported && object.ReferenceEquals(call.ConstrainedInterfaceType, owner) &&
+        if call.ClrMethod is {} imported &&
+            object.ReferenceEquals(call.ConstrainedInterfaceType, owner) &&
             imported.IsStatic {
             return MetadataTypeSymbolQueries.MatchesConstrainedStaticImportedMethod(
                 owner,
@@ -720,9 +701,9 @@ partial class SemanticModel {
         try {
             // Inherited methods differ in ReflectedType, not their closed declaration.
             let declaringType = candidate.DeclaringType
-            return declaringType != nil && declaringType.Equals(selected.DeclaringType) && candidate.Module.Equals(
-                selected.Module
-            ) &&
+            return declaringType != nil &&
+                declaringType.Equals(selected.DeclaringType) &&
+                candidate.Module.Equals(selected.Module) &&
                 candidate.MetadataToken == selected.MetadataToken
         } catch (Exception) {
             return false
@@ -768,10 +749,9 @@ partial class SemanticModel {
             default(BoundExpression?)
         } else if object.ReferenceEquals(argument.Syntax, block.Syntax) {
             argument
-        } else if argument.Syntax == nil && Unwrap(argument) is {} unwrapped && object.ReferenceEquals(
-            unwrapped.Syntax,
-            block.Syntax
-        ) {
+        } else if argument.Syntax == nil &&
+            Unwrap(argument) is {} unwrapped &&
+            object.ReferenceEquals(unwrapped.Syntax, block.Syntax) {
             unwrapped
         } else {
             default(BoundExpression?)
@@ -811,10 +791,8 @@ partial class SemanticModel {
                 Variable: LocalVariableSymbol{DeclaringSyntax: nil, IsReadOnly: true} capture,
                 Initializer: {} target
             } &&
-            capture.Name.StartsWith(sourceCapturePrefix, StringComparison.Ordinal) && int32.TryParse(
-            capture.Name.Substring(sourceCapturePrefix.Length),
-            out _
-        ) {
+            capture.Name.StartsWith(sourceCapturePrefix, StringComparison.Ordinal) &&
+            int32.TryParse(capture.Name.Substring(sourceCapturePrefix.Length), out _) {
             return target
         }
         return nil
@@ -998,10 +976,9 @@ partial class SemanticModel {
                     captures[hop.Capture] = hop.Receiver
                 }
                 current = hop.WhenNotNull
-            } else if current is BoundVariableExpression read && captures != nil && captures.TryGetValue(
-                read.Variable,
-                out var captured
-            ) {
+            } else if current is BoundVariableExpression read &&
+                captures != nil &&
+                captures.TryGetValue(read.Variable, out var captured) {
                 current = captured
             } else if current is BoundUnaryExpression unary &&
                 unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
@@ -1021,14 +998,13 @@ partial class SemanticModel {
         inner BoundExpression,
         expression ExpressionSyntax? = nil
     ) bool -> (
-        wrapper is BoundConversionExpression && object.ReferenceEquals(wrapper.ImplicitConversionOperand, inner) &&
+        wrapper is BoundConversionExpression &&
+            object.ReferenceEquals(wrapper.ImplicitConversionOperand, inner) &&
             (
                 expression == nil ||
                     (
-                        inner.Syntax is ExpressionSyntax syntax && object.ReferenceEquals(
-                            AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax),
-                            expression
-                        )
+                        inner.Syntax is ExpressionSyntax syntax &&
+                            object.ReferenceEquals(AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax), expression)
                     )
             )
     ) ||
@@ -1185,10 +1161,10 @@ partial class SemanticModel {
             block.Statements[^1] is BoundExpressionStatement{Expression: BoundUserInstanceCallExpression userSetter} &&
             userSetter.Method.AssociatedSymbol is PropertySymbol setterProp &&
             object.ReferenceEquals(setterProp.SetterSymbol, userSetter.Method): ReferencedCallSymbol(
-            userSetter.ConstrainedInterfaceType ?? userSetter.Receiver.Type,
-            userSetter.Method,
-            userSetter.Type
-        )
+                userSetter.ConstrainedInterfaceType ?? userSetter.Receiver.Type,
+                userSetter.Method,
+                userSetter.Type
+            )
         case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
         ReferencedImportedSymbol(capturedRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
@@ -1230,10 +1206,8 @@ partial class SemanticModel {
         if function == nil {
             return nil
         }
-        if function.AssociatedSymbol is PropertySymbol property && object.ReferenceEquals(
-            property.GetterSymbol,
-            function
-        ) {
+        if function.AssociatedSymbol is PropertySymbol property &&
+            object.ReferenceEquals(property.GetterSymbol, function) {
             if receiverType != nil {
                 let unwrapped = UnwrapNullability(receiverType)
                 if unwrapped is StructSymbol or InterfaceSymbol {
@@ -1308,20 +1282,17 @@ partial class SemanticModel {
     /// differs from the token text, and a field-like event's backing field,
     /// answer null so callers use their syntactic lookup.
     private func GetTokenSymbol(token SyntaxToken) Symbol? {
-        if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
-            token.SyntaxTree,
-            syntaxTree
-        ) {
+        if token.Kind != SyntaxKind.IdentifierToken ||
+            token.IsMissing ||
+            !object.ReferenceEquals(token.SyntaxTree, syntaxTree) {
             return nil
         }
         if GetDeclaredSymbol(token) is {} declared && declared.Name == token.ValueText {
             return declared
         }
         // A local function is declared by its `let` declaration, not by the identifier.
-        if token.Parent is VariableDeclarationSyntax localDeclaration && object.ReferenceEquals(
-            localDeclaration.Identifier,
-            token
-        ) &&
+        if token.Parent is VariableDeclarationSyntax localDeclaration &&
+            object.ReferenceEquals(localDeclaration.Identifier, token) &&
             GetDeclaredSymbol(localDeclaration) is FunctionSymbol localFunction &&
             localFunction.Name == token.ValueText {
             return localFunction

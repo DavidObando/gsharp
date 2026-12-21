@@ -308,10 +308,8 @@ open partial class Parser {
     )
 
     private func TryTakeCachedConditionalTail(condition ExpressionSyntax) ExpressionSyntax? {
-        if conditionalTailCache == nil || !conditionalTailCache!!.TryGetValue(
-            GetConditionalTailCacheKey(),
-            out var cached
-        ) ||
+        if conditionalTailCache == nil ||
+            !conditionalTailCache!!.TryGetValue(GetConditionalTailCacheKey(), out var cached) ||
             cached is not{} tail {
             return nil
         }
@@ -355,7 +353,8 @@ open partial class Parser {
         if next.Kind == SyntaxKind.OpenBraceToken {
             return false
         }
-        if CanFollowBareTypePattern(next) && next.Kind.GetUnaryOperatorPrecedence() == 0 &&
+        if CanFollowBareTypePattern(next) &&
+            next.Kind.GetUnaryOperatorPrecedence() == 0 &&
             next.Kind != SyntaxKind.PlusPlusToken &&
             next.Kind != SyntaxKind.MinusMinusToken &&
             next.Kind != SyntaxKind.HatToken {

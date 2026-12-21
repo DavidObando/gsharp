@@ -365,7 +365,11 @@ class TypeParameterSymbol : TypeSymbol {
         }
 
         internal func IsNonUniversalReferenceClassConstraint(clr Type) bool ->
-        !clr.IsGenericParameter && clr.IsClass && !clr.IsValueType && !ClrTypeUtilities.AreSame(clr, typeof(object)) &&
-            !ClrTypeUtilities.AreSame(clr, typeof(ValueType)) && !ClrTypeUtilities.AreSame(clr, typeof(Enum))
+        !clr.IsGenericParameter &&
+            clr.IsClass &&
+            !clr.IsValueType &&
+            !ClrTypeUtilities.AreSame(clr, typeof(object)) &&
+            !ClrTypeUtilities.AreSame(clr, typeof(ValueType)) &&
+            !ClrTypeUtilities.AreSame(clr, typeof(Enum))
     }
 }

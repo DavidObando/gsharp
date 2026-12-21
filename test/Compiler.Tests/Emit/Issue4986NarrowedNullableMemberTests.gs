@@ -2349,7 +2349,7 @@ Console.WriteLine("${ternary(` + value + `)} ${expression(` + value + `)} ${stat
             " ",
             pairs.Select((index int32) -> "where B${index} : System.Collections.Generic.IComparer<A${index}>")
         )
-        let prefix = func (text string) string {
+        let prefix = func(text string) string {
             return if text.Length == 0 {
                 ""
             } else {

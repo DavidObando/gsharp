@@ -38,7 +38,7 @@ class Adr0233EffectiveTypeFunnelMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-                func (type Type) IEnumerable[MemberInfo] {
+                func(type Type) IEnumerable[MemberInfo] {
                     return type.GetMembers(All)
                 }
             )

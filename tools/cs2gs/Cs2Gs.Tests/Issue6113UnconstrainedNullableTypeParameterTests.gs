@@ -963,10 +963,11 @@ public static class Probe
             let result = EmittedOracle.Evaluate(printed + Environment.NewLine + entryExpr)
             Assert.True(
                 !result.Diagnostics.Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError),
-                "Emitted G# failed to compile: " + string.Join(
-                    Environment.NewLine,
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                ) +
+                "Emitted G# failed to compile: " +
+                    string.Join(
+                        Environment.NewLine,
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    ) +
                     Environment.NewLine +
                     printed
             )

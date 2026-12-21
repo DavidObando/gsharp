@@ -73,11 +73,8 @@ open class WriteGsharpAssemblyInfoTask : Task {
         if !string.IsNullOrEmpty(directory) {
             Directory.CreateDirectory(directory)
         }
-        if !File.Exists(this.OutputFile) || !string.Equals(
-            File.ReadAllText(this.OutputFile),
-            content,
-            StringComparison.Ordinal
-        ) {
+        if !File.Exists(this.OutputFile) ||
+            !string.Equals(File.ReadAllText(this.OutputFile), content, StringComparison.Ordinal) {
             File.WriteAllText(this.OutputFile, content)
         }
         this.Log.LogMessage(
@@ -181,22 +178,20 @@ open class WriteGsharpAssemblyInfoTask : Task {
                 if entry.Key.EndsWith(LiteralSuffix, StringComparison.OrdinalIgnoreCase) {
                     continue
                 }
-                let isLiteral = metadata.TryGetValue(entry.Key + LiteralSuffix, out var literalFlag) && string.Equals(
-                    literalFlag,
-                    "true",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                let isLiteral = metadata.TryGetValue(entry.Key + LiteralSuffix, out var literalFlag) &&
+                    string.Equals(literalFlag, "true", StringComparison.OrdinalIgnoreCase)
                 let rendered = if isLiteral {
                     entry.Value
                 } else {
                     QuoteGsharpString(entry.Value)
                 }
-                if entry.Key.StartsWith(ParameterPrefix, StringComparison.OrdinalIgnoreCase) && int32.TryParse(
-                    entry.Key.Substring(ParameterPrefix.Length),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var index
-                ) {
+                if entry.Key.StartsWith(ParameterPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    int32.TryParse(
+                        entry.Key.Substring(ParameterPrefix.Length),
+                        NumberStyles.None,
+                        CultureInfo.InvariantCulture,
+                        out var index
+                    ) {
                     positional[index] = rendered
                 } else {
                     named[entry.Key] = rendered

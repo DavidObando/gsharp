@@ -61,7 +61,8 @@ class Issue4717ImportedAccessorForwarderTests {
             return
         }
         let assemblies = EmittedFixture.LoadTogether(baseAssembly, leafAssembly)
-        var leaf = assemblies[1].GetType("ExternalDerived.Leaf") ?? assemblies[1].GetType("ExternalDerived.Leaf`1") ??
+        var leaf = assemblies[1].GetType("ExternalDerived.Leaf") ??
+            assemblies[1].GetType("ExternalDerived.Leaf`1") ??
             throw InvalidOperationException("Missing leaf fixture.")
         if leaf.IsGenericTypeDefinition {
             leaf = leaf.MakeGenericType(typeof(string))
@@ -386,9 +387,8 @@ import ExternalBase
                 .TypeDefinitions
                 .Select(reader.GetTypeDefinition)
                 .Single(
-                    (type TypeDefinition) -> reader.GetString(type.Name) == typeName || reader.GetString(
-                        type.Name
-                    ) == typeName +
+                    (type TypeDefinition) -> reader.GetString(type.Name) == typeName ||
+                        reader.GetString(type.Name) == typeName +
                         "`1"
                 )
             let implementations = leaf.GetMethodImplementations().Select(reader.GetMethodImplementation).ToArray()

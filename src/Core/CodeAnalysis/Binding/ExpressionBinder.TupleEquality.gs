@@ -267,9 +267,8 @@ internal partial class ExpressionBinder {
             Diagnostics.ReportAmbiguousOverload(opLocation, opText, candidateCount: 2)
             return nil
         }
-        if BoundBinaryOperator.IsReferenceEqualityOperand(left.Type) && BoundBinaryOperator.IsReferenceEqualityOperand(
-            right.Type
-        ) {
+        if BoundBinaryOperator.IsReferenceEqualityOperand(left.Type) &&
+            BoundBinaryOperator.IsReferenceEqualityOperand(right.Type) {
             let referenceOperator = BoundBinaryOperator.MakeReferenceEquality(opKind, left.Type, right.Type)
             return BoundBinaryExpression(nil, left, referenceOperator, right, binderCtx.IsCheckedContext)
         }
@@ -279,11 +278,11 @@ internal partial class ExpressionBinder {
 
     private func PreserveTupleElementConstant(element BoundExpression, source BoundExpression?) BoundExpression {
         // Spilling removes constant identity. Recover only proven integer constants, never storage reads or effects (#5399).
-        if source != nil && IsIntegerType(source.Type) && !ConstantExpressionEvaluator.TryFindNativeInteger(
-            source,
-            out _
-        ) &&
-            ConstantExpressionEvaluator.TryEvaluate(source, out var value) && IsIntegerLiteralValue(value) {
+        if source != nil &&
+            IsIntegerType(source.Type) &&
+            !ConstantExpressionEvaluator.TryFindNativeInteger(source, out _) &&
+            ConstantExpressionEvaluator.TryEvaluate(source, out var value) &&
+            IsIntegerLiteralValue(value) {
             return BoundLiteralExpression.Adapt(source.Syntax, value, source.Type, source)
         }
         return element

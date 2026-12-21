@@ -180,7 +180,7 @@ Console.WriteLine(h.Get("hello"))
                 .Select((dir string) -> Path.Combine(dir, "ref"))
                 .Where(Directory.Exists)
                 .SelectMany(
-                    func (refDir string) IEnumerable[string] {
+                    func(refDir string) IEnumerable[string] {
                         return Directory
                             .GetDirectories(refDir)
                             .OrderByDescending((d string) -> d, StringComparer.Ordinal)

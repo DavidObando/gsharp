@@ -715,9 +715,16 @@ func Main() { }
                 }
             }
             let column = dot - lineStart + 2
-            return path + "(" + line.ToString() + "," + column.ToString() + "," + line.ToString() +
+            return path +
+                "(" +
+                line.ToString() +
                 "," +
-                (column + 5).ToString() + "): error GS0158"
+                column.ToString() +
+                "," +
+                line.ToString() +
+                "," +
+                (column + 5).ToString() +
+                "): error GS0158"
         }
 
         /// Gets the rejected programs: each is (name, source).

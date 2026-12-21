@@ -521,7 +521,8 @@ internal partial class StatementBinder {
     private func BindOptionalLocalFunctionLiteral(syntax VariableDeclarationSyntax) BoundStatement {
         let outerFunctions = $scope.TryLookupFunctions(syntax.Identifier.ValueText)
         let hasOverloads = !outerFunctions.IsEmpty
-        if !hasOverloads && closureValueDecisions.TryGetValue(syntax, out var previousDecision) &&
+        if !hasOverloads &&
+            closureValueDecisions.TryGetValue(syntax, out var previousDecision) &&
             previousDecision.IsValid(enclosingScope: $scope) {
             return BindOrdinaryVariableDeclaration(syntax)
         }
@@ -1184,11 +1185,12 @@ internal partial class StatementBinder {
         var cleanupStatement BoundStatement = BoundExpressionStatement(nil, cleanup)
         // Issue #3784: `if resource != nil { <cleanup> }`, mirroring how csc
         // lowers `using` over a reference-typed resource.
-        if nilGuardedResource != nil && BoundBinaryOperator.Bind(
-            SyntaxKind.BangEqualsToken,
-            nilGuardedResource.Type,
-            TypeSymbol.Null
-        ) is {} nilInequality {
+        if nilGuardedResource != nil &&
+            BoundBinaryOperator.Bind(
+                SyntaxKind.BangEqualsToken,
+                nilGuardedResource.Type,
+                TypeSymbol.Null
+            ) is {} nilInequality {
             cleanupStatement = BoundIfStatement(
                 nil,
                 BoundBinaryExpression(
@@ -1279,7 +1281,8 @@ internal partial class StatementBinder {
             if function != nil {
                 observedNames.Add(function.Name)
             }
-            if function?.LocalDeclaration is {} declaration && targets.TryGetValue(declaration, out var index) &&
+            if function?.LocalDeclaration is {} declaration &&
+                targets.TryGetValue(declaration, out var index) &&
                 index > MaxTargetIndex {
                 MaxTargetIndex = index
             }
@@ -1608,10 +1611,8 @@ internal partial class StatementBinder {
                         let lastSibling = LastReferencedLocalOverload(node, overloads, statementSyntaxes)
                         if lastSibling > idx &&
                             !(
-                                node.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-                                    accessor.RightPart,
-                                    node
-                                )
+                                node.Parent is AccessorExpressionSyntax accessor &&
+                                    object.ReferenceEquals(accessor.RightPart, node)
                             ) {
                             let shadow = ClassifyShadowInsideLiteral(referencedName, node, literal, scopeIndex)
                             if shadow == LocalFunctionShadowKind.None {
@@ -1620,9 +1621,9 @@ internal partial class StatementBinder {
                                 let targets = conditionalTargets[idx - start] ?? List[int32]()
                                 conditionalTargets[idx - start] = targets
                                 for overloadIndex in overloads {
-                                    if overloadIndex > idx && overloadIndex <= lastSibling && !targets.Contains(
-                                        overloadIndex
-                                    ) {
+                                    if overloadIndex > idx &&
+                                        overloadIndex <= lastSibling &&
+                                        !targets.Contains(overloadIndex) {
                                         targets.Add(overloadIndex)
                                     }
                                 }

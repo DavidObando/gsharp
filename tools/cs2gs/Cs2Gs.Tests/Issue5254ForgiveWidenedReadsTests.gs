@@ -376,10 +376,12 @@ public static class K {
                     }
                 ) +
                     ": translated G# must bind. Errors:\n" +
-                    string.Join("\n", result!!.Errors) + `
+                    string.Join("\n", result!!.Errors) +
+                    `
 
 Printed:
-` + printed
+` +
+                    printed
             )
             return printed
         }

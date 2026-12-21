@@ -404,14 +404,8 @@ class BlockingTool {
         if !executable {
             let configuration = DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release"
             start.ArgumentList.Add(
-                "/r:" + Path.Combine(
-                    RepoRoot.Path,
-                    "out",
-                    "bin",
-                    configuration,
-                    "Gsgen.Cli",
-                    "Microsoft.CodeAnalysis.dll"
-                )
+                "/r:" +
+                    Path.Combine(RepoRoot.Path, "out", "bin", configuration, "Gsgen.Cli", "Microsoft.CodeAnalysis.dll")
             )
         }
         start.ArgumentList.Add(source)

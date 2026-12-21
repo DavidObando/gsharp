@@ -179,10 +179,8 @@ func MyGetPid() int32;`
                 let name = md.GetString(method.Name)
                 if name == "MyGetPid" {
                     outer = method
-                } else if name.Contains("MyGetPid", StringComparison.Ordinal) && name.Contains(
-                    "PInvoke",
-                    StringComparison.Ordinal
-                ) {
+                } else if name.Contains("MyGetPid", StringComparison.Ordinal) &&
+                    name.Contains("PInvoke", StringComparison.Ordinal) {
                     inner = method
                 }
             }

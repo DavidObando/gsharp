@@ -169,7 +169,7 @@ shared class GeneratorHostRunner {
             runResult.Failures,
             renderer.Fallbacks,
             translated.SelectMany(
-                func (t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
+                func(t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
                     return t.HostDiagnostics
                 }
             )

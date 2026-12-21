@@ -251,11 +251,8 @@ class __GsharpHotReloadBootstrap {
         private func CopyRuntimeAssembly(sourcePath string, outputDirectory string) {
             Directory.CreateDirectory(outputDirectory)
             let destinationPath = Path.Combine(outputDirectory, Path.GetFileName(sourcePath))
-            if File.Exists(destinationPath) && string.Equals(
-                ComputeHash(sourcePath),
-                ComputeHash(destinationPath!!),
-                StringComparison.Ordinal
-            ) {
+            if File.Exists(destinationPath) &&
+                string.Equals(ComputeHash(sourcePath), ComputeHash(destinationPath!!), StringComparison.Ordinal) {
                 return
             }
             File.Copy(sourcePath, destinationPath, overwrite: true)

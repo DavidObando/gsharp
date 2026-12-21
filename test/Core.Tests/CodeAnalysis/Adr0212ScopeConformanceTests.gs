@@ -752,7 +752,8 @@ class C {
             // bound parameter, so no symbol exists to answer.
             if owner is ParameterSyntax parameterOwner &&
                 parameterOwner.Identifier is {} parameterName &&
-                model.GetDeclaredSymbol(parameterName) == nil && owner.Parent is LambdaExpressionSyntax {
+                model.GetDeclaredSymbol(parameterName) == nil &&
+                owner.Parent is LambdaExpressionSyntax {
                 return
             }
             // Only clauses of declarations: a parameter, a field (also `const` and `shared`), a function result.

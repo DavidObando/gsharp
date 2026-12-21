@@ -247,7 +247,8 @@ internal shared class PartialMethodMerger {
                 nestedTypes = rebuilt.MoveToImmutable()
             }
         }
-        if methods.Equals(declaration.Methods) && object.ReferenceEquals(sharedBlock, declaration.SharedBlock) &&
+        if methods.Equals(declaration.Methods) &&
+            object.ReferenceEquals(sharedBlock, declaration.SharedBlock) &&
             nestedTypes.Equals(declaration.NestedTypes) {
             return declaration
         }
@@ -402,7 +403,7 @@ internal shared class PartialMethodMerger {
         name string,
         diagnostics DiagnosticBag
     ) string? {
-        let Disagree = func (aspect string) string {
+        let Disagree = func(aspect string) string {
             diagnostics.ReportPartialMethodPartsDisagree(implementing.Identifier.Location, name, aspect)
             return aspect
         }

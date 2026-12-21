@@ -157,12 +157,12 @@ for enabled in []bool{true, false} {
         try {
             File.WriteAllText(file, "fixture")
             let expectedCleanup = Assert.ThrowsAny[IOException](
-                func () {
+                func() {
                     Directory.Delete(file, recursive: true)
                 }
             )
             let cleanup = Assert.ThrowsAny[IOException](
-                func () {
+                func() {
                     DeleteTemporaryDirectory(file, preserveFailure: false)
                 }
             )
@@ -173,7 +173,7 @@ for enabled in []bool{true, false} {
             let primary = XunitException(primaryMessage)
             Console.SetError(cleanupOutput)
             let observed = Assert.Throws[XunitException](
-                func () {
+                func() {
                     try {
                         throw primary
                     } finally {
@@ -228,7 +228,7 @@ Console.Write("timeout-stdoutPAYLOAD_NEWLINE")
 Console.Error.Write("timeout-stderrPAYLOAD_NEWLINE")
 Thread.Sleep(Timeout.Infinite)`.Replace("PAYLOAD_NEWLINE", outputNewLine.Replace("\r", "\\r").Replace("\n", "\\n"))
         let exception = Assert.ThrowsAny[XunitException](
-            func () object? {
+            func() object? {
                 return CompileAndRunBytes(source, timeoutMilliseconds: 2_000)
             }
         )

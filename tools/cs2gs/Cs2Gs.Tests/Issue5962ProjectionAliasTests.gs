@@ -272,12 +272,10 @@ public static class P {
             for var i = 0; i < count; i++ {
                 Assert.Null(Query(visitor, value))
             }
-            let visits = measurements.GetCounter("translation.projection_alias_visits") + measurements.GetCounter(
-                "translation.projection_alias_terminal_build_visits"
-            ) +
-                measurements.GetCounter("translation.projection_alias_live_boundary_visits") + measurements.GetCounter(
-                "translation.projection_alias_boundary_component_visits"
-            )
+            let visits = measurements.GetCounter("translation.projection_alias_visits") +
+                measurements.GetCounter("translation.projection_alias_terminal_build_visits") +
+                measurements.GetCounter("translation.projection_alias_live_boundary_visits") +
+                measurements.GetCounter("translation.projection_alias_boundary_component_visits")
             Console.WriteLine("Direct-query short-alias $count: total-work=$visits")
             if count != 16 {
                 work.Add(visits)

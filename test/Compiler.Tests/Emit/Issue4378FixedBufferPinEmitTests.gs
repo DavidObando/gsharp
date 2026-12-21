@@ -174,14 +174,13 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         b }).Name
     return int32(p[0])
 }`.Replace(
-            "PARAMETER",
-            if parameter {
-                "b BoneInfo"
-            } else {
-                string.Empty
-            }
-        )
-            .Replace(
+                "PARAMETER",
+                if parameter {
+                    "b BoneInfo"
+                } else {
+                    string.Empty
+                }
+            ).Replace(
                 "LOCAL",
                 if parameter {
                     string.Empty
@@ -529,7 +528,7 @@ run()`
             // is a one-byte opcode followed by its 4-byte field token.)
             let ilBytes = body.GetILBytes() ?? Array.Empty[uint8]()
             let il = IlInstructionReader.Read(ilBytes)
-            let LdfldaField = func (i IlInstruction) string {
+            let LdfldaField = func(i IlInstruction) string {
                 return FieldName(md, BitConverter.ToInt32(ilBytes, i.Offset + 1))
             }
             let ldfldaFields = il.Where((i IlInstruction) -> i.OpCode == OpCodes.Ldflda).Select(LdfldaField).ToList()

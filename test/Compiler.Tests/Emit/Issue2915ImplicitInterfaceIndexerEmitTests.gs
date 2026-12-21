@@ -25,7 +25,7 @@ import System
 
 throw InvalidOperationException("known bad control")`
         let failure = Assert.ThrowsAny[XunitException](
-            func () object? {
+            func() object? {
                 return CompileLoadAndRunChild("known_bad", source)
             }
         )

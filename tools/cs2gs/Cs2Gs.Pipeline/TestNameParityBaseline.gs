@@ -75,7 +75,7 @@ class TestNameParityBaseline {
                     entry.Kind.Trim() == ExtraKind
             )
             .ToDictionary(
-                func (entry TestNameParityBaselineEntry) TestNameParityBaselineEntry {
+                func(entry TestNameParityBaselineEntry) TestNameParityBaselineEntry {
                     return entry
                 },
                 (entry TestNameParityBaselineEntry) -> entry.Count ?? 1
@@ -268,9 +268,9 @@ class TestNameParityBaseline {
                 let test = (entry.Test ?? string.Empty).Trim()
                 let reason = (entry.Reason ?? string.Empty).Trim()
                 let issue = (entry.Issue ?? string.Empty).Trim()
-                if !app.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || app.IndexOf('*') >= 0 || app.IndexOf(
-                    '?'
-                ) >= 0 {
+                if !app.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                    app.IndexOf('*') >= 0 ||
+                    app.IndexOf('?') >= 0 {
                     errors.Add(
                         where +
                             ": 'app' must be the literal repository-relative '.csproj' " +
@@ -295,11 +295,9 @@ class TestNameParityBaseline {
                 }
                 if kind == RenamedArgumentKind &&
                     (
-                        !IsIdentifier(entry.Argument) || !IsIdentifier(entry.RenamedTo) || string.Equals(
-                            entry.Argument,
-                            entry.RenamedTo,
-                            StringComparison.Ordinal
-                        )
+                        !IsIdentifier(entry.Argument) ||
+                            !IsIdentifier(entry.RenamedTo) ||
+                            string.Equals(entry.Argument, entry.RenamedTo, StringComparison.Ordinal)
                     ) {
                     errors.Add(
                         where +
@@ -377,10 +375,8 @@ class TestNameParityBaseline {
         ) TestNameParityBaselineEntry? {
             let normalized = name
             let exact TestNameParityBaselineEntry? = $scoped.FirstOrDefault(
-                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == kind && remaining.TryGetValue(
-                    entry,
-                    out var left
-                ) &&
+                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == kind &&
+                    remaining.TryGetValue(entry, out var left) &&
                     left > 0 &&
                     string.Equals(entry.Test.Trim(), normalized, StringComparison.Ordinal)
             )
@@ -393,11 +389,8 @@ class TestNameParityBaseline {
                 return nil
             }
             return $scoped.FirstOrDefault(
-                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == RowsKind && string.Equals(
-                    entry.Test.Trim(),
-                    method,
-                    StringComparison.Ordinal
-                )
+                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == RowsKind &&
+                    string.Equals(entry.Test.Trim(), method, StringComparison.Ordinal)
             )
         }
 
@@ -415,14 +408,11 @@ class TestNameParityBaseline {
         // entry written with '\' must still match.
         private func NormalizeAppId(appId string) string -> (appId ?? string.Empty).Trim().Replace('\\', '/')
 
-        private func IsIdentifier(value string) bool -> !string.IsNullOrEmpty(value) && value.All(
-            (c char) -> char.IsLetterOrDigit(c) || c == '_'
-        )
+        private func IsIdentifier(value string) bool -> !string.IsNullOrEmpty(value) &&
+            value.All((c char) -> char.IsLetterOrDigit(c) || c == '_')
 
-        private func IsRowOf(name string, method string?) bool -> name.Length > method!!.Length && name.StartsWith(
-            method!!,
-            StringComparison.Ordinal
-        ) &&
+        private func IsRowOf(name string, method string?) bool -> name.Length > method!!.Length &&
+            name.StartsWith(method!!, StringComparison.Ordinal) &&
             name[method!!.Length] == '('
     }
 }

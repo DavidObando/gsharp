@@ -370,9 +370,9 @@ namespace EventAccess.Library
             let module = assembly.DefineDynamicModule(name)
             let type = module.DefineType("EventAccess.Split.Source", TypeAttributes.Public | TypeAttributes.Class)
             type.DefineDefaultConstructor(MethodAttributes.Public)
-            let DefineEvent = func (eventName string, addAccess MethodAttributes, removeAccess MethodAttributes) {
+            let DefineEvent = func(eventName string, addAccess MethodAttributes, removeAccess MethodAttributes) {
                 let ev = type.DefineEvent(eventName, EventAttributes.None, typeof(EventHandler))
-                let Accessor = func (accessorName string, access MethodAttributes) MethodBuilder {
+                let Accessor = func(accessorName string, access MethodAttributes) MethodBuilder {
                     let method = type.DefineMethod(
                         accessorName,
                         access | MethodAttributes.SpecialName | MethodAttributes.HideBySig,

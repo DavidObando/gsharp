@@ -56,9 +56,8 @@ partial class CSharpToGSharpTranslator {
                             .Parameters[0]
                         default: default(ParameterSyntax?)
                     }
-                    if predicateParam == nil || model.GetDeclaredSymbol(
-                        predicateParam
-                    ) is not IParameterSymbol elemParam {
+                    if predicateParam == nil ||
+                        model.GetDeclaredSymbol(predicateParam) is not IParameterSymbol elemParam {
                         continue
                     }
                     if !LambdaBodyIsDirectNullCheckOnParameter(predicate.Body, elemParam, model) {
@@ -141,7 +140,9 @@ partial class CSharpToGSharpTranslator {
             method IMethodSymbol?,
             effectiveInvoke IMethodSymbol?
         ) bool {
-            if method == nil || effectiveInvoke == nil || !this.IsObliviousCompilation() ||
+            if method == nil ||
+                effectiveInvoke == nil ||
+                !this.IsObliviousCompilation() ||
                 this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 method.ReturnsVoid ||
                 !TranslationContext
@@ -208,9 +209,9 @@ partial class CSharpToGSharpTranslator {
                                 this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
                             ) ||
                                 outerContainingType.ToDisplayString() is (
-                                "System.Collections.Immutable.ImmutableArray" or
-                                    "System.Collections.Immutable.ImmutableList"
-                            )
+                                    "System.Collections.Immutable.ImmutableArray" or
+                                        "System.Collections.Immutable.ImmutableList"
+                                )
                         )
                     if isLinqOrImmutable &&
                         outerName is (
@@ -363,17 +364,19 @@ partial class CSharpToGSharpTranslator {
             out translated GExpression?
         ) bool {
             translated = nil
-            if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(invocation) ||
+            if !this.IsObliviousCompilation() ||
+                this.IsWithinExpressionTreeLambda(invocation) ||
                 invocation.Expression is not MemberAccessExpressionSyntax member ||
                 invocation.ArgumentList.Arguments.Count != 0 ||
                 this.context.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method {
                 return false
             }
             let original = method.ReducedFrom ?? method
-            if original.Name is not("ToList" or "ToArray") || !SymbolEqualityComparer.Default.Equals(
-                original.ContainingType,
-                this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
-            ) {
+            if original.Name is not("ToList" or "ToArray") ||
+                !SymbolEqualityComparer.Default.Equals(
+                    original.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                ) {
                 return false
             }
             let receiverExpr = Unparenthesize(member.Expression)
@@ -384,10 +387,8 @@ partial class CSharpToGSharpTranslator {
                 invocation,
                 RawRoslynTypeReason.PrePassAnalysis
             )
-            if receiverExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
-                whereCall,
-                out var sequenceElementType
-            ) {
+            if receiverExpr is InvocationExpressionSyntax whereCall &&
+                this.IsNullExcludingWhereOverNullableSequence(whereCall, out var sequenceElementType) {
                 if !this.MaterializerSinkRequiresNonNullElement(
                     invocation,
                     invocationType,
@@ -522,10 +523,8 @@ partial class CSharpToGSharpTranslator {
             }
             var sawNonNullConsumer = false
             for id in enclosingScope.DescendantNodes().OfType[IdentifierNameSyntax]() {
-                if id.Identifier.ValueText != local.Name || !SymbolEqualityComparer.Default.Equals(
-                    this.context.GetSymbolInfo(id).Symbol,
-                    local
-                ) {
+                if id.Identifier.ValueText != local.Name ||
+                    !SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(id).Symbol, local) {
                     continue
                 }
                 if this
@@ -579,9 +578,10 @@ partial class CSharpToGSharpTranslator {
             targetType ITypeSymbol?,
             targetSymbol ISymbol?
         ) GExpression? {
-            if value == nil || targetType == nil || !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(
-                value
-            ) ||
+            if value == nil ||
+                targetType == nil ||
+                !this.IsObliviousCompilation() ||
+                this.IsWithinExpressionTreeLambda(value) ||
                 !targetType.IsReferenceType ||
                 (targetSymbol is ILocalSymbol localTarget && IsImplicitlyTypedLocal(localTarget)) ||
                 (targetSymbol is IParameterSymbol paramTarget && paramTarget.RefKind != RefKind.None) {
@@ -628,21 +628,16 @@ partial class CSharpToGSharpTranslator {
             ) is {} exprPositions {
                 srcNullable.UnionWith(exprPositions.Nullable)
             }
-            if this.context.GetSymbolInfo(unwrapped).Symbol is {} argSymbol && this.ObliviousContainerPositions(
-                argSymbol
-            ) is {} symbolPositions {
+            if this.context.GetSymbolInfo(unwrapped).Symbol is {} argSymbol &&
+                this.ObliviousContainerPositions(argSymbol) is {} symbolPositions {
                 srcNullable.UnionWith(symbolPositions)
             }
             if srcNullable.Count == 0 {
                 return nil
             }
             let sinkPositions = this.SinkNullablePositions(value, targetType)
-            let slotPrefix = if targetSymbol != nil && this.TryResolveTargetSlotPositionPrefix(
-                value,
-                targetSymbol,
-                targetType,
-                out var resolvedPrefix
-            ) {
+            let slotPrefix = if targetSymbol != nil &&
+                this.TryResolveTargetSlotPositionPrefix(value, targetSymbol, targetType, out var resolvedPrefix) {
                 resolvedPrefix
             } else {
                 ""
@@ -993,9 +988,8 @@ partial class CSharpToGSharpTranslator {
             if expr is ArrayCreationExpressionSyntax or
                 ImplicitArrayCreationExpressionSyntax or
                 CollectionExpressionSyntax {
-                if this.ArrayExpressionHasNullableElement(expr) || this.ObliviousContainerSinkPromotesArrayElement(
-                    expr
-                ) ||
+                if this.ArrayExpressionHasNullableElement(expr) ||
+                    this.ObliviousContainerSinkPromotesArrayElement(expr) ||
                     this.IsWidenedArrayCreationElement(expr) {
                     return true
                 }
@@ -1053,10 +1047,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let original = method.ReducedFrom ?? method
-            if original.Name != "Where" || !SymbolEqualityComparer.Default.Equals(
-                original.ContainingType,
-                this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
-            ) ||
+            if original.Name != "Where" ||
+                !SymbolEqualityComparer.Default.Equals(
+                    original.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                ) ||
                 method.TypeArguments.Length != 1 ||
                 !method.TypeArguments[0].IsReferenceType {
                 return false
@@ -1106,9 +1101,8 @@ partial class CSharpToGSharpTranslator {
                     .Parameters[0]
                 default: default(ParameterSyntax?)
             }
-            if predicateParam == nil || this.context.GetDeclaredSymbol(
-                predicateParam
-            ) is not IParameterSymbol elemParam ||
+            if predicateParam == nil ||
+                this.context.GetDeclaredSymbol(predicateParam) is not IParameterSymbol elemParam ||
                 this.IsSymbolReassigned(elemParam, predicate) ||
                 predicate.Body is not ExpressionSyntax predicateBody ||
                 !PredicateExcludesNull(predicateBody, elemParam, this.context.SemanticModel) {
@@ -1133,17 +1127,17 @@ partial class CSharpToGSharpTranslator {
                 inv.ArgumentList.Arguments.Count == 1 &&
                 this.context.GetSymbolInfo(inv).Symbol is IMethodSymbol invMethod {
                 let orig = invMethod.ReducedFrom ?? invMethod
-                if orig.Name == "Select" && SymbolEqualityComparer.Default.Equals(
-                    orig.ContainingType,
-                    this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
-                ) {
+                if orig.Name == "Select" &&
+                    SymbolEqualityComparer.Default.Equals(
+                        orig.ContainingType,
+                        this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                    ) {
                     let selectorArg = Unparenthesize(inv.ArgumentList.Arguments[0].Expression)
                     if selectorArg is AnonymousFunctionExpressionSyntax selectorLambda {
                         if selectorLambda.Body is ExpressionSyntax selectorBody &&
                             (
-                                this.IsSyntacticallyNullableResultShape(selectorBody) || this.IsNullableInitializer(
-                                    selectorBody
-                                )
+                                this.IsSyntacticallyNullableResultShape(selectorBody) ||
+                                    this.IsNullableInitializer(selectorBody)
                             ) {
                             return true
                         }
@@ -1331,10 +1325,11 @@ partial class CSharpToGSharpTranslator {
                     return (leftIsParam && IsNullOrDefaultLiteral(binary.Right)) ||
                         (rightIsParam && IsNullOrDefaultLiteral(binary.Left))
                 }
-                return unwrapped is IsPatternExpressionSyntax isPattern && SymbolEqualityComparer.Default.Equals(
-                    model.GetSymbolInfo(Unparenthesize(isPattern.Expression)).Symbol,
-                    parameter
-                ) &&
+                return unwrapped is IsPatternExpressionSyntax isPattern &&
+                    SymbolEqualityComparer.Default.Equals(
+                        model.GetSymbolInfo(Unparenthesize(isPattern.Expression)).Symbol,
+                        parameter
+                    ) &&
                     PatternExplicitlyTestsNull(isPattern.Pattern)
             }
 

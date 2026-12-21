@@ -24,7 +24,7 @@ class ManagedReferenceLanguageTests {
         let heapTypes = EmittedFixture.Load(dll).GetTypes().Where((type Type) -> type.IsClass).ToArray()
         Assert.NotEmpty(heapTypes)
         for field in heapTypes.SelectMany(
-            func (type Type) IEnumerable[FieldInfo] {
+            func(type Type) IEnumerable[FieldInfo] {
                 return type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             }
         ) {

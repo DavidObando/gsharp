@@ -831,31 +831,23 @@ open class Issue5144EmitDeclHandleBackedTests {
         }
         Assert.Contains(
             derivedImpls,
-            (entry(BodyName string, DeclName string)) -> entry.DeclName == "B" && entry.BodyName.EndsWith(
-                "_B",
-                StringComparison.Ordinal
-            )
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "B" &&
+                entry.BodyName.EndsWith("_B", StringComparison.Ordinal)
         )
         Assert.Contains(
             derivedImpls,
-            (entry(BodyName string, DeclName string)) -> entry.DeclName == "get_P" && entry.BodyName.EndsWith(
-                "_get_P",
-                StringComparison.Ordinal
-            )
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "get_P" &&
+                entry.BodyName.EndsWith("_get_P", StringComparison.Ordinal)
         )
         Assert.Contains(
             derivedImpls,
-            (entry(BodyName string, DeclName string)) -> entry.DeclName == "add_E" && entry.BodyName.EndsWith(
-                "_add_E",
-                StringComparison.Ordinal
-            )
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "add_E" &&
+                entry.BodyName.EndsWith("_add_E", StringComparison.Ordinal)
         )
         Assert.Contains(
             derivedImpls,
-            (entry(BodyName string, DeclName string)) -> entry.DeclName == "remove_E" && entry.BodyName.EndsWith(
-                "_remove_E",
-                StringComparison.Ordinal
-            )
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "remove_E" &&
+                entry.BodyName.EndsWith("_remove_E", StringComparison.Ordinal)
         )
 
         // 2. ExplicitOwner's P & E (marked explicit for IStaticB) bind ONLY to IStaticB, NOT IStaticA!

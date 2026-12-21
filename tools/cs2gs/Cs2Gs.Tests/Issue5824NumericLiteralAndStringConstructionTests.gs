@@ -68,10 +68,14 @@ open class Issue5824NumericLiteralTranslationTests {
                     "List<" + type + ">"
                 }
                 source.Append(
-                    "static " + container + " Values" + typeTag + "() => new " + container + " { " + string.Join(
-                        ", ",
-                        literals
-                    ) +
+                    "static " +
+                        container +
+                        " Values" +
+                        typeTag +
+                        "() => new " +
+                        container +
+                        " { " +
+                        string.Join(", ", literals) +
                         " };"
                 )
                 main.Append("foreach (var value in Values" + typeTag + "()) Console.WriteLine(value);")
@@ -291,9 +295,10 @@ internal shared class LiteralConstructionRuntimeParity {
         )
         let model = compilation.GetSemanticModel(tree)
         let context = TranslationContext(compilation, model, "Probe.cs")
-        var printed = emittedSource ?? GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(LoadedDocument("Probe.cs", tree, model), context)
-        )
+        var printed = emittedSource ??
+            GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(LoadedDocument("Probe.cs", tree, model), context)
+            )
         if transform != nil {
             let transformed = transform(printed)
             Assert.NotEqual(printed, transformed)

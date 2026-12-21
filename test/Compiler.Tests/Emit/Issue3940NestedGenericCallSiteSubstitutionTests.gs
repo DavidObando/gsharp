@@ -211,9 +211,8 @@ Console.WriteLine(flat3940.value.ToString())`
                 .GetParameters()
                 .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 .FirstOrDefault(
-                    (type Type) -> type.IsGenericType && type.GetGenericTypeDefinition() == method!!
-                        .ReturnType
-                        .GetGenericTypeDefinition()
+                    (type Type) -> type.IsGenericType &&
+                        type.GetGenericTypeDefinition() == method!!.ReturnType.GetGenericTypeDefinition()
                 )
             if nestedParameter != nil {
                 Assert.Equal(returnArguments, nestedParameter.GetGenericArguments())

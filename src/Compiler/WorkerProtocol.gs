@@ -140,7 +140,9 @@ internal shared class WorkerProtocol {
             let hasStamp = TryReadKernelFileStamp(path, info, out var stamp)
             let isSettled = hasStamp && IsSettledStamp(stamp, nowUtcTicks)
             var fileHash string
-            if isSettled && cachedFiles != nil && cachedFiles.TryGetValue(path, out var existing) &&
+            if isSettled &&
+                cachedFiles != nil &&
+                cachedFiles.TryGetValue(path, out var existing) &&
                 existing.Stamp.Matches(stamp) {
                 fileHash = existing.Hash
                 matchedCached++

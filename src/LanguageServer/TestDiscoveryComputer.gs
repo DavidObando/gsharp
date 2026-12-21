@@ -108,9 +108,8 @@ shared class TestDiscoveryComputer {
             let name = LastSegment(annotation.GetNameText())
             if TestAttributeNames.Contains(name) ||
                 (
-                    name.EndsWith("Attribute", StringComparison.Ordinal) && TestAttributeNames.Contains(
-                        name.Substring(0, name.Length - "Attribute".Length)
-                    )
+                    name.EndsWith("Attribute", StringComparison.Ordinal) &&
+                        TestAttributeNames.Contains(name.Substring(0, name.Length - "Attribute".Length))
                 ) {
                 return true
             }

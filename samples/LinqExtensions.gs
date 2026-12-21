@@ -21,7 +21,7 @@ list.Add(6)
 
 // Single generic extension method, type inferred from the receiver.
 var evens = list.Where(
-    func (x int32) bool {
+    func(x int32) bool {
         return x % 2 == 0
     }
 )
@@ -31,12 +31,12 @@ for v in evens {
 
 // Chained generic extension methods: Where -> Select.
 var doubledEvens = list.Where(
-    func (x int32) bool {
+    func(x int32) bool {
         return x % 2 == 0
     }
 )
     .Select(
-        func (x int32) int32 {
+        func(x int32) int32 {
             return x * 10
         }
     )
@@ -47,7 +47,7 @@ for v in doubledEvens {
 // Terminal aggregate extension methods.
 Console.WriteLine(
     list.Where(
-        func (x int32) bool {
+        func(x int32) bool {
             return x > 3
         }
     )

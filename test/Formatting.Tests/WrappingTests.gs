@@ -133,10 +133,8 @@ Compute(` + "$arguments" + `)
         } else {
             ""
         }
-        let input = "func run(from Type, to Type) bool {\nreturn " + string.Join(
-            " && ",
-            operands.Select((operand string) -> prefix + operand)
-        ) +
+        let input = "func run(from Type, to Type) bool {\nreturn " +
+            string.Join(" && ", operands.Select((operand string) -> prefix + operand)) +
             "\n}\n"
         let once = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(once.Diagnostics)
@@ -361,10 +359,12 @@ if true {
             )
             yield Shape(
                 "switch-arm pattern disjunction",
-                "func run(kind SyntaxKind) bool {\n" + "return switch kind {\ncase " + string.Join(
-                    " or ",
-                    Enumerable.Range(0, 12).Select((index int32) -> "SyntaxKind.TokenNumber$index")
-                ) +
+                "func run(kind SyntaxKind) bool {\n" +
+                    "return switch kind {\ncase " +
+                    string.Join(
+                        " or ",
+                        Enumerable.Range(0, 12).Select((index int32) -> "SyntaxKind.TokenNumber$index")
+                    ) +
                     `: true
 default: false
 }
@@ -373,10 +373,8 @@ default: false
             )
             yield Shape(
                 "signature parameter list",
-                "func run(" + string.Join(
-                    ", ",
-                    Enumerable.Range(0, 12).Select((index int32) -> "parameterNumber$index string")
-                ) +
+                "func run(" +
+                    string.Join(", ", Enumerable.Range(0, 12).Select((index int32) -> "parameterNumber$index string")) +
                     `) int32 {
 return 0
 }

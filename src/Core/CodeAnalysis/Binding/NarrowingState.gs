@@ -108,9 +108,8 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
     func WithExternalCallables(variables IReadOnlyCollection[VariableSymbol]) NarrowingState {
         if unreachable ||
             (
-                callables.Length == variables.Count && callables.All(
-                    (variable VariableSymbol) -> variables.Contains(variable)
-                )
+                callables.Length == variables.Count &&
+                    callables.All((variable VariableSymbol) -> variables.Contains(variable))
             ) {
             return this
         }
@@ -370,10 +369,8 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             if object.Equals(held, joined) || Conversion.IsRepresentationPreservingImplicit(held, joined) {
                 return true
             }
-            if joined.TryGetStatedNullableUnderlying(out var joinedUnderlying) && object.Equals(
-                held,
-                joinedUnderlying
-            ) {
+            if joined.TryGetStatedNullableUnderlying(out var joinedUnderlying) &&
+                object.Equals(held, joinedUnderlying) {
                 return true
             }
             return IsBoxedSupertype(held, joined)

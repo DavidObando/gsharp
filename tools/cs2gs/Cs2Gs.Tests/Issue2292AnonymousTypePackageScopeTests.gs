@@ -793,20 +793,16 @@ open class Issue2292AnonymousTypePackageScopeTests {
             [](string, string){
                 (
                     "First.cs",
-                    "public static class First { public static string Run() { var item = " + creation.Replace(
-                        "VALUE",
-                        "\"safe\""
-                    ) +
+                    "public static class First { public static string Run() { var item = " +
+                        creation.Replace("VALUE", "\"safe\"") +
                         "; return " +
                         read +
                         " + \":\"; } }"
                 ),
                 (
                     "Second.cs",
-                    "public static class Second { public static string Run() { var item = " + creation.Replace(
-                        "VALUE",
-                        "\"safe\""
-                    ) +
+                    "public static class Second { public static string Run() { var item = " +
+                        creation.Replace("VALUE", "\"safe\"") +
                         "; return " +
                         read +
                         " ?? \"nil\"; } }"
@@ -825,7 +821,8 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 .CSharp
                 .SyntaxFactory
                 .ParseMemberDeclaration(
-                    "public static string Run() { var item = " + creation.Replace("VALUE", "(string)null") +
+                    "public static string Run() { var item = " +
+                        creation.Replace("VALUE", "(string)null") +
                         "; if (" +
                         read +
                         " != null) return \"wrong\"; return \"nil\"; }"
@@ -1015,10 +1012,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 .Select((path string) -> "-r \"" + path + "\"")
         )
         let (verifyExit, verifyOutput) = RunDotnet(
-            "tool run ilverify \"" + dll + "\" -s System.Private.CoreLib " + references + " " + string.Join(
-                " ",
-                extra.Select((path string) -> "-r \"" + path + "\"")
-            )
+            "tool run ilverify \"" +
+                dll +
+                "\" -s System.Private.CoreLib " +
+                references +
+                " " +
+                string.Join(" ", extra.Select((path string) -> "-r \"" + path + "\""))
         )
         Assert.True(verifyExit == 0, verifyOutput)
     }

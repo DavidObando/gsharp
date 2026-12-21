@@ -1018,11 +1018,8 @@ Printed:
         }
 
         private func AssertGscCompiles(source string, forbiddenDiagnostics ...string) {
-            let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory) ?? GscInvoker.Resolve(
-                nil,
-                "Debug",
-                AppContext.BaseDirectory
-            )
+            let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory) ??
+                GscInvoker.Resolve(nil, "Debug", AppContext.BaseDirectory)
             Assert.NotNull(compiler)
             let directory = Path.Combine(
                 AppContext.BaseDirectory,

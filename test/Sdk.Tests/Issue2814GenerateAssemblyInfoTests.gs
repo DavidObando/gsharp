@@ -103,7 +103,7 @@ open class Issue2814GenerateAssemblyInfoTests {
         item.SetMetadata("_Parameter1", "a")
         item.SetMetadata("_Parameter3", "c")
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return WriteGsharpAssemblyInfoTask.Render([]ITaskItem{item})
             }
         )
@@ -164,7 +164,7 @@ open class Issue2814GenerateAssemblyInfoTests {
             OutputFile: root
         }
         let ex = Record.Exception(
-            func () {
+            func() {
                 task.Execute()
             }
         )

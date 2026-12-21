@@ -396,10 +396,8 @@ class Generated {
         let docs = ReadDocumentNames(pdb)
         Assert.Contains(
             docs,
-            (name string) -> name.StartsWith("/_", StringComparison.Ordinal) && name.EndsWith(
-                "/Lib.gs",
-                StringComparison.Ordinal
-            )
+            (name string) -> name.StartsWith("/_", StringComparison.Ordinal) &&
+                name.EndsWith("/Lib.gs", StringComparison.Ordinal)
         )
     }
 

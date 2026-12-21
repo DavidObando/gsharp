@@ -261,14 +261,15 @@ class Holder {
             let dll = Path.Combine(fixture.Directory, "pointer-contract-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                "import Contracts\n" + string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                "import Contracts\n" +
+                    string.Join(
+                        "\n",
+                        if reverse {
+                            declarations.Reverse()
+                        } else {
+                            declarations
+                        }
+                    )
             )
             File.WriteAllText(response, "/reference:\"" + library + "\"\n\"" + sourcePath + "\"")
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
@@ -759,14 +760,15 @@ open class B[T] : A[B[T]] {}`
             let dll = Path.Combine(fixture.Directory, "enclosing-base-" + reverse.ToString() + ".dll")
             File.WriteAllText(
                 sourcePath,
-                "import Parent = Outer.Inner\n" + string.Join(
-                    "\n",
-                    if reverse {
-                        declarations.Reverse()
-                    } else {
-                        declarations
-                    }
-                )
+                "import Parent = Outer.Inner\n" +
+                    string.Join(
+                        "\n",
+                        if reverse {
+                            declarations.Reverse()
+                        } else {
+                            declarations
+                        }
+                    )
             )
             let (code, output) = Issue4143CyclicAttributeDeclarationValidationTests.RunGscOutOfProcess(
                 sourcePath,
@@ -1057,7 +1059,7 @@ class BAttribute : Attribute {}`
         let driver = CompileBoundedStackDriver(fixture)
         let sourceFile = Path.Combine(fixture.Directory, "dependency.gs")
         let outputFile = Path.Combine(fixture.Directory, "dependency.dll")
-        let wrapSource = func (source string) string {
+        let wrapSource = func(source string) string {
             let wrapped = if nested {
                 source.Replace("import System\n", "import System\nclass Envelope {\n") + "\n}"
             } else {
@@ -1184,7 +1186,10 @@ class BAttribute : Attribute {}`
                         }
                     ) +
                     ".A" +
-                    (index + 1).ToString() + "(Code: " + index.ToString() + ")\n"
+                    (index + 1).ToString() +
+                    "(Code: " +
+                    index.ToString() +
+                    ")\n"
             }
             let declaration = annotation +
                 "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\nclass A" +
@@ -1226,14 +1231,15 @@ class BAttribute : Attribute {}`
             )
             File.WriteAllText(
                 rightPath,
-                "package Right\nimport System\nimport Base = System.Attribute\n" + string.Join(
-                    "\n",
-                    if reverseDeclarations {
-                        right.AsEnumerable().Reverse()
-                    } else {
-                        right
-                    }
-                )
+                "package Right\nimport System\nimport Base = System.Attribute\n" +
+                    string.Join(
+                        "\n",
+                        if reverseDeclarations {
+                            right.AsEnumerable().Reverse()
+                        } else {
+                            right
+                        }
+                    )
             )
             for reverseFiles in[]bool{false, true} {
                 let paths = if reverseFiles {
@@ -1243,10 +1249,8 @@ class BAttribute : Attribute {}`
                 }
                 File.WriteAllText(
                     response,
-                    "/deterministic+\n/debug:none\n" + string.Join(
-                        "\n",
-                        paths.Select((path string) -> "\"" + path + "\"")
-                    )
+                    "/deterministic+\n/debug:none\n" +
+                        string.Join("\n", paths.Select((path string) -> "\"" + path + "\""))
                 )
                 let dll = Path.Combine(
                     fixture.Directory,

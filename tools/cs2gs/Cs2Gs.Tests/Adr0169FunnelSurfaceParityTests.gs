@@ -304,13 +304,14 @@ namespace GSharp.Core.CodeAnalysis.Binding
             )
             Assert.True(
                 result.Success,
-                "The translated funnel-surface analyzer should compile:\n" + string.Join(
-                    "\n",
-                    result
-                        .Diagnostics
-                        .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-                        .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                ) +
+                "The translated funnel-surface analyzer should compile:\n" +
+                    string.Join(
+                        "\n",
+                        result
+                            .Diagnostics
+                            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                            .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                    ) +
                     `
 ---
 ` +

@@ -119,7 +119,7 @@ func Probe(queue ConcurrentQueue[string]) {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                    func (tree SyntaxTree) IEnumerable[Diagnostic] {
+                    func(tree SyntaxTree) IEnumerable[Diagnostic] {
                         return tree.Diagnostics
                     }
                 )

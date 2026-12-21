@@ -706,9 +706,8 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let coalesceInstrs = DecodeMethodIl(pe, reader, "CoalesceNullableDateTime")
         Assert.Contains(
             coalesceInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Box && DescribeToken(reader, i.Token).Contains(
-                "System.DateTime"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Box &&
+                DescribeToken(reader, i.Token).Contains("System.DateTime")
         )
 
         // Finding 4 negative guard: emitting default(DateTime) WITHOUT a planned slot must throw loudly (NEVER emit ldnull).
@@ -1170,37 +1169,32 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let mapLitInstrs = DecodeMethodIl(pe, reader, "MakeMap")
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj && DescribeToken(reader, i.Token).Contains(
-                "Dictionary`2"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj &&
+                DescribeToken(reader, i.Token).Contains("Dictionary`2")
         )
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj && DescribeToken(reader, i.Token).Contains(
-                "System.DateTime"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj &&
+                DescribeToken(reader, i.Token).Contains("System.DateTime")
         )
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "set_Item"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("set_Item")
         )
 
         let mapReadInstrs = DecodeMethodIl(pe, reader, "ReadMap")
         Assert.Contains(
             mapReadInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "TryGetValue"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("TryGetValue")
         )
 
         let mapLenInstrs = DecodeMethodIl(pe, reader, "LenMap")
         Assert.Contains(
             mapLenInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "get_Count"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("get_Count")
         )
 
         let boxModInstrs = DecodeMethodIl(pe, reader, "BoxModifiedDateTime")
@@ -2711,7 +2705,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         private func CreateValidRuntimeAsyncCapabilities() RuntimeAsyncCapabilities {
             let t = typeof(ValidAsyncHelpersFixture)
             let methods = t.GetMethods(BindingFlags.Public | BindingFlags.Static)
-            let findNonGeneric = func (name string, paramType Type) MethodInfo {
+            let findNonGeneric = func(name string, paramType Type) MethodInfo {
                 return methods.Single(
                     (m MethodInfo) -> m.Name == name &&
                         !m.IsGenericMethodDefinition &&
@@ -2719,7 +2713,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                         m.GetParameters()[0].ParameterType == paramType
                 )
             }
-            let findGeneric = func (name string, openParamDef Type?) MethodInfo {
+            let findGeneric = func(name string, openParamDef Type?) MethodInfo {
                 return methods.Single(
                     (m MethodInfo) -> m.Name == name &&
                         m.IsGenericMethodDefinition &&

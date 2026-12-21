@@ -202,7 +202,8 @@ Console.WriteLine("unreachable")
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
 

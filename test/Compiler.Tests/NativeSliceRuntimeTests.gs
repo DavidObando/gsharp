@@ -156,18 +156,18 @@ class NativeSliceRuntimeTests {
     @Fact
     func FactoriesRejectNullCovariantAndEmptyCovariantOwners() {
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return slice[string].FromArray(default([]string))
             }
         )
         for owner []object in[][]string{[]string{"text"}, Array.Empty[string]()} {
             Assert.Throws[ArrayTypeMismatchException](
-                func () object? {
+                func() object? {
                     return slice[object].FromArray(owner)
                 }
             )
             Assert.Throws[ArrayTypeMismatchException](
-                func () object? {
+                func() object? {
                     return readonly slice[object].FromArray(owner)
                 }
             )
@@ -183,7 +183,7 @@ class NativeSliceRuntimeTests {
     func InvalidSliceBoundsFailBeforeAnyMutation(lo int32, hi int32, max int32) {
         let slice = Gsharp.Values.Slice[int32].FromArray([]int32{1, 2, 3})
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice.Subslice(lo, hi, max)
             }
         )
@@ -194,42 +194,42 @@ class NativeSliceRuntimeTests {
     func ElementAndFactoryBoundsUseSelectedExceptions() {
         let slice = Gsharp.Values.Slice[int32].Create(1, 3)
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[1]
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[-1]
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[^0]
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[-1, true]
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Gsharp.Values.Slice[int32].Create(-1, 1)
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Gsharp.Values.Slice[int32].Create(1, -1)
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Gsharp.Values.Slice[int32].Create(2, 1)
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice.Subslice(-1, 0, true, false)
             }
         )

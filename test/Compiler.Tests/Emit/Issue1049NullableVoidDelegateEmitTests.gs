@@ -82,11 +82,8 @@ class C {
                 asm
                     .GetTypes()
                     .FirstOrDefault(
-                        (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) && string.Equals(
-                            t.Name,
-                            typeName,
-                            StringComparison.Ordinal
-                        )
+                        (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
+                            string.Equals(t.Name, typeName, StringComparison.Ordinal)
                     )
             Assert.NotNull(type)
             let field FieldInfo? = type!!.GetField(

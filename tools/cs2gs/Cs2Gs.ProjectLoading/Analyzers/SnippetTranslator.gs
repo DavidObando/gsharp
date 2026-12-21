@@ -111,7 +111,8 @@ shared class SnippetTranslator {
                 let replacements = List[(Start int32, Length int32, Text string)]()
                 for predefined in document.GetRoot().DescendantNodes().OfType[PredefinedTypeSyntax]() {
                     let type ITypeSymbol? = document.SemanticModel.GetTypeInfo(predefined).Type
-                    if type == nil || CSharpTypeMapper.GetPredefinedName(type.SpecialType) is not{} name ||
+                    if type == nil ||
+                        CSharpTypeMapper.GetPredefinedName(type.SpecialType) is not{} name ||
                         string.Equals(name, predefined.Keyword.ValueText, StringComparison.Ordinal) {
                         continue
                     }
@@ -226,10 +227,8 @@ shared class SnippetTranslator {
                                     reported.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
                             ) ||
                                 (
-                                    existing.DiagnosticId == reported.DiagnosticId && object.Equals(
-                                        existing.Location,
-                                        reported.Location
-                                    )
+                                    existing.DiagnosticId == reported.DiagnosticId &&
+                                        object.Equals(existing.Location, reported.Location)
                                 )
                         )
                 ) {
@@ -384,11 +383,8 @@ shared class SnippetTranslator {
         var ordinal = 0
         var isDeclarationName = false
         for token in document.GetRoot().DescendantTokens() {
-            if !token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IdentifierToken) || !string.Equals(
-                token.ValueText,
-                marked.Text,
-                StringComparison.Ordinal
-            ) ||
+            if !token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IdentifierToken) ||
+                !string.Equals(token.ValueText, marked.Text, StringComparison.Ordinal) ||
                 !IsDeclarationName(token) ||
                 !BelongsToUnit(document, token.SpanStart, packages, unitIndex) {
                 continue
@@ -431,11 +427,9 @@ shared class SnippetTranslator {
     /// @returns The index, or -1.
     private func NthDeclarationOccurrence(source string, text string, ordinal int32) int32 {
         var seen = 0
-        for var i = source.IndexOf(text, StringComparison.Ordinal); i >= 0; i = source.IndexOf(
-            text,
-            i + text.Length,
-            StringComparison.Ordinal
-        ) {
+        for var i = source.IndexOf(text, StringComparison.Ordinal);
+            i >= 0;
+            i = source.IndexOf(text, i + text.Length, StringComparison.Ordinal) {
             if !IsWholeWord(source, i, text.Length) || !FollowsDeclarationKeyword(source, i) {
                 continue
             }
@@ -495,11 +489,9 @@ shared class SnippetTranslator {
         unitIndex int32
     ) int32 {
         var ordinal = 0
-        for var i = source.IndexOf(text, StringComparison.Ordinal); i >= 0 && i < start; i = source.IndexOf(
-            text,
-            i + text.Length,
-            StringComparison.Ordinal
-        ) {
+        for var i = source.IndexOf(text, StringComparison.Ordinal);
+            i >= 0 && i < start;
+            i = source.IndexOf(text, i + text.Length, StringComparison.Ordinal) {
             if BelongsToUnit(document, i, packages, unitIndex) {
                 ordinal++
             }
@@ -515,12 +507,9 @@ shared class SnippetTranslator {
         unitIndex int32
     ) int32 {
         var ordinal = 0
-        for var i = renaming.Source.IndexOf(marked.Text, StringComparison.Ordinal); i >= 0 &&
-            i < marked.Start; i = renaming.Source.IndexOf(
-                marked.Text,
-                i + marked.Text.Length,
-                StringComparison.Ordinal
-            ) {
+        for var i = renaming.Source.IndexOf(marked.Text, StringComparison.Ordinal);
+            i >= 0 && i < marked.Start;
+            i = renaming.Source.IndexOf(marked.Text, i + marked.Text.Length, StringComparison.Ordinal) {
             if BelongsToUnit(document, renaming.OriginalOffset(i), packages, unitIndex) {
                 ordinal++
             }
@@ -536,9 +525,8 @@ shared class SnippetTranslator {
             ?.AncestorsAndSelf()
             .OfType[BaseNamespaceDeclarationSyntax]()
             .FirstOrDefault()
-        return if declaration != nil && document.SemanticModel.GetDeclaredSymbol(
-            declaration
-        ) is INamespaceSymbol symbol {
+        return if declaration != nil &&
+            document.SemanticModel.GetDeclaredSymbol(declaration) is INamespaceSymbol symbol {
             symbol.ToDisplayString()
         } else {
             string.Empty
@@ -753,9 +741,8 @@ shared class SnippetTranslator {
                     pattern.Append("(?:!!)?")
                 } else {
                     pattern.Append(Regex.Escape(text))
-                    if token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CloseParenToken) || token.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CloseBracketToken
-                    ) {
+                    if token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CloseParenToken) ||
+                        token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CloseBracketToken) {
                         pattern.Append("(?:!!)?")
                     }
                 }

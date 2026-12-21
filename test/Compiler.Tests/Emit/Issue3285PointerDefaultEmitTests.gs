@@ -156,7 +156,7 @@ stdout:
 stderr:
 ` + "$standardError"))
                 let opcodes = methods.ToDictionary(
-                    func (method string) string {
+                    func(method string) string {
                         return method
                     },
                     (method string) -> ReadMethodIl(outputPath, method)

@@ -143,10 +143,11 @@ namespace Repro
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "Emit failed:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "Emit failed:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    )
             )
             Assert.DoesNotContain(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
         }

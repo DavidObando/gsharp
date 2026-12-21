@@ -608,7 +608,7 @@ stderr:
                 let lambdaMethods = assembly
                     .GetTypes()
                     .SelectMany(
-                        func (type Type) IEnumerable[(Type Type, Method MethodInfo)] {
+                        func(type Type) IEnumerable[(Type Type, Method MethodInfo)] {
                             return type
                                 .GetMethods(
                                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance

@@ -28,7 +28,7 @@ open class ScopeFrameTests {
         let frame = ScopeFrame.Enter(Context.None)
         Spawn(
             frame,
-            async func () ValueTask {
+            async func() ValueTask {
                 await Task.Yield()
             }
         )

@@ -40,16 +40,13 @@ internal shared class DelegateRefKindUtilities {
                 return BoundBlockExpression(blockExpr.Syntax, blockExpr.Statements, unwrappedTail)
             }
         }
-        if branch is BoundConditionalExpression condExpr && condExpr.Type.StripToBareShape() is DelegateTypeSymbol{
-            Declaration: nil
-        } synthCondDel {
+        if branch is BoundConditionalExpression condExpr &&
+            condExpr.Type.StripToBareShape() is DelegateTypeSymbol{Declaration: nil} synthCondDel {
             let unwrappedTrue = UnwrapSynthesizedRefDelegateBranch(condExpr.WhenTrue, conversions)
             let unwrappedFalse = UnwrapSynthesizedRefDelegateBranch(condExpr.WhenFalse, conversions)
             if (
-                !object.ReferenceEquals(unwrappedTrue, condExpr.WhenTrue) || !object.ReferenceEquals(
-                    unwrappedFalse,
-                    condExpr.WhenFalse
-                )
+                !object.ReferenceEquals(unwrappedTrue, condExpr.WhenTrue) ||
+                    !object.ReferenceEquals(unwrappedFalse, condExpr.WhenFalse)
             ) &&
                 IsUnwrappedRefDelegateBranch(unwrappedTrue) &&
                 IsUnwrappedRefDelegateBranch(unwrappedFalse) {
@@ -63,9 +60,8 @@ internal shared class DelegateRefKindUtilities {
                 )
             }
         }
-        if branch is BoundSwitchExpression switchExpr && switchExpr.Type.StripToBareShape() is DelegateTypeSymbol{
-            Declaration: nil
-        } synthSwitchDel {
+        if branch is BoundSwitchExpression switchExpr &&
+            switchExpr.Type.StripToBareShape() is DelegateTypeSymbol{Declaration: nil} synthSwitchDel {
             var anyChanged = false
             var allUnwrapped = switchExpr.Arms.Length > 0
             let unwrappedArms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](switchExpr.Arms.Length)
@@ -166,10 +162,11 @@ internal shared class DelegateRefKindUtilities {
                     allCompatible = false
                     break
                 }
-                if refKind != RefKind.None && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    litParam.Type,
-                    resultFnType.ParameterTypes[i]
-                ) {
+                if refKind != RefKind.None &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        litParam.Type,
+                        resultFnType.ParameterTypes[i]
+                    ) {
                     allCompatible = false
                     break
                 }
@@ -212,10 +209,11 @@ internal shared class DelegateRefKindUtilities {
                 for lit in literals {
                     let litOffset = GetObservableParameterOffset(lit)
                     let litParam = lit.Function.Parameters[litOffset + i]
-                    if !litParam.HasExplicitDefaultValue || !FunctionTypeSymbol.DefaultValuesEqual(
-                        litParam.ExplicitDefaultValue,
-                        firstParam.ExplicitDefaultValue
-                    ) ||
+                    if !litParam.HasExplicitDefaultValue ||
+                        !FunctionTypeSymbol.DefaultValuesEqual(
+                            litParam.ExplicitDefaultValue,
+                            firstParam.ExplicitDefaultValue
+                        ) ||
                         !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(litParam.Type, paramType) {
                         hasDefault = false
                         break

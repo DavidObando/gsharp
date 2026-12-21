@@ -213,7 +213,7 @@ namespace PositionalProperty {
         )
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let migrated = Assembly.Load(translatedImage.ToArray())
-        let Render = func (assembly Assembly) string {
+        let Render = func(assembly Assembly) string {
             let type Type? = assembly.GetType("PrintMembersHiding.Derived", throwOnError: true)
             let instance object? = Activator.CreateInstance(type!!)
             let builder = StringBuilder()
@@ -327,7 +327,8 @@ namespace PositionalProperty {
         let roundTrip RoundTripResult? = TranslationTestValidation.AssertBinds(translated)
         Assert.True(
             roundTrip!!.Success,
-            "Translated record should bind:\n" + string.Join(Environment.NewLine, roundTrip!!.Errors) +
+            "Translated record should bind:\n" +
+                string.Join(Environment.NewLine, roundTrip!!.Errors) +
                 "\n" +
                 translated
         )
@@ -350,10 +351,8 @@ namespace PositionalProperty {
             .Single((t TypeDeclaration) -> t.Name == "RecordStruct")
         Assert.Contains(
             translatedStruct.Interfaces,
-            (iface GTypeReference) -> iface is NamedTypeReference named && named.Name.Contains(
-                "IEquatable",
-                StringComparison.Ordinal
-            )
+            (iface GTypeReference) -> iface is NamedTypeReference named &&
+                named.Name.Contains("IEquatable", StringComparison.Ordinal)
         )
         let translatedOverloaded = unit
             .Members
@@ -1122,7 +1121,7 @@ func Main() { System.Console.WriteLine(Item.Run()) }
                 }
                     .Concat(
                         Directory.EnumerateFiles(runtime!!, "*.dll").SelectMany(
-                            func (path string) IEnumerable[string] {
+                            func(path string) IEnumerable[string] {
                                 return []string{"-r", path}
                             }
                         )

@@ -485,10 +485,8 @@ class ReferenceResolver : IDisposable {
             }
             var loadedMlc Assembly? = nil
             for candidate in assemblies {
-                if AssemblyImageLookups.TryGetValue(candidate, out var candLookup) && object.ReferenceEquals(
-                    candLookup,
-                    imageOf
-                ) &&
+                if AssemblyImageLookups.TryGetValue(candidate, out var candLookup) &&
+                    object.ReferenceEquals(candLookup, imageOf) &&
                     string.Equals(candidate.GetName().Name, targetIdentity.Name, StringComparison.OrdinalIgnoreCase) {
                     loadedMlc = candidate
                     break
@@ -537,11 +535,8 @@ class ReferenceResolver : IDisposable {
                 identityRejected = true
                 return false
             }
-            if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
-                targetIdentity.Name,
-                out var probedPath,
-                out var hostReused
-            ) &&
+            if originContext is DriverReferenceLoadContext driverAlc &&
+                driverAlc.TryResolveProbeDecision(targetIdentity.Name, out var probedPath, out var hostReused) &&
                 probedPath != nil {
                 if hostReused != nil {
                     if !IsLoaderCompatibleAssemblyIdentity(
@@ -592,10 +587,8 @@ class ReferenceResolver : IDisposable {
                 )
                 return true
             }
-            if !(originContext is DriverReferenceLoadContext) && !object.ReferenceEquals(
-                originContext,
-                AssemblyLoadContext.Default
-            ) {
+            if !(originContext is DriverReferenceLoadContext) &&
+                !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
                 let loadedInOrigin = TryLoadFromContext(
                     originContext,
                     targetIdentity,
@@ -842,15 +835,12 @@ class ReferenceResolver : IDisposable {
         this.metadataContext = metadataContext
         this.runtimeContext = runtimeContext
         this.missingTransitiveReferences = missingTransitiveReferences
-        this.hostFallbackAssemblyNames = hostFallbackAssemblyNames ?? ImmutableHashSet.Create[string](
-            StringComparer.OrdinalIgnoreCase
-        )
-        this.explicitReferenceAssemblies = explicitReferenceAssemblies ?? ImmutableHashSet.Create[Assembly](
-            ReferenceEqualityComparer.Instance
-        )
-        this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ?? ImmutableHashSet.Create[string](
-            StringComparer.OrdinalIgnoreCase
-        )
+        this.hostFallbackAssemblyNames = hostFallbackAssemblyNames ??
+            ImmutableHashSet.Create[string](StringComparer.OrdinalIgnoreCase)
+        this.explicitReferenceAssemblies = explicitReferenceAssemblies ??
+            ImmutableHashSet.Create[Assembly](ReferenceEqualityComparer.Instance)
+        this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ??
+            ImmutableHashSet.Create[string](StringComparer.OrdinalIgnoreCase)
         this.targetingPackPolicy = targetingPackPolicy
         this.resolveCache = ConcurrentDictionary[string, ResolvedTypeEntry](Environment.ProcessorCount, 1024)
         this.extensionBlockMembersCache = ConcurrentDictionary[Type, ImportedExtensionBlockMembers](
@@ -1067,9 +1057,8 @@ class ReferenceResolver : IDisposable {
                                 continue
                             }
                             let image = Path.GetFullPath(Path.Combine(root, relative))
-                            if image.StartsWith(prefix, StringComparison.Ordinal) && Path.GetFileNameWithoutExtension(
-                                image
-                            ) == name {
+                            if image.StartsWith(prefix, StringComparison.Ordinal) &&
+                                Path.GetFileNameWithoutExtension(image) == name {
                                 entries[image] = name
                             }
                         }
@@ -1155,9 +1144,8 @@ class ReferenceResolver : IDisposable {
                             continue
                         }
                         let image = Path.GetFullPath(Path.Combine(root, relative))
-                        if image.StartsWith(prefix, StringComparison.Ordinal) && Path.GetFileNameWithoutExtension(
-                            image
-                        ) == name {
+                        if image.StartsWith(prefix, StringComparison.Ordinal) &&
+                            Path.GetFileNameWithoutExtension(image) == name {
                             entries[image] = name
                         }
                     }
@@ -1297,11 +1285,8 @@ class ReferenceResolver : IDisposable {
                 return reused
             }
             for loaded in Assemblies {
-                if ReferenceResolver.TryGetAssemblyPath(loaded, out var existingPath) && string.Equals(
-                    Path.GetFullPath(existingPath),
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if ReferenceResolver.TryGetAssemblyPath(loaded, out var existingPath) &&
+                    string.Equals(Path.GetFullPath(existingPath), fullPath, StringComparison.OrdinalIgnoreCase) {
                     if !HasExactRegisteredImage(loaded, expectedPeBytes) {
                         throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                     }
@@ -1754,10 +1739,8 @@ class ReferenceResolver : IDisposable {
                 for var i = 0; i < set.SearchedCount; i++ {
                     let module = set.Modules[i]
                     if set.TryResolveNameInAssembly(module.Identity.Name, fullName) is {} candidateRef &&
-                        set.GetTypeSymbol(candidateRef) is {} candidate && MetadataAccessibility.IsTypeAccessibleTo(
-                        candidate,
-                        consumerAssemblyName
-                    ) {
+                        set.GetTypeSymbol(candidateRef) is {} candidate &&
+                        MetadataAccessibility.IsTypeAccessibleTo(candidate, consumerAssemblyName) {
                         type = candidate
                         return true
                     }
@@ -1838,11 +1821,8 @@ class ReferenceResolver : IDisposable {
             return false
         }
         let name string? = objectType.Assembly.GetName().Name
-        return string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            name,
-            "mscorlib",
-            StringComparison.OrdinalIgnoreCase
-        )
+        return string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase)
     }
 
     /// Issue #4921: resolves a compiler-embeddable attribute (for example
@@ -2211,11 +2191,8 @@ class ReferenceResolver : IDisposable {
             } catch (ex Exception) when IsProjectionFailure(ex) { }
             return false
         }
-        if string.Equals(assemblySimpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            assemblySimpleName,
-            "netstandard",
-            StringComparison.OrdinalIgnoreCase
-        ) ||
+        if string.Equals(assemblySimpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(assemblySimpleName, "netstandard", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(assemblySimpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
             return TryResolveType(fullName, requireExternalVisibility: false, out resolved)
         }
@@ -2416,11 +2393,12 @@ class ReferenceResolver : IDisposable {
                 assemblies[i].GetName().FullName,
                 StringComparison.Ordinal
             ) ||
-                string.IsNullOrEmpty(index.ContentFingerprints[i]) || !string.Equals(
-                index.ContentFingerprints[i],
-                GetReferenceContentFingerprint(assemblies[i]),
-                StringComparison.Ordinal
-            ) {
+                string.IsNullOrEmpty(index.ContentFingerprints[i]) ||
+                !string.Equals(
+                    index.ContentFingerprints[i],
+                    GetReferenceContentFingerprint(assemblies[i]),
+                    StringComparison.Ordinal
+                ) {
                 return false
             }
         }
@@ -2470,9 +2448,8 @@ class ReferenceResolver : IDisposable {
             }
         )
             .Value
-            .TryGetValue(fullName, out var candidates) && candidates.Any(
-            (candidate string) -> TryResolveType(candidate, effectiveConsumer, out _)
-        )
+            .TryGetValue(fullName, out var candidates) &&
+            candidates.Any((candidate string) -> TryResolveType(candidate, effectiveConsumer, out _))
     }
 
     /// Gets the positive generic arities of accessible CLR types matching [`fullName`](paramref),
@@ -2581,7 +2558,9 @@ class ReferenceResolver : IDisposable {
 
     private func TryParseMetadataGenericArity(metadataName string, baseName string, out arity int32) bool {
         arity = 0
-        if metadataName.Length <= baseName.Length + 1 || !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
+        if metadataName.Length <= baseName.Length +
+            1 ||
+            !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
             metadataName[baseName.Length] != '`' ||
             metadataName.LastIndexOf('`') != baseName.Length {
             return false
@@ -2645,10 +2624,8 @@ class ReferenceResolver : IDisposable {
             entry = resolvedEntry
             return true
         }
-        if TryFindRawTypeName(fullName, typeIndex, out var rawName) && nameIndex.TryGetValue(
-            rawName,
-            out assemblyIndex
-        ) &&
+        if TryFindRawTypeName(fullName, typeIndex, out var rawName) &&
+            nameIndex.TryGetValue(rawName, out assemblyIndex) &&
             TryMaterializeIndexedType(rawName, assemblyIndex, typeIndex, out indexed) {
             let resolvedEntry = ResolvedTypeEntry(indexed, ComputeIsPubliclyVisible(indexed))
             if borrowedState == nil || useSharedPositiveCache {
@@ -2836,10 +2813,9 @@ class ReferenceResolver : IDisposable {
                     assemblyPaths[hostSimpleName] = fullPath
                     return
                 }
-                let bytes = if isExplicit && preCapturedExplicitBytes != nil && preCapturedExplicitBytes.TryGetValue(
-                    fullPath,
-                    out var captured
-                ) {
+                let bytes = if isExplicit &&
+                    preCapturedExplicitBytes != nil &&
+                    preCapturedExplicitBytes.TryGetValue(fullPath, out var captured) {
                     captured
                 } else if shared.Contains(fullPath) {
                     SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
@@ -2906,10 +2882,8 @@ class ReferenceResolver : IDisposable {
             } else {
                 // Fallback: use pre-captured bytes when available, else read without holding file locks (#853, #6323, #5145).
                 let fullPath = Path.GetFullPath(path)
-                let buffer = if preCapturedExplicitBytes != nil && preCapturedExplicitBytes.TryGetValue(
-                    fullPath,
-                    out var captured
-                ) {
+                let buffer = if preCapturedExplicitBytes != nil &&
+                    preCapturedExplicitBytes.TryGetValue(fullPath, out var captured) {
                     captured
                 } else {
                     GetOrReadSharedReferenceBytes(fullPath)
@@ -2949,9 +2923,8 @@ class ReferenceResolver : IDisposable {
         /// (cref:FileNotFoundException) for the name.
         /// @param simpleName The simple assembly name.
         /// @returns `true` when an image is held for the name.
-        func HasImage(simpleName string) bool -> !string.IsNullOrEmpty(simpleName) && assemblyBytes.ContainsKey(
-            simpleName
-        )
+        func HasImage(simpleName string) bool -> !string.IsNullOrEmpty(simpleName) &&
+            assemblyBytes.ContainsKey(simpleName)
 
         /// Records [`simpleName`](paramref) as unresolved, as (cref:Resolve) does when it
         /// returns `null`.
@@ -3087,9 +3060,8 @@ class ReferenceResolver : IDisposable {
                     return loadedBytes
                 }
                 lock SharedReferenceGate {
-                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) && raced.Image.TryGetTarget(
-                        out var racedBytes
-                    ) &&
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) &&
+                        raced.Image.TryGetTarget(out var racedBytes) &&
                         racedBytes.AsSpan().SequenceEqual(loadedBytes) {
                         sharedReferenceAccessCounter++
                         raced.LastAccess = sharedReferenceAccessCounter
@@ -3150,9 +3122,8 @@ class ReferenceResolver : IDisposable {
                 }
                 var canonicalBytes = loadedBytes
                 lock SharedReferenceGate {
-                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) && raced.Image.TryGetTarget(
-                        out var racedBytes
-                    ) &&
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) &&
+                        raced.Image.TryGetTarget(out var racedBytes) &&
                         racedBytes.AsSpan().SequenceEqual(loadedBytes) {
                         sharedReferenceAccessCounter++
                         raced.LastAccess = sharedReferenceAccessCounter
@@ -3395,7 +3366,8 @@ class ReferenceResolver : IDisposable {
             if ex is InvalidOperationException &&
                 ex.Data[UnprojectableTypeNameKey] is string typeName &&
                 ex.Data[UnprojectableAssemblyNameKey] is string assemblyName &&
-                !string.IsNullOrEmpty(typeName) && !string.IsNullOrEmpty(assemblyName) {
+                !string.IsNullOrEmpty(typeName) &&
+                !string.IsNullOrEmpty(assemblyName) {
                 info = MissingAssemblyReferenceInfo(typeName, assemblyName)
                 return true
             }
@@ -3628,11 +3600,8 @@ class ReferenceResolver : IDisposable {
                     resolvedOrigin = inOrigin
                     return true
                 }
-                if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
-                    simpleName,
-                    out var probedPath,
-                    out var hostReused
-                ) &&
+                if originContext is DriverReferenceLoadContext driverAlc &&
+                    driverAlc.TryResolveProbeDecision(simpleName, out var probedPath, out var hostReused) &&
                     probedPath != nil {
                     if hostReused != nil {
                         if TryCaptureLoadedAssemblyMetadata(hostReused, out metadata) {
@@ -3674,7 +3643,8 @@ class ReferenceResolver : IDisposable {
                     }
                 }
             } else if IsExternalMetadataLoadContextAssembly(origin) && TryGetAssemblyPath(origin, out var originPath) {
-                if !string.IsNullOrEmpty(simpleName) && simpleName.IndexOfAny([]char{'/', '\\', ':'}) < 0 &&
+                if !string.IsNullOrEmpty(simpleName) &&
+                    simpleName.IndexOfAny([]char{'/', '\\', ':'}) < 0 &&
                     !simpleName.Contains("..", StringComparison.Ordinal) {
                     let originDir = Path.GetDirectoryName(originPath)
                     if !string.IsNullOrEmpty(originDir) {
@@ -4228,7 +4198,8 @@ class ReferenceResolver : IDisposable {
             try {
                 using let document = JsonDocument.Parse(File.ReadAllText(path))
                 let root = document.RootElement
-                if root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("targets", out var targets) ||
+                if root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("targets", out var targets) ||
                     targets.ValueKind != JsonValueKind.Object {
                     return false
                 }
@@ -4439,7 +4410,7 @@ class ReferenceResolver : IDisposable {
         /// @returns The full paths of the .NET roots, without duplicates.
         internal func EnumerateDotnetRoots(dotnetRootVariable string?, searchPath string?) List[string] {
             let roots = List[string]()
-            let AddRoot = func (root string?) {
+            let AddRoot = func(root string?) {
                 if string.IsNullOrEmpty(root) {
                     return
                 }
@@ -4585,9 +4556,8 @@ class ReferenceResolver : IDisposable {
             return Math.Sign(string.CompareOrdinal(left, right))
         }
 
-        private func IsNumericIdentifier(identifier string) bool -> identifier.Length > 0 && identifier.All(
-            (c char) -> c >= '0' && c <= '9'
-        )
+        private func IsNumericIdentifier(identifier string) bool -> identifier.Length > 0 &&
+            identifier.All((c char) -> c >= '0' && c <= '9')
 
         internal func WithReferences(
             referencePaths IEnumerable[string]?,
@@ -4750,10 +4720,8 @@ class ReferenceResolver : IDisposable {
             }
             if object.ReferenceEquals(hostType, ClrOverloadResolution.InlineOutVarArgumentType) ||
                 object.ReferenceEquals(hostType, ClrOverloadResolution.DefaultLiteralArgumentType) ||
-                object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) || object.ReferenceEquals(
-                hostType,
-                ClrOverloadResolution.DeferredBranchyArgumentType
-            ) {
+                object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) ||
+                object.ReferenceEquals(hostType, ClrOverloadResolution.DeferredBranchyArgumentType) {
                 throw InvalidOperationException(
                     "Internal compiler error: the overload-resolution sentinel '${hostType.FullName}' escaped the " +
                         "binder and reached type projection. An inline `out var`/`out let`/`out _` or `default` argument " +
@@ -5167,7 +5135,9 @@ class ReferenceResolver : IDisposable {
                 } else {
                     "D"
                 }
-                if !image.IsRawMetadata && image.Path is {} fullPath && hostTpaSet.Contains(fullPath) &&
+                if !image.IsRawMetadata &&
+                    image.Path is {} fullPath &&
+                    hostTpaSet.Contains(fullPath) &&
                     FallbackMetadataAssemblyResolver.IsExactSharedHostBytes(fullPath, image.Bytes) {
                     parts[i] = "$kind:T:$fullPath"
                 } else {
@@ -5261,9 +5231,8 @@ class ReferenceResolver : IDisposable {
             var runtimeEpoch int64 = 0
             lock HostImageSetCacheGate {
                 runtimeEpoch = hostImageSetCacheEpoch
-                if RuntimeHostImageSetCache.TryGetValue(contentKey, out var weakCached) && weakCached.TryGetTarget(
-                    out var cached
-                ) {
+                if RuntimeHostImageSetCache.TryGetValue(contentKey, out var weakCached) &&
+                    weakCached.TryGetTarget(out var cached) {
                     return cached
                 }
                 if RuntimeHostImageSetInFlight.TryGetValue(contentKey, out var existingInFlight) {
@@ -5427,7 +5396,8 @@ class ReferenceResolver : IDisposable {
                                         runtimeContext.GetOrCaptureProbeBytes(fullPath)
                                     }
                                 }
-                                if depBytes != nil && seen.Add(depBytes) &&
+                                if depBytes != nil &&
+                                    seen.Add(depBytes) &&
                                     HasAssemblyMetadata(depBytes, depIsRawMetadata) {
                                     let depEntry = ReferenceImage(depBytes, depPath, false, depIsRawMetadata)
                                     images.Add(depEntry)
@@ -5686,7 +5656,8 @@ class ReferenceResolver : IDisposable {
                 if string.Equals(Path.GetFullPath(path), bundledPath, StringComparison.OrdinalIgnoreCase) {
                     return
                 }
-                if Path.GetFileName(bundledPath) == "Gsharp.Runtime.Values.dll" && File.Exists(path) &&
+                if Path.GetFileName(bundledPath) == "Gsharp.Runtime.Values.dll" &&
+                    File.Exists(path) &&
                     AssemblyName.GetAssemblyName(path).Name == NativeSliceTypes.AssemblyName {
                     return
                 }
@@ -5771,7 +5742,7 @@ class ReferenceResolver : IDisposable {
                 default(Dictionary[string, HashSet[string]]?)
             }
             let groups = Dictionary[string, List[string]](rawNames.Length, StringComparer.Ordinal)
-            let AddKey = func (key string, rawName string) {
+            let AddKey = func(key string, rawName string) {
                 if !groups.TryGetValue(key, out var group) {
                     group = List[string]()
                     groups.Add(key, group)
@@ -5796,11 +5767,8 @@ class ReferenceResolver : IDisposable {
                 }
                 if canonicalKey.IndexOf('+') >= 0 {
                     let dottedKey = canonicalKey.Replace('+', '.')
-                    if !string.Equals(dottedKey, canonicalKey, StringComparison.Ordinal) && !string.Equals(
-                        dottedKey,
-                        rawKey,
-                        StringComparison.Ordinal
-                    ) {
+                    if !string.Equals(dottedKey, canonicalKey, StringComparison.Ordinal) &&
+                        !string.Equals(dottedKey, rawKey, StringComparison.Ordinal) {
                         AddKey(dottedKey, name)
                     }
                 }
@@ -5860,10 +5828,9 @@ class ReferenceResolver : IDisposable {
                     }
                     let canonicalNs = CanonicalNamespaceName(rawNs, nsScopes)
                     if builder.Add(canonicalNs) {
-                        for var sep = canonicalNs.LastIndexOf('.'); sep > 0; sep = canonicalNs.LastIndexOf(
-                            '.',
-                            sep - 1
-                        ) {
+                        for var sep = canonicalNs.LastIndexOf('.');
+                            sep > 0;
+                            sep = canonicalNs.LastIndexOf('.', sep - 1) {
                             if !builder.Add(canonicalNs.Substring(0, sep)) {
                                 break
                             }
@@ -5887,16 +5854,14 @@ class ReferenceResolver : IDisposable {
                 let hasNested = candidate.IndexOf('+') >= 0
                 if scopes != nil && canonicalizable!!.Contains(candidate) {
                     let canonical = CanonicalTypeName(candidate, scopes)
-                    if !string.Equals(canonical, candidate, StringComparison.Ordinal) && !nameIndex.ContainsKey(
-                        canonical
-                    ) {
+                    if !string.Equals(canonical, candidate, StringComparison.Ordinal) &&
+                        !nameIndex.ContainsKey(canonical) {
                         index.TryAdd(canonical, candidate)
                     }
                     if hasNested || canonical.IndexOf('+') >= 0 {
                         let dotted = canonical.Replace('+', '.')
-                        if !string.Equals(dotted, candidate, StringComparison.Ordinal) && !nameIndex.ContainsKey(
-                            dotted
-                        ) {
+                        if !string.Equals(dotted, candidate, StringComparison.Ordinal) &&
+                            !nameIndex.ContainsKey(dotted) {
                             index.TryAdd(dotted, candidate)
                         }
                     }
@@ -6012,7 +5977,7 @@ class ReferenceResolver : IDisposable {
 
         private func BuildNamespaceScopes(distinctRawNamespaces List[string]) Dictionary[string, HashSet[string]] {
             let scopes = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
-            let Add = func ($scope string, name string) {
+            let Add = func($scope string, name string) {
                 if !scopes.TryGetValue($scope, out var names) {
                     names = HashSet[string](StringComparer.Ordinal)
                     scopes[$scope] = names
@@ -6282,10 +6247,8 @@ class ReferenceResolver : IDisposable {
         ](() -> GetOrBuildTypeNameIndex(assemblies), LazyThreadSafetyMode.ExecutionAndPublication)
 
         private func GetOrBuildTypeNameIndex(assemblies ImmutableArray[Assembly]) ReferenceTypeNameIndex {
-            if TryGetAssemblySetFingerprintKey(assemblies, out var key) && ImageTypeNameIndexes.TryGetValue(
-                key,
-                out var cached
-            ) {
+            if TryGetAssemblySetFingerprintKey(assemblies, out var key) &&
+                ImageTypeNameIndexes.TryGetValue(key, out var cached) {
                 return cached
             }
             let built = BuildTypeNameIndex(assemblies)
@@ -6308,9 +6271,8 @@ class ReferenceResolver : IDisposable {
             }
             let parts = [assemblies.Length]string
             for var i = 0; i < assemblies.Length; i++ {
-                if !AssemblyContentFingerprints.TryGetValue(assemblies[i], out var fingerprint) || string.IsNullOrEmpty(
-                    fingerprint.Value
-                ) {
+                if !AssemblyContentFingerprints.TryGetValue(assemblies[i], out var fingerprint) ||
+                    string.IsNullOrEmpty(fingerprint.Value) {
                     return false
                 }
                 parts[i] = assemblies[i].ManifestModule.ModuleVersionId.ToString("N") + ":" + fingerprint.Value
@@ -6480,10 +6442,8 @@ class ReferenceResolver : IDisposable {
                     let reflected = ReadThroughReflection(assemblies[i])
                     result[i] = reflected
                     let scopedEntryKey = MakeScopedTypeNameKey(scopeKey, assemblies[i].GetName().Name ?? string.Empty)
-                    if scopedKnown.TryGetValue(scopedEntryKey, out var current) && object.ReferenceEquals(
-                        current,
-                        names
-                    ) {
+                    if scopedKnown.TryGetValue(scopedEntryKey, out var current) &&
+                        object.ReferenceEquals(current, names) {
                         scopedKnown[scopedEntryKey] = reflected
                     }
                 }
@@ -6518,7 +6478,8 @@ class ReferenceResolver : IDisposable {
                 return existing
             }
             let lookup Func[string, ([]uint8)?] = (simpleName string) -> {
-                if string.IsNullOrEmpty(simpleName) || simpleName.IndexOfAny([]char{'/', '\\', ':'}) >= 0 ||
+                if string.IsNullOrEmpty(simpleName) ||
+                    simpleName.IndexOfAny([]char{'/', '\\', ':'}) >= 0 ||
                     simpleName.Contains("..", StringComparison.Ordinal) {
                     return nil
                 }
@@ -6555,9 +6516,10 @@ class ReferenceResolver : IDisposable {
             let isExternalMlc = IsExternalMetadataLoadContextAssembly(asm)
             if AssemblyImages.TryGetValue(asm, out var image) {
                 let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
-                if imageOf == nil && isExternalMlc && TryGetAssemblyPath(asm, out var regPath) && Path.GetDirectoryName(
-                    regPath
-                ) is {} regDir &&
+                if imageOf == nil &&
+                    isExternalMlc &&
+                    TryGetAssemblyPath(asm, out var regPath) &&
+                    Path.GetDirectoryName(regPath) is {} regDir &&
                     !string.IsNullOrEmpty(regDir) {
                     imageOf = GetOrCreateExternalDirectoryImageLookup(regDir, externalDirLookups)
                 }
@@ -6577,9 +6539,9 @@ class ReferenceResolver : IDisposable {
                     try {
                         let externalImage = File.ReadAllBytes(externalPath)
                         let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
-                        if imageOf == nil && Path.GetDirectoryName(externalPath) is {} extDir && !string.IsNullOrEmpty(
-                            extDir
-                        ) {
+                        if imageOf == nil &&
+                            Path.GetDirectoryName(externalPath) is {} extDir &&
+                            !string.IsNullOrEmpty(extDir) {
                             imageOf = GetOrCreateExternalDirectoryImageLookup(extDir, externalDirLookups)
                         }
                         if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
@@ -6708,10 +6670,8 @@ class ReferenceResolver : IDisposable {
                         }
                         targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, curImageOf)
                         scopedKnown[lookupKey] = targetNames
-                    } else if curScopeKey.StartsWith("ext:", StringComparison.Ordinal) && scopedKnown.TryGetValue(
-                        MakeScopedTypeNameKey("ext", curTarget),
-                        out var extTargetNames
-                    ) {
+                    } else if curScopeKey.StartsWith("ext:", StringComparison.Ordinal) &&
+                        scopedKnown.TryGetValue(MakeScopedTypeNameKey("ext", curTarget), out var extTargetNames) {
                         targetNames = extTargetNames
                         targetScopeKey = if extTargetNames.ImageOf != nil {
                             "ext:" + RuntimeHelpers.GetHashCode(extTargetNames.ImageOf).ToString()
@@ -6749,10 +6709,11 @@ class ReferenceResolver : IDisposable {
                         }
                         scopedKnown[MakeScopedTypeNameKey(targetScopeKey, curTarget)] = targetNames
                     } else if curImageOf == nil && curScopeKey.StartsWith("alc:", StringComparison.Ordinal) {
-                        if curScopeKey != defaultScopeKey && scopedKnown.TryGetValue(
-                            MakeScopedTypeNameKey(defaultScopeKey, curTarget),
-                            out var defaultTargetNames
-                        ) {
+                        if curScopeKey != defaultScopeKey &&
+                            scopedKnown.TryGetValue(
+                                MakeScopedTypeNameKey(defaultScopeKey, curTarget),
+                                out var defaultTargetNames
+                            ) {
                             targetNames = defaultTargetNames
                             targetScopeKey = defaultScopeKey
                             nextDriverAlc = nil
@@ -6849,11 +6810,8 @@ class ReferenceResolver : IDisposable {
                     // Dynamic / in-memory assemblies have no location to match.
                     continue
                 }
-                if !string.IsNullOrEmpty(location) && string.Equals(
-                    location,
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if !string.IsNullOrEmpty(location) &&
+                    string.Equals(location, fullPath, StringComparison.OrdinalIgnoreCase) {
                     return loaded
                 }
             }
@@ -6878,7 +6836,8 @@ class ReferenceResolver : IDisposable {
                 // shadow same-named source packages in later compilations
                 // (issue #3235); driver reference contexts stay excluded as
                 // before.
-                if asm.IsDynamic || AssemblyLoadContext.GetLoadContext(asm) is DriverReferenceLoadContext ||
+                if asm.IsDynamic ||
+                    AssemblyLoadContext.GetLoadContext(asm) is DriverReferenceLoadContext ||
                     (AssemblyLoadContext.GetLoadContext(asm)?.IsCollectible ?? false) {
                     continue
                 }
@@ -6904,11 +6863,8 @@ class ReferenceResolver : IDisposable {
                 let assemblyName = resolver.GetAssemblyNameFromPath(path)
                 let image = resolver.GetImageFromPath(path)
                 if (
-                    string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                        assemblyName,
-                        "mscorlib",
-                        StringComparison.OrdinalIgnoreCase
-                    ) ||
+                    string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(assemblyName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(assemblyName, "netstandard", StringComparison.OrdinalIgnoreCase)
                 ) &&
                     image != nil &&
@@ -6940,11 +6896,8 @@ class ReferenceResolver : IDisposable {
                 let assemblyName = resolver.GetAssemblyNameFromPath(path)
                 let image = resolver.GetImageFromPath(path)
                 if (
-                    string.Equals(assemblyName, "netstandard", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                        assemblyName,
-                        "mscorlib",
-                        StringComparison.OrdinalIgnoreCase
-                    )
+                    string.Equals(assemblyName, "netstandard", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(assemblyName, "mscorlib", StringComparison.OrdinalIgnoreCase)
                 ) &&
                     image != nil &&
                     DeclaresSystemObject(image) {
@@ -6963,10 +6916,8 @@ class ReferenceResolver : IDisposable {
                 let metadata = peReader.GetMetadataReader()
                 for handle in metadata.TypeDefinitions {
                     let definition = metadata.GetTypeDefinition(handle)
-                    if metadata.StringComparer.Equals(definition.Namespace, "System") && metadata.StringComparer.Equals(
-                        definition.Name,
-                        "Object"
-                    ) {
+                    if metadata.StringComparer.Equals(definition.Namespace, "System") &&
+                        metadata.StringComparer.Equals(definition.Name, "Object") {
                         return true
                     }
                 }
@@ -7028,14 +6979,10 @@ class ReferenceResolver : IDisposable {
             if string.IsNullOrEmpty(simple) {
                 return false
             }
-            if simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || simple.Equals(
-                "System",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) || simple.Equals(
-                "netstandard",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            if simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("System", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("WindowsBase", StringComparison.OrdinalIgnoreCase) {
                 return true
             }
@@ -7092,10 +7039,11 @@ class ReferenceResolver : IDisposable {
         private func IsReferencePackDirectoryName(segment string) bool -> (
             segment.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) &&
                 (
-                    segment.EndsWith(".Ref", StringComparison.OrdinalIgnoreCase) || segment.StartsWith(
-                        "Microsoft.NETFramework.ReferenceAssemblies",
-                        StringComparison.OrdinalIgnoreCase
-                    )
+                    segment.EndsWith(".Ref", StringComparison.OrdinalIgnoreCase) ||
+                        segment.StartsWith(
+                            "Microsoft.NETFramework.ReferenceAssemblies",
+                            StringComparison.OrdinalIgnoreCase
+                        )
                 )
         ) ||
             segment.StartsWith("NETStandard.Library.Ref", StringComparison.OrdinalIgnoreCase)
@@ -7104,18 +7052,12 @@ class ReferenceResolver : IDisposable {
             if string.IsNullOrEmpty(simple) {
                 return false
             }
-            return simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || simple.Equals(
-                "System",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) || simple.Equals(
-                "netstandard",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                simple.Equals("WindowsBase", StringComparison.OrdinalIgnoreCase) || simple.StartsWith(
-                "Microsoft.",
-                StringComparison.OrdinalIgnoreCase
-            )
+            return simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("System", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("WindowsBase", StringComparison.OrdinalIgnoreCase) ||
+                simple.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
         }
 
         private func GetHostTrustedPlatformAssemblies() IReadOnlyList[string] {
@@ -7158,14 +7100,10 @@ class ReferenceResolver : IDisposable {
             } else {
                 StringComparison.Ordinal
             }
-            let runtimeIsSeparateFromApp = !string.IsNullOrEmpty(runtimeDir) && !string.Equals(
-                runtimeDir,
-                appBaseDir,
-                comparison
-            )
-            let selfContainedRuntimeNames HashSet[string]? = if !runtimeIsSeparateFromApp && !string.IsNullOrEmpty(
-                runtimeDir
-            ) {
+            let runtimeIsSeparateFromApp = !string.IsNullOrEmpty(runtimeDir) &&
+                !string.Equals(runtimeDir, appBaseDir, comparison)
+            let selfContainedRuntimeNames HashSet[string]? = if !runtimeIsSeparateFromApp &&
+                !string.IsNullOrEmpty(runtimeDir) {
                 TryReadSelfContainedRuntimeAssemblyNames(runtimeDir)
             } else {
                 default(HashSet[string]?)
@@ -7220,10 +7158,8 @@ class ReferenceResolver : IDisposable {
             } else {
                 StringComparison.Ordinal
             }
-            if string.IsNullOrEmpty(runtimeDirectoryPrefix) || !fullPath.StartsWith(
-                runtimeDirectoryPrefix,
-                comparison
-            ) {
+            if string.IsNullOrEmpty(runtimeDirectoryPrefix) ||
+                !fullPath.StartsWith(runtimeDirectoryPrefix, comparison) {
                 return false
             }
             if runtimeIsSeparateFromApp {
@@ -7317,7 +7253,8 @@ class ReferenceResolver : IDisposable {
             try {
                 using let document = JsonDocument.Parse(File.ReadAllText(depsPath))
                 let root = document.RootElement
-                if root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("targets", out var targets) ||
+                if root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("targets", out var targets) ||
                     targets.ValueKind != JsonValueKind.Object {
                     return false
                 }
@@ -7330,10 +7267,8 @@ class ReferenceResolver : IDisposable {
                         if !IsSharedFrameworkRuntimePackLibraryName(library.Name) {
                             continue
                         }
-                        if library.Value.ValueKind != JsonValueKind.Object || !library.Value.TryGetProperty(
-                            "runtime",
-                            out var assets
-                        ) ||
+                        if library.Value.ValueKind != JsonValueKind.Object ||
+                            !library.Value.TryGetProperty("runtime", out var assets) ||
                             assets.ValueKind != JsonValueKind.Object {
                             continue
                         }
@@ -7647,10 +7582,8 @@ internal sealed class ConsumerIndependentReferenceState {
         var shouldDispose = false
         lock lifetimeGate {
             for var i = activeRequestResolvers.Count - 1; i >= 0; i-- {
-                if !activeRequestResolvers[i].TryGetTarget(out var candidate) || object.ReferenceEquals(
-                    candidate,
-                    resolver
-                ) {
+                if !activeRequestResolvers[i].TryGetTarget(out var candidate) ||
+                    object.ReferenceEquals(candidate, resolver) {
                     activeRequestResolvers.RemoveAt(i)
                 }
             }

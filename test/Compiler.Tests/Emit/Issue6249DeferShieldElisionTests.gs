@@ -237,11 +237,12 @@ func Main() {
     private func InvokeGsc(extraArgs []string, excludeRuntimeValues bool) {
         let args = List[string](extraArgs)
         for reference in TrustedPlatformAssemblies() {
-            if excludeRuntimeValues && string.Equals(
-                Path.GetFileNameWithoutExtension(reference),
-                "Gsharp.Runtime.Values",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if excludeRuntimeValues &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(reference),
+                    "Gsharp.Runtime.Values",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 continue
             }
             args.Add("/reference:" + reference)

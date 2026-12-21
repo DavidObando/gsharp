@@ -30,10 +30,8 @@ internal shared class RepositoryMirror {
         for relativePath in files {
             let extension = Path.GetExtension(relativePath)
             if (extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(relativePath)) ||
-                extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".sln",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+                extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase) {
                 continue
             }
@@ -94,7 +92,8 @@ internal shared class RepositoryMirror {
         let written = List[string]()
         for path in sourceFiles!! {
             let extension = Path.GetExtension(path)
-            if !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) || !excludedScope.IsExcluded(path) ||
+            if !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                !excludedScope.IsExcluded(path) ||
                 csharpSourceDirectories.Contains(DirectoryOf(path)) {
                 continue
             }
@@ -137,10 +136,8 @@ internal shared class RepositoryMirror {
                 continue
             }
             let extension = Path.GetExtension(path)
-            if !extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !extension.Equals(
-                ".csproj",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
+                !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) {
                 continue
             }
             let sourcePath = Path.Combine(source, path.Replace('/', Path.DirectorySeparatorChar))
@@ -213,7 +210,7 @@ internal shared class RepositoryMirror {
                 }
             )
                 .SelectMany(
-                    func (path string) IEnumerable[string] {
+                    func(path string) IEnumerable[string] {
                         return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
                     }
                 ),
@@ -234,7 +231,7 @@ internal shared class RepositoryMirror {
                     .Select((path string) -> Path.GetRelativePath(source, Path.GetFullPath(path)))
                     .Where((path string) -> !RepositoryFileInventory.HasExcludedDirectory(path))
                     .SelectMany(
-                        func (path string) IEnumerable[string] {
+                        func(path string) IEnumerable[string] {
                             return DestinationRelativePaths(path, nil)
                         }
                     )
@@ -302,11 +299,8 @@ internal shared class RepositoryMirror {
         let destinations = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
         for source in files {
             for destination in DestinationRelativePaths(source, verbatim, copyAndTranslate, sourceRoot, excludedScope) {
-                if destinations.TryGetValue(destination, out var prior) && !string.Equals(
-                    prior,
-                    source,
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if destinations.TryGetValue(destination, out var prior) &&
+                    !string.Equals(prior, source, StringComparison.OrdinalIgnoreCase) {
                     throw InvalidOperationException(
                         "Migration output collision: '$prior' and '$source' both map to '$destination'."
                     )
@@ -370,13 +364,14 @@ internal shared class RepositoryMirror {
             )
             .ToList() {
             let include XAttribute? = reference.Attribute(XName?("Include")!!)
-            if include == nil || GSharpProjectTransformer.TryRewriteExpression(
-                include,
-                mappedExpressions,
-                sourceDirectory,
-                destinationDirectory,
-                generatedProjectPaths
-            ) {
+            if include == nil ||
+                GSharpProjectTransformer.TryRewriteExpression(
+                    include,
+                    mappedExpressions,
+                    sourceDirectory,
+                    destinationDirectory,
+                    generatedProjectPaths
+                ) {
                 continue
             }
             let referenced = Path.GetFullPath(
@@ -434,11 +429,12 @@ internal shared class RepositoryMirror {
                 (
                     string.IsNullOrWhiteSpace(importedSdk) ||
                         (
-                            !SdkPin.IsGsharpSdkAttribute(importedSdk) && !string.Equals(
-                                importedSdk.Trim(),
-                                "Microsoft.NET.Sdk",
-                                StringComparison.OrdinalIgnoreCase
-                            )
+                            !SdkPin.IsGsharpSdkAttribute(importedSdk) &&
+                                !string.Equals(
+                                    importedSdk.Trim(),
+                                    "Microsoft.NET.Sdk",
+                                    StringComparison.OrdinalIgnoreCase
+                                )
                         )
                 ) {
                 continue
@@ -495,10 +491,8 @@ internal shared class RepositoryMirror {
         let extension = Path.GetExtension(source)
         var content string? = nil
         var changed = false
-        if fileName.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase) || fileName.Equals(
-            "Directory.Packages.props",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if fileName.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase) {
             content = File.ReadAllText(source)
             if NerdbankGitVersioningPolicy.TryBumpProjectXml(content, out var bumped) {
                 content = bumped
@@ -506,10 +500,8 @@ internal shared class RepositoryMirror {
             }
         }
         if (
-            extension.Equals(".props", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".targets",
-                StringComparison.OrdinalIgnoreCase
-            )
+            extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".targets", StringComparison.OrdinalIgnoreCase)
         ) &&
             generatedProjectPaths != nil &&
             generatedProjectPaths.Count != 0 {
@@ -597,12 +589,16 @@ internal shared class RepositoryMirror {
             }
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(source)) ||
                 (
-                    fullRoot != nil && SdkPin.IsTemplatePayload(
-                        Path.GetFullPath(
-                            Path.Combine(fullRoot, source.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar))
-                        ),
-                        fullRoot
-                    )
+                    fullRoot != nil &&
+                        SdkPin.IsTemplatePayload(
+                            Path.GetFullPath(
+                                Path.Combine(
+                                    fullRoot,
+                                    source.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar)
+                                )
+                            ),
+                            fullRoot
+                        )
                 )
             if !isTemplateOrExcluded {
                 yield Path.ChangeExtension(source, ".slnx")
@@ -614,10 +610,9 @@ internal shared class RepositoryMirror {
 
     private func IsUnderDirectory(path string, directory string) bool {
         let relative = Path.GetRelativePath(directory, path)
-        return !Path.IsPathRooted(relative) && !relative.Equals("..", StringComparison.Ordinal) && !relative.StartsWith(
-            ".." + Path.DirectorySeparatorChar,
-            StringComparison.Ordinal
-        ) &&
+        return !Path.IsPathRooted(relative) &&
+            !relative.Equals("..", StringComparison.Ordinal) &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
             !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
     }
 }

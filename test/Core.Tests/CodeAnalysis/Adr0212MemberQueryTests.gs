@@ -729,10 +729,9 @@ class UnfinishedDog : Animal {
 
     shared {
         private func Describe(function FunctionSymbol) string {
-            return function.Name + "(" + string.Join(
-                ", ",
-                function.Parameters.Select((p ParameterSymbol) -> p.Type.Name)
-            ) +
+            return function.Name +
+                "(" +
+                string.Join(", ", function.Parameters.Select((p ParameterSymbol) -> p.Type.Name)) +
                 ")"
         }
 

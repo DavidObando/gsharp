@@ -446,10 +446,9 @@ internal class MetadataCustomAttributeEncoder {
             // corelib for built-in TypeSymbol instances in source/mixed-source constructions (such as
             // `typeof(Dictionary[int32, Local])` and source-written `typeof(System.Tuple[int32])`),
             // whereas decoded imported constructions such as `List<int>` use the target reference-set corelib.
-            if this.legacyParity && useLegacyHostCoreLib && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                type,
-                out var legacyClr
-            ) {
+            if this.legacyParity &&
+                useLegacyHostCoreLib &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) {
                 return (
                     legacyClr.FullName ?? legacyClr.Name,
                     legacyClr.Assembly.FullName ?? legacyClr.Assembly.GetName().Name ?? this.compilationAssemblyName
@@ -467,11 +466,12 @@ internal class MetadataCustomAttributeEncoder {
             let argLegacyHostCoreLib = this.legacyParity &&
                 ExplicitInterfaceMetadataNaming.RetainsLegacySymbolicArguments(constructed, hasSymbolicSourceProvenance)
             return (
-                def.FullName + this.BuildArgumentList(
-                    constructed.TypeArguments,
-                    argLegacyHostCoreLib,
-                    hasSymbolicSourceProvenance
-                ),
+                def.FullName +
+                    this.BuildArgumentList(
+                        constructed.TypeArguments,
+                        argLegacyHostCoreLib,
+                        hasSymbolicSourceProvenance
+                    ),
                 def.Module.Identity.ToString()
             )
         }
@@ -508,11 +508,12 @@ internal class MetadataCustomAttributeEncoder {
                 if delegateType.TypeArguments.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(
-                        delegateType.TypeArguments,
-                        this.legacyParity,
-                        hasSymbolicSourceProvenance
-                    )
+                    baseName +
+                        this.BuildArgumentList(
+                            delegateType.TypeArguments,
+                            this.legacyParity,
+                            hasSymbolicSourceProvenance
+                        )
                 },
                 this.compilationAssemblyName
             )
@@ -523,11 +524,12 @@ internal class MetadataCustomAttributeEncoder {
                 if enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(
-                        enumType.EnclosingTypeArguments,
-                        this.legacyParity,
-                        hasSymbolicSourceProvenance
-                    )
+                    baseName +
+                        this.BuildArgumentList(
+                            enumType.EnclosingTypeArguments,
+                            this.legacyParity,
+                            hasSymbolicSourceProvenance
+                        )
                 },
                 this.compilationAssemblyName
             )
@@ -707,9 +709,8 @@ internal class MetadataCustomAttributeEncoder {
         argumentParts [](Name string, Assembly string),
         out parts(Name string, Assembly string)
     ) bool {
-        let resolved = this.imageSet.WellKnown.TryGet(openDefinitionName) ?? this.imageSet.TryResolveName(
-            openDefinitionName
-        )
+        let resolved = this.imageSet.WellKnown.TryGet(openDefinitionName) ??
+            this.imageSet.TryResolveName(openDefinitionName)
         if resolved == nil || this.imageSet.GetTypeSymbol(resolved) is not{} openDef {
             parts = default((Name string, Assembly string))
             return false
@@ -828,7 +829,8 @@ internal class MetadataCustomAttributeEncoder {
                 this.WriteFixedArg(bb, boxedEnumUnderlying!!, argument.Value)
                 return
             }
-            if paramIsObject && this.TryGetAttributeArrayElementType(unwrappedArgType, out var argArrayElement) &&
+            if paramIsObject &&
+                this.TryGetAttributeArrayElementType(unwrappedArgType, out var argArrayElement) &&
                 this.TryGetEnumUnderlyingType(argArrayElement, out var boxedArrayEnumUnderlying) {
                 bb.WriteByte(0x1D)
                 bb.WriteByte(0x55)
@@ -1172,20 +1174,16 @@ internal class MetadataCustomAttributeEncoder {
     private func TryResolveRuntimeTypeSymbol(runtimeType Type, out symbol TypeSymbol?) bool {
         symbol = nil
         if runtimeType.IsPointer {
-            if runtimeType.GetElementType() is {} ptrElem && this.TryResolveRuntimeTypeSymbol(
-                ptrElem,
-                out var ptrElemSym
-            ) {
+            if runtimeType.GetElementType() is {} ptrElem &&
+                this.TryResolveRuntimeTypeSymbol(ptrElem, out var ptrElemSym) {
                 symbol = PointerTypeSymbol.Get(ptrElemSym!!)
                 return true
             }
             return false
         }
         if runtimeType.IsArray {
-            if runtimeType.GetElementType() is not{} arrElem || !this.TryResolveRuntimeTypeSymbol(
-                arrElem,
-                out var arrElemSym
-            ) {
+            if runtimeType.GetElementType() is not{} arrElem ||
+                !this.TryResolveRuntimeTypeSymbol(arrElem, out var arrElemSym) {
                 return false
             }
             if runtimeType.IsSZArray {
@@ -1235,10 +1233,8 @@ internal class MetadataCustomAttributeEncoder {
         }
         let runtimeAsm = runtimeType.Assembly
         let runtimeAsmName = runtimeAsm.GetName().Name
-        if !string.IsNullOrEmpty(runtimeAsmName) && this.imageSet.TryResolveNameInAssembly(
-            runtimeAsmName,
-            fullName
-        ) is {} byAssembly &&
+        if !string.IsNullOrEmpty(runtimeAsmName) &&
+            this.imageSet.TryResolveNameInAssembly(runtimeAsmName, fullName) is {} byAssembly &&
             this.imageSet.GetTypeSymbol(byAssembly) is {} matchedByAssembly {
             defSymbol = matchedByAssembly
             return true
@@ -1682,12 +1678,13 @@ internal class MetadataCustomAttributeEncoder {
                     // `string X` does NOT hide base writable `int X`.
                     var hidden = false
                     for seen in seenPropertySignatures {
-                        if seen.Name == prop.Name && MetadataAssignability.AreStructurallyEqual(
-                            imageSet,
-                            seen.Type,
-                            resolvedPropType,
-                            importContext
-                        ) {
+                        if seen.Name == prop.Name &&
+                            MetadataAssignability.AreStructurallyEqual(
+                                imageSet,
+                                seen.Type,
+                                resolvedPropType,
+                                importContext
+                            ) {
                             hidden = true
                             break
                         }

@@ -443,7 +443,7 @@ func Main() {
             .Select(reader.GetTypeDefinition)
             .Where((t TypeDefinition) -> reader.GetString(t.Name) == "<Program>")
             .SelectMany(
-                func (t TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                func(t TypeDefinition) IEnumerable[MethodDefinitionHandle] {
                     return t.GetMethods()
                 }
             )

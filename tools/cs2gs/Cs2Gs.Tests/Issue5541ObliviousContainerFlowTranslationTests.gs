@@ -1922,10 +1922,8 @@ public static class Use
             Assert.False(emit.Success)
             Assert.Contains(
                 emit.Diagnostics,
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
-                    "[]string",
-                    StringComparison.Ordinal
-                ) &&
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" &&
+                    d.Message.Contains("[]string", StringComparison.Ordinal) &&
                     d.Message.Contains("[]string?", StringComparison.Ordinal)
             )
         }
@@ -2040,10 +2038,8 @@ public static class Use
             Assert.False(emit.Success)
             Assert.Contains(
                 emit.Diagnostics,
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
-                    "List[[]string]",
-                    StringComparison.Ordinal
-                ) &&
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" &&
+                    d.Message.Contains("List[[]string]", StringComparison.Ordinal) &&
                     d.Message.Contains("IEnumerable[[]string?]", StringComparison.Ordinal)
             )
         }
@@ -2090,10 +2086,8 @@ public static class Use
         Assert.False(objEmit.Success)
         Assert.Contains(
             objEmit.Diagnostics,
-            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
-                "List[string]",
-                StringComparison.Ordinal
-            ) &&
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" &&
+                d.Message.Contains("List[string]", StringComparison.Ordinal) &&
                 d.Message.Contains("List[string?]", StringComparison.Ordinal)
         )
 
@@ -2196,10 +2190,8 @@ public static class Use
             boxEmit.Diagnostics,
             (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError &&
                 (d.Id == "GS0155" || d.Id == "GS0490") &&
-                d.Message.Contains("Box[[]string]", StringComparison.Ordinal) && d.Message.Contains(
-                "Box[[]string?]",
-                StringComparison.Ordinal
-            )
+                d.Message.Contains("Box[[]string]", StringComparison.Ordinal) &&
+                d.Message.Contains("Box[[]string?]", StringComparison.Ordinal)
         )
 
         // A private generic helper called with a local initialized from an external strict

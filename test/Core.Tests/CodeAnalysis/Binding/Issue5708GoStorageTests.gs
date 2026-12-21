@@ -287,7 +287,7 @@ class Worker : Parent {
         Assert.NotEmpty(errors)
         Assert.All(
             errors,
-            func (error Diagnostic) {
+            func(error Diagnostic) {
                 Assert.Equal("GS0219", error.Id)
                 Assert.Equal(TextSpan(source.IndexOf("go ") + 3, operand.Length), error.Location.Span)
             }

@@ -177,9 +177,8 @@ internal class IlVerifyUnmanagedConstraintRule {
             let ambiguous = HashSet[string](StringComparer.Ordinal)
             for path in candidates {
                 if TryReadModuleName(path, out var moduleName) {
-                    if (excludedModules != nil && excludedModules.Contains(moduleName)) || ambiguous.Contains(
-                        moduleName
-                    ) {
+                    if (excludedModules != nil && excludedModules.Contains(moduleName)) ||
+                        ambiguous.Contains(moduleName) {
                         continue
                     }
                     if byModule.ContainsKey(moduleName) {

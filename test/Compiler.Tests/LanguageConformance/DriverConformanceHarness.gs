@@ -133,11 +133,8 @@ internal shared class DriverConformanceHarness {
         let differences = List[string]()
         // (a) Diagnostics — ids and the raw compiler text, which carries the
         // locations. Catches the "member not found / throws under MLC" shapes.
-        if !tpa.DiagnosticIds.SequenceEqual(refPack.DiagnosticIds, StringComparer.Ordinal) || !string.Equals(
-            tpa.CompilerOutput,
-            refPack.CompilerOutput,
-            StringComparison.Ordinal
-        ) {
+        if !tpa.DiagnosticIds.SequenceEqual(refPack.DiagnosticIds, StringComparer.Ordinal) ||
+            !string.Equals(tpa.CompilerOutput, refPack.CompilerOutput, StringComparison.Ordinal) {
             differences.Add(
                 "diagnostics differ between reference closures:\n" +
                     (`  host-TPA:  [` + "${string.Join(", ", tpa.DiagnosticIds)}" + `]
@@ -516,10 +513,8 @@ internal shared class DriverConformanceHarness {
         left DriverConformanceHarness.DriverResult,
         right DriverConformanceHarness.DriverResult
     ) bool -> left.ExitCode == right.ExitCode &&
-        string.Equals(left.Output, right.Output, StringComparison.Ordinal) && left.DiagnosticIds.SequenceEqual(
-        right.DiagnosticIds,
-        StringComparer.Ordinal
-    ) &&
+        string.Equals(left.Output, right.Output, StringComparison.Ordinal) &&
+        left.DiagnosticIds.SequenceEqual(right.DiagnosticIds, StringComparer.Ordinal) &&
         string.Equals(left.StandardError, right.StandardError, StringComparison.Ordinal)
 
     private func AssertResults(

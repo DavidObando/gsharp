@@ -136,11 +136,8 @@ shared class CorpusDiscovery {
                         ) ||
                             value.Equals("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)
                     )
-            return if string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                outputType,
-                "WinExe",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            return if string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase) ||
                 (string.IsNullOrEmpty(outputType) && executableSdk) {
                 TargetKind.Exe
             } else {

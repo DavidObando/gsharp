@@ -37,7 +37,7 @@ internal partial class ExpressionBinder {
             receiverType,
             outer: nil
         )
-        let AddLevel = func (
+        let AddLevel = func(
             level TypeSymbol,
             properties ImmutableArray[PropertySymbol],
             isReceiverLevel bool,
@@ -70,10 +70,8 @@ internal partial class ExpressionBinder {
                 var hidden = false
                 for var i = 0; i < builder.Count; i++ {
                     let existing = builder[i]
-                    if object.ReferenceEquals(existing.Indexer, property) && Binder.SameConstraintType(
-                        owners[i],
-                        effectiveOwner
-                    ) {
+                    if object.ReferenceEquals(existing.Indexer, property) &&
+                        Binder.SameConstraintType(owners[i], effectiveOwner) {
                         hidden = true
                         break
                     }
@@ -310,11 +308,8 @@ internal partial class ExpressionBinder {
                 parameters.MoveToImmutable(),
                 SubstituteIndexerType(candidate.Type, candidateSubstitution)
             )
-            if (hasInheritedClrIndexer || deferNoApplicableDiagnostic) && !overloads.IsUserCallableApplicable(
-                function,
-                argumentCount,
-                boundArguments
-            ) {
+            if (hasInheritedClrIndexer || deferNoApplicableDiagnostic) &&
+                !overloads.IsUserCallableApplicable(function, argumentCount, boundArguments) {
                 continue
             }
             synthetic.Add(function)
@@ -791,7 +786,7 @@ internal partial class ExpressionBinder {
         if target.Type is not(StructSymbol or InterfaceSymbol) {
             return nil
         }
-        let BindAll = func () ImmutableArray[BoundExpression] {
+        let BindAll = func() ImmutableArray[BoundExpression] {
             let bound = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
             for indexSyntax in indexSyntaxes {
                 bound.Add(BindIndexArgumentExpression(indexSyntax))
@@ -1030,9 +1025,9 @@ internal partial class ExpressionBinder {
                     elementType = verifiedCall.Type
                 }
             }
-            for var i = 0; i < verifiedConvertedArguments.Length &&
-                i < indexSyntaxes.Count &&
-                i < preBound.Length; i++ {
+            for var i = 0;
+                i < verifiedConvertedArguments.Length && i < indexSyntaxes.Count && i < preBound.Length;
+                i++ {
                 if !object.ReferenceEquals(verifiedConvertedArguments[i], preBound[i]) {
                     ApplySubExpressionNarrowingEffects(indexSyntaxes[i], verifiedConvertedArguments[i])
                 }
@@ -1091,7 +1086,7 @@ internal partial class ExpressionBinder {
             let reference = BoundAddressOfExpression(nil, refCall, unmanaged: false)
             referenceTemp = DeclareRangeTemp("ref", reference.Type, reference, statements)
         }
-        let ReadElement = func () BoundExpression {
+        let ReadElement = func() BoundExpression {
             if referenceTemp != nil {
                 return BoundDereferenceExpression(nil, BoundVariableExpression(nil, referenceTemp))
             }
@@ -1118,7 +1113,7 @@ internal partial class ExpressionBinder {
             ReadElement,
             statements
         )
-        let ReadCurrent = func () BoundExpression {
+        let ReadCurrent = func() BoundExpression {
             return previous ?? ReadElement()
         }
         let value = conversions.BindConversion(location, bindValue(elementType, ReadCurrent), elementType)
@@ -1176,7 +1171,7 @@ internal partial class ExpressionBinder {
         requireSetter bool,
         location TextLocation
     ) bool {
-        let Check = func (accessor FunctionSymbol, accessibility Accessibility) bool {
+        let Check = func(accessor FunctionSymbol, accessibility Accessibility) bool {
             if AccessibilityChecker.IsAccessible(accessibility, accessor.ReceiverType, function) {
                 return true
             }
@@ -1351,9 +1346,9 @@ internal partial class ExpressionBinder {
         // through; a `ref readonly` indexer (`ReadOnlySlice<T>.this[int, bool]`)
         // is read-only exactly as on the single-index path.
         var visibleGetter MethodInfo? = GetVisibleGetter(indexer, fromDerivedType: allowProtectedIndexer)
-        var isRefIndexer = visibleGetter != nil && elementType is ByRefTypeSymbol && RefCapabilities.GetReturnRefKind(
-            indexer
-        ) == RefKind.Ref
+        var isRefIndexer = visibleGetter != nil &&
+            elementType is ByRefTypeSymbol &&
+            RefCapabilities.GetReturnRefKind(indexer) == RefKind.Ref
         var visibleSetter MethodInfo? = GetVisibleSetter(indexer, fromDerivedType: allowProtectedIndexer)
         if (!isRefIndexer && visibleSetter == nil) || (requiresRead && visibleGetter == nil) {
             if !allowProtectedIndexer &&
@@ -1495,7 +1490,7 @@ internal partial class ExpressionBinder {
                 ApplySubExpressionNarrowingEffects(indexSyntaxes[0], reference)
             }
             let referenceTemp = DeclareRangeTemp("ref", reference.Type, reference, statements)
-            let ReadThroughReference = func () BoundExpression {
+            let ReadThroughReference = func() BoundExpression {
                 return BoundDereferenceExpression(nil, BoundVariableExpression(nil, referenceTemp))
             }
             let previousThroughReference BoundVariableExpression? = CaptureMultiIndexPreviousValue(
@@ -1504,7 +1499,7 @@ internal partial class ExpressionBinder {
                 ReadThroughReference,
                 statements
             )
-            let ReadCurrentThroughReference = func () BoundExpression {
+            let ReadCurrentThroughReference = func() BoundExpression {
                 return previousThroughReference ?? ReadThroughReference()
             }
             let refValue = conversions.BindConversion(
@@ -1530,7 +1525,7 @@ internal partial class ExpressionBinder {
                 previousThroughReference
             )
         }
-        let ReadElement = func () BoundExpression {
+        let ReadElement = func() BoundExpression {
             let read = BoundClrIndexExpression(nil, receiver, finalClrIndexer, capturedArguments, elementType)
             if indexSyntaxes.Count > 0 {
                 ApplySubExpressionNarrowingEffects(indexSyntaxes[0], read)
@@ -1543,7 +1538,7 @@ internal partial class ExpressionBinder {
             ReadElement,
             statements
         )
-        let ReadCurrent = func () BoundExpression {
+        let ReadCurrent = func() BoundExpression {
             return previous ?? ReadElement()
         }
         let value = conversions.BindConversion(location, bindValue(elementType, ReadCurrent), elementType)

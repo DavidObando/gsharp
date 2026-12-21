@@ -52,10 +52,8 @@ open class Issue5144GeneratorHostHandleBackedTests {
         }
         Assert.True(
             violations.Count == 0,
-            "tools/gsgen/GSharp.GeneratorHost must not reference ClrType or reflection member APIs:\n" + string.Join(
-                "\n",
-                violations
-            )
+            "tools/gsgen/GSharp.GeneratorHost must not reference ClrType or reflection member APIs:\n" +
+                string.Join("\n", violations)
         )
     }
 
@@ -185,9 +183,8 @@ open class Issue5144GeneratorHostHandleBackedTests {
     private func LocateRepoRoot() string? {
         var directory string? = AppContext.BaseDirectory
         while !string.IsNullOrEmpty(directory) {
-            if File.Exists(Path.Combine(directory, "Directory.Build.props")) && Directory.Exists(
-                Path.Combine(directory, "tools", "gsgen", "GSharp.GeneratorHost")
-            ) {
+            if File.Exists(Path.Combine(directory, "Directory.Build.props")) &&
+                Directory.Exists(Path.Combine(directory, "tools", "gsgen", "GSharp.GeneratorHost")) {
                 return directory
             }
             directory = Path.GetDirectoryName(directory)

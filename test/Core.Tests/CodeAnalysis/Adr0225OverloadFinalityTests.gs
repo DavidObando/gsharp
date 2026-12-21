@@ -3426,9 +3426,8 @@ func (c Closed) Put(i int32) string {
         let removable = result
             .Diagnostics
             .Where(
-                (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155" && !reported.Any(
-                    (r Diagnostic) -> Key(r) == Key(d.Diagnostic)
-                )
+                (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155" &&
+                    !reported.Any((r Diagnostic) -> Key(r) == Key(d.Diagnostic))
             )
             .ToList()
         Assert.Equal(2, removable.Count)

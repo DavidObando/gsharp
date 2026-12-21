@@ -365,7 +365,7 @@ func bad(out value string) {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                    func (t SyntaxTree) IEnumerable[Diagnostic] {
+                    func(t SyntaxTree) IEnumerable[Diagnostic] {
                         return t.Diagnostics
                     }
                 )

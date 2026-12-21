@@ -510,15 +510,16 @@ func Larger(x int32, y int32) int32 {
 }
 `
 
-        private func PlainSource() string -> "package Pooling\nimport System\n" + string.Concat(
-            Enumerable
-                .Range(0, 12)
-                .Select(
-                    (
-                        index int32
-                    ) -> "func P$index(x int32) int32 {\nvar t = x\nConsole.WriteLine(t)\nreturn t + $index\n}\n"
-                )
-        )
+        private func PlainSource() string -> "package Pooling\nimport System\n" +
+            string.Concat(
+                Enumerable
+                    .Range(0, 12)
+                    .Select(
+                        (
+                            index int32
+                        ) -> "func P$index(x int32) int32 {\nvar t = x\nConsole.WriteLine(t)\nreturn t + $index\n}\n"
+                    )
+            )
 
         private func RichSource() string -> `package Pooling
 import System

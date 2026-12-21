@@ -1391,11 +1391,12 @@ internal shared class MetadataTypeSubstitution {
                             argsBuilder.Add(newArgsArr[i])
                         }
                         let newArgs = argsBuilder.MoveToImmutable()
-                        if newArgs.Length == 1 && set.IsWellKnown(
-                            constructed.Definition.Module,
-                            constructed.Definition.Handle,
-                            SpecialType.Nullable
-                        ) {
+                        if newArgs.Length == 1 &&
+                            set.IsWellKnown(
+                                constructed.Definition.Module,
+                                constructed.Definition.Handle,
+                                SpecialType.Nullable
+                            ) {
                             results.Push(NullableTypeSymbol.Get(newArgs[0]))
                         } else {
                             results.Push(InternConstructed(set, context, constructed.Definition, newArgs))
@@ -1547,10 +1548,8 @@ internal shared class MetadataTypeSubstitution {
                     let subVal = results.Pop()
                     let subKey = results.Pop()
                     results.Push(
-                        if object.ReferenceEquals(subKey, mapSym.KeyType) && object.ReferenceEquals(
-                            subVal,
-                            mapSym.ValueType
-                        ) {
+                        if object.ReferenceEquals(subKey, mapSym.KeyType) &&
+                            object.ReferenceEquals(subVal, mapSym.ValueType) {
                             node
                         } else {
                             TryProjectMapToMetadata(set, subKey, subVal, context) ?? node

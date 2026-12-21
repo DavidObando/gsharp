@@ -764,10 +764,8 @@ class StructSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
-            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetStructTypeParameters(
-                this,
-                out var reified
-            ) {
+            if EmitTypeParameterContext.Active is {} emitOverlay &&
+                emitOverlay.TryGetStructTypeParameters(this, out var reified) {
                 return reified
             }
             return _typeParameters
@@ -998,10 +996,8 @@ class StructSymbol : TypeSymbol {
 
     /// Gets a value indicating whether this type declares a primary-constructor parameter list, including
     /// an empty list.
-    internal prop HasDeclaredPrimaryConstructor bool -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
-        this
-    ) {
+    internal prop HasDeclaredPrimaryConstructor bool -> if Definition != nil &&
+        !object.ReferenceEquals(Definition, this) {
         Definition!!.HasDeclaredPrimaryConstructor
     } else {
         HasPrimaryConstructor || (Declaration?.HasPrimaryConstructor ?? false)
@@ -1016,10 +1012,11 @@ class StructSymbol : TypeSymbol {
     /// Gets whether ordinary data construction needs a compiler-owned public constructor.
     internal prop HasSynthesizedDataConstructor bool -> UsesConstructorOwnedDataConstruction &&
         (
-            HasDeclaredPrimaryConstructor || !EffectiveExplicitConstructors.Any(
-                (constructor ConstructorSymbol) -> !constructor.IsSynthesizedFromPrimaryConstructor &&
-                    constructor.Parameters.IsEmpty
-            )
+            HasDeclaredPrimaryConstructor ||
+                !EffectiveExplicitConstructors.Any(
+                    (constructor ConstructorSymbol) -> !constructor.IsSynthesizedFromPrimaryConstructor &&
+                        constructor.Parameters.IsEmpty
+                )
         )
 
     /// Gets whether existing G# metadata assigns brace inputs to a primary constructor.
@@ -1172,10 +1169,9 @@ class StructSymbol : TypeSymbol {
             let methods = Methods
             let baseClass = BaseClass
             let existing = Volatile.Read(&dataPrintMembers)
-            if existing != nil && existing.Methods.Equals(methods) && object.ReferenceEquals(
-                existing.BaseClass,
-                baseClass
-            ) {
+            if existing != nil &&
+                existing.Methods.Equals(methods) &&
+                object.ReferenceEquals(existing.BaseClass, baseClass) {
                 return existing.Value
             }
             let computed = if DataPrintMembersModel.FindDeclared(this) == nil {
@@ -1185,7 +1181,9 @@ class StructSymbol : TypeSymbol {
             }
             let snapshot = DataPrintMembersSnapshot(methods, baseClass, computed)
             let prior = Interlocked.CompareExchange(&dataPrintMembers, snapshot, existing)
-            if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Methods.Equals(methods) &&
+            if prior != nil &&
+                !object.ReferenceEquals(prior, existing) &&
+                prior.Methods.Equals(methods) &&
                 object.ReferenceEquals(prior.BaseClass, baseClass) {
                 return prior.Value
             }
@@ -1284,10 +1282,9 @@ class StructSymbol : TypeSymbol {
             )
             let snapshot = DataEqualsBaseSnapshot(directBase, computed)
             let prior = Interlocked.CompareExchange(&dataEqualsBase, snapshot, existing)
-            if prior != nil && !object.ReferenceEquals(prior, existing) && object.ReferenceEquals(
-                prior.Owner,
-                directBase
-            ) {
+            if prior != nil &&
+                !object.ReferenceEquals(prior, existing) &&
+                object.ReferenceEquals(prior.Owner, directBase) {
                 return prior.Value
             }
             return computed
@@ -1317,10 +1314,8 @@ class StructSymbol : TypeSymbol {
     /// context, not in a literal site's unrelated VAR/MVAR scope (#4755).
     /// Imported collection defaults retain their existing CLR literal path;
     /// their owning constructor cannot be synthesized in this compilation.
-    internal prop NeedsSynthesizedValueStructDefaultCtor bool -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
-        this
-    ) {
+    internal prop NeedsSynthesizedValueStructDefaultCtor bool -> if Definition != nil &&
+        !object.ReferenceEquals(Definition, this) {
         Definition!!.NeedsSynthesizedValueStructDefaultCtor
     } else {
         !MetadataTypeSymbolQueries.IsImportedAggregate(this) &&
@@ -1350,10 +1345,8 @@ class StructSymbol : TypeSymbol {
     /// explicit `S{}` literals (#4742), while bare declarations (`var s S`)
     /// preserve zero-only initialization unless an in-type constructor is
     /// required by non-public fields, generic ownership, or primary scope.
-    internal prop UsesOwningZeroInitializerConstructor bool -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
-        this
-    ) {
+    internal prop UsesOwningZeroInitializerConstructor bool -> if Definition != nil &&
+        !object.ReferenceEquals(Definition, this) {
         Definition!!.UsesOwningZeroInitializerConstructor
     } else {
         !MetadataTypeSymbolQueries.IsImportedAggregate(this) &&
@@ -1379,10 +1372,8 @@ class StructSymbol : TypeSymbol {
     /// Gets the hidden literal initializer's marker count when an authored
     /// parameterless constructor must remain distinct. Its total arity exceeds
     /// every authored signature, avoiding a collision without a source overload.
-    internal prop LiteralInitializerMarkerCount int32 -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
-        this
-    ) {
+    internal prop LiteralInitializerMarkerCount int32 -> if Definition != nil &&
+        !object.ReferenceEquals(Definition, this) {
         Definition!!.LiteralInitializerMarkerCount
     } else {
         (
@@ -1390,9 +1381,10 @@ class StructSymbol : TypeSymbol {
                 (
                     NeedsValueStructZeroHelper ||
                         (
-                            !HasPrimaryConstructor && ExplicitConstructors.Any(
-                                (constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty
-                            )
+                            !HasPrimaryConstructor &&
+                                ExplicitConstructors.Any(
+                                    (constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty
+                                )
                         )
                 ) {
                 Math.Max(
@@ -2258,10 +2250,9 @@ class StructSymbol : TypeSymbol {
                 let count = Math.Min(defParams.Length, c.TypeArguments.Length)
                 for var i = 0; i < count; i++ {
                     var arg = c.TypeArguments[i]
-                    if arg is TypeParameterSymbol tpArg && running != nil && running.TryGetValue(
-                        tpArg,
-                        out var resolved
-                    ) {
+                    if arg is TypeParameterSymbol tpArg &&
+                        running != nil &&
+                        running.TryGetValue(tpArg, out var resolved) {
                         arg = resolved
                     }
                     running ??= Dictionary[TypeParameterSymbol, TypeSymbol]()
@@ -2463,7 +2454,7 @@ class StructSymbol : TypeSymbol {
                 } else {
                     cast[object](slot)
                 }
-                let Check = func (isGetter bool) {
+                let Check = func(isGetter bool) {
                     let key = (slotIdentity, isGetter)
                     if property.IsOverride || property.IsAbstract {
                         effectiveAccessors.TryAdd(key, !property.IsAbstract)
@@ -2608,10 +2599,8 @@ class StructSymbol : TypeSymbol {
         if firstBase == nil {
             hierarchy = List[StructSymbol](1)
             hierarchy.Add(this)
-        } else if firstBase.BaseClass == nil && !object.ReferenceEquals(
-            firstBase.Definition ?? firstBase,
-            Definition ?? this
-        ) {
+        } else if firstBase.BaseClass == nil &&
+            !object.ReferenceEquals(firstBase.Definition ?? firstBase, Definition ?? this) {
             hierarchy = List[StructSymbol](2)
             hierarchy.Add(this)
             hierarchy.Add(firstBase)
@@ -2729,7 +2718,9 @@ class StructSymbol : TypeSymbol {
         }
         let created = ParameterArraySnapshot(source, value, version)
         let prior = Interlocked.CompareExchange(&substitutedPrimaryConstructorParameters, created, snapshot)
-        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+        if prior != nil &&
+            !object.ReferenceEquals(prior, snapshot) &&
+            prior.Source.Equals(source) &&
             prior.Version == version {
             return prior.Value
         }
@@ -2852,7 +2843,9 @@ class StructSymbol : TypeSymbol {
         }
         let created = FieldArraySnapshot(source, result, version)
         let prior = Interlocked.CompareExchange(&substitutedFields, created, snapshot)
-        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+        if prior != nil &&
+            !object.ReferenceEquals(prior, snapshot) &&
+            prior.Source.Equals(source) &&
             prior.Version == version {
             return prior.Value
         }
@@ -2872,7 +2865,9 @@ class StructSymbol : TypeSymbol {
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
         let created = PropertyArraySnapshot(source, result, version)
         let prior = Interlocked.CompareExchange(&substitutedProperties, created, snapshot)
-        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+        if prior != nil &&
+            !object.ReferenceEquals(prior, snapshot) &&
+            prior.Source.Equals(source) &&
             prior.Version == version {
             return prior.Value
         }
@@ -2889,7 +2884,9 @@ class StructSymbol : TypeSymbol {
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
         let created = PropertyArraySnapshot(source, result, version)
         let prior = Interlocked.CompareExchange(&substitutedInheritedPositionalProperties, created, snapshot)
-        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+        if prior != nil &&
+            !object.ReferenceEquals(prior, snapshot) &&
+            prior.Source.Equals(source) &&
             prior.Version == version {
             return prior.Value
         }
@@ -2909,7 +2906,9 @@ class StructSymbol : TypeSymbol {
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
         let created = PropertyArraySnapshot(source, result, version)
         let prior = Interlocked.CompareExchange(&substitutedStaticProperties, created, snapshot)
-        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+        if prior != nil &&
+            !object.ReferenceEquals(prior, snapshot) &&
+            prior.Source.Equals(source) &&
             prior.Version == version {
             return prior.Value
         }
@@ -3636,10 +3635,8 @@ class StructSymbol : TypeSymbol {
                         newParams = pb.MoveToImmutable()
                     }
                 }
-                if object.ReferenceEquals(newType, p.Type) && object.ReferenceEquals(
-                    newBackingOwner,
-                    p.BackingFieldDeclaringType
-                ) &&
+                if object.ReferenceEquals(newType, p.Type) &&
+                    object.ReferenceEquals(newBackingOwner, p.BackingFieldDeclaringType) &&
                     !paramsChanged {
                     builder.Add(p)
                     continue
@@ -3800,7 +3797,7 @@ class StructSymbol : TypeSymbol {
             var localVisits = visits
             var localMemo = memo
             // Keep recursive arms on this closure so optional substitution modes and DAG memo propagate.
-            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
+            let SubstituteNested = func(nested TypeSymbol) TypeSymbol {
                 return SubstituteTypeForConstructionCore(
                     nested,
                     subst,
@@ -3852,7 +3849,9 @@ class StructSymbol : TypeSymbol {
             // `Holder[T]` on `Box[T]`) must have its own type arguments substituted
             // so it surfaces as `Holder[int32]` on `Box[int32]`. Recurses so nested
             // generics (`Holder[Holder[T]]`, `Dictionary[K, List[V]]`) work too.
-            if type is StructSymbol ss && ss.Definition != nil && !object.ReferenceEquals(ss.Definition, ss) &&
+            if type is StructSymbol ss &&
+                ss.Definition != nil &&
+                !object.ReferenceEquals(ss.Definition, ss) &&
                 !ss.TypeArguments.IsDefaultOrEmpty {
                 return SubstituteConstructionArguments(ss, SubstituteNested, mapClrType)
             }
@@ -3973,10 +3972,9 @@ class StructSymbol : TypeSymbol {
             // member type (e.g. a field/parameter typed `Predicate[T]` on a
             // generic type, or a nested generic delegate argument) substitutes its
             // own type arguments so it surfaces as `Predicate[int32]`.
-            if type is DelegateTypeSymbol del && del.Definition != nil && !object.ReferenceEquals(
-                del.Definition,
-                del
-            ) &&
+            if type is DelegateTypeSymbol del &&
+                del.Definition != nil &&
+                !object.ReferenceEquals(del.Definition, del) &&
                 !del.TypeArguments.IsDefaultOrEmpty {
                 let substitutedDelegateArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var delegateChanged = false

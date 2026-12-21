@@ -697,7 +697,7 @@ func relay[U](u U) { let values = opt(u) }`
         ) {
             let methods = types
                 .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
+                    func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(
                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
                         )
@@ -731,7 +731,7 @@ func relay[U](u U) { let values = opt(u) }`
         private func AssertSpecializedIteratorInterfaces(types []Type, openInterface Type) {
             let elements = types
                 .SelectMany(
-                    func (type Type) IEnumerable[Type] {
+                    func(type Type) IEnumerable[Type] {
                         return type.GetInterfaces()
                     }
                 )
@@ -751,7 +751,8 @@ func relay[U](u U) { let values = opt(u) }`
         )
 
         private func IsNullableGenericParameter(type Type) bool -> type.IsGenericType &&
-            type.GetGenericTypeDefinition() == typeof(Nullable[_]) && type.GetGenericArguments()[0].IsGenericParameter
+            type.GetGenericTypeDefinition() == typeof(Nullable[_]) &&
+            type.GetGenericArguments()[0].IsGenericParameter
 
         private func AssertParity(source string, expected string, name string) {
             let assemblyPath = Compile(source, name)

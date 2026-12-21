@@ -96,9 +96,8 @@ class Issue4449ArrayPlatformReaderTests : IDisposable {
         let method = fileType
             .GetMethods()
             .Single(
-                (candidate MethodInfo) -> candidate.Name == "ReadAllLines" && candidate.GetParameters() is [
-                    {ParameterType: {FullName: "System.String"}}
-                ]
+                (candidate MethodInfo) -> candidate.Name == "ReadAllLines" &&
+                    candidate.GetParameters() is [{ParameterType: {FullName: "System.String"}}]
             )
         let result = ClrNullability.GetReturnTypeSymbol(method)
         Assert.Equal("!<!>", ReaderAgreementHarness.Shape(result))
@@ -107,7 +106,7 @@ class Issue4449ArrayPlatformReaderTests : IDisposable {
 
     @Fact
     func AnnotatedAndValueTypeArrays_KeepTheirDeclaredPositions() {
-        let Shape = func (type Type, fieldName string) string {
+        let Shape = func(type Type, fieldName string) string {
             return ReaderAgreementHarness.Shape(
                 ClrNullability.GetFieldTypeSymbol(Assert.IsAssignableFrom[FieldInfo](type.GetField(fieldName)))
             )
@@ -181,10 +180,8 @@ func Probe(surface Surface) int32 {
 }`))
         Assert.Contains(
             diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "[]!string!",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("[]!string!", StringComparison.Ordinal)
         )
     }
 

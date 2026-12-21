@@ -1507,10 +1507,11 @@ let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
             let result = compilation.Emit(path)
             Assert.True(
                 result.Success,
-                "the C# source must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# source must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return path
         }

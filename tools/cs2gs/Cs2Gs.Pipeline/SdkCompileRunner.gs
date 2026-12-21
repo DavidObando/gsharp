@@ -308,7 +308,9 @@ class SdkCompileRunner {
             StringComparer.OrdinalIgnoreCase
         )
         for declared in declaredPackageReferences ?? Array.Empty[DeclaredPackageReference]() {
-            if declared == nil || string.IsNullOrWhiteSpace(declared.Id) || packageIndex.ContainsKey(declared.Id) ||
+            if declared == nil ||
+                string.IsNullOrWhiteSpace(declared.Id) ||
+                packageIndex.ContainsKey(declared.Id) ||
                 declaredPackageIds.Contains(declared.Id) {
                 continue
             }
@@ -689,9 +691,9 @@ class SdkCompileRunner {
                 if normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) {
                     let remainder = normalized.Substring(root.Length)
                     let rootedSegments = remainder.Split('/')
-                    if rootedSegments.Length >= 2 && !string.IsNullOrEmpty(rootedSegments[0]) && !string.IsNullOrEmpty(
-                        rootedSegments[1]
-                    ) {
+                    if rootedSegments.Length >= 2 &&
+                        !string.IsNullOrEmpty(rootedSegments[0]) &&
+                        !string.IsNullOrEmpty(rootedSegments[1]) {
                         return (rootedSegments[0], rootedSegments[1])
                     }
                 }
@@ -699,7 +701,8 @@ class SdkCompileRunner {
             let segments = normalized.Split('/')
             for var i = 0; i <= segments.Length - 4; i++ {
                 if string.Equals(segments[i], "packages", StringComparison.OrdinalIgnoreCase) &&
-                    KnownAssetDirectories.Contains(segments[i + 3]) && !string.IsNullOrEmpty(segments[i + 1]) &&
+                    KnownAssetDirectories.Contains(segments[i + 3]) &&
+                    !string.IsNullOrEmpty(segments[i + 1]) &&
                     !string.IsNullOrEmpty(segments[i + 2]) {
                     return (segments[i + 1], segments[i + 2])
                 }
@@ -876,7 +879,8 @@ class SdkCompileRunner {
                 return true
             }
             let relativePath = Path.GetRelativePath(projectDirectory, segments[0])
-            return Path.IsPathRooted(relativePath) || relativePath.Equals("..", StringComparison.Ordinal) ||
+            return Path.IsPathRooted(relativePath) ||
+                relativePath.Equals("..", StringComparison.Ordinal) ||
                 relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
                 relativePath.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
         }
@@ -1048,10 +1052,8 @@ class SdkCompileRunner {
             }
             try {
                 using let document = JsonDocument.Parse(jsonText)
-                if document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty(
-                    "Properties",
-                    out var properties
-                ) ||
+                if document.RootElement.ValueKind != JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty("Properties", out var properties) ||
                     properties.ValueKind != JsonValueKind.Object {
                     return nil
                 }
@@ -1108,11 +1110,8 @@ class SdkCompileRunner {
             }
             try {
                 let document = XDocument.Load(runSettingsFilePath)
-                if !(document.Root is {} root) || !string.Equals(
-                    root.Name.LocalName,
-                    "RunSettings",
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if !(document.Root is {} root) ||
+                    !string.Equals(root.Name.LocalName, "RunSettings", StringComparison.OrdinalIgnoreCase) {
                     return false
                 }
                 for child in root.Elements() {
@@ -1145,10 +1144,8 @@ class SdkCompileRunner {
             if metadata == nil {
                 return false
             }
-            if string.IsNullOrEmpty(emittedAssemblyPath) || !emittedAssemblyPath.EndsWith(
-                ".dll",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            if string.IsNullOrEmpty(emittedAssemblyPath) ||
+                !emittedAssemblyPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
                 !File.Exists(emittedAssemblyPath) {
                 return false
             }
@@ -1181,12 +1178,10 @@ class SdkCompileRunner {
                     return false
                 }
             }
-            if !string.IsNullOrWhiteSpace(metadata.VsTestTestAdapterPath) || !string.IsNullOrWhiteSpace(
-                metadata.VsTestTestCaseFilter
-            ) ||
-                !string.IsNullOrWhiteSpace(metadata.VsTestSetting) || !string.IsNullOrWhiteSpace(
-                metadata.VsTestCliRunSettings
-            ) {
+            if !string.IsNullOrWhiteSpace(metadata.VsTestTestAdapterPath) ||
+                !string.IsNullOrWhiteSpace(metadata.VsTestTestCaseFilter) ||
+                !string.IsNullOrWhiteSpace(metadata.VsTestSetting) ||
+                !string.IsNullOrWhiteSpace(metadata.VsTestCliRunSettings) {
                 return false
             }
             targetFramework = tfm
@@ -1419,11 +1414,9 @@ class SdkCompileRunner {
             for directory in directories.Skip(1) {
                 let parts = directory.Split(Path.DirectorySeparatorChar)
                 var index = 0
-                while index < shared && index < parts.Length && string.Equals(
-                    candidate[index],
-                    parts[index],
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                while index < shared &&
+                    index < parts.Length &&
+                    string.Equals(candidate[index], parts[index], StringComparison.OrdinalIgnoreCase) {
                     index++
                 }
                 shared = index
@@ -1650,9 +1643,15 @@ class SdkCompileRunner {
                     endColumn
                 )
                 if seen.Add(
-                    diagnostic.Id + "|" + diagnostic.File + "|" + diagnostic.Line.ToString() +
+                    diagnostic.Id +
+                        "|" +
+                        diagnostic.File +
+                        "|" +
+                        diagnostic.Line.ToString() +
                         "," +
-                        diagnostic.Column.ToString() + "|" + diagnostic.Message
+                        diagnostic.Column.ToString() +
+                        "|" +
+                        diagnostic.Message
                 ) {
                     diagnostics.Add(diagnostic)
                 }
@@ -1707,10 +1706,8 @@ class SdkCompileRunner {
                     .Split([]char{'\r', '\n'}, StringSplitOptions.RemoveEmptyEntries)
                     .Select((line string) -> line.Trim())
                     .LastOrDefault(
-                        (line string) -> line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || line.EndsWith(
-                            ".exe",
-                            StringComparison.OrdinalIgnoreCase
-                        )
+                        (line string) -> line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                            line.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                     )
             }
             if string.IsNullOrWhiteSpace(candidate) {
@@ -1781,7 +1778,8 @@ class SdkCompileRunner {
                 }
                 let projectDirectory string? = Path.GetDirectoryName(projectReference.SourceInclude)
                 let relative = Path.GetRelativePath(projectDirectory!!, fullReferencePath)
-                if !Path.IsPathRooted(relative) && !relative.Equals("..", StringComparison.Ordinal) &&
+                if !Path.IsPathRooted(relative) &&
+                    !relative.Equals("..", StringComparison.Ordinal) &&
                     !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                     !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal) {
                     return true
@@ -2053,7 +2051,8 @@ class SdkCompileRunner {
                     }
                 }
             }
-            let fallbackMessage = "dotnet build exited with code " + result.ExitCode.ToString() +
+            let fallbackMessage = "dotnet build exited with code " +
+                result.ExitCode.ToString() +
                 " and no parseable diagnostic."
             return GscDiagnostic("GS9999", fallbackMessage, "error", relativeFile, 1, 1)
         }

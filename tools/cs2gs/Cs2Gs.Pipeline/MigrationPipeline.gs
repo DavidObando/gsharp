@@ -97,10 +97,8 @@ class MigrationPipeline {
         }
         if repositoryLayout {
             let relativeArtifactPath = Path.GetRelativePath(destinationRoot!!, outputRoot)
-            if !Path.IsPathRooted(relativeArtifactPath) && !relativeArtifactPath.Equals(
-                "..",
-                StringComparison.Ordinal
-            ) &&
+            if !Path.IsPathRooted(relativeArtifactPath) &&
+                !relativeArtifactPath.Equals("..", StringComparison.Ordinal) &&
                 !relativeArtifactPath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 !relativeArtifactPath.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal) {
                 throw InvalidOperationException(
@@ -523,10 +521,8 @@ class MigrationPipeline {
                 }
             }
             this.options.ProjectEmittedGsPaths!![fullCandidatePath] = emittedSet
-            if this.options.GeneratedProjectPaths != nil && this.options.GeneratedProjectPaths!!.TryGetValue(
-                fullCandidatePath,
-                out var generatedCandidatePath
-            ) {
+            if this.options.GeneratedProjectPaths != nil &&
+                this.options.GeneratedProjectPaths!!.TryGetValue(fullCandidatePath, out var generatedCandidatePath) {
                 this.options.ProjectEmittedGsPaths!![Path.GetFullPath(generatedCandidatePath)] = emittedSet
             }
         }
@@ -608,7 +604,7 @@ class MigrationPipeline {
             return apps
         }
         let byPath = apps.ToDictionary(
-            func (app CorpusApp) string {
+            func(app CorpusApp) string {
                 return Path.GetFullPath(app.ProjectPath)
             },
             StringComparer.OrdinalIgnoreCase
@@ -616,7 +612,7 @@ class MigrationPipeline {
         let ordered = List[CorpusApp](apps.Count)
         let visiting = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        let Visit = func (app CorpusApp) {
+        let Visit = func(app CorpusApp) {
             let path = Path.GetFullPath(app.ProjectPath)
             if !visited.Add(path) {
                 return
@@ -672,11 +668,9 @@ class MigrationPipeline {
             )
         }
         let recordedPin string? = treePin ?? projectPin
-        if recordedPin != nil && this.options.SdkVersion != nil && !string.Equals(
-            recordedPin,
-            this.options.SdkVersion,
-            StringComparison.Ordinal
-        ) {
+        if recordedPin != nil &&
+            this.options.SdkVersion != nil &&
+            !string.Equals(recordedPin, this.options.SdkVersion, StringComparison.Ordinal) {
             throw InvalidOperationException(
                 "--sdk-version " +
                     this.options.SdkVersion +
@@ -760,9 +754,8 @@ class MigrationPipeline {
         let appResult = await this
             .RunStagesAsync(app, context, artifactDir, runDir, priorHistory, cancellationToken)
             .ConfigureAwait(false)
-        if this.options.OutputLayout == MigrationOutputLayout.Repository && !string.IsNullOrWhiteSpace(
-            this.options.OutputRoot
-        ) {
+        if this.options.OutputLayout == MigrationOutputLayout.Repository &&
+            !string.IsNullOrWhiteSpace(this.options.OutputRoot) {
             // Issue #3668: hand the translate-derived state of this app to any
             // later `cs2gs validate` shard over the same migrated tree.
             let translated = appResult.Stages.Any(
@@ -976,7 +969,7 @@ class MigrationPipeline {
             repositoryLayout bool
         ) IReadOnlyDictionary[string, string] {
             let paths = apps.ToDictionary(
-                func (app CorpusApp) string {
+                func(app CorpusApp) string {
                     return Path.GetFullPath(app.ProjectPath)
                 },
                 (app CorpusApp) -> if repositoryLayout {

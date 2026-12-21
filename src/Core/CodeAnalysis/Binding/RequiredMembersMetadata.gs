@@ -72,10 +72,11 @@ internal shared class RequiredMembersMetadata {
         }
         if literal.Syntax is StructLiteralExpressionSyntax syntax {
             for initializer in literal.Initializers {
-                if initializer.IsDeclarationInitializer || !syntax.Initializers.Any(
-                    (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName &&
-                        !(entry.Value is CollectionInitializerExpressionSyntax and {Target: nil})
-                ) {
+                if initializer.IsDeclarationInitializer ||
+                    !syntax.Initializers.Any(
+                        (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName &&
+                            !(entry.Value is CollectionInitializerExpressionSyntax and {Target: nil})
+                    ) {
                     continue
                 }
                 let consumesPrimary = (
@@ -129,9 +130,8 @@ internal shared class RequiredMembersMetadata {
                 if HasAttribute(current, RequiredMember) {
                     hasContract = true
                     for property in current.GetProperties(Declared) {
-                        if HasAttribute(property, RequiredMember) && !required.Any(
-                            (member MemberInfo) -> Matches(property, member)
-                        ) {
+                        if HasAttribute(property, RequiredMember) &&
+                            !required.Any((member MemberInfo) -> Matches(property, member)) {
                             required.Add(property)
                         }
                     }
@@ -153,9 +153,8 @@ internal shared class RequiredMembersMetadata {
             for member in required
                 .OrderBy((m MemberInfo) -> m.DeclaringType?.FullName, StringComparer.Ordinal)
                 .ThenBy((m MemberInfo) -> m.Name, StringComparer.Ordinal) {
-                if assignments.IsDefaultOrEmpty || !assignments.Any(
-                    (assigned MemberInfo) -> Matches(member, assigned)
-                ) {
+                if assignments.IsDefaultOrEmpty ||
+                    !assignments.Any((assigned MemberInfo) -> Matches(member, assigned)) {
                     result.Add(member)
                 }
             }
@@ -169,7 +168,9 @@ internal shared class RequiredMembersMetadata {
     internal func TryGetDiagnosticIdentity(member MemberInfo, out identity string) bool {
         identity = ""
         try {
-            identity = member.Module.ModuleVersionId.ToString() + ":" + member.MetadataToken.ToString() +
+            identity = member.Module.ModuleVersionId.ToString() +
+                ":" +
+                member.MetadataToken.ToString() +
                 ":" +
                 (member.DeclaringType?.AssemblyQualifiedName ?? member.DeclaringType?.ToString() ?? "")
             return true

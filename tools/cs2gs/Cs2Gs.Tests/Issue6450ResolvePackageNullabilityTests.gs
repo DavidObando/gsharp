@@ -611,11 +611,8 @@ public static class P
             if Path.GetDirectoryName(assembly) is {} assemblyDir {
                 for sibling in Directory.EnumerateFiles(assemblyDir, "*.dll") {
                     let fileName = Path.GetFileName(sibling)
-                    if !string.Equals(sibling, assembly, StringComparison.OrdinalIgnoreCase) && !string.Equals(
-                        fileName,
-                        "Native.dll",
-                        StringComparison.OrdinalIgnoreCase
-                    ) {
+                    if !string.Equals(sibling, assembly, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(fileName, "Native.dll", StringComparison.OrdinalIgnoreCase) {
                         arguments.Add("-r")
                         arguments.Add(sibling)
                     }

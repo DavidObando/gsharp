@@ -659,10 +659,8 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
                 (
                     object.ReferenceEquals(c.Receiver.Type.StripToBareShape(), valueTaskOfLocal) ||
                         (
-                            c.Receiver is BoundAddressOfExpression addr && object.ReferenceEquals(
-                                addr.Operand.Type.StripToBareShape(),
-                                valueTaskOfLocal
-                            )
+                            c.Receiver is BoundAddressOfExpression addr &&
+                                object.ReferenceEquals(addr.Operand.Type.StripToBareShape(), valueTaskOfLocal)
                         )
                 )
         )

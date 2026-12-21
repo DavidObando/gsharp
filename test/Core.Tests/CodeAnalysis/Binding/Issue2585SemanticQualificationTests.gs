@@ -172,7 +172,7 @@ func Run() {
             let compilation = GsCompilation(resolver, trees){IsLibrary = true}
             return trees
                 .SelectMany(
-                    func (tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
+                    func(tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
                         GSharp.Core.CodeAnalysis.Diagnostic
                     ] {
                         return tree.Diagnostics

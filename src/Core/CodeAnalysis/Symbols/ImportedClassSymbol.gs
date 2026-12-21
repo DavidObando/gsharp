@@ -394,7 +394,7 @@ class ImportedClassSymbol : Symbol {
         }
         CallCandidateRecorder.RecordMethods(nameMatches, SymbolicReceiver)
         let argTypes = [arguments.Length]Type?
-        let CheckUserClassInterface = func (source Type, target Type) bool {
+        let CheckUserClassInterface = func(source Type, target Type) bool {
             return IsUserClassAssignableToInterface(arguments, argTypes, source, target)
         }
         var hasUserClassArg = false
@@ -594,10 +594,9 @@ class ImportedClassSymbol : Symbol {
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
                 return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
-                    ConstructedReceiver ?? SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        ClassType,
-                        NullabilityFreeReason.TypeStructure
-                    ),
+                    ConstructedReceiver ??
+                        SymbolicReceiver ??
+                        TypeSymbol.FromClrTypeWithoutNullability(ClassType, NullabilityFreeReason.TypeStructure),
                     closed,
                     recovered
                 )
@@ -617,7 +616,7 @@ class ImportedClassSymbol : Symbol {
             delegateArgumentCheck: ExpressionBinder.MakeDelegateArgumentCheck(arguments),
             methodGroupInference: ExpressionBinder.MakeMethodGroupInference(
                 arguments,
-                func (type TypeSymbol) Type? {
+                func(type TypeSymbol) Type? {
                     return Invariant.Required(
                         ProjectMethodGroupType(type, References),
                         "an imported method-group type must be projectable",
@@ -648,10 +647,8 @@ class ImportedClassSymbol : Symbol {
                     "a resolved overload has a selected method",
                     expression: "result.Best"
                 )
-                if !typeArgSymbols.IsDefaultOrEmpty && ClrOverloadResolution.TryGetGenericMethodParameterReturnPosition(
-                    bestMethod,
-                    out var position
-                ) &&
+                if !typeArgSymbols.IsDefaultOrEmpty &&
+                    ClrOverloadResolution.TryGetGenericMethodParameterReturnPosition(bestMethod, out var position) &&
                     position >= 0 &&
                     position < typeArgSymbols.Length {
                     // #4451: the explicit-argument rule, as in
@@ -912,10 +909,8 @@ class ImportedClassSymbol : Symbol {
             if callArgCount < 0 {
                 return true
             }
-            let canAccessInternals = (t Type?) -> t != nil && References?.CanAccessInternalMembers(
-                t.Assembly,
-                EffectiveConsumerAssemblyName
-            ) == true
+            let canAccessInternals = (t Type?) -> t != nil &&
+                References?.CanAccessInternalMembers(t.Assembly, EffectiveConsumerAssemblyName) == true
             if MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
                 type,
                 name,

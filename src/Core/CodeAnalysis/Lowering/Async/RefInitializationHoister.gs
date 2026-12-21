@@ -606,10 +606,9 @@ shared class RefInitializationHoister {
         }
 
         protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
-            if node.Variable is LocalVariableSymbol local && local.RefKind == RefKind.None && refLocals.TryGetValue(
-                local,
-                out var info
-            ) {
+            if node.Variable is LocalVariableSymbol local &&
+                local.RefKind == RefKind.None &&
+                refLocals.TryGetValue(local, out var info) {
                 if IsSelfVariable(node.Expression, local) {
                     return BoundVariableExpression(node.Syntax, local)
                 }
@@ -835,18 +834,18 @@ shared class RefInitializationHoister {
         private func IsSelfVariable(
             expr BoundExpression,
             local LocalVariableSymbol
-        ) bool -> RefInitializationHoister.TryGetAliasLocal(expr, out var target) && object.ReferenceEquals(
-            target,
-            local
-        )
+        ) bool -> RefInitializationHoister.TryGetAliasLocal(expr, out var target) &&
+            object.ReferenceEquals(target, local)
 
         private func TryGetSharedSourceTag(
             info RefLocalInfo,
             expr BoundExpression,
             out tagLocal LocalVariableSymbol?
         ) bool {
-            if sharedSites != nil && RefInitializationHoister.TryGetAliasLocal(expr, out var other) &&
-                !object.ReferenceEquals(other, info.Local) && refLocals.TryGetValue(other!!, out var otherInfo) &&
+            if sharedSites != nil &&
+                RefInitializationHoister.TryGetAliasLocal(expr, out var other) &&
+                !object.ReferenceEquals(other, info.Local) &&
+                refLocals.TryGetValue(other!!, out var otherInfo) &&
                 otherInfo.TagLocal != nil {
                 tagLocal = otherInfo.TagLocal
                 return true
@@ -1199,9 +1198,8 @@ shared class RefInitializationHoister {
             prelude ImmutableArray[BoundStatement].Builder,
             captureComponents bool = false
         ) BoundExpression {
-            if RefCapabilities.IsRefReturningAccess(operand) && !SideEffectSpiller.IsNativeSliceElementOperand(
-                operand
-            ) {
+            if RefCapabilities.IsRefReturningAccess(operand) &&
+                !SideEffectSpiller.IsNativeSliceElementOperand(operand) {
                 throw System.InvalidOperationException(
                     "Opaque ref-returning storage must be rejected before async address reconstruction."
                 )
@@ -1379,9 +1377,8 @@ shared class RefInitializationHoister {
                 case clrProp is BoundClrPropertyAccessExpression when clrProp.Receiver != nil {
                     {
                         let owner = clrProp.Receiver
-                        let receiver = if clrProp.Member is FieldInfo && !Binder.IsReferenceTypeForConstraint(
-                            owner.Type
-                        ) &&
+                        let receiver = if clrProp.Member is FieldInfo &&
+                            !Binder.IsReferenceTypeForConstraint(owner.Type) &&
                             IsReconstructableStorage(owner) {
                             HoistOperand(owner, prelude, captureComponents)
                         } else {
@@ -1424,10 +1421,8 @@ shared class RefInitializationHoister {
                         Variable: LocalVariableSymbol ptrLocal
                     } &&
                         ptrLocal.Type is ByRefTypeSymbol &&
-                        !refLocals.ContainsKey(ptrLocal) && assignmentCounts.TryGetValue(
-                        ptrLocal,
-                        out var assignCount
-                    ) &&
+                        !refLocals.ContainsKey(ptrLocal) &&
+                        assignmentCounts.TryGetValue(ptrLocal, out var assignCount) &&
                         assignCount > 0
                     return BoundDereferenceExpression(
                         dereference.Syntax,
@@ -1539,12 +1534,11 @@ shared class RefInitializationHoister {
         }
 
         protected override func RewriteVariableDeclaration(node BoundVariableDeclaration) BoundStatement {
-            if node.Variable is LocalVariableSymbol destLocal && refLocals.TryGetValue(destLocal, out var destInfo) &&
+            if node.Variable is LocalVariableSymbol destLocal &&
+                refLocals.TryGetValue(destLocal, out var destInfo) &&
                 node.Initializer != nil &&
-                RefInitializationHoister.TryGetAliasLocal(node.Initializer, out var srcLocal) && refLocals.TryGetValue(
-                srcLocal!!,
-                out var srcInfo
-            ) {
+                RefInitializationHoister.TryGetAliasLocal(node.Initializer, out var srcLocal) &&
+                refLocals.TryGetValue(srcLocal!!, out var srcInfo) {
                 return CopyVariableDeclaration(destInfo, srcInfo, node.Syntax)
             }
             return base.RewriteVariableDeclaration(node)
@@ -1567,10 +1561,8 @@ shared class RefInitializationHoister {
             if node.Expression is BoundAssignmentExpression assign &&
                 assign.Variable is LocalVariableSymbol destLocal &&
                 (destLocal.RefKind == RefKind.None || deferredCopies.Contains(assign)) &&
-                refLocals.TryGetValue(destLocal, out var destInfo) && RefInitializationHoister.TryGetAliasLocal(
-                assign.Expression,
-                out var srcLocal
-            ) &&
+                refLocals.TryGetValue(destLocal, out var destInfo) &&
+                RefInitializationHoister.TryGetAliasLocal(assign.Expression, out var srcLocal) &&
                 refLocals.TryGetValue(srcLocal!!, out var srcInfo) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                 EmitTagAndComponentCopies(destInfo, srcInfo, node.Syntax, statements)
@@ -1586,10 +1578,8 @@ shared class RefInitializationHoister {
         protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
             if node.Variable is LocalVariableSymbol destLocal &&
                 (destLocal.RefKind == RefKind.None || deferredCopies.Contains(node)) &&
-                refLocals.TryGetValue(destLocal, out var destInfo) && RefInitializationHoister.TryGetAliasLocal(
-                node.Expression,
-                out var srcLocal
-            ) &&
+                refLocals.TryGetValue(destLocal, out var destInfo) &&
+                RefInitializationHoister.TryGetAliasLocal(node.Expression, out var srcLocal) &&
                 refLocals.TryGetValue(srcLocal!!, out var srcInfo) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                 EmitTagAndComponentCopies(destInfo, srcInfo, node.Syntax, statements)
@@ -1675,10 +1665,9 @@ shared class RefInitializationHoister {
         }
 
         protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
-            if node.Variable is LocalVariableSymbol local && local.RefKind != RefKind.None && refLocals.TryGetValue(
-                local,
-                out var info
-            ) {
+            if node.Variable is LocalVariableSymbol local &&
+                local.RefKind != RefKind.None &&
+                refLocals.TryGetValue(local, out var info) {
                 return BoundIndirectAssignmentExpression(
                     node.Syntax,
                     info.BuildAddressExpression(node.Syntax),
@@ -1690,10 +1679,9 @@ shared class RefInitializationHoister {
 
         @SuppressDiagnostic("GSA0005")
         protected override func RewriteFieldAssignmentExpression(node BoundFieldAssignmentExpression) BoundExpression {
-            if node.Receiver is LocalVariableSymbol local && local.RefKind != RefKind.None && refLocals.TryGetValue(
-                local,
-                out var info
-            ) {
+            if node.Receiver is LocalVariableSymbol local &&
+                local.RefKind != RefKind.None &&
+                refLocals.TryGetValue(local, out var info) {
                 return BoundFieldAssignmentExpression.WithExpressionReceiver(
                     node.Syntax,
                     info.BuildDereferenceExpression(node.Syntax),
@@ -1708,10 +1696,9 @@ shared class RefInitializationHoister {
 
         @SuppressDiagnostic("GSA0005")
         protected override func RewriteIndexAssignmentExpression(node BoundIndexAssignmentExpression) BoundExpression {
-            if node.Target is LocalVariableSymbol local && local.RefKind != RefKind.None && refLocals.TryGetValue(
-                local,
-                out var info
-            ) {
+            if node.Target is LocalVariableSymbol local &&
+                local.RefKind != RefKind.None &&
+                refLocals.TryGetValue(local, out var info) {
                 var indexBuilder ImmutableArray[BoundExpression].Builder? = nil
                 for var i = 0; i < node.Indices.Length; i++ {
                     let oldIdx = node.Indices[i]
@@ -1741,10 +1728,9 @@ shared class RefInitializationHoister {
         protected override func RewriteClrIndexAssignmentExpression(
             node BoundClrIndexAssignmentExpression
         ) BoundExpression {
-            if node.Target is LocalVariableSymbol local && local.RefKind != RefKind.None && refLocals.TryGetValue(
-                local,
-                out var info
-            ) {
+            if node.Target is LocalVariableSymbol local &&
+                local.RefKind != RefKind.None &&
+                refLocals.TryGetValue(local, out var info) {
                 var argBuilder ImmutableArray[BoundExpression].Builder? = nil
                 for var i = 0; i < node.Arguments.Length; i++ {
                     let oldArg = node.Arguments[i]

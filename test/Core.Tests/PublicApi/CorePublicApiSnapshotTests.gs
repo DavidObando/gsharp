@@ -78,10 +78,8 @@ class CorePublicApiSnapshotTests {
         // update mode) instead of stopping here.
         Assert.Contains(
             lines,
-            (line string) -> line.StartsWith("type ", StringComparison.Ordinal) && line.Contains(
-                " GSharp.Core.CodeAnalysis.Compilation.Compilation ",
-                StringComparison.Ordinal
-            )
+            (line string) -> line.StartsWith("type ", StringComparison.Ordinal) &&
+                line.Contains(" GSharp.Core.CodeAnalysis.Compilation.Compilation ", StringComparison.Ordinal)
         )
         // ADR-0199: a G#-built Core may carry the exact, listed record
         // `Deconstruct` additions; they are removed here, reported below, and
@@ -269,7 +267,8 @@ public class SnapshotFixture
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(", ", typeArguments) + ">"
+            string.Join(", ", typeArguments) +
+            ">"
 
         // A general (non-vector) array is a different type from T[] even at
         // rank one; csc's own notation for that is T[*].
@@ -285,10 +284,8 @@ public class SnapshotFixture
 
         func GetSZArrayType(elementType string) string -> elementType + "[]"
 
-        func GetFunctionPointerType(signature MethodSignature[string]) string -> "delegate*<" + string.Join(
-            ", ",
-            signature.ParameterTypes.Append(signature.ReturnType)
-        ) +
+        func GetFunctionPointerType(signature MethodSignature[string]) string -> "delegate*<" +
+            string.Join(", ", signature.ParameterTypes.Append(signature.ReturnType)) +
             ">"
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
@@ -737,9 +734,12 @@ public class SnapshotFixture
                     continue
                 }
                 members.Add(
-                    "  event " + widest + " " + provider.Describe(definition.Type) + " " + reader.GetString(
-                        definition.Name
-                    )
+                    "  event " +
+                        widest +
+                        " " +
+                        provider.Describe(definition.Type) +
+                        " " +
+                        reader.GetString(definition.Name)
                 )
             }
         }
@@ -890,7 +890,8 @@ public class SnapshotFixture
                 case ConstantTypeCode.String: Quote(blob.ReadUTF16(blob.Length))
                 case ConstantTypeCode.NullReference: "null"
                 default: throw InvalidOperationException(
-                    "unsupported constant type " + constant.TypeCode.ToString() +
+                    "unsupported constant type " +
+                        constant.TypeCode.ToString() +
                         "; render it explicitly rather than lose its value"
                 )
             }
@@ -931,9 +932,8 @@ public class SnapshotFixture
         }
 
         internal func LocateRepoRoot(configuredRoot string? = nil, startDirectory string? = nil) string {
-            let configured string? = configuredRoot ?? Environment.GetEnvironmentVariable(
-                TestSource.SourceRootEnvironmentVariable
-            )
+            let configured string? = configuredRoot ??
+                Environment.GetEnvironmentVariable(TestSource.SourceRootEnvironmentVariable)
             if !string.IsNullOrWhiteSpace(configured) {
                 let root = Path.GetFullPath(configured)
                 if File.Exists(Path.Combine(root, "test", "Core.Tests", "Baselines", SnapshotFileName)) {

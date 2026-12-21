@@ -801,10 +801,11 @@ func UseTypeParameters[
                 .Where(
                     (m Symbol) -> !(m is FunctionSymbol{IsExtension: true}) &&
                         !(
-                            m is ImportedFunctionSymbol imported && imported.Method.IsDefined(
-                                typeof(System.Runtime.CompilerServices.ExtensionAttribute),
-                                false
-                            )
+                            m is ImportedFunctionSymbol imported &&
+                                imported.Method.IsDefined(
+                                    typeof(System.Runtime.CompilerServices.ExtensionAttribute),
+                                    false
+                                )
                         )
                 )
                 .Select((m Symbol) -> m.Name + "@" + m.GetType().Name)

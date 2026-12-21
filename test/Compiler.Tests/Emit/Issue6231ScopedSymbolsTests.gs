@@ -929,10 +929,8 @@ func Selected() int32 { return 2 }
         Assert.NotEmpty(diagnostics)
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.Id == "GS0130" && d.Location.Span.Start == source.IndexOf(
-                "Missing",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Id == "GS0130" &&
+                d.Location.Span.Start == source.IndexOf("Missing", StringComparison.Ordinal)
         )
     }
 

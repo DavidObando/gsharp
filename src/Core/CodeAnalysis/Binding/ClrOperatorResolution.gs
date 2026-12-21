@@ -256,16 +256,19 @@ internal shared class ClrOperatorResolution {
         ) ||
             TryResolveConversion(effectiveSource, rawTarget, allowExplicit, out method, out isExplicit) {
             true
-        } else if sourceType?.IsStatedNullable != true && !TypeSymbol.IsByRefLike(sourceType) &&
+        } else if sourceType?.IsStatedNullable != true &&
+            !TypeSymbol.IsByRefLike(sourceType) &&
             NullableLifting.TryMakeNullableClrType(rawSource) is {} nullableSource {
             TryResolveConversion(nullableSource, effectiveTarget, allowExplicit, out method, out isExplicit) ||
                 TryResolveConversion(nullableSource, rawTarget, allowExplicit, out method, out isExplicit)
         } else {
-            sourceType != nil && sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) &&
+            sourceType != nil &&
+                sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) &&
                 targetType != nil &&
                 BoundClrConversionCallExpression.CanLiftTo(targetType) &&
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(targetType)) &&
-                !TypeSymbol.IsByRefLike(sourceType) && !TypeSymbol.IsByRefLike(targetType) &&
+                !TypeSymbol.IsByRefLike(sourceType) &&
+                !TypeSymbol.IsByRefLike(targetType) &&
                 CallBindingHandleQueries.TryGetUnwrappedReflectionType(
                     sourceUnderlying,
                     references,
@@ -285,11 +288,9 @@ internal shared class ClrOperatorResolution {
         }
         if !resolved ||
             (
-                sourceType != nil && targetType != nil && !MethodBodyEmitter.HasMatchingSymbolicConversionOwner(
-                    method!!,
-                    sourceType,
-                    targetType
-                )
+                sourceType != nil &&
+                    targetType != nil &&
+                    !MethodBodyEmitter.HasMatchingSymbolicConversionOwner(method!!, sourceType, targetType)
             ) {
             method = nil
             isExplicit = false

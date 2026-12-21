@@ -45,12 +45,13 @@ func Main() { Console.WriteLine("M") }
         for count in[]int32{1, 7, 23, 61, 157, 401} {
             File.WriteAllText(
                 unrelated,
-                "package Order4663\n" + string.Concat(
-                    Enumerable
-                        .Range(0, count)
-                        .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+                "package Order4663\n" +
+                    string.Concat(
+                        Enumerable
+                            .Range(0, count)
+                            .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
 `))
-                )
+                    )
             )
             var dll = fixture.Compile(main, "Order4663", true, "/deterministic+", first, last, unrelated)
             let forward = File.ReadAllBytes(dll)
@@ -121,12 +122,13 @@ func Main() {
         File.WriteAllText(sourceFile, source)
         File.WriteAllText(
             unrelated,
-            "package Ctors4663\n" + string.Concat(
-                Enumerable
-                    .Range(0, 300)
-                    .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+            "package Ctors4663\n" +
+                string.Concat(
+                    Enumerable
+                        .Range(0, 300)
+                        .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
 `))
-            )
+                )
         )
         var dll = fixture.Compile(
             "package Ctors4663\n",
@@ -264,12 +266,13 @@ func Main() {
         let unrelated = Path.Combine(fixture.Directory, "Unrelated4739.gs")
         File.WriteAllText(
             unrelated,
-            "package Ctors4739\n" + string.Concat(
-                Enumerable
-                    .Range(0, 300)
-                    .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+            "package Ctors4739\n" +
+                string.Concat(
+                    Enumerable
+                        .Range(0, 300)
+                        .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
 `))
-            )
+                )
         )
         var dll = fixture.Compile(
             "package Ctors4739\n",

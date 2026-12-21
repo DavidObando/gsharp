@@ -319,7 +319,9 @@ internal sealed class SyntaxTreeDeclarationScan {
         }
 
         private func RecordOpenMemberBody(tree SyntaxTree, body BlockStatementSyntax, scan SyntaxTreeDeclarationScan) {
-            if tree.Prefix is {} prefixCut && body.Span.End == prefixCut.Cut && PrefixBindingContext.IsOpen(body) &&
+            if tree.Prefix is {} prefixCut &&
+                body.Span.End == prefixCut.Cut &&
+                PrefixBindingContext.IsOpen(body) &&
                 (scan.OpenMemberBodyStart < 0 || body.Span.Start < scan.OpenMemberBodyStart) {
                 scan.OpenMemberBodyStart = body.Span.Start
             }

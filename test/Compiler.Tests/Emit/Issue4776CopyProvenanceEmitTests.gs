@@ -220,12 +220,12 @@ public static class Probe {
         const depth = 24
         let csharpView = Nest("System.Collections.Generic.IReadOnlyList<", depth, "string", ">")
         let csharpInner = Nest("System.Collections.Generic.IReadOnlyList<", depth - 1, "string", ">")
-        let values = string.Concat(Enumerable.Repeat("One(", depth)) + "(string)null" + string.Concat(
-            Enumerable.Repeat(")", depth)
-        )
-        let inner = string.Concat(Enumerable.Repeat("One(", depth - 1)) + "(string)null" + string.Concat(
-            Enumerable.Repeat(")", depth - 1)
-        )
+        let values = string.Concat(Enumerable.Repeat("One(", depth)) +
+            "(string)null" +
+            string.Concat(Enumerable.Repeat(")", depth))
+        let inner = string.Concat(Enumerable.Repeat("One(", depth - 1)) +
+            "(string)null" +
+            string.Concat(Enumerable.Repeat(")", depth - 1))
         let contract = fixture.CompileCSharp(
             "#nullable disable\nusing System.Collections.Generic;\nnamespace DeepView5413;\n" +
                 "public static class Api {\n" +

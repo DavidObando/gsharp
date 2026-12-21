@@ -211,10 +211,10 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             }
             let name = field.Name
             const BackingSuffix = ">k__BackingField"
-            if name.Length > BackingSuffix.Length + 1 && name[0] == '<' && name.EndsWith(
-                BackingSuffix,
-                StringComparison.Ordinal
-            ) {
+            if name.Length > BackingSuffix.Length +
+                1 &&
+                name[0] == '<' &&
+                name.EndsWith(BackingSuffix, StringComparison.Ordinal) {
                 return name.Substring(1, name.Length - BackingSuffix.Length - 1)
             }
             return nil
@@ -637,10 +637,8 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             let ns string? = symbol?.ContainingNamespace
             return ns != nil &&
                 (
-                    ns == TranslatorNamespacePrefix || ns.StartsWith(
-                        TranslatorNamespacePrefix + ".",
-                        StringComparison.Ordinal
-                    )
+                    ns == TranslatorNamespacePrefix ||
+                        ns.StartsWith(TranslatorNamespacePrefix + ".", StringComparison.Ordinal)
                 )
         }
 

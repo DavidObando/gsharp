@@ -73,9 +73,8 @@ internal shared class ClrSpanTypes {
                 continue
             }
             let parameters = method.GetParameters()
-            if parameters.Length == 1 && parameters[0].ParameterType == references.GetCoreType(
-                "System.RuntimeFieldHandle"
-            ) {
+            if parameters.Length == 1 &&
+                parameters[0].ParameterType == references.GetCoreType("System.RuntimeFieldHandle") {
                 let constructed = method.MakeGenericMethod([]Type{byteType})
                 if constructed.ReturnType == resolvedSpan {
                     return Utf8LiteralMembers(true, resolvedSpan, constructed, slice)

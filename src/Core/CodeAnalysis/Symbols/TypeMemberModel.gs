@@ -43,10 +43,8 @@ shared class TypeMemberModel {
                     property.IsStatic != field.IsStatic ||
                     property.IsIndexer ||
                     (
-                        !object.ReferenceEquals(property.BackingField, field) && !object.ReferenceEquals(
-                            property.BackingField,
-                            definitionField
-                        )
+                        !object.ReferenceEquals(property.BackingField, field) &&
+                            !object.ReferenceEquals(property.BackingField, definitionField)
                     ) {
                     continue
                 }
@@ -97,10 +95,12 @@ shared class TypeMemberModel {
             members.Add(field)
         }
         for property in type.Properties {
-            if !property.IsStatic && !property.IsIndexer && property.BackingField != nil && property.OwnsBackingField(
-                type
-            ) &&
-                !members.Contains(property.BackingField!!) && !declaredFields.Contains(property.BackingField!!) {
+            if !property.IsStatic &&
+                !property.IsIndexer &&
+                property.BackingField != nil &&
+                property.OwnsBackingField(type) &&
+                !members.Contains(property.BackingField!!) &&
+                !declaredFields.Contains(property.BackingField!!) {
                 members.Add(property)
             }
         }
@@ -125,10 +125,9 @@ shared class TypeMemberModel {
             return LookupInterfaceMember(interfaceSymbol, name, query)
         }
         if type is EnumSymbol enumSymbol {
-            if query.IncludeStatic && (query.Kinds & MemberKinds.Field) != 0 && enumSymbol.TryGetMember(
-                name,
-                out var enumMember
-            ) {
+            if query.IncludeStatic &&
+                (query.Kinds & MemberKinds.Field) != 0 &&
+                enumSymbol.TryGetMember(name, out var enumMember) {
                 return enumMember
             }
             return nil
@@ -478,16 +477,12 @@ shared class TypeMemberModel {
             for candidate in candidates {
                 if object.ReferenceEquals(candidate, boundProperty) ||
                     (
-                        boundProperty.GetterSymbol != nil && object.ReferenceEquals(
-                            candidate.GetterSymbol,
-                            boundProperty.GetterSymbol
-                        )
+                        boundProperty.GetterSymbol != nil &&
+                            object.ReferenceEquals(candidate.GetterSymbol, boundProperty.GetterSymbol)
                     ) ||
                     (
-                        boundProperty.SetterSymbol != nil && object.ReferenceEquals(
-                            candidate.SetterSymbol,
-                            boundProperty.SetterSymbol
-                        )
+                        boundProperty.SetterSymbol != nil &&
+                            object.ReferenceEquals(candidate.SetterSymbol, boundProperty.SetterSymbol)
                     ) {
                     property = candidate
                     declaringType = owner
@@ -498,10 +493,8 @@ shared class TypeMemberModel {
                 for candidate in inheritedOwner.InheritedPositionalProperties {
                     if object.ReferenceEquals(candidate, boundProperty) ||
                         (
-                            boundProperty.MetadataMember != nil && object.ReferenceEquals(
-                                candidate.MetadataMember,
-                                boundProperty.MetadataMember
-                            )
+                            boundProperty.MetadataMember != nil &&
+                                object.ReferenceEquals(candidate.MetadataMember, boundProperty.MetadataMember)
                         ) ||
                         (
                             boundProperty.ImportedMember != nil &&
@@ -780,10 +773,8 @@ shared class TypeMemberModel {
             leftElemPositions.Length == rightElemPositions.Length &&
             leftElemPositions.Length > 0 &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(bareLeft, out var bareLeftClr) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareRight, out var bareRightClr) && ClrTypeUtilities.AreSame(
-            bareLeftClr,
-            bareRightClr
-        ) {
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareRight, out var bareRightClr) &&
+            ClrTypeUtilities.AreSame(bareLeftClr, bareRightClr) {
             for var i = 0; i < leftElemPositions.Length; i++ {
                 if !ArePositionalRuntimeTypesEquivalentCore(
                     leftElemPositions[i],
@@ -1075,10 +1066,8 @@ shared class TypeMemberModel {
             }
             var clrCurrent Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBase)
             while clrCurrent != nil {
-                let includeInternal = references != nil && references.CanAccessInternalMembers(
-                    clrCurrent.Assembly,
-                    effectiveConsumer
-                )
+                let includeInternal = references != nil &&
+                    references.CanAccessInternalMembers(clrCurrent.Assembly, effectiveConsumer)
                 let declaredFlags = System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.Public |
                 System.Reflection.BindingFlags.NonPublic |
@@ -1268,9 +1257,8 @@ shared class TypeMemberModel {
                     metaProp,
                     metaPropType
                 )
-                let isInitOnly = visibleSetter != nil && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
-                    visibleSetter
-                )
+                let isInitOnly = visibleSetter != nil &&
+                    DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(visibleSetter)
                 let isVirtual = (getterSym.Flags & MethodAttributes.Virtual) != 0
                 let isOverride = isVirtual && (getterSym.Flags & MethodAttributes.NewSlot) == 0
                 let isAbstract = (getterSym.Flags & MethodAttributes.Abstract) != 0
@@ -1615,9 +1603,8 @@ shared class TypeMemberModel {
     /// @returns The imported base, or null.
     func GetNearestImportedBase(type StructSymbol) TypeSymbol? {
         for c in GetHierarchy(type) {
-            if c.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
-                importedBase
-            ) {
+            if c.ImportedBaseType is {} importedBase &&
+                MetadataTypeSymbolQueries.IsImportedOrBuiltInType(importedBase) {
                 return importedBase
             }
         }
@@ -1715,9 +1702,10 @@ shared class TypeMemberModel {
         }
         // Source headers expose declaration names before member contracts are bound.
         let declaration = (type.Definition ?? type).Declaration
-        if declaration != nil && declaration.Fields.Any(
-            (field FieldDeclarationSyntax) -> field.IsConst && field.Identifier.ValueText == name
-        ) {
+        if declaration != nil &&
+            declaration.Fields.Any(
+                (field FieldDeclarationSyntax) -> field.IsConst && field.Identifier.ValueText == name
+            ) {
             return true
         }
         if declaration?.SharedBlock is {} sharedBlock {

@@ -417,9 +417,8 @@ public static class Probe
                     continue
                 }
                 let attributeType = reader.GetTypeReference(TypeReferenceHandle(constructor.Parent))
-                if reader.GetString(attributeType.Namespace) == "System.Runtime.CompilerServices" && reader.GetString(
-                    attributeType.Name
-                ) == "PreserveBaseOverridesAttribute" {
+                if reader.GetString(attributeType.Namespace) == "System.Runtime.CompilerServices" &&
+                    reader.GetString(attributeType.Name) == "PreserveBaseOverridesAttribute" {
                     return true
                 }
             }

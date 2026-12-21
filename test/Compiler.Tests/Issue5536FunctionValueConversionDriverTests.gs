@@ -1238,10 +1238,8 @@ class Program {
             let literal = "() -> " + body.Replace("|", value).Replace("#", "s = nil")
             RejectConsumer(
                 fixture,
-                "import System\nimport FunctionControl\nfunc Main() {\n    Console.Write(" + "Calls.NsOne(|)".Replace(
-                    "|",
-                    literal
-                ) +
+                "import System\nimport FunctionControl\nfunc Main() {\n    Console.Write(" +
+                    "Calls.NsOne(|)".Replace("|", literal) +
                     ")\n}\n",
                 "GS0155",
                 line: 9,
@@ -2217,7 +2215,8 @@ namespace FunctionControl {
                 }
             ) +
                 "(" +
-                line.ToString() + ",",
+                line.ToString() +
+                ",",
             log,
             StringComparison.Ordinal
         )
@@ -2561,16 +2560,20 @@ class Program {
         }
         return 1
     }`
-        let Errors = func (shape string, statement string) []string {
+        let Errors = func(shape string, statement string) []string {
             return RejectConsumerErrors(
                 fixture,
                 "import System\nimport FunctionControl\nfunc Main() {\n    let flag = true\n    Console.Write(" +
-                    shape.Replace("|", literal.Replace("#", statement)) + ")\n}\n"
+                    shape.Replace("|", literal.Replace("#", statement)) +
+                    ")\n}\n"
             )
                 .Select(
-                    (error(Code string, Line int32, Column int32)) -> error.Code + " (" + error.Line.ToString() +
+                    (error(Code string, Line int32, Column int32)) -> error.Code +
+                        " (" +
+                        error.Line.ToString() +
                         "," +
-                        error.Column.ToString() + ")"
+                        error.Column.ToString() +
+                        ")"
                 )
                 .ToArray()
         }
@@ -4020,7 +4023,10 @@ class Program {
         read.GetAwaiter().GetResult()
         let stderr = error.GetAwaiter().GetResult()
         output.WriteLine(
-            "exit: " + process.ExitCode.ToString() + "; stdout: " + Encoding.UTF8.GetString(stdout.ToArray()) +
+            "exit: " +
+                process.ExitCode.ToString() +
+                "; stdout: " +
+                Encoding.UTF8.GetString(stdout.ToArray()) +
                 "; stderr: " +
                 stderr
         )

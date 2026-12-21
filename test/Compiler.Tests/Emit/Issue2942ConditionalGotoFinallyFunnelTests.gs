@@ -213,7 +213,7 @@ open class Issue2942ConditionalGotoFinallyFunnelTests {
             let secondExit = BoundLabel("secondExit")
             let returnLabel = BoundLabel("return")
             let finallyExit = BoundLabel("finallyExit")
-            let NextCounterEqualsSelection = func () BoundExpression {
+            let NextCounterEqualsSelection = func() BoundExpression {
                 return Binary(
                     BoundAssignmentExpression(nil, counter, Binary(Read(counter), SyntaxKind.PlusToken, Literal(1))),
                     SyntaxKind.EqualsEqualsToken,

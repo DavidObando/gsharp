@@ -390,7 +390,9 @@ func Main() {
                 }
                 if failure.Length != 0 {
                     throw XunitException(
-                        failure + "\nstdout(hex): " + Convert.ToHexString(Snapshot(output)) +
+                        failure +
+                            "\nstdout(hex): " +
+                            Convert.ToHexString(Snapshot(output)) +
                             "\nstderr(hex): " +
                             Convert.ToHexString(Snapshot(error)) +
                             "\nstdout fault: ${outputTask.Exception}\nstderr fault: ${errorTask.Exception}"

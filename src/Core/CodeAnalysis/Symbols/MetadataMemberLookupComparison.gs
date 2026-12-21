@@ -241,11 +241,8 @@ internal shared class MetadataMemberLookupComparison {
         let isConcreteDelegate = ClrTypeUtilities.IsDelegateType(type) &&
             type.FullName != "System.Delegate" &&
             type.FullName != "System.MulticastDelegate"
-        let expected = if isConcreteDelegate && ClrLoadContext.TryGetDelegateSignature(
-            type,
-            out var expectedParams,
-            out var expectedReturn
-        ) {
+        let expected = if isConcreteDelegate &&
+            ClrLoadContext.TryGetDelegateSignature(type, out var expectedParams, out var expectedReturn) {
             FormatDelegateSignature(
                 MetadataTypeKeys.Of(expectedReturn),
                 expectedParams.Select((p Type) -> MetadataTypeKeys.Of(p))
@@ -272,7 +269,8 @@ internal shared class MetadataMemberLookupComparison {
 
     private func FormatDelegateSignature(returnType string, parameters IEnumerable[string]) string -> returnType +
         "(" +
-        string.Join(";", parameters) + ")"
+        string.Join(";", parameters) +
+        ")"
 
     private func CompareMemberIndexAndAccessibility(
         result List[ModelDisagreement],
@@ -311,10 +309,8 @@ internal shared class MetadataMemberLookupComparison {
             }
             let expectedOps = RowList(
                 orderedMethods.Where(
-                    (m MethodBase) -> (m.Attributes & MethodAttributes.SpecialName) != 0 && m.Name.StartsWith(
-                        "op_",
-                        StringComparison.Ordinal
-                    )
+                    (m MethodBase) -> (m.Attributes & MethodAttributes.SpecialName) != 0 &&
+                        m.Name.StartsWith("op_", StringComparison.Ordinal)
                 )
             )
             let actualOps = RowList(symbol.Operators)

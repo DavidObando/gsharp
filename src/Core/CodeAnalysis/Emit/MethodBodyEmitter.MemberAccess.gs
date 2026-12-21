@@ -427,16 +427,16 @@ internal partial class MethodBodyEmitter {
         // value on stack).
         let receiverIsClass = (fa.Receiver!!.Type is StructSymbol rs && rs.IsClass) ||
             MethodBodyHandleQueries.IsImportedReferenceType(fa.Receiver!!.Type)
-        if !receiverIsClass && fa.Receiver is BoundDereferenceExpression deref && TypeSymbol.IsUnmanagedPointer(
-            deref.Operand.Type
-        ) {
+        if !receiverIsClass &&
+            fa.Receiver is BoundDereferenceExpression deref &&
+            TypeSymbol.IsUnmanagedPointer(deref.Operand.Type) {
             // ADR-0122 §4 / issue #1034: `(*p).field` / `p->field` read. The
             // pointer value IS the struct's address, so load the pointer and
             // `ldfld` directly — avoiding a wasteful `ldobj` of the whole struct.
             this.EmitInstanceReceiver(deref.Operand)
-        } else if !receiverIsClass && fa.Receiver is BoundVariableExpression bv && this.TryLoadStructVariableAddress(
-            bv
-        ) {
+        } else if !receiverIsClass &&
+            fa.Receiver is BoundVariableExpression bv &&
+            this.TryLoadStructVariableAddress(bv) {
             // address is on the stack
 
         } else if !this.TryEmitCachedReceiver(fa.Receiver!!, needAddress: false) {
@@ -557,9 +557,9 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(valueSlot)
             let exprDeclaringStruct = BoundNodeForm.DeclaringType(fas)
-            if !exprDeclaringStruct.IsClass && fas.Field.IsReadOnly && !MetadataTypeSymbolQueries.IsImportedAggregate(
-                exprDeclaringStruct
-            ) &&
+            if !exprDeclaringStruct.IsClass &&
+                fas.Field.IsReadOnly &&
+                !MetadataTypeSymbolQueries.IsImportedAggregate(exprDeclaringStruct) &&
                 this
                     .outer
                     .userTokens
@@ -642,7 +642,8 @@ internal partial class MethodBodyEmitter {
             this.il.Token(fieldHandle)
             return
         }
-        if fas.Field.IsReadOnly && !object.ReferenceEquals(fieldReceiver, this.structThisParameter) &&
+        if fas.Field.IsReadOnly &&
+            !object.ReferenceEquals(fieldReceiver, this.structThisParameter) &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(declaringStruct) &&
             this
                 .outer
@@ -1001,10 +1002,10 @@ internal partial class MethodBodyEmitter {
             case property is PropertyInfo {
                 // Issue #6402: emit `ldlen; conv.i4` for `Length` on 1D SZ-arrays.
                 // This matches Roslyn and lets the JIT eliminate bounds checks.
-                if !isStatic && receiver != nil && property.Name == "Length" && ClrTypeUtilities.AreSame(
-                    property.DeclaringType,
-                    typeof(Array)
-                ) &&
+                if !isStatic &&
+                    receiver != nil &&
+                    property.Name == "Length" &&
+                    ClrTypeUtilities.AreSame(property.DeclaringType, typeof(Array)) &&
                     IsSzArrayType(receiver.Type) {
                     this.il.OpCode(ILOpCode.Ldlen)
                     this.il.OpCode(ILOpCode.Conv_i4)
@@ -1481,10 +1482,8 @@ internal partial class MethodBodyEmitter {
             if this.TryEmitBoxedValueTypeReceiver(receiver) {
                 return
             }
-            if receiver is BoundTupleElementAccessExpression tuple && this.outer.IsAddressableReceiverStorage(
-                tuple,
-                this.CanLoadVariableAddress
-            ) {
+            if receiver is BoundTupleElementAccessExpression tuple &&
+                this.outer.IsAddressableReceiverStorage(tuple, this.CanLoadVariableAddress) {
                 this.EmitTupleElementAccess(tuple, addressOnly: true)
                 return
             }
@@ -1511,9 +1510,8 @@ internal partial class MethodBodyEmitter {
             }
             // CLR field chains, including captured reference owners, retain
             // their storage. Use the same addressability rule as slot planning.
-            if receiver is BoundClrPropertyAccessExpression clrChain && this.TryEmitAddressableClrFieldAddress(
-                clrChain
-            ) {
+            if receiver is BoundClrPropertyAccessExpression clrChain &&
+                this.TryEmitAddressableClrFieldAddress(clrChain) {
                 return
             }
             // Issue #3292: a value-typed element of an array-backed
@@ -1541,10 +1539,8 @@ internal partial class MethodBodyEmitter {
                 this.EmitAddressOf(BoundAddressOfExpression(nil, receiver, unmanaged: false))
                 return
             }
-            if receiver is not BoundVariableExpression && this.outer.IsAddressableReceiverStorage(
-                receiver,
-                this.CanLoadVariableAddress
-            ) {
+            if receiver is not BoundVariableExpression &&
+                this.outer.IsAddressableReceiverStorage(receiver, this.CanLoadVariableAddress) {
                 this.EmitAddressOf(BoundAddressOfExpression(nil, receiver, unmanaged: false))
                 return
             }
@@ -1642,10 +1638,8 @@ internal partial class MethodBodyEmitter {
         // `constrained.`-prefixed receiver is addressed through a temp
         // regardless of whether the target member is a `readonly` member, so
         // this site always passes the default `false`.
-        if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver) && this.TryEmitCachedReceiver(
-            receiver,
-            needAddress: true
-        ) {
+        if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver) &&
+            this.TryEmitCachedReceiver(receiver, needAddress: true) {
             return
         }
         if SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
@@ -1667,10 +1661,8 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(dereference.Operand)
             return
         }
-        if receiver is BoundVariableExpression bve && !BinderContext.NarrowedReadChangesRuntimeType(
-            bve.Variable.Type,
-            bve.NarrowedType
-        ) &&
+        if receiver is BoundVariableExpression bve &&
+            !BinderContext.NarrowedReadChangesRuntimeType(bve.Variable.Type, bve.NarrowedType) &&
             this.TryLoadVariableAddress(bve.Variable) {
             return
         }
@@ -1680,10 +1672,8 @@ internal partial class MethodBodyEmitter {
             this.EmitFieldAddress(fieldAccess)
             return
         }
-        if receiver is not BoundVariableExpression && this.outer.IsAddressableReceiverStorage(
-            receiver,
-            this.CanLoadVariableAddress
-        ) {
+        if receiver is not BoundVariableExpression &&
+            this.outer.IsAddressableReceiverStorage(receiver, this.CanLoadVariableAddress) {
             this.EmitAddressOf(BoundAddressOfExpression(nil, receiver))
             return
         }
@@ -1832,7 +1822,8 @@ internal partial class MethodBodyEmitter {
     private func TryLoadStructVariableAddress(bve BoundVariableExpression) bool {
         let declaredType = bve.Variable.Type
         let effectiveType = bve.Type
-        if bve.NarrowedType == nil || MethodBodyHandleQueries.IsValueType(declaredType) ||
+        if bve.NarrowedType == nil ||
+            MethodBodyHandleQueries.IsValueType(declaredType) ||
             !MethodBodyHandleQueries.IsValueType(effectiveType) {
             return this.TryLoadVariableAddress(bve.Variable)
         }
@@ -1853,9 +1844,8 @@ internal partial class MethodBodyEmitter {
             return false
         }
         let storage = SideEffectSpiller.GetReceiverStorageView(receiver)
-        if object.ReferenceEquals(storage, receiver) || !Binder.IsReferenceTypeForConstraint(
-            storage.Type.StripToBareShape()
-        ) {
+        if object.ReferenceEquals(storage, receiver) ||
+            !Binder.IsReferenceTypeForConstraint(storage.Type.StripToBareShape()) {
             return false
         }
         this.EmitExpression(storage)
@@ -1870,10 +1860,9 @@ internal partial class MethodBodyEmitter {
             // (ref TStruct). Loading the arg value gives the address directly;
             // ldarga would give a pointer-to-pointer which is wrong for
             // ldfld/stfld/ldflda on the struct.
-            if argIndex == 0 && this.structThisParameter != nil && object.ReferenceEquals(
-                ps,
-                this.structThisParameter
-            ) {
+            if argIndex == 0 &&
+                this.structThisParameter != nil &&
+                object.ReferenceEquals(ps, this.structThisParameter) {
                 this.il.LoadArgument(0)
             } else if ps.RefKind != RefKind.None {
                 // ADR-0060: a ref/out/in parameter slot already holds the
@@ -1904,10 +1893,8 @@ internal partial class MethodBodyEmitter {
             this.il.Token(fieldHandle)
             return true
         }
-        if this.enclosingClosure is {} enclosingClosure && enclosingClosure.CaptureFields.TryGetValue(
-            variable,
-            out var capField
-        ) {
+        if this.enclosingClosure is {} enclosingClosure &&
+            enclosingClosure.CaptureFields.TryGetValue(variable, out var capField) {
             this.il.OpCode(ILOpCode.Ldarg_0)
             if this.asyncFieldMap?.ThisField is FieldSymbol thisField {
                 this.il.OpCode(ILOpCode.Ldfld)
@@ -1934,20 +1921,20 @@ internal partial class MethodBodyEmitter {
             MethodBodyHandleQueries.IsImportedReferenceType(fa.Receiver!!.Type)
         if preserveStorage {
             this.EmitExplicitFieldReceiver(fa.Receiver!!)
-        } else if !receiverIsClass && fa.Receiver is BoundDereferenceExpression deref && TypeSymbol.IsUnmanagedPointer(
-            deref.Operand.Type
-        ) {
+        } else if !receiverIsClass &&
+            fa.Receiver is BoundDereferenceExpression deref &&
+            TypeSymbol.IsUnmanagedPointer(deref.Operand.Type) {
             // ADR-0122 §4/§10: `(*p).field` / `p->field`. The pointer value IS
             // the struct's address, so load the pointer directly before ldflda.
             this.EmitInstanceReceiver(deref.Operand)
-        } else if !receiverIsClass && fa.Receiver is BoundVariableExpression bv && this.TryLoadStructVariableAddress(
-            bv
-        ) {
+        } else if !receiverIsClass &&
+            fa.Receiver is BoundVariableExpression bv &&
+            this.TryLoadStructVariableAddress(bv) {
             // address already on stack
 
-        } else if !receiverIsClass && fa.Receiver is BoundFieldAccessExpression nested && this.IsAddressableFieldAccess(
-            nested
-        ) {
+        } else if !receiverIsClass &&
+            fa.Receiver is BoundFieldAccessExpression nested &&
+            this.IsAddressableFieldAccess(nested) {
             this.EmitFieldAddress(nested)
         } else if !receiverIsClass &&
             fa.Receiver is BoundClrPropertyAccessExpression clrChainReceiver &&
@@ -1993,9 +1980,8 @@ internal partial class MethodBodyEmitter {
             return
         }
         let storage = SideEffectSpiller.GetReceiverStorageView(receiver)
-        if MethodBodyHandleQueries.IsValueType(receiver.Type) && Binder.IsReferenceTypeForConstraint(
-            storage.Type.StripToBareShape()
-        ) {
+        if MethodBodyHandleQueries.IsValueType(receiver.Type) &&
+            Binder.IsReferenceTypeForConstraint(storage.Type.StripToBareShape()) {
             this.EmitExpression(storage)
             this.il.OpCode(ILOpCode.Unbox)
             this.il.Token(this.ResolveElementTypeToken(receiver.Type))
@@ -2209,9 +2195,8 @@ internal partial class MethodBodyEmitter {
             // override that accessor returns the base's wider type, leaving the
             // wrong type on the stack.
             if FindDeclaringLevel(receiver, property) is {} declaringLevel {
-                if !declaringLevel.IsConstructedNestedType && !ReflectionMetadataEmitter.IsUserGenericTypeReference(
-                    declaringLevel
-                ) {
+                if !declaringLevel.IsConstructedNestedType &&
+                    !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaringLevel) {
                     // A non-generic declaring type: its own accessor MethodDef.
                     return nil
                 }

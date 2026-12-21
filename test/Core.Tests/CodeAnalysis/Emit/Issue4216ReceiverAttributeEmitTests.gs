@@ -32,7 +32,7 @@ func (@NotNullWhen(false) value string?) IsMissing4216() bool {
         let method = assembly
             .GetTypes()
             .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                 }
             )
@@ -50,10 +50,8 @@ func (@NotNullWhen(false) value string?) IsMissing4216() bool {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext("Issue4216ReceiverAttributeEmitTests", isCollectible: true)

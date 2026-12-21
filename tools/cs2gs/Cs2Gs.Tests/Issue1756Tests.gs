@@ -103,7 +103,7 @@ open class Issue1756Tests {
         let args = []string{"--gsc"}
         let parameters []object? = []object? {args, 0, "--gsc"}
         let wrapper = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return nextValue!!.Invoke(nil, parameters)
             }
         )

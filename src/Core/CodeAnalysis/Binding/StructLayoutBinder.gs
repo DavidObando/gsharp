@@ -320,10 +320,8 @@ internal shared class StructLayoutBinder {
                 }
                 case "CharSet" {
                     if !(
-                        named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
-                            value,
-                            out var parsed
-                        ) &&
+                        named.Value is {} value &&
+                            KnownAttributes.TryConvertAttributeEnum[CharSet](value, out var parsed) &&
                             Enum.IsDefined(typeof(CharSet), parsed)
                     ) {
                         diagnostics.ReportDllImportInvalidCharSet(
@@ -408,9 +406,10 @@ internal shared class StructLayoutBinder {
             return
         }
         for prop in structSymbol.Properties {
-            if prop.IsStatic || !prop.IsAutoProperty || prop.BackingField == nil || !prop.OwnsBackingField(
-                structSymbol
-            ) {
+            if prop.IsStatic ||
+                !prop.IsAutoProperty ||
+                prop.BackingField == nil ||
+                !prop.OwnsBackingField(structSymbol) {
                 continue
             }
             diagnostics.ReportFieldOffsetRequiredOnExplicitLayout(

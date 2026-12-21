@@ -171,7 +171,8 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr == nil || !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+            if attr == nil ||
+                !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
                 fullName != "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute" {
                 continue
             }
@@ -213,10 +214,8 @@ internal shared class KnownAttributes {
             }
             if string.Equals(suppressionScope, "member", StringComparison.OrdinalIgnoreCase) {
                 for context in contexts {
-                    if context is not TypeSymbol && SymbolDocumentationIdProvider.GetDocumentationId(
-                        context,
-                        containingType
-                    ) == targetId {
+                    if context is not TypeSymbol &&
+                        SymbolDocumentationIdProvider.GetDocumentationId(context, containingType) == targetId {
                         return true
                     }
                 }
@@ -364,11 +363,8 @@ internal shared class KnownAttributes {
         for attr in attributes {
             if TryGetBoundUseSiteAttribute(attr, kind, out var info) &&
                 (
-                    kind != UseSiteAttributeKind.Experimental || string.Equals(
-                        info.DiagnosticId,
-                        id,
-                        StringComparison.Ordinal
-                    )
+                    kind != UseSiteAttributeKind.Experimental ||
+                        string.Equals(info.DiagnosticId, id, StringComparison.Ordinal)
                 ) {
                 return true
             }
@@ -1037,11 +1033,8 @@ internal shared class KnownAttributes {
     }
 
     private func IsKnownRuntimeAttribute(candidate Type?, expected Type, expectedFullName string? = nil) bool {
-        if candidate == nil || !string.Equals(
-            candidate.FullName,
-            expectedFullName ?? expected.FullName,
-            StringComparison.Ordinal
-        ) {
+        if candidate == nil ||
+            !string.Equals(candidate.FullName, expectedFullName ?? expected.FullName, StringComparison.Ordinal) {
             return false
         }
         let candidateAssembly = candidate.Assembly.GetName()
@@ -1737,9 +1730,10 @@ internal shared class KnownAttributes {
                 return false
             }
             if shortName is "Cdecl" or "Stdcall" or "Thiscall" or "Fastcall" {
-                if seen.Contains("Cdecl") || seen.Contains("Stdcall") || seen.Contains("Thiscall") || seen.Contains(
-                    "Fastcall"
-                ) {
+                if seen.Contains("Cdecl") ||
+                    seen.Contains("Stdcall") ||
+                    seen.Contains("Thiscall") ||
+                    seen.Contains("Fastcall") {
                     errorReason = "'@UnmanagedCallersOnly' CallConvs may specify only one base calling convention"
                     return false
                 }
@@ -1804,7 +1798,8 @@ internal shared class KnownAttributes {
             displayName = element.ToString() ?? "<unknown>"
             return false
         }
-        if fullName == nil || !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
+        if fullName == nil ||
+            !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
             fullName.Length <= prefix.Length {
             return false
         }

@@ -622,7 +622,7 @@ namespace Admission5262 {
 
         internal func Check(source string, oracle string, consumer string, expected string) {
             WithDirectory(
-                func (directory string, references []string) {
+                func(directory string, references []string) {
                     let contract = Path.Combine(directory, "Contract.dll")
                     let contractReferences = references.Concat([]string{contract}).ToArray()
                     Roslyn(
@@ -706,9 +706,9 @@ namespace Admission5262 {
                                 }
                             )
                             metadata.Add(
-                                reader.GetString(declaring.Name) + ":" + Convert.ToHexString(
-                                    reader.GetBlobBytes(setter.Signature)
-                                )
+                                reader.GetString(declaring.Name) +
+                                    ":" +
+                                    Convert.ToHexString(reader.GetBlobBytes(setter.Signature))
                             )
                         }
                         File.WriteAllLines(Path.Combine(directory, "setter-metadata.txt"), metadata)
@@ -742,7 +742,7 @@ namespace Admission5262 {
 
         internal func Reject(source string, diagnostics []string, spans []string) {
             WithDirectory(
-                func (directory string, references []string) {
+                func(directory string, references []string) {
                     let compiled = Compile(directory, source, references)
                     let text = Encoding.UTF8.GetString(compiled.Output) + compiled.Error
                     Assert.Equal(1, compiled.Code)

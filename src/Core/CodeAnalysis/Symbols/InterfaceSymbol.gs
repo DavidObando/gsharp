@@ -349,10 +349,8 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetBaseInterfaces). A base interface contributes its
     /// members to this interface's member-lookup surface and is emitted as an
     /// InterfaceImpl row on this interface's TypeDef.
-    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
-        definition,
-        this
-    ) {
+    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition is {} definition &&
+        !object.ReferenceEquals(definition, this) {
         SubstituteBaseInterfaces(definition.BaseInterfaces)
     } else {
         baseInterfaces
@@ -362,10 +360,8 @@ class InterfaceSymbol : TypeSymbol {
     /// (issue #1006), e.g. `System.IDisposable` in
     /// `interface B : System.IDisposable`. These are CLR interface types
     /// surfaced through their (cref:TypeSymbol.ClrType).
-    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
-        definition,
-        this
-    ) {
+    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition is {} definition &&
+        !object.ReferenceEquals(definition, this) {
         SubstituteBaseClrInterfaces(definition.BaseClrInterfaces)
     } else {
         baseClrInterfaces
@@ -380,10 +376,8 @@ class InterfaceSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
-            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetInterfaceTypeParameters(
-                this,
-                out var reified
-            ) {
+            if EmitTypeParameterContext.Active is {} emitOverlay &&
+                emitOverlay.TryGetInterfaceTypeParameters(this, out var reified) {
                 return reified
             }
             return _typeParameters
@@ -756,7 +750,8 @@ class InterfaceSymbol : TypeSymbol {
     /// @param type Member type declared on the generic definition.
     /// @returns Type closed over this interface's type arguments.
     internal func SubstituteMemberType(type TypeSymbol) TypeSymbol {
-        return if Definition != nil && !object.ReferenceEquals(Definition, this) &&
+        return if Definition != nil &&
+            !object.ReferenceEquals(Definition, this) &&
             (!TypeArguments.IsDefaultOrEmpty || !EnclosingTypeArguments.IsDefaultOrEmpty) {
             SubstituteType(type, GetTypeSubstitution(), mapClrType)
         } else {
@@ -1244,7 +1239,7 @@ class InterfaceSymbol : TypeSymbol {
             }
             var localVisits = visits
             var localMemo = memo
-            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
+            let SubstituteNested = func(nested TypeSymbol) TypeSymbol {
                 return SubstituteTypeCore(nested, subst, mapClrType, &localVisits, &localMemo)
             }
             let computed = SubstituteTypeBody(type, subst, mapClrType, SubstituteNested)
@@ -1322,10 +1317,9 @@ class InterfaceSymbol : TypeSymbol {
             // have its own type arguments substituted so the constructed
             // interface exposes `Getter[int32]` rather than the still-open
             // `Getter[T]`.
-            if type is DelegateTypeSymbol del && del.Definition != nil && !object.ReferenceEquals(
-                del.Definition,
-                del
-            ) &&
+            if type is DelegateTypeSymbol del &&
+                del.Definition != nil &&
+                !object.ReferenceEquals(del.Definition, del) &&
                 !del.TypeArguments.IsDefaultOrEmpty {
                 let substitutedArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var changed = false

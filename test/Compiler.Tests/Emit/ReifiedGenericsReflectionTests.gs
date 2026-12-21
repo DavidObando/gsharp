@@ -593,11 +593,8 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
             return asm
                 .GetTypes()
                 .FirstOrDefault(
-                    (x Type) -> string.Equals(x.Namespace, ns, StringComparison.Ordinal) && string.Equals(
-                        x.Name,
-                        name,
-                        StringComparison.Ordinal
-                    )
+                    (x Type) -> string.Equals(x.Namespace, ns, StringComparison.Ordinal) &&
+                        string.Equals(x.Name, name, StringComparison.Ordinal)
                 )
         }
 

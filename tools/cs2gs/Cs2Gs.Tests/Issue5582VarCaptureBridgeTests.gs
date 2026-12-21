@@ -942,54 +942,78 @@ namespace Demo
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "var f" + i.ToString() + " = flag ? f" + (i - 1).ToString() +
+                    (i int32) -> "var f" +
+                        i.ToString() +
+                        " = flag ? f" +
+                        (i - 1).ToString() +
                         " : f" +
-                        (i - 1).ToString() + "; "
+                        (i - 1).ToString() +
+                        "; "
                 )
         )
         let callableCaptureChain = String.Concat(
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "(flag ? f" + (i - 1).ToString() + " : f" + (i - 1).ToString() +
+                    (i int32) -> "(flag ? f" +
+                        (i - 1).ToString() +
+                        " : f" +
+                        (i - 1).ToString() +
                         ") is var f" +
-                        i.ToString() + " && "
+                        i.ToString() +
+                        " && "
                 )
         )
         let arrayLocalChain = String.Concat(
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "var a" + i.ToString() + " = flag ? a" + (i - 1).ToString() +
+                    (i int32) -> "var a" +
+                        i.ToString() +
+                        " = flag ? a" +
+                        (i - 1).ToString() +
                         " : a" +
-                        (i - 1).ToString() + "; "
+                        (i - 1).ToString() +
+                        "; "
                 )
         )
         let arrayCaptureChain = String.Concat(
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "(flag ? a" + (i - 1).ToString() + " : a" + (i - 1).ToString() +
+                    (i int32) -> "(flag ? a" +
+                        (i - 1).ToString() +
+                        " : a" +
+                        (i - 1).ToString() +
                         ") is var a" +
-                        i.ToString() + " && "
+                        i.ToString() +
+                        " && "
                 )
         )
         let tupleLocalChain = String.Concat(
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "var t" + i.ToString() + " = flag ? t" + (i - 1).ToString() +
+                    (i int32) -> "var t" +
+                        i.ToString() +
+                        " = flag ? t" +
+                        (i - 1).ToString() +
                         " : t" +
-                        (i - 1).ToString() + "; "
+                        (i - 1).ToString() +
+                        "; "
                 )
         )
         let tupleCaptureChain = String.Concat(
             Enumerable
                 .Range(1, 24)
                 .Select(
-                    (i int32) -> "(flag ? t" + (i - 1).ToString() + " : t" + (i - 1).ToString() +
+                    (i int32) -> "(flag ? t" +
+                        (i - 1).ToString() +
+                        " : t" +
+                        (i - 1).ToString() +
                         ") is var t" +
-                        i.ToString() + " && "
+                        i.ToString() +
+                        " && "
                 )
         )
         let printed = TranslateOnly(`

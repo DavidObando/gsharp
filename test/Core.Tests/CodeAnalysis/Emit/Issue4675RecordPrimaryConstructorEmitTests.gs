@@ -227,7 +227,7 @@ Counter.Count * 1000 + copy.ReadMarker() * 100 + copy.Saved * 10 + copy.Extra`.R
         let type = Assert.Single(compilation.GlobalScope.Structs)
         type.SetProperties(ImmutableArray[PropertySymbol].Empty)
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(type, "Value", out _)
             }
         )

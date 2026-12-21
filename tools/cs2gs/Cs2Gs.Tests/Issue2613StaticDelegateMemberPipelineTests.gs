@@ -31,10 +31,8 @@ class Issue2613StaticDelegateMemberPipelineTests {
         let app = Assert.Single(result.Apps)
         Assert.True(
             app.Succeeded,
-            "Expected translated static delegates to compile. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected translated static delegates to compile. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
         let runDirectory = Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId))
         let emitted = string.Join(

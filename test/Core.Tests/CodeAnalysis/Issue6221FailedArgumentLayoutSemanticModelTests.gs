@@ -475,7 +475,9 @@ func F(f (int32) -> int32, c C, sb StringBuilder) {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Describe(d Diagnostic) string -> d.Id + " " + d.Severity.ToString() +
+        private func Describe(d Diagnostic) string -> d.Id +
+            " " +
+            d.Severity.ToString() +
             " " +
             d.Location.Span.ToString() +
             " " +

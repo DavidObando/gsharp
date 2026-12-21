@@ -156,10 +156,8 @@ shared class RepositorySolutionGenerator {
             let directory = directories.Pop()
             for file in Directory.EnumerateFiles(directory) {
                 let extension = Path.GetExtension(file)
-                if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                    ".slnx",
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
+                    extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase) {
                     solutions.Add(Path.GetFullPath(file))
                 }
             }

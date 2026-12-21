@@ -200,10 +200,10 @@ class NullabilityRepresentationAnalyzer : GSharpDiagnosticAnalyzer {
             }
             let ns string? = current.ContainingNamespace
             let name = current.Name
-            let shortName = if ns != nil && name.Length > ns.Length + 1 && name.StartsWith(
-                ns,
-                StringComparison.Ordinal
-            ) &&
+            let shortName = if ns != nil &&
+                name.Length > ns.Length +
+                1 &&
+                name.StartsWith(ns, StringComparison.Ordinal) &&
                 name[ns.Length] == '.' {
                 name.Substring(ns.Length + 1)
             } else {

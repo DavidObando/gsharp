@@ -1826,7 +1826,7 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReferences = HostRuntime.Assemblies()
         let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
-        let Wrap = func (inner string, depth int32) string {
+        let Wrap = func(inner string, depth int32) string {
             let sb = StringBuilder()
             for var i = 0; i < depth; i++ {
                 sb.Append("Out[")

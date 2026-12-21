@@ -153,10 +153,9 @@ open class Adr0212MemberConformanceTests {
                 mismatches.Add(category + " is empty @ ${file}:${token.Span.Start} '${token.Text}'")
             } else if !group.Any((g Symbol) -> Matches(g, called)) {
                 mismatches.Add(category + " misses the callee @ ${file}:${token.Span.Start} '${token.Text}'")
-            } else if IsExtension(called) && call.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-                accessor.RightPart,
-                call
-            ) &&
+            } else if IsExtension(called) &&
+                call.Parent is AccessorExpressionSyntax accessor &&
+                object.ReferenceEquals(accessor.RightPart, call) &&
                 (
                     model.GetReceiverTypeInfo(accessor.LeftPart).Type ??
                         (model.GetSymbolInfo(accessor.LeftPart).Symbol as TypeParameterSymbol)

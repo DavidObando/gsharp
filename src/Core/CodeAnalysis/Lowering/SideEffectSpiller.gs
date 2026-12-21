@@ -85,10 +85,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         while expression is BoundConversionExpression conversion {
             expression = conversion.Expression
         }
-        if expression is BoundFunctionLiteralExpression && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
-            node.Type,
-            out _
-        ) {
+        if expression is BoundFunctionLiteralExpression &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(node.Type, out _) {
             let wasInQuotedExpressionTreeLambda = this.inQuotedExpressionTreeLambda
             this.inQuotedExpressionTreeLambda = true
             try {
@@ -413,9 +411,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let spillReceiver = receiver != nil &&
             !IsInPlaceStorageWriteReceiver(receiver) &&
             (
-                SideEffectAnalyzer.HasObservableSideEffect(receiver) || BindingBinder.IsReferenceTypeForConstraint(
-                    receiver.Type
-                ) &&
+                SideEffectAnalyzer.HasObservableSideEffect(receiver) ||
+                    BindingBinder.IsReferenceTypeForConstraint(receiver.Type) &&
                     !IsStableLocalRead(receiver) &&
                     SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
             )
@@ -508,9 +505,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let spillReceiver = original != nil &&
             !IsInPlaceStorageWriteReceiver(original) &&
             (
-                SideEffectAnalyzer.HasObservableSideEffect(original) || BindingBinder.IsReferenceTypeForConstraint(
-                    original.Type
-                ) &&
+                SideEffectAnalyzer.HasObservableSideEffect(original) ||
+                    BindingBinder.IsReferenceTypeForConstraint(original.Type) &&
                     !IsStableLocalRead(original) &&
                     SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
             )
@@ -633,7 +629,9 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 originalTuple.Index
             )
         }
-        if !spillValue && statements.Count == 0 && object.ReferenceEquals(capturedTuple, originalTuple) &&
+        if !spillValue &&
+            statements.Count == 0 &&
+            object.ReferenceEquals(capturedTuple, originalTuple) &&
             object.ReferenceEquals(value, node.Value) {
             return node
         }
@@ -857,10 +855,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     statements.AddRange(falseStatements)
                     statements.Add(BoundLabelStatement(nil, skip))
                 }
-                if object.ReferenceEquals(condition, address.Condition) && object.ReferenceEquals(
-                    whenTrue,
-                    address.WhenTrueOperand
-                ) &&
+                if object.ReferenceEquals(condition, address.Condition) &&
+                    object.ReferenceEquals(whenTrue, address.WhenTrueOperand) &&
                     object.ReferenceEquals(whenFalse, address.WhenFalseOperand) &&
                     trueStatements.Count == 0 &&
                     falseStatements.Count == 0 {
@@ -1096,9 +1092,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 return false
             }
             let storage = GetReceiverStorageView(receiver)
-            return !object.ReferenceEquals(storage, receiver) && BindingBinder.IsReferenceTypeForConstraint(
-                storage.Type.StripToBareShape()
-            )
+            return !object.ReferenceEquals(storage, receiver) &&
+                BindingBinder.IsReferenceTypeForConstraint(storage.Type.StripToBareShape())
         }
 
         internal func SubstituteReceiver(
@@ -1138,14 +1133,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             }
         } &&
             (
-                snapshot.Name.StartsWith("<>spillGeneric", StringComparison.Ordinal) || snapshot.Name.StartsWith(
-                    "<ncaGeneric",
-                    StringComparison.Ordinal
-                ) ||
-                    snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) || snapshot.Name.StartsWith(
-                    "$$defer$$Generic$$",
-                    StringComparison.Ordinal
-                ) ||
+                snapshot.Name.StartsWith("<>spillGeneric", StringComparison.Ordinal) ||
+                    snapshot.Name.StartsWith("<ncaGeneric", StringComparison.Ordinal) ||
+                    snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) ||
+                    snapshot.Name.StartsWith("$$defer$$Generic$$", StringComparison.Ordinal) ||
                     snapshot.Name.StartsWith("$$postfix$$Generic$$", StringComparison.Ordinal)
             )
 
@@ -1336,7 +1327,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 unary.Operand.Type.TryGetPlatformUnderlying(out var unaryUnderlying) &&
                 unaryUnderlying is TypeParameterSymbol unaryTp &&
                 !unaryTp.HasValueTypeConstraint &&
-                !BindingBinder.IsReferenceTypeForConstraint(unaryTp) && object.ReferenceEquals(unary.Type, unaryTp) {
+                !BindingBinder.IsReferenceTypeForConstraint(unaryTp) &&
+                object.ReferenceEquals(unary.Type, unaryTp) {
                 operand = unary.Operand
                 typeParameter = unaryTp
                 requiresNilCheck = true
@@ -1347,7 +1339,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 conv.Expression.Type.TryGetPlatformUnderlying(out var convUnderlying) &&
                 convUnderlying is TypeParameterSymbol convTp &&
                 !convTp.HasValueTypeConstraint &&
-                !BindingBinder.IsReferenceTypeForConstraint(convTp) && object.ReferenceEquals(conv.Type, convTp) {
+                !BindingBinder.IsReferenceTypeForConstraint(convTp) &&
+                object.ReferenceEquals(conv.Type, convTp) {
                 operand = conv.Expression
                 typeParameter = convTp
                 requiresNilCheck = false
