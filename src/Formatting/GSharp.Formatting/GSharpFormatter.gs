@@ -144,6 +144,8 @@ shared class GSharpFormatter {
             var separatorAlreadyEmitted = false
             // The clause groups of a `for init; cond; post` header, wrapped in one group at its end.
             let clauses = List[Doc]()
+            // The index in `clauses` of each break between two clauses.
+            let clauseSeparators = List[int32]()
             var output = completed
             var index = start
             while index < end {
@@ -155,7 +157,7 @@ shared class GSharpFormatter {
                 }
                 if breakCount > 0 {
                     FlushSegment(output, segment, operandSeparators, groupSegments)
-                    CloseClauses(completed, clauses)
+                    CloseClauses(completed, clauses, clauseSeparators)
                     output = completed
                     AddHardLines(completed, breakCount)
                     previous = nil
@@ -199,7 +201,7 @@ shared class GSharpFormatter {
                             segment.Add(Doc.Text(tokens[close].Text))
                         } else {
                             FlushSegment(output, segment, operandSeparators, groupSegments || clauses.Count > 0)
-                            CloseClauses(completed, clauses)
+                            CloseClauses(completed, clauses, clauseSeparators)
                             output = completed
                             let inner = BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true)
                             completed.Add(Doc.Nest(4, Doc.Concat(Doc.HardLine, inner)))
@@ -272,9 +274,11 @@ shared class GSharpFormatter {
                 if current.Token.Kind == SyntaxKind.SemicolonToken && index + 1 < end {
                     FlushSegment(clauses, segment, operandSeparators, group: true)
                     output = clauses
-                    // The break between clauses belongs to neither clause's group.
+                    // The break between clauses belongs to neither clause's group. CloseClauses
+                    // nests it together with the clause after it.
                     if GetBreakCount(current, tokens[index + 1], false) == 0 {
-                        clauses.Add(Separator(current, tokens[index + 1]))
+                        clauseSeparators.Add(clauses.Count)
+                        clauses.Add(Doc.Line)
                         separatorAlreadyEmitted = true
                     }
                     previous = current
@@ -291,7 +295,7 @@ shared class GSharpFormatter {
                 index++
             }
             FlushSegment(output, segment, operandSeparators, groupSegments || groupElements || clauses.Count > 0)
-            CloseClauses(completed, clauses)
+            CloseClauses(completed, clauses, clauseSeparators)
             return Doc.Concat(completed)
         }
 
@@ -1016,13 +1020,23 @@ shared class GSharpFormatter {
             }
 
             // CloseClauses adds the clause groups of a header as one group, so that the header
-            // breaks between its clauses only when it does not fit on one line.
-            private func CloseClauses(completed List[Doc], clauses List[Doc]) {
+            // breaks between its clauses only when it does not fit on one line. Each clause after
+            // a separator is nested together with the separator, so that a break inside the clause
+            // indents from the clause, not from the statement.
+            // O(c) time and space, where c is the number of clause documents.
+            private func CloseClauses(completed List[Doc], clauses List[Doc], separators List[int32]) {
                 if clauses.Count == 0 {
                     return
                 }
-                completed.Add(Doc.Group(Doc.Concat(clauses)))
+                let bounds = separators.Append(clauses.Count).ToList()
+                let parts = List[Doc](bounds.Count)
+                parts.Add(Doc.Concat(clauses.GetRange(0, bounds[0])))
+                for var i = 0; i < separators.Count; i++ {
+                    parts.Add(Doc.Nest(4, Doc.Concat(clauses.GetRange(bounds[i], bounds[i + 1] - bounds[i]))))
+                }
+                completed.Add(Doc.Group(Doc.Concat(parts)))
                 clauses.Clear()
+                separators.Clear()
             }
 
             private func AddHardLines(completed List[Doc], count int32) {
