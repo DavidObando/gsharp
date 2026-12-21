@@ -1136,6 +1136,7 @@ partial class Binder {
             ){
                 OrderedFunctionsFactory = lazyOrderedFactory,
                 BodyDiagnostics = updatedBodyDiagnosticsMap,
+                InterceptionUseSites = RetainInterceptionUseSites(parentScope, updatedFunctions),
                 BodyFailedCalls = updatedBodyFailedCallsMap,
                 RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
                 BodyPassAnonymousTypeCache = baseProgram.BodyPassAnonymousTypeCache,

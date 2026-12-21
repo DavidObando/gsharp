@@ -1,7 +1,7 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Tests
 import System
-import System.IO
 import System.Linq
 import System.Text
 import System.Text.RegularExpressions
@@ -16,7 +16,7 @@ class Issue6394VariantTupleArgumentNullabilityTests {
     @Fact
     func VariantTupleElementWidening_CompilesVerifiesAndRuns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const source = `import System
 import System.Collections.Generic
 import System.Linq
@@ -108,7 +108,7 @@ func Main() {
             source,
             "Rejected6394_" + name,
             executable: false,
-            RuntimeReferences().Select((path string) -> "/r:" + path).ToArray()
+            HostRuntime.Assemblies().Select((path string) -> "/r:" + path).ToArray()
         )
         Assert.NotEqual(0, code)
         let match = Assert.Single(
@@ -122,9 +122,4 @@ func Main() {
         Assert.Equal(expectedSnippet, source.Split('\n')[line - 1].Substring(startCol - 1, endCol - startCol))
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
     }
-
-    private func RuntimeReferences()[]string -> Directory
-        .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-        .OrderBy((path string) -> path, StringComparer.Ordinal)
-        .ToArray()
 }

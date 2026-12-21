@@ -9,12 +9,12 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
-import System.Runtime.InteropServices
 import System.Runtime.Loader
 import Xunit
 
@@ -184,7 +184,7 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             throw InvalidOperationException("Assembly does not declare '$fullName'.")
 
         private func CreateMetadataLoadContextResolver() ReferenceResolver -> ReferenceResolver.WithReferences(
-            Directory.EnumerateFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll", SearchOption.TopDirectoryOnly)
+            HostRuntime.Assemblies()
         )
     }
 }

@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -370,7 +371,7 @@ Console.WriteLine(n ?? 99)`
                 let outPath = Path.Combine(tempDir, "test.dll")
                 File.WriteAllText(srcPath, source)
                 let args = List[string]{"/out:" + outPath, "/target:exe", "/targetframework:net10.0", "/nowarn:GS9100"}
-                for bcl in BclReferences.Value {
+                for bcl in HostRuntime.SystemAssemblies() {
                     args.Add("/r:" + bcl)
                 }
                 args.Add(srcPath)
@@ -419,28 +420,5 @@ stderr:
                 } catch { }
             }
         }
-
-        private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
-                let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-                    return Array.Empty[string]()
-                }
-                return Directory
-                    .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-                    .Where(
-                    (p string) -> {
-                        let name = Path.GetFileName(p)
-                        return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                            name,
-                            "mscorlib.dll",
-                            StringComparison.OrdinalIgnoreCase
-                        ) ||
-                            string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase)
-                    }
-                )
-                    .ToList()
-            }
-        )
     }
 }

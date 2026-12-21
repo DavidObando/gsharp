@@ -4705,6 +4705,10 @@ internal partial class DeclarationBinder {
         var fieldType = fieldType
         let initializer = fieldSyntaxNode.Initializer ??
             throw InvalidOperationException("A deferred const field initializer must have an initializer expression.")
+        if binderCtx.Services.HasPrematureBody(initializer) {
+            Diagnostics.ReportConstFieldInitializerNotConstant(initializer.Location, constField.Name)
+            return (constField, BoundErrorExpression(initializer), initializer.Location)
+        }
         let boundInit = if initializer is BlockExpressionSyntax && fieldSyntaxNode.Type != nil {
             conversions.BindConversion(initializer, fieldType)
         } else {

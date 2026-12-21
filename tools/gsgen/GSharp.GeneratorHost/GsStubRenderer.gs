@@ -854,12 +854,23 @@ class GsStubRenderer {
         }
     }
 
-    private func RenderParameters(parameters ImmutableArray[ParameterSymbol], includeDefaults bool = true) string {
+    internal func RenderParameters(
+        parameters ImmutableArray[ParameterSymbol],
+        includeDefaults bool = true,
+        escapeIdentifiers bool = false,
+        parameterNames ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol])
+    ) string {
         if parameters.IsDefaultOrEmpty {
             return string.Empty
         }
         let parts = List[string](parameters.Length)
-        for parameter in parameters {
+        for var i = 0; i < parameters.Length; i++ {
+            let parameter = parameters[i]
+            let name = if parameterNames.IsDefaultOrEmpty {
+                parameter.Name
+            } else {
+                parameterNames[i].Name
+            }
             let builder = StringBuilder()
             switch parameter.RefKind {
                 case RefKind.Ref {
@@ -882,7 +893,13 @@ class GsStubRenderer {
             } else {
                 builder.Append(speller.Spell(parameter.Type)).Append(' ')
             }
-            builder.Append(parameter.Name)
+            builder.Append(
+                if escapeIdentifiers {
+                    EscapeCSharpIdentifier(name)
+                } else {
+                    name
+                }
+            )
             if includeDefaults &&
                 parameter.HasExplicitDefaultValue &&
                 parameter.RefKind == RefKind.None &&

@@ -8923,8 +8923,7 @@ try {
         let asmName = "ExternalMlcNativeProtoHost"
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitSyntheticTypeSpecNativeProtocolAssembly(dllPath, asmName, useTypeSpecParent: false, trailingNumNamed: 0)
-        let runtimeDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()
-        let resolverPaths = Directory.GetFiles(runtimeDir, "*.dll").Append(dllPath)
+        let resolverPaths = HostRuntime.Assemblies().Append(dllPath)
         using let mlc = MetadataLoadContext(PathAssemblyResolver(resolverPaths))
         let externalAsm = mlc.LoadFromAssemblyPath(dllPath)
         let contract = NativeProtocolMetadata.Read(externalAsm)

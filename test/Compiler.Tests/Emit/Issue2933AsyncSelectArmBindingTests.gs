@@ -45,10 +45,7 @@ func Sync() int32 {
 Console.WriteLine(Async().GetAwaiter().GetResult())
 Console.WriteLine(Sync())`
         let output = CompileLoadAndRun(Source, "AsyncAndSynchronousReceiveBindingsAreEqualAtRuntime")
-        let values = output
-            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
-            .Select(int32.Parse)
-            .ToArray()
+        let values = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(int32.Parse).ToArray()
         Assert.Equal(2, values.Length)
         Assert.Equal(values[1], values[0])
         Assert.Equal(10, values[0])
@@ -97,10 +94,7 @@ Console.WriteLine(AsyncFunction().GetAwaiter().GetResult())
 Console.WriteLine(First(YieldInArm()))
 Console.WriteLine(First(YieldAfterArm()))`
         let output = CompileLoadAndRun(Source, "AsyncIteratorReceiveBindingsMatchAsyncFunctionAtRuntime")
-        let values = output
-            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
-            .Select(int32.Parse)
-            .ToArray()
+        let values = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(int32.Parse).ToArray()
         Assert.Equal([]int32{10, 10, 10}, values)
     }
 
@@ -125,7 +119,7 @@ for value in Values() {
     Console.WriteLine(value)
 }`
         Assert.Equal(
-            "11${Environment.NewLine}33${Environment.NewLine}22${Environment.NewLine}",
+            "11\n33\n22\n",
             CompileLoadAndRun(Source, "SynchronousIteratorReceiveBindingSurvivesYieldAtRuntime")
         )
     }
@@ -152,7 +146,7 @@ for value in Values() {
     Console.WriteLine(value)
 }`
         Assert.Equal(
-            "100${Environment.NewLine}101${Environment.NewLine}44${Environment.NewLine}",
+            "100\n101\n44\n",
             CompileLoadAndRun(Source, "SynchronousIteratorReceiveBindingSurvivesLoopedYieldsAtRuntime")
         )
     }
@@ -185,7 +179,7 @@ for value in Values() {
     Console.WriteLine(value)
 }`
         Assert.Equal(
-            "1${Environment.NewLine}2${Environment.NewLine}66${Environment.NewLine}55${Environment.NewLine}",
+            "1\n2\n66\n55\n",
             CompileLoadAndRun(Source, "NestedSynchronousIteratorReceiveBindingsSurviveYieldsAtRuntime")
         )
     }
@@ -225,7 +219,7 @@ async func Run() string {
         catchResult.ToString()
 }
 Console.WriteLine(Run().GetAwaiter().GetResult())`
-        Assert.Equal("5,3,2${Environment.NewLine}", CompileLoadAndRun(Source, "SiblingAsyncBindingFormsRemainCorrect"))
+        Assert.Equal("5,3,2\n", CompileLoadAndRun(Source, "SiblingAsyncBindingFormsRemainCorrect"))
     }
 
     shared {
@@ -444,7 +438,7 @@ Console.WriteLine(Run().GetAwaiter().GetResult())`)
             let error = errorTask.GetAwaiter().GetResult()
             Assert.True(process!!.ExitCode == 0, ("$name" + `: emitted program failed:
 ` + "$error"))
-            return output.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(output)
         }
     }
 }

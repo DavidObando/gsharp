@@ -39,7 +39,7 @@ public sealed class Api
                 let compilation = CSharpCompilation.Create(
                     "ParameterLib",
                     []SyntaxTree{CSharpSyntaxTree.ParseText(librarySource)},
-                    RuntimeReferences().Select((path string) -> MetadataReference.CreateFromFile(path)),
+                    HostRuntime.Assemblies().Select((path string) -> MetadataReference.CreateFromFile(path)),
                     CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                 )
                 let result = compilation.Emit(libraryPath)
@@ -194,7 +194,7 @@ public class @event<T>
                 let compilation = CSharpCompilation.Create(
                     "EscapedContracts",
                     []SyntaxTree{CSharpSyntaxTree.ParseText(contractSource)},
-                    RuntimeReferences().Select((path string) -> MetadataReference.CreateFromFile(path)),
+                    HostRuntime.Assemblies().Select((path string) -> MetadataReference.CreateFromFile(path)),
                     CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                 )
                 let emitResult = compilation.Emit(contractPath)
@@ -258,7 +258,7 @@ func Bad(value Outer[string].$missing[int32]) { }
                 "/target:exe"
             }
             let arguments = []string{target, "/out:" + assemblyPath, "/targetframework:net10.0"}
-                .Concat(RuntimeReferences().Concat(references).Select((path string) -> ("/reference:" + path)))
+                .Concat(HostRuntime.Assemblies().Concat(references).Select((path string) -> ("/reference:" + path)))
                 .Append(sourcePath)
                 .ToArray()
             using let stdout = StringWriter()
@@ -275,11 +275,6 @@ func Bad(value Outer[string].$missing[int32]) { }
                 Console.SetError(previousError)
             }
         }
-
-        private func RuntimeReferences()[]string -> Directory.GetFiles(
-            Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-            "*.dll"
-        )
 
         private func InDirectory(test(string) -> void) {
             let directory = Path.Combine(Path.GetTempPath(), "gs_issue4680_" + Guid.NewGuid().ToString("N"))

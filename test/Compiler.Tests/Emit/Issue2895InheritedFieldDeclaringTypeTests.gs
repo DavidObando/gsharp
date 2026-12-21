@@ -391,8 +391,8 @@ Console.WriteLine(value.Read())`
                 process.Kill(entireProcessTree: true)
                 throw XunitException("Child process timed out.")
             }
-            let stdout = stdoutTask.GetAwaiter().GetResult().ReplaceLineEndings(Environment.NewLine)
-            let stderr = stderrTask.GetAwaiter().GetResult().ReplaceLineEndings(Environment.NewLine)
+            let stdout = ProgramOutput.Text(stdoutTask.GetAwaiter().GetResult())
+            let stderr = ProgramOutput.Text(stderrTask.GetAwaiter().GetResult())
             Assert.True(process.ExitCode == 0, (`Child exited ` + "${process.ExitCode}" + `.
 stdout:
 ` + "$stdout" + `

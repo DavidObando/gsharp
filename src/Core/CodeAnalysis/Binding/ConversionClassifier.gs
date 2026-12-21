@@ -5084,6 +5084,14 @@ internal class ConversionClassifier {
         if defaultValue == nil {
             return
         }
+        if binderCtx.Services.HasPrematureBody(defaultValue) {
+            Diagnostics.ReportInvalidOptionalParameter(
+                location,
+                parameter.Name,
+                "the default value must be a compile-time constant."
+            )
+            return
+        }
         // Issue #3336: this expression can belong to a non-primary partial part.
         let bindingScope = binderCtx.RootScope
         let previousTree = bindingScope.SetCurrentReferencingSyntaxTree(defaultValue.SyntaxTree)

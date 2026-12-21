@@ -89,6 +89,28 @@ shared class GeneratorRunner {
         }
     }
 
+    @DllImport("libc", EntryPoint: "realpath", CharSet: CharSet.Ansi, SetLastError: true)
+    private func RealPath(path string, resolved IntPtr) IntPtr;
+
+    @DllImport("libc", EntryPoint: "free")
+    private func Free(pointer IntPtr);
+
+    private func CanonicalPath(path string) string {
+        let full = Path.GetFullPath(path)
+        if OperatingSystem.IsWindows() {
+            return full
+        }
+        let resolved = RealPath(full, IntPtr.Zero)
+        if resolved == IntPtr.Zero {
+            throw IOException("Cannot resolve analyzer path '$full' (errno ${Marshal.GetLastPInvokeError()}).")
+        }
+        try {
+            return Marshal.PtrToStringUTF8(resolved) ?? throw IOException("Cannot decode analyzer path '$full'.")
+        } finally {
+            Free(resolved)
+        }
+    }
+
     private const StubAssemblyName string = "GsgenStubs"
 
     /// Runs the supplied generator instances against the stub C#. Intended for
@@ -165,8 +187,9 @@ shared class GeneratorRunner {
                 if !analyzerHashes.Add(hash) {
                     continue
                 }
-                let fullPath = Path.GetFullPath(path)
-                let directory = Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory
+                let requestedPath = Path.GetFullPath(path)
+                let directory = CanonicalPath(Path.GetDirectoryName(requestedPath) ?? Environment.CurrentDirectory)
+                let fullPath = Path.Combine(directory, Path.GetFileName(requestedPath))
                 // Assemblies beside one another share their dependency closure.
                 // Different package directories keep separate version identities.
                 if !loaders.TryGetValue(directory, out var loader) {
@@ -266,6 +289,8 @@ shared class GeneratorRunner {
         // captured on the per-generator GeneratorRunResult.Exception instead.
         driver = driver.RunGenerators(compilation)
         let runResult = driver.GetRunResult()
+        let generatedCompilation = compilation.AddSyntaxTrees(runResult.GeneratedTrees)
+        let interceptorLocations = InterceptorLocations.Create(compilation, stubTree)
         let documents = List[GeneratedCsDocument]()
         let diagnostics = List[Diagnostic]()
         for perGenerator in runResult.Results {
@@ -275,7 +300,27 @@ shared class GeneratorRunner {
             }
             diagnostics.AddRange(perGenerator.Diagnostics)
             for source in perGenerator.GeneratedSources {
-                documents.Add(GeneratedCsDocument(source.HintName, source.SourceText, source.SyntaxTree))
+                interceptorLocations.SourceModel = generatedCompilation.GetSemanticModel(source.SyntaxTree)
+                interceptorLocations.HasUnmappedLocation = false
+                let root = interceptorLocations.Visit(source.SyntaxTree.GetRoot())
+                if interceptorLocations.HasUnmappedLocation {
+                    diagnostics.Add(
+                        Diagnostic.Create(
+                            DiagnosticDescriptor(
+                                "GS9210",
+                                "Unsupported interception location",
+                                "The interceptor targets an unprojected call. Use a typed delegate and a supported static or extension call.",
+                                "Gsgen",
+                                DiagnosticSeverity.Error,
+                                true
+                            ),
+                            source.SyntaxTree.GetRoot().GetLocation()
+                        )
+                    )
+                    continue
+                }
+                let tree = source.SyntaxTree.WithRootAndOptions(root, source.SyntaxTree.Options)
+                documents.Add(GeneratedCsDocument(source.HintName, tree.GetText(), tree))
             }
         }
         CompilationMeasurements.Count("generator.generated_documents", documents.Count)

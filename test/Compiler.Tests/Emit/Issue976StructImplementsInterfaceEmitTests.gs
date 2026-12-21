@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -66,8 +67,7 @@ struct Money : IEquatable[Money] {
 }`
         let dllPath = CompileLibrary(source)
         try {
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let resolver = PathAssemblyResolver(Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{dllPath}))
+            let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{dllPath}))
             using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let asm = mlc.LoadFromAssemblyPath(dllPath)
             let type = asm.GetType("Probe.Money") ?? throw InvalidOperationException("type not found")

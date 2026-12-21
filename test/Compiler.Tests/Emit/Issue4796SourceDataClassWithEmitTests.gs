@@ -142,7 +142,7 @@ public static class Driver
         return $"{original.Value}/{updated.Value}/{original.IsDeclarationInitializer}/{updated.IsDeclarationInitializer}/{original.Field == updated.Field}/{original.Property == updated.Property}/{Object.ReferenceEquals(original.Owner(), updated.Owner())}/{original.Initialized() == updated.Initialized()}/{Object.ReferenceEquals(original, updated)}/{Effects.Initializations}/{Effects.Constructors}/{Effects.Trace}";
     }
 }`)
-            let references = RuntimeReferences()
+            let references = HostRuntime.Assemblies()
             let tree = CSharpSyntaxTree.ParseText(
                 source,
                 CSharpParseOptions(LanguageVersion.Preview),
@@ -248,11 +248,6 @@ public static class Driver
     shared {
         private func Run(assembly Assembly) string? -> cast[string](
             assembly.GetType("SourceClone4796.Driver", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil)
-        )
-
-        private func RuntimeReferences()[]string -> Directory.GetFiles(
-            Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-            "*.dll"
         )
     }
 }

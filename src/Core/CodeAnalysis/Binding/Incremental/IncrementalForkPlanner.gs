@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Compilation
 import CompilationType = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
@@ -438,12 +439,49 @@ internal shared class IncrementalForkPlanner {
         return BuildBodyOnlyPlan(originScope, treeIndex, treePairs)
     }
 
+    // Call-site identities include the whole source text. Editing any body in a file can
+    // therefore change an unchanged call's interception even if its own body was reused.
+    private func EditedTreeHasInterceptorTarget(baseScope BoundGlobalScope, treePairs List[TreePair]) bool {
+        let declared = List[FunctionSymbol](baseScope.Functions)
+        for type in baseScope.Structs {
+            declared.AddRange(type.Methods)
+            declared.AddRange(type.StaticMethods)
+        }
+        for type in baseScope.Interfaces {
+            declared.AddRange(type.Methods)
+            declared.AddRange(type.StaticMethods)
+            declared.AddRange(type.PrivateMethods)
+            declared.AddRange(type.StaticPrivateMethods)
+        }
+        let targetKeys = InvocationInterceptorLowerer.TargetKeys(declared)
+        if targetKeys.Count == 0 {
+            return false
+        }
+        for pair in treePairs {
+            for tree in[]SyntaxTree{pair.OldTree, pair.NewTree} {
+                for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+                    if InvocationInterception.Key(call) is {} key && targetKeys.Contains(key) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     // ---- Path 1: Non-mutating body-only fork (#6269) ----
     private func BuildBodyOnlyPlan(
         baseScope BoundGlobalScope,
         treeIndex GlobalScopeTreeIndex,
         treePairs List[TreePair]
     ) IncrementalForkPlan {
+        if EditedTreeHasInterceptorTarget(baseScope, treePairs) {
+            return Miss(
+                IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                "An edited source file changes interceptor call-site identities.",
+                treePairs.Count
+            )
+        }
         let syntaxMap = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
         let propertyAccessors = Dictionary[
             PropertySymbol,
@@ -1031,6 +1069,105 @@ internal shared class IncrementalForkPlanner {
                         continue
                     }
                     dirtyMembersBuilder.Add(bodyFn)
+                }
+            }
+        }
+
+        // Interceptor attributes name a source location, not the method's identifier. Track both
+        // old and new targets, including unmatched sites and duplicate mappings.
+        let editedInterceptorFunctions = List[FunctionSymbol](removedFunctionSymbols)
+        for entry in structMethodOverlays {
+            editedInterceptorFunctions.AddRange(entry.Value.InstanceMethods)
+            editedInterceptorFunctions.AddRange(entry.Value.StaticMethods)
+        }
+        for function in updatedTopLevelFunctions {
+            if !baseScope.Functions.Contains(function) {
+                editedInterceptorFunctions.Add(function)
+            }
+        }
+        let changedInterceptorKeys = InvocationInterceptorLowerer.TargetKeys(editedInterceptorFunctions)
+        if changedInterceptorKeys.Count > 0 {
+            // Declaration initializer lambdas can depend transitively on an intercepted
+            // call without contributing their effects to the member-body snapshot.
+            for tree in baseCompilation.SyntaxTrees {
+                if tree
+                    .Root
+                    .DescendantNodesAndSelf()
+                    .Any(
+                    (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
+                        (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
+                        (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
+                ) {
+                    return Miss(
+                        IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                        "Interceptor mapping changed while declaration initializers exist.",
+                        treePairs.Count
+                    )
+                }
+            }
+            let baseProgram = baseCompilation.PublishedBoundProgram
+            if baseProgram == nil {
+                return Miss(
+                    IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                    "Interceptor use-site dependencies are unavailable.",
+                    treePairs.Count
+                )
+            }
+            // The mapping changes effects in the targeted body without changing its syntax.
+            // Rebind fully when any narrowing summary could depend on that body.
+            if baseProgram.DeltaSnapshot?.CallEffects.IsEmpty != true || baseScope.TopLevelCallEffects != nil {
+                return Miss(
+                    IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                    "Interceptor mapping changed while call-effect dependencies exist.",
+                    treePairs.Count
+                )
+            }
+            let sites = baseProgram.InterceptionUseSites
+            let coveredKeys = HashSet[string](StringComparer.Ordinal)
+            if sites != nil {
+                for entry in sites {
+                    for site in entry.Value {
+                        if changedInterceptorKeys.Contains(site.Key) ||
+                            (site.Target != nil && removedFunctionSymbols.Contains(site.Target)) {
+                            coveredKeys.Add(site.Key)
+                            if !removedFunctionSymbols.Contains(entry.Key) {
+                                dirtyMembersBuilder.Add(entry.Key)
+                            }
+                        }
+                    }
+                }
+            }
+            // Declaration initializers and otherwise unrecorded calls are not member bodies.
+            // Rebind from scratch rather than reuse their potentially stale diagnostics.
+            for tree in baseCompilation.SyntaxTrees {
+                for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+                    if InvocationInterception.Key(call) is {} key && changedInterceptorKeys.Contains(key) &&
+                        !coveredKeys.Contains(key) {
+                        if sites == nil {
+                            for entry in baseProgram.Functions {
+                                let declaration = entry.Key.Declaration
+                                if declaration?.Body is {} body && object.ReferenceEquals(
+                                    declaration.SyntaxTree,
+                                    tree
+                                ) &&
+                                    body.Span.Start <= call.Span.Start &&
+                                    body.Span.End >= call.Span.End {
+                                    coveredKeys.Add(key)
+                                    if !removedFunctionSymbols.Contains(entry.Key) {
+                                        dirtyMembersBuilder.Add(entry.Key)
+                                    }
+                                }
+                            }
+                            if coveredKeys.Contains(key) {
+                                continue
+                            }
+                        }
+                        return Miss(
+                            IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                            "An interceptor targets a call outside recorded member bodies.",
+                            treePairs.Count
+                        )
+                    }
                 }
             }
         }
