@@ -994,7 +994,7 @@ stderr:
                     RedirectStandardError = true,
                     UseShellExecute = false
                 }
-                let (processExitCode, output, error) = IlVerifier.RunProcess(startInfo, assemblyPath, 30_000)
+                let (processExitCode, output, error) = IlVerifier.RunProcess(startInfo, assemblyPath, 300_000)
                 Assert.True(processExitCode == 0, error)
                 return output.ReplaceLineEndings(Environment.NewLine)
             } finally {

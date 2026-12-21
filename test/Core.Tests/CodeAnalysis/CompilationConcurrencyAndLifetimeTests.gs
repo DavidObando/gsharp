@@ -129,7 +129,7 @@ func BuildSummary(box Box[RecordItem]) string {
 
         RunConcurrentlyOnDedicatedThreads(
             workerCount,
-            TimeSpan.FromSeconds(30),
+            TimeSpan.FromMinutes(5),
             "Concurrent semantic queries",
             (slot int32) -> {
                 var latest = string.Empty
@@ -330,8 +330,8 @@ interface IB[T] {
 
                 let timeoutFailure = RunConcurrentlyOnDedicatedThreadsCore(
                     totalThreads,
-                    TimeSpan.FromSeconds(10),
-                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromMinutes(5),
+                    TimeSpan.FromMinutes(5),
                     "Mutually recursive interface construction (round $round)",
                     (slot int32) -> {
                         if slot < threadsPerSide {
@@ -636,7 +636,7 @@ delegate Mapper[T](input T) T;
 
         RunConcurrentlyOnDedicatedThreads(
             threadCount,
-            TimeSpan.FromSeconds(30),
+            TimeSpan.FromMinutes(5),
             "Concurrent lazy data and constructed member reads",
             (slot int32) -> {
                 dataEqualsResults[slot] = recordItem.DataEqualsSelf

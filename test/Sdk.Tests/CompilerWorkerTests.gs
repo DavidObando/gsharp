@@ -541,13 +541,11 @@ open class CompilerWorkerTests : IDisposable {
         let name = WorkerProcessClient.CreateProtocolPipeName()
         using let protocol = NamedPipeServerStream(name, PipeDirection.In)
         start.ArgumentList.Add(name)
-        let elapsed = Stopwatch.StartNew()
         Assert.Throws[TimeoutException](
             () -> {
                 RunProcess(start, 100)
             }
         )
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(5))
     }
 
     @Fact

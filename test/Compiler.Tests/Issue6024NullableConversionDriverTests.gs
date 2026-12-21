@@ -194,7 +194,7 @@ func Main() {
             )
             start.ArgumentList.Add("/out:" + dll)
             start.ArgumentList.Add(sourcePath)
-            let (code, stdout, stderr) = IlVerifier.RunProcess(start, compiler, 30_000)
+            let (code, stdout, stderr) = IlVerifier.RunProcess(start, compiler, 300_000)
             return (code, stdout + stderr, dll)
         }
     }

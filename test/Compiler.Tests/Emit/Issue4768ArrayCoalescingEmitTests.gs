@@ -199,13 +199,13 @@ if !File.Exists(cliArgs[2]) {
         server.Write(payload, 0, payload.Length)
         server.Flush()
         let watch = Stopwatch.StartNew()
-        while SnapshotBuffer(buffer).Length < expected.Length && watch.ElapsedMilliseconds < 5_000 {
+        while SnapshotBuffer(buffer).Length < expected.Length && watch.Elapsed < TimeSpan.FromMinutes(5) {
             Thread.Sleep(10)
         }
         Assert.False(drainTask.IsCompleted, "Pipe write end is still open; drain must remain pending.")
         cts.Cancel()
         try {
-            drainTask.Wait(2_000)
+            drainTask.Wait(TimeSpan.FromMinutes(5))
         } catch (AggregateException) { }
         Assert.True(drainTask.IsCanceled, "Drain task should cancel cleanly when the pipe stays open.")
         Assert.Equal(expected, SnapshotBuffer(buffer))

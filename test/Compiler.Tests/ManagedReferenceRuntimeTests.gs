@@ -154,9 +154,8 @@ class ManagedReferenceRuntimeTests {
 
     @Fact
     func WarmDereferencesAllocateNothingAgainstBorrowAndCellBaselines() {
-        // Predeclared sanity budgets, not a portable throughput promise.
+        // ADR-0238: allocation is asserted; the timings are logged for information only.
         const iterations = 1_000_000
-        let budget = TimeSpan.FromSeconds(5)
         let array = []int32{0}
         let handle = managed[int32].FromArray(array, 0)
         let cell = StrongBox[int32](0)
@@ -184,9 +183,8 @@ class ManagedReferenceRuntimeTests {
         Assert.Equal(int64(0), allocated)
         Assert.Equal((iterations * 2) + 10_000, array[0])
         Assert.Equal(iterations, cell.Value)
-        Assert.True(handleTime < budget, handleTime.ToString())
         this.output.WriteLine(
-            "iterations=$iterations; allocations=$allocated; handle=$handleTime; borrowed=$borrowTime; StrongBox=$cellTime; budget=$budget"
+            "iterations=$iterations; allocations=$allocated; handle=$handleTime; borrowed=$borrowTime; StrongBox=$cellTime"
         )
     }
 

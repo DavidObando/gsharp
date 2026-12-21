@@ -470,7 +470,7 @@ stderr:
                 startInfo.ArgumentList.Add(outputPath)
                 // RunProcess drains both pipes concurrently and kills the
                 // process tree on timeout, so a hanging sample fails the test.
-                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 300_000)
                 Assert.True(sampleExit == 0, (`sample exited ` + "$sampleExit" + `
 stdout:
 ` + "$stdout" + `

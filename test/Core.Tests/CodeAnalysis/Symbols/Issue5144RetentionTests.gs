@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Concurrent
 import System.Collections.Generic
@@ -348,29 +349,30 @@ open class Issue5144RetentionTests {
         // (2^30 logical leaves) and a 4,000-level nested PointerTypeSymbol chain.
         Assert.True(coreLibA.TryGetDefinition("System.Collections.Generic.KeyValuePair`2", out var kvpHandle))
         let kvpDef = coreLibA.GetTypeSymbol(kvpHandle)
-        let sw = Stopwatch.StartNew()
-        var dag TypeSymbol = sbA
-        for var i = 0; i < 30; i++ {
-            let wrapped = NullableTypeSymbol.Get(dag)
-            Assert.Same(setA, wrapped.OwnerImageSet)
-            let next = setA.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](wrapped, wrapped))
-            Assert.Same(setA, next.OwnerImageSet)
-            Assert.False(next.IsPermanentForSet)
-            Assert.True(setA.IsConsumerIndependent(next))
-            dag = next
-        }
-        var ptrChain TypeSymbol = sbA
-        for var i = 0; i < 4000; i++ {
-            let next = PointerTypeSymbol.Get(ptrChain)
-            Assert.Same(setA, next.OwnerImageSet)
-            Assert.True(setA.IsConsumerIndependent(next))
-            ptrChain = next
-        }
-        sw.Stop()
-        Assert.True(
-            sw.ElapsedMilliseconds < 5000,
-            "30-level shared generic+wrapper DAG + 4,000-level Pointer chain took ${sw.ElapsedMilliseconds}ms."
+        // ADR-0238: set-owned symbols are classified without any ownership walk.
+        let counters = CompilerEventRecorder.Measure(
+            "retention-ownership-dag",
+            () -> {
+                var dag TypeSymbol = sbA
+                for var i = 0; i < 30; i++ {
+                    let wrapped = NullableTypeSymbol.Get(dag)
+                    Assert.Same(setA, wrapped.OwnerImageSet)
+                    let next = setA.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](wrapped, wrapped))
+                    Assert.Same(setA, next.OwnerImageSet)
+                    Assert.False(next.IsPermanentForSet)
+                    Assert.True(setA.IsConsumerIndependent(next))
+                    dag = next
+                }
+                var ptrChain TypeSymbol = sbA
+                for var i = 0; i < 4000; i++ {
+                    let next = PointerTypeSymbol.Get(ptrChain)
+                    Assert.Same(setA, next.OwnerImageSet)
+                    Assert.True(setA.IsConsumerIndependent(next))
+                    ptrChain = next
+                }
+            }
         )
+        Assert.False(counters.ContainsKey("types.ownership-visits"), "Set-owned symbols were walked for ownership.")
     }
 
     @Fact
@@ -554,20 +556,14 @@ open class Issue5144RetentionTests {
         )
         const count = 8192
         let live = List[ArrayTypeSymbol](count)
-        let sw = Stopwatch.StartNew()
         for var i = 1; i <= count; i++ {
             live.Add(ArrayTypeSymbol.Get(element, i))
         }
-        sw.Stop()
         let pruneVisits = ArrayTypeSymbol.GetFallbackPruneVisitsForTest(element)
         // Geometric prune threshold scaling visits <= 2 * count entries total (vs 528,256 for fixed-64 scans).
         Assert.True(
             pruneVisits <= int64(count * 2),
             "Expected amortized linear O(N) pruning visits for $count live [N]T shapes, observed $pruneVisits."
-        )
-        Assert.True(
-            sw.ElapsedMilliseconds < 5000,
-            "Interning $count distinct live [N]T shapes took ${sw.ElapsedMilliseconds}ms."
         )
         Assert.Same(live[0], ArrayTypeSymbol.Get(element, 1))
         Assert.Same(live[count - 1], ArrayTypeSymbol.Get(element, count))

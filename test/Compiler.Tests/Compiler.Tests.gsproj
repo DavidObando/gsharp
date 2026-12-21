@@ -17,6 +17,7 @@
     <ProjectReference Include="../../build/ilverify/IlVerifyDiagnostics.gsproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Sdk\Gsharp.Extensions\Gsharp.Extensions.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="..\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
+    <Compile Include="..\Shared\CompilerEventRecorder.gs" Link="CompilerEventRecorder.cs" />
     <Compile Include="..\Core.Tests\CSharpFixture.gs" Link="CSharpFixture.cs" />
     <Compile Include="..\Shared\GoldenFile.gs" Link="GoldenFile.cs" />
     <Compile Include="..\Shared\IlVerifyFilterInFinallyRule.gs" Link="IlVerifyFilterInFinallyRule.cs" />

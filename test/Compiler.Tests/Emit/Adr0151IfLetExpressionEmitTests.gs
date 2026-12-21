@@ -255,7 +255,7 @@ Console.WriteLine(Run(nil))`
         let source = `package Test
 import System.Threading
 
-Thread.Sleep(60_000)`
+Thread.Sleep(600_000)`
         let ex = Assert.ThrowsAny[Exception](
             func () object? {
                 return CompileAndRun(source, timeoutMilliseconds: 200)
@@ -280,7 +280,7 @@ import System.Reflection
 import System.Threading
 
 if Environment.GetEnvironmentVariable("GS_ADR0151_DESCENDANT") == "1" {
-    Thread.Sleep(10_000)
+    Thread.Sleep(600_000)
 } else {
     let dllPath = Assembly.GetExecutingAssembly().Location
     let psi = ProcessStartInfo("dotnet"){

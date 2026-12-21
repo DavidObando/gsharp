@@ -110,8 +110,9 @@ open class IncrementalSemanticModelTests {
         Assert.Contains(references, (t SyntaxToken) -> Path.GetFileName(t.SyntaxTree.Text.FileName) == "d.gs")
     }
 
+    // ADR-0238: these tests assert compiler events, not elapsed time. Timings are only logged.
     @Fact
-    func Issue4659_LargeBindingSource_ModelSemanticTokensInlayHintsAndHover_CompletePromptly() {
+    func Issue4659_LargeBindingSource_ModelSemanticTokensInlayHintsAndHover_DoBoundedWork() {
         // Keep the benchmark input fixed while the live Binder.gs continues to grow.
         let source = File.ReadAllText(
             Path.Combine(LocateRepoRoot(), "test", "LanguageServer.Tests", "TestData", "BinderIssue6673.gs.txt")
@@ -121,51 +122,89 @@ open class IncrementalSemanticModelTests {
         let hoverPos = LanguageServerTestHelpers.PositionOf(source, "partial class Binder")
         let targetPos = Position(hoverPos.Line, hoverPos.Character + "partial class ".Length)
 
+        using let events = CompilerEventRecorder("issue4659-large")
         let compilation = ServerCompilation.Create(content.SyntaxTree)
         let binderToken = SemanticLookup.FindTokenAt(content.SyntaxTree, SemanticLookup.ToOffset(content, targetPos))
         let modelSw = Stopwatch.StartNew()
         let binderSymbol = SemanticLookup.ResolveSymbol(compilation, binderToken)
-        modelSw.Stop()
         output.WriteLine("ResolveSymbol (model cache warm-up): ${modelSw.Elapsed}")
         Assert.NotNull(binderSymbol)
         Assert.Equal("Binder", binderSymbol!!.Name)
-        Assert.True(modelSw.Elapsed < TimeSpan.FromSeconds(6.5), "Binder.gs semantic model took ${modelSw.Elapsed}")
-        using let cts = CancellationTokenSource(TimeSpan.FromSeconds(15))
+        Assert.Equal(int64(1), events.PhaseStarts("lsp.model-build"))
+        // Each function body is bound once for the whole model.
+        let functions = events.Counter("input.methods")
+        Assert.True(functions > 0)
+        Assert.True(
+            events.Counter("bodies.bound") <= functions,
+            "bound ${events.Counter("bodies.bound")} bodies for $functions functions"
+        )
+        // #6678: the binder read the use-site attributes of a CLR method, field or property again at
+        // every use. The cache now reads them once per binding cache, whatever the number of uses.
+        let reads = events.UseSiteReads
+        output.WriteLine("Use-site attribute reads: ${reads.Values.Sum()} over ${reads.Count} members")
+        Assert.NotEmpty(reads)
+        let repeated = reads
+            .Where(
+            (pair KeyValuePair[string, int64]) -> !IsTypeReadKey(pair.Key) && pair.Value > MaxUseSiteReadsPerMember
+        )
+            .Select((pair KeyValuePair[string, int64]) -> "${pair.Key} x${pair.Value}")
+            .ToList()
+        Assert.True(repeated.Count == 0, "Use-site attributes read once per use:\n" + string.Join("\n", repeated))
+        events.Reset()
+
+        // A hang guard only: a stuck feature fails the test instead of the job.
+        using let hangGuard = CancellationTokenSource(TimeSpan.FromMinutes(10))
         let sw = Stopwatch.StartNew()
         let phase = Stopwatch.StartNew()
         let document = SemanticTokensDocument(SemanticTokensHandler.Legend)
         let builder = document.Create()
-        SemanticTokensComputer.Tokenize(builder, content, cts.Token, compilation)
+        SemanticTokensComputer.Tokenize(builder, content, hangGuard.Token, compilation)
         builder.Commit()
         Assert.NotEmpty(document.GetSemanticTokens().Data)
         output.WriteLine("Tokenize: ${phase.Elapsed}")
         phase.Restart()
-        let hints = InlayHintComputer.ComputeHints(content, ct: cts.Token)
+        let hints = InlayHintComputer.ComputeHints(content, ct: hangGuard.Token)
         Assert.NotEmpty(hints)
         output.WriteLine("Inlay hints: ${phase.Elapsed}")
         phase.Restart()
-        let hover = HoverComputer.ComputeHover(content, targetPos, cts.Token, compilation)
+        let hover = HoverComputer.ComputeHover(content, targetPos, hangGuard.Token, compilation)
         Assert.NotNull(hover)
         Assert.Contains("Binder", hover!!.Contents.ToString(), StringComparison.Ordinal)
         output.WriteLine("Hover: ${phase.Elapsed}")
-        sw.Stop()
         output.WriteLine("Feature total: ${sw.Elapsed}")
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Binder.gs LSP features took ${sw.Elapsed}")
+        // The features reuse the model and its bound bodies.
+        Assert.Equal(int64(0), events.PhaseStarts("lsp.model-build"))
+        Assert.Equal(int64(0), events.Counter("bodies.bound"))
+        Assert.Empty(events.UseSiteReads)
     }
 
     @Fact
-    func Issue4659_LargeMultiHoleInterpolatedString_TokenizeAndFindTokenAt_CompletePromptly() {
-        let holes = string.Concat(Enumerable.Repeat("$${\"$$item\"} $$item-", 600))
+    func Issue4659_LargeMultiHoleInterpolatedString_TokenizeAndFindTokenAt_GrowLinearly() {
+        let small = MeasureMultiHoleString(600)
+        let large = MeasureMultiHoleString(1200)
+        Assert.True(small.ContainsKey("parser.peeks"))
+        Assert.True(small.ContainsKey("syntax.span-computations"))
+        let violations = CompilerEventRecorder.SuperlinearCounters(small, large)
+        Assert.True(violations.Count == 0, "Superlinear work:\n" + string.Join("\n", violations))
+    }
+
+    // A read key is "purpose|module|token|declaring type|member"; a type definition token starts with 02.
+    // ponytail: type reads go through the uncached symbol path and still repeat per use (#6703).
+    private func IsTypeReadKey(key string) bool -> key.Split('|')[2].StartsWith("02", StringComparison.Ordinal)
+
+    private func MeasureMultiHoleString(holeCount int32) IReadOnlyDictionary[string, int64] {
+        let holes = string.Concat(Enumerable.Repeat("$${\"$$item\"} $$item-", holeCount))
         let source = "package P\nfunc Format(item int32) string {\n    return \"" + holes + "\"\n}\n"
+        using let events = CompilerEventRecorder("issue4659-holes")
+        let sw = Stopwatch.StartNew()
         let content = LanguageServerTestHelpers.Content(source)
         let _ = ServerCompilation.Create(content.SyntaxTree)
-        let sw = Stopwatch.StartNew()
         let document = SemanticTokensDocument(SemanticTokensHandler.Legend)
         let builder = document.Create()
         SemanticTokensComputer.Tokenize(builder, content)
         builder.Commit()
         let data = document.GetSemanticTokens().Data
-        Assert.True(data.Length >= 1200 * 5)
+        Assert.True(data.Length >= holeCount * 2 * 5)
         let lastHoleIndex = source.LastIndexOf("item", StringComparison.Ordinal)
         let found = SemanticLookup.FindTokenAt(content.SyntaxTree, lastHoleIndex)
         Assert.NotNull(found)
@@ -173,11 +212,14 @@ open class IncrementalSemanticModelTests {
         let resolved = SemanticLookup.ResolveSymbol(ServerCompilation.Create(content.SyntaxTree), found)
         Assert.NotNull(resolved)
         Assert.Equal("item", resolved!!.Name)
-        sw.Stop()
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "multi-hole tokenization took ${sw.Elapsed}")
+        output.WriteLine("$holeCount holes: ${sw.Elapsed}")
+        return events.Counters
     }
 
     shared {
+        // Separate binding caches and generic instantiations with one display name can read a member a
+        // few times. Before the #6678 fix, one member was read 65 times.
+        private const MaxUseSiteReadsPerMember int64 = 4
         private const FileA string = "/test/a.gs"
         private const FileB string = "/test/b.gs"
         private const FileC string = "/test/c.gs"

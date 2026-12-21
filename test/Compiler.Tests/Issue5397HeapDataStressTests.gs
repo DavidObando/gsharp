@@ -1057,7 +1057,7 @@ func Main() {
                 var i = 0
                 var compactions = 0
                 while (Volatile.Read(in shared.ReaderDone) == 0 || i < 1500) &&
-                    deadline.Elapsed < TimeSpan.FromSeconds(15) {
+                    deadline.Elapsed < TimeSpan.FromMinutes(5) {
                     if (i % 2) == 0 {
                         shared.ActiveSlice = largeSlice
                         shared.ActiveReadOnly = largeSlice
@@ -1105,7 +1105,7 @@ func Main() {
                 var readOnlyReads = 0
                 var i = 0
                 while (i < 1500 || Volatile.Read(in shared.WriterIterations) <= startWriterIter) &&
-                    readerDeadline.Elapsed < TimeSpan.FromSeconds(15) {
+                    readerDeadline.Elapsed < TimeSpan.FromMinutes(5) {
                     let wasPublishing = Volatile.Read(in shared.WriterActive) != 0
                     let s = shared.ActiveSlice
                     try {
@@ -1716,7 +1716,7 @@ func Main() {
                             var iter = 0
                             var compactions = 0
                             while (Volatile.Read(in state.RemainingReaders) > 0 || iter < minWriterIterations) &&
-                                deadline.Elapsed < TimeSpan.FromSeconds(15) {
+                                deadline.Elapsed < TimeSpan.FromMinutes(5) {
                                 publish(worker, iter)
                                 Volatile.Write(ref state.WriterPublishes[worker], int64(iter + 1))
                                 if worker == 0 && compactions < 4 && (iter % 650) == 0 {
@@ -1747,7 +1747,7 @@ func Main() {
                             var localOverlapReads = 0
                             var iter = 0
                             while (iter < readerIterations || state.ReadTotalPublishes() <= startPublishes) &&
-                                readerDeadline.Elapsed < TimeSpan.FromSeconds(15) {
+                                readerDeadline.Elapsed < TimeSpan.FromMinutes(5) {
                                 let activeBefore = Volatile.Read(in state.ActiveWriters)
                                 read(readerIndex)
                                 let activeAfter = Volatile.Read(in state.ActiveWriters)

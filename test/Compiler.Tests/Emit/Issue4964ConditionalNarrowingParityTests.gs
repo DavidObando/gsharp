@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -1503,7 +1504,7 @@ func f() int32 {
     }
 
     @Fact
-    func Left_Associated_Arithmetic_Chain_In_Narrowed_Arm_Scales_Linearly() {
+    func Left_Associated_Arithmetic_Chain_In_Narrowed_Arm_Has_Linear_Binding_Work() {
         let buildChainSource = func (terms int32) string {
             let chain = string.Join(" + ", Enumerable.Repeat("F()", terms))
             var nested = "1"
@@ -1517,15 +1518,13 @@ func Compute(s string?, n int32?) int32 -> s != nil ? (n != nil ? (` + chain + `
 func NestedConditionals(flag bool) int32 -> ` + nested + `
 `)
         }
-        // Warm up compilation pipeline.
-        Assert.Equal("", DiagnoseSource(buildChainSource(16)))
-        let swSmall = Stopwatch.StartNew()
-        Assert.Equal("", DiagnoseSource(buildChainSource(32)))
-        swSmall.Stop()
-        let swLarge = Stopwatch.StartNew()
-        Assert.Equal("", DiagnoseSource(buildChainSource(128)))
-        swLarge.Stop()
-        Assert.True(swLarge.ElapsedMilliseconds < 10_000, "128-term chain took ${swLarge.ElapsedMilliseconds}ms")
+        // ADR-0238: binding work is measured in compiler events, not elapsed time.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4969-chain",
+            (terms int32) -> Assert.Equal("", DiagnoseSource(buildChainSource(terms))),
+            64
+        )
+        Assert.True(violations.Count == 0, "Superlinear narrowed-chain work:\n" + string.Join("\n", violations))
     }
 
     @Fact
@@ -1644,7 +1643,7 @@ func d() int32 {
             psi.ArgumentList.Add("/out:" + dllPath)
             psi.ArgumentList.Add("/target:library")
             psi.ArgumentList.Add("/targetframework:net10.0")
-            let (exitCode, stdout, stderr) = IlVerifier.RunProcess(psi, dllPath, 30_000)
+            let (exitCode, stdout, stderr) = IlVerifier.RunProcess(psi, dllPath, 300_000)
             Assert.True(exitCode == 0, "gsc out-of-process failed (${exitCode}):\n${stdout}\n${stderr}")
             IlVerifier.Verify(dllPath)
         } finally {
@@ -1723,7 +1722,7 @@ stderr:
                 startInfo.ArgumentList.Add("--runtimeconfig")
                 startInfo.ArgumentList.Add(Path.ChangeExtension(outputPath, ".runtimeconfig.json"))
                 startInfo.ArgumentList.Add(outputPath)
-                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 300_000)
                 Assert.True(sampleExit == 0, (`sample exited ` + "$sampleExit" + `
 stdout:
 ` + "$stdout" + `

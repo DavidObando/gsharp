@@ -1216,7 +1216,8 @@ namespace Demo
                 return printed
             }
         )
-        Assert.True(translation.Wait(TimeSpan.FromSeconds(10)), "Translation took over 10 seconds.")
+        // ADR-0238: hang guard only; work and allocation assertions measure cost.
+        Assert.True(translation.Wait(TimeSpan.FromMinutes(5)), "Translation hung for over 5 minutes.")
         this.output.WriteLine("Translation: ${this.translationElapsedMilliseconds} ms")
         return translation.Result
     }

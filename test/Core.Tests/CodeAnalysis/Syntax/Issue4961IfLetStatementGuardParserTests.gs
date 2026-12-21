@@ -6,9 +6,9 @@ package GSharp.Core.Tests.CodeAnalysis.Syntax
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Tests
 import System
 import System.Collections.Generic
-import System.Diagnostics
 import System.Linq
 import System.Text
 import Xunit
@@ -218,80 +218,88 @@ func F(flag bool, point Point) int32 {
         Assert.IsType[ConditionalExpressionSyntax](FindFirst[GuardLetStatementSyntax](tree).Bindings[0].Initializer)
     }
 
+    // ADR-0238: parser work is measured in compiler events, not elapsed time.
     @Theory
     @InlineData("s")
     @InlineData("default([]?[]int32)")
-    func NestedGuardsAndInitializers_ParseInBoundedTime(initializer string) {
+    func NestedGuardsAndInitializers_ParseInLinearWork(initializer string) {
         // Re-parsing each initializer and guard multiplies the work at every
         // level; the ordinary expression parser must consume each only once.
-        const depth = 24
-        let guardNest = StringBuilder()
-        let initializerNest = StringBuilder()
-        for var i = 0; i < depth; i++ {
-            guardNest.Append("(if let a${i} = $initializer && ")
-            initializerNest.Append("(if let b${i} = ")
-        }
-        guardNest.Append("true")
-        initializerNest.Append(initializer)
-        for var i = 0; i < depth; i++ {
-            guardNest.Append(" { true } else { false })")
-            initializerNest.Append(" && b${depth - 1 - i}.Length > 0 { s } else { s })")
-        }
-        let source = "package P\nfunc F(s string?) bool {\n    let g = ${guardNest}\n    let i = ${initializerNest}\n    return g\n}\n"
-        let watch = Stopwatch.StartNew()
-        let tree = SyntaxTree.Parse(source)
-        watch.Stop()
-        Assert.Empty(tree.Diagnostics)
-        Assert.Equal(2 * depth, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "nested if-let parse took ${watch.Elapsed}")
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4961-guards",
+            (depth int32) -> {
+                let guardNest = StringBuilder()
+                let initializerNest = StringBuilder()
+                for var i = 0; i < depth; i++ {
+                    guardNest.Append("(if let a${i} = $initializer && ")
+                    initializerNest.Append("(if let b${i} = ")
+                }
+                guardNest.Append("true")
+                initializerNest.Append(initializer)
+                for var i = 0; i < depth; i++ {
+                    guardNest.Append(" { true } else { false })")
+                    initializerNest.Append(" && b${depth - 1 - i}.Length > 0 { s } else { s })")
+                }
+                let source = "package P\nfunc F(s string?) bool {\n    let g = ${guardNest}\n    let i = ${initializerNest}\n    return g\n}\n"
+                let tree = SyntaxTree.Parse(source)
+                Assert.Empty(tree.Diagnostics)
+                Assert.Equal(2 * depth, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
+            },
+            12
+        )
+        Assert.True(violations.Count == 0, "Superlinear nested if-let work:\n" + string.Join("\n", violations))
     }
 
     @Theory
     @InlineData("while let")
     @InlineData("guard let")
-    func NestedHeaderGuards_ParseInBoundedTime(form string) {
-        const depth = 24
-        let initializer = StringBuilder()
-        for var i = 0; i < depth; i++ {
-            initializer.Append("{ $form value${i} = ")
-        }
-        initializer.Append("s")
-        for var i = 0; i < depth; i++ {
-            initializer.Append(
-                if form == "while let" {
-                    " && true { break } s }"
-                } else {
-                    " && true else { return } s }"
+    func NestedHeaderGuards_ParseInLinearWork(form string) {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4961-headers",
+            (depth int32) -> {
+                let initializer = StringBuilder()
+                for var i = 0; i < depth; i++ {
+                    initializer.Append("{ $form value${i} = ")
                 }
-            )
-        }
-        let source = "package P\nfunc F(s string?) {\n    let value = $initializer\n}\n"
-        let watch = Stopwatch.StartNew()
-        let tree = SyntaxTree.Parse(source)
-        watch.Stop()
-        Assert.Empty(tree.Diagnostics)
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "nested $form parse took ${watch.Elapsed}")
+                initializer.Append("s")
+                for var i = 0; i < depth; i++ {
+                    initializer.Append(
+                        if form == "while let" {
+                            " && true { break } s }"
+                        } else {
+                            " && true else { return } s }"
+                        }
+                    )
+                }
+                let tree = SyntaxTree.Parse("package P\nfunc F(s string?) {\n    let value = $initializer\n}\n")
+                Assert.Empty(tree.Diagnostics)
+            },
+            12
+        )
+        Assert.True(violations.Count == 0, "Superlinear nested $form work:\n" + string.Join("\n", violations))
     }
 
     @Fact
-    func NestedInterpolationGuards_ParseInBoundedTime() {
-        const depth = 24
-        let nested = StringBuilder()
-        for var i = 0; i < depth; i++ {
-            nested.Append("(if let value${i} = s && \"")
-            nested.Append(`${`)
-        }
-        nested.Append("true")
-        for var i = 0; i < depth; i++ {
-            nested.Append(`}" == "True" { true } else { false })`)
-        }
-        let source = "package P\nfunc F(s string?) bool { return $nested }\n"
-        let watch = Stopwatch.StartNew()
-        let tree = SyntaxTree.Parse(source)
-        watch.Stop()
-        Assert.Empty(tree.Diagnostics)
-        Assert.Equal(depth, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "nested interpolation parse took ${watch.Elapsed}")
+    func NestedInterpolationGuards_ParseInLinearWork() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4961-interpolation",
+            (depth int32) -> {
+                let nested = StringBuilder()
+                for var i = 0; i < depth; i++ {
+                    nested.Append("(if let value${i} = s && \"")
+                    nested.Append(`${`)
+                }
+                nested.Append("true")
+                for var i = 0; i < depth; i++ {
+                    nested.Append(`}" == "True" { true } else { false })`)
+                }
+                let tree = SyntaxTree.Parse("package P\nfunc F(s string?) bool { return $nested }\n")
+                Assert.Empty(tree.Diagnostics)
+                Assert.Equal(depth, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
+            },
+            12
+        )
+        Assert.True(violations.Count == 0, "Superlinear nested interpolation work:\n" + string.Join("\n", violations))
     }
 
     @Fact

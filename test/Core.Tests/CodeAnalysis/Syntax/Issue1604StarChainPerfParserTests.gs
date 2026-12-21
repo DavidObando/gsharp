@@ -5,7 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis.Syntax
 
 import GSharp.Core.CodeAnalysis.Syntax
-import System.Diagnostics
+import GSharp.Tests
 import System.Linq
 import Xunit
 
@@ -15,26 +15,27 @@ import Xunit
 /// `node.Span` on the accumulated left operand at every `*` in a
 /// binary chain, so parsing `1 * 1 * ... * 1` re-walked an O(i) tree at
 /// each of N iterations: O(N^2) with a large reflection constant. A long
-/// `*` chain must parse in roughly the same time as an equivalent
-/// `+` chain, not 1000x+ slower.
+/// `*` chain must parse with roughly the same work as an equivalent
+/// `+` chain: its work grows linearly with the chain.
 open class Issue1604StarChainPerfParserTests {
+    // ADR-0238: parser and span work is measured in compiler events, not elapsed time.
     @Fact
-    func Long_Star_Chain_Parses_Quickly() {
-        const termCount = 4000
-        let source = "package p\nfunc F() int32 { return " + string.Join(" * ", Enumerable.Repeat("1", termCount)) +
-            " }"
-        let stopwatch = Stopwatch.StartNew()
-        let tree = SyntaxTree.Parse(source)
-        stopwatch.Stop()
-        Assert.Empty(tree.Diagnostics)
-        // Was ~3.6s for 4000 terms before the fix (quadratic); the fixed,
-        // amortized-O(1)-Span version parses in low tens of ms. Generous bound
-        // to avoid flakiness on slow CI machines while still catching a
-        // regression back to quadratic behavior.
-        Assert.True(
-            stopwatch.ElapsedMilliseconds < int64(1000),
-            "Parsing $termCount '*' terms took ${stopwatch.ElapsedMilliseconds}ms, expected < 1000ms (was ~3660ms before issue #1604 fix)."
+    func Long_Star_Chain_Parses_In_Linear_Work() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue1604",
+            (termCount int32) -> {
+                let source = "package p\nfunc F() int32 { return " + string.Join(
+                    " * ",
+                    Enumerable.Repeat("1", termCount)
+                ) +
+                    " }"
+                let tree = SyntaxTree.Parse(source)
+                Assert.Empty(tree.Diagnostics)
+                let _ = tree.Root.Span
+            },
+            2000
         )
+        Assert.True(violations.Count == 0, "Superlinear '*' chain work:\n" + string.Join("\n", violations))
     }
 
     @Fact

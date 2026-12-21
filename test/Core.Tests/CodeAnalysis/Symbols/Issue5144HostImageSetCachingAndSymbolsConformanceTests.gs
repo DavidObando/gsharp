@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Symbols.Display
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -209,37 +210,46 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
 
         // 1. 30-level shared Pair[P, P] DAG (2^30 = 1B logical leaves): O(1) cached IsPermanentForSet
         // keeps construction strictly linear for both permanent and wrapper-bearing leaves.
-        let sw = Stopwatch.StartNew()
-        var permanentDag TypeSymbol = TypeSymbol.Int32
-        var weakDag TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
-        for var i = 0; i < 30; i++ {
-            let pNode = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](permanentDag, permanentDag))
-            Assert.True(pNode.IsPermanentForSet)
-            permanentDag = pNode
+        // ADR-0238: the permanence walk is counted; it stays bounded by the fixed leaves, not the depth.
+        let counters = CompilerEventRecorder.Measure(
+            "host-image-set-permanence",
+            () -> {
+                var permanentDag TypeSymbol = TypeSymbol.Int32
+                var weakDag TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
+                for var i = 0; i < 30; i++ {
+                    let pNode = set.GetConstructed(
+                        kvpDef,
+                        ImmutableArray.Create[TypeSymbol](permanentDag, permanentDag)
+                    )
+                    Assert.True(pNode.IsPermanentForSet)
+                    permanentDag = pNode
 
-            let wNode = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](weakDag, weakDag))
-            Assert.False(wNode.IsPermanentForSet)
-            weakDag = wNode
-        }
+                    let wNode = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](weakDag, weakDag))
+                    Assert.False(wNode.IsPermanentForSet)
+                    weakDag = wNode
+                }
 
-        // 2. 4,000-level nested MetadataArrayTypeSymbol chain (permanent and wrapper-bearing):
-        // O(1) cached IsPermanentForSet avoids quadratic O(N^2) descendant re-traversal.
-        var permanentArr TypeSymbol = TypeSymbol.Int32
-        var weakArr TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
-        for var i = 0; i < 4000; i++ {
-            let pArr = set.GetArray(permanentArr)
-            Assert.True(pArr.IsPermanentForSet)
-            permanentArr = pArr
+                // 2. 4,000-level nested MetadataArrayTypeSymbol chain (permanent and wrapper-bearing):
+                // O(1) cached IsPermanentForSet avoids quadratic O(N^2) descendant re-traversal.
+                var permanentArr TypeSymbol = TypeSymbol.Int32
+                var weakArr TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
+                for var i = 0; i < 4000; i++ {
+                    let pArr = set.GetArray(permanentArr)
+                    Assert.True(pArr.IsPermanentForSet)
+                    permanentArr = pArr
 
-            let wArr = set.GetArray(weakArr)
-            Assert.False(wArr.IsPermanentForSet)
-            weakArr = wArr
-        }
-        sw.Stop()
-        Assert.True(
-            sw.ElapsedMilliseconds < 5000,
-            "30-level shared DAG + 4000-level array interning took ${sw.ElapsedMilliseconds}ms (expected linear O(N) time)."
+                    let wArr = set.GetArray(weakArr)
+                    Assert.False(wArr.IsPermanentForSet)
+                    weakArr = wArr
+                }
+            }
         )
+        let permanenceVisits = if counters.TryGetValue("types.permanence-visits", out var visits) {
+            visits
+        } else {
+            0
+        }
+        Assert.True(permanenceVisits <= 64, "Interning walked $permanenceVisits nodes for permanence.")
     }
 
     @Fact

@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -2742,7 +2743,7 @@ delegate SrcTransform[T](x T) T
     }
 
     @Fact
-    func Q14_DeepJaggedArray4000Levels_RebuildsInLinearTimeWithIterativeOwnershipChecks() {
+    func Q14_DeepJaggedArray4000Levels_RebuildsInLinearWorkWithIterativeOwnershipChecks() {
         using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
         let set = resolver.ImageSet!!
         let coreLib = set.FindModule("System.Private.CoreLib")!!
@@ -2755,33 +2756,40 @@ delegate SrcTransform[T](x T) T
         let ctx = compilation.GetImportContext()!!
         let deepSrc = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "DeepSrc")
 
-        let depth = 4000
-        var openJagged TypeSymbol = typeParam
-        for var i = 0; i < depth; i++ {
-            openJagged = set.GetArray(openJagged)
+        let Rebuild = func (depth int32)(TypeSymbol, TypeSymbol) {
+            var openJagged TypeSymbol = typeParam
+            for var i = 0; i < depth; i++ {
+                openJagged = set.GetArray(openJagged)
+            }
+            let shared = MetadataTypeSubstitution.Substitute(
+                set,
+                openJagged,
+                MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)),
+                ctx
+            )
+            let source = MetadataTypeSubstitution.Substitute(
+                set,
+                openJagged,
+                MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](deepSrc)),
+                ctx
+            )
+            return (shared, source)
         }
 
-        let sw = System.Diagnostics.Stopwatch.StartNew()
-        let closedShared = MetadataTypeSubstitution.Substitute(
-            set,
-            openJagged,
-            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)),
-            ctx
+        // ADR-0238: iterative O(n) ownership checks keep the visit count linear in the depth;
+        // quadratic recursive ownership checks grow fourfold when the depth doubles.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "q14-deep-jagged",
+            (depth int32) -> {
+                let rebuilt = Rebuild(depth)
+                Assert.False(set.IsConsumerIndependent(rebuilt.Item2))
+            },
+            2000
         )
-        let closedSource = MetadataTypeSubstitution.Substitute(
-            set,
-            openJagged,
-            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](deepSrc)),
-            ctx
-        )
-        sw.Stop()
+        Assert.True(violations.Count == 0, "Superlinear deep rebuild:\n" + string.Join("\n", violations))
 
-        // O(n) iterative ownership checks finish 4000-level shared + source rebuilds well under 500ms
-        // (quadratic recursive ownership checks take seconds and O(n) call-stack depth).
-        Assert.True(
-            sw.ElapsedMilliseconds < 500,
-            "Deep 4000-level rebuild took ${sw.ElapsedMilliseconds} ms (expected O(n) < 500 ms)"
-        )
+        let depth = 4000
+        let (closedShared, closedSource) = Rebuild(depth)
         Assert.True(set.IsConsumerIndependent(closedShared))
         Assert.False(set.IsConsumerIndependent(closedSource))
 
