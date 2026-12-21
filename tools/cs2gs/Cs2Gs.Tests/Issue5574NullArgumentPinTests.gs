@@ -136,7 +136,7 @@ namespace Demo
     }
 
     /// Pinning is reachability, so the order of the declarations cannot change it: `A` forwards to
-    /// a sink pinned by a local-function read and to `B`, `B` forwards back to `A`, both store into `Stored`, and
+    /// a sink pinned by an opaque local-function capture and to `B`, `B` forwards back to `A`, both store into `Stored`, and
     /// only `B` receives the null. Both parameters are pinned and `Stored` is not widened.
     /// @param aFirst Whether `A` is declared before `B`.
     @Theory
@@ -149,7 +149,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual void Take(Node n) { void Local(Node x) { } Local(n); } }
+    public class Sink { public virtual void Take(Node n) { void Local() { _ = object.ReferenceEquals(n, null); } Local(); } }
     public class Holder
     {
         public Node Stored = new Node();
@@ -214,7 +214,7 @@ namespace Demo
     }
 
     /// A linked source file is one declaration in every project that compiles it. `Forward.cs` is
-    /// linked into A, whose sink can be widened, and into B, whose sink is pinned by a local-function read. The parameter is
+    /// linked into A, whose sink can be widened, and into B, whose sink is pinned by an opaque local-function capture. The parameter is
     /// pinned in both translations and for a consumer that sees it through A's emitted reference,
     /// which therefore bridges its own maybe-null argument instead of passing a `Node?` to `Node`.
     @Fact
@@ -236,7 +236,7 @@ namespace Demo
         let b = CompileFiles("B", nil, ("Forward.cs", forward), ("SinkB.cs", `
 namespace Demo
 {
-    public class Sinks { public virtual void Sink(Node value) { void Local(Node x) { } Local(value); } }
+    public class Sinks { public virtual void Sink(Node value) { void Local() { _ = object.ReferenceEquals(value, null); } Local(); } }
 }`))
         let image = MemoryStream()
         Assert.True(a.Emit(image).Success)
@@ -340,7 +340,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
+    public class Sink { public virtual string Take(Node n) { string Local() { _ = object.ReferenceEquals(n, null); return "taken"; } return Local(); } }
     public class Holder
     {
         private readonly Node stored;
@@ -442,7 +442,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
+    public class Sink { public virtual string Take(Node n) { string Local() { _ = object.ReferenceEquals(n, null); return "taken"; } return Local(); } }
     public static class Fwd { public static string Forward(Node p) => new Sink().Take(p); }
 }`))
         let image = MemoryStream()
@@ -1496,7 +1496,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sinks { public virtual string Accept(Node node) { string Local(Node x) => "virtual"; return Local(node); } }
+    public class Sinks { public virtual string Accept(Node node) { string Local() { _ = object.ReferenceEquals(node, null); return "virtual"; } return Local(); } }
     public static class Flow
     {
         public static string ThroughLocal(Sinks sinks, Node node) { var copy = node; return sinks.Accept(copy); }

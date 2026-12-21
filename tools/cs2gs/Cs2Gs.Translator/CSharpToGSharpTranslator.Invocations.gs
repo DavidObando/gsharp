@@ -325,9 +325,15 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol extMethod &&
                 extMethod.MethodKind == MethodKind.ReducedExtension &&
                 this.TryGetStaticExtensionHelper(extMethod, out _, out var extName) {
+                let receiverPrologue = List[GStatement]()
                 let extArgs = List[GExpression]{
                     PassStaticExtensionHelperReceiver(
-                        this.TranslateReceiverWithNullForgiveness(extMember.Expression),
+                        this.BridgeInExtensionReceiver(
+                            extMember.Expression,
+                            this.TranslateReceiverWithNullForgiveness(extMember.Expression),
+                            extMethod,
+                            receiverPrologue
+                        ),
                         extMethod
                     )!!
                 }
@@ -338,7 +344,7 @@ partial class CSharpToGSharpTranslator {
                     default(IReadOnlyList[GTypeReference]?)
                 }
                 let extOwnerType = (extMethod.ReducedFrom ?? extMethod).ContainingType
-                return InvocationExpression(
+                let call = InvocationExpression(
                     MemberAccessExpression(
                         this.StaticQualifierReceiver(extOwnerType, invocation.GetLocation()),
                         extName
@@ -346,6 +352,11 @@ partial class CSharpToGSharpTranslator {
                     extArgs,
                     this.ResolveCallTypeArguments(invocation, extTypeArgs)
                 )
+                return if receiverPrologue.Count == 0 {
+                    cast[GExpression](call)
+                } else {
+                    cast[GExpression](BlockExpression(receiverPrologue, call))
+                }
             }
             // A SOURCE-defined extension method called in STATIC (unreduced) form
             // `Owner.M<T>(recv, args)` — as opposed to the instance form
@@ -955,9 +966,37 @@ partial class CSharpToGSharpTranslator {
                 default(IReadOnlyList[GTypeReference]?)
             }
             let TranslateCall = func () GExpression {
-                let callArgs = List[GExpression]{PassStaticExtensionHelperReceiver(helperReceiver, method)!!}
+                let prologue = List[GStatement]()
+                let receiverSyntax = chainedReceiver ?? conditionalAccess.Expression
+                let rawReceiverType = this.context.GetRawCSharpExpressionType(
+                    receiverSyntax,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                let sourceType = if chainedReceiver == nil {
+                    UnwrapNullable(rawReceiverType)
+                } else {
+                    rawReceiverType
+                }
+                let bridged = this.BridgeInExtensionReceiver(
+                    receiverSyntax,
+                    helperReceiver,
+                    method!!,
+                    prologue,
+                    sourceType,
+                    forceTemporary: chainedReceiver == nil && rawReceiverType?.IsValueType == true
+                )
+                let callArgs = List[GExpression]{PassStaticExtensionHelperReceiver(bridged, method)!!}
                 callArgs.AddRange(this.TranslateCallArguments(invocation!!, invocation!!.ArgumentList.Arguments))
-                return InvocationExpression(MemberAccessExpression(ownerReceiver, name), callArgs, callTypeArgs)
+                let translatedCall = InvocationExpression(
+                    MemberAccessExpression(ownerReceiver, name),
+                    callArgs,
+                    callTypeArgs
+                )
+                return if prologue.Count == 0 {
+                    cast[GExpression](translatedCall)
+                } else {
+                    cast[GExpression](BlockExpression(prologue, translatedCall))
+                }
             }
             if this.context.SemanticModel.GetOperation(invocation!!) is IInvocationOperation invocationOp &&
                 this.CallRequiresHandlerBlock(invocation!!, invocationOp.Arguments) {
@@ -13516,7 +13555,41 @@ partial class CSharpToGSharpTranslator {
                                     () -> this.TranslateExpression(extRecvExpr)
                                 )!!
                                 let extName = this.NewHandlerTempName()
-                                if extRefKind == RefKind.Ref {
+                                let bridgedReceiver = if extRefKind == RefKind.In &&
+                                    argOp.Parameter?.ContainingSymbol is IMethodSymbol extension &&
+                                    this.TryGetStaticExtensionHelper(extension, out _, out _) {
+                                    this.BridgeInExtensionReceiver(extRecvExpr, translatedExtRecv, extension, prologue)
+                                } else {
+                                    translatedExtRecv
+                                }
+                                if bridgedReceiver is UnaryExpression{Operator: "in ", Operand: {} bridgedStorage} {
+                                    prologue.Add(
+                                        LocalDeclarationStatement(
+                                            BindingKind.Let,
+                                            extName,
+                                            type: nil,
+                                            bridgedStorage,
+                                            isRefAlias: true,
+                                            isReadOnlyRefAlias: true
+                                        )
+                                    )
+                                    let extId = IdentifierExpression(extName)
+                                    this
+                                        .state
+                                        .HoistedHandlerReceivers[extRecvExpr] = (UnaryExpression("in ", extId), false)
+                                    addedReceivers.Add(extRecvExpr)
+                                    captures.Arguments[0] = CallSiteCapturedArgument(
+                                        extId,
+                                        argOp.Parameter,
+                                        TranslationContext.GetRawCSharpParameterType(
+                                            argOp.Parameter!!,
+                                            RawRoslynTypeReason.OverloadResolution
+                                        ),
+                                        extRecvExpr,
+                                        isRefAlias: true,
+                                        isReadOnlyAlias: true
+                                    )
+                                } else if extRefKind == RefKind.Ref {
                                     prologue.Add(
                                         LocalDeclarationStatement(
                                             BindingKind.Var,
@@ -15064,6 +15137,73 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return InterpolatedStringExpression(parts)
+        }
+
+        private func BridgeInExtensionReceiver(
+            syntax Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            receiver GExpression?,
+            method IMethodSymbol,
+            prologue List[GStatement],
+            receiverType ITypeSymbol? = nil,
+            forceTemporary bool = false
+        ) GExpression? {
+            let original = if method.MethodKind == MethodKind.ReducedExtension && method.ReducedFrom is {} reduced {
+                if method.IsGenericMethod {
+                    reduced.ConstructedFrom.Construct(method.TypeArguments.ToArray())
+                } else {
+                    reduced
+                }
+            } else {
+                method
+            }
+            if receiver is UnaryExpression{Operator: "in "} ||
+                original.Parameters.Length == 0 ||
+                original.Parameters[0].RefKind != RefKind.In {
+                return receiver
+            }
+            let source = receiverType ?? this.context.GetRawCSharpExpressionType(
+                syntax,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
+            let target = TranslationContext.GetRawCSharpParameterType(
+                original.Parameters[0],
+                RawRoslynTypeReason.SyntaxDispatch
+            )
+            if source == nil || target == nil || !SymbolEqualityComparer.Default.Equals(source, target) ||
+                SymbolEqualityComparer.IncludeNullability.Equals(source, target) {
+                return receiver
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                this.context.ReportUnsupported(
+                    syntax,
+                    "an in-extension receiver with different nested nullability requires System.Runtime.CompilerServices.Unsafe."
+                )
+                return receiver
+            }
+            // Nested annotations do not change CLR types. Preserve the managed receiver reference.
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, syntax.GetLocation())
+            var storage = receiver
+            if forceTemporary || !this.IsReadOnlyAddressableStorageOperation(
+                this.context.SemanticModel.GetOperation(syntax)
+            ) {
+                let name = this.AllocateCapturedReceiverName(syntax)
+                prologue.Add(LocalDeclarationStatement(BindingKind.Let, name, initializer: receiver))
+                storage = IdentifierExpression(name)
+            }
+            let asRef = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "AsRef"),
+                []GExpression{UnaryExpression("in ", storage)}
+            )
+            let bridge = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{AddressOf(asRef)},
+                []GTypeReference{
+                    this.typeMapper.Map(source, this.context, syntax.GetLocation())!!,
+                    this.typeMapper.Map(target, this.context, syntax.GetLocation())!!
+                }
+            )
+            return UnaryExpression("in ", bridge)
         }
 
         shared {

@@ -1,6 +1,7 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -284,7 +285,7 @@ let callback (List[string]) -> int32 = Count
             let image = Path.Combine(directory, "Consumer.dll")
             Assert.True(File.Exists(image))
             let verify = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-            let references = Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            let references = HostRuntime.Assemblies()
             Assert.NotEmpty(references)
             for reference in references {
                 verify.Add("-r")

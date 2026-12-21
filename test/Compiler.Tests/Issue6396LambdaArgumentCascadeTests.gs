@@ -1,7 +1,7 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Tests
 import System
-import System.IO
 import System.Linq
 import System.Text.RegularExpressions
 import Xunit
@@ -63,11 +63,7 @@ class Issue6396LambdaArgumentCascadeTests {
             source,
             "Rejected6396_" + name,
             executable: false,
-            Directory
-                .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .OrderBy((path string) -> path, StringComparer.Ordinal)
-                .Select((path string) -> "/r:" + path)
-                .ToArray()
+            HostRuntime.Assemblies().Select((path string) -> "/r:" + path).ToArray()
         )
         Assert.NotEqual(0, code)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)

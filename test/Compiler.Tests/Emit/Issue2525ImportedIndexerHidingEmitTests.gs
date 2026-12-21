@@ -1047,7 +1047,7 @@ stderr:
             return if versionDirectory == nil {
                 Array.Empty[string]()
             } else {
-                Directory.GetFiles(versionDirectory, "*.dll")
+                HostRuntime.ManagedAssembliesIn(versionDirectory)
             }
         }
 

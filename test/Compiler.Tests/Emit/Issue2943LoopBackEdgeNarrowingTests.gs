@@ -180,7 +180,7 @@ ok
     @Fact
     func NonNullAssignmentAfterUse_FromAConstruction_PreservesInheritedNarrowing() {
         Assert.Equal(
-            "11${Environment.NewLine}22${Environment.NewLine}33${Environment.NewLine}",
+            "11\n22\n33\n",
             CompileAndRun(NonNullAssignmentSource("c = C(33)", "function"), "non-null-after-use-constructor")
         )
     }
@@ -402,10 +402,7 @@ func Main() {
         }
     }
 }`
-        Assert.Equal(
-            "11${Environment.NewLine}22${Environment.NewLine}33${Environment.NewLine}",
-            CompileAndRun(Source, "non-null-with-member-invalidation")
-        )
+        Assert.Equal("11\n22\n33\n", CompileAndRun(Source, "non-null-with-member-invalidation"))
     }
 
     @Fact
@@ -996,7 +993,7 @@ stderr:
                 }
                 let (processExitCode, output, error) = IlVerifier.RunProcess(startInfo, assemblyPath, 300_000)
                 Assert.True(processExitCode == 0, error)
-                return output.ReplaceLineEndings(Environment.NewLine)
+                return ProgramOutput.Text(output)
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)

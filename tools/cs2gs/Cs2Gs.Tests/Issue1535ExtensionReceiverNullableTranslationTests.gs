@@ -23,6 +23,128 @@ import Xunit
 /// null-checked keeps its non-nullable type.
 open class Issue1535ExtensionReceiverNullableTranslationTests {
     @Fact
+    func InExtensionReceiver_WithNestedNullableArgument_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this in Row<string> row) => 7; }
+public static class Demo {
+    public static string Run() {
+        Row<string?> row = default;
+        return (row.Touch() + Extensions.Touch(in row)).ToString();
+    }
+}
+`, strictIl: true, expectedOutput: "14")
+    }
+
+    @Fact
+    func InExtensionReceiver_PreservesAliasAndTemporaryEvaluation() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+public struct Row<T> { public T Value; }
+public static class Extensions {
+    public static string Observe(this in Row<string> row, int unused) => row.Value;
+}
+public static class Demo {
+    public static Row<string?> Storage;
+    static int Count;
+    static int Change() { Storage.Value = "after"; Count++; return 0; }
+    static Row<string?> Make() { Count++; return new Row<string?> { Value = "temporary" }; }
+    public static string Run() {
+        Storage.Value = "before";
+        var first = Storage.Observe(Change());
+        var second = Make().Observe(Change());
+        return first + ":" + second + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "after:temporary:3")
+    }
+
+    @Fact
+    func InExtensionVoidCall_WithTemporaryReceiverRunsOnce() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static void Touch(this in Row<string> row) { Demo.Count++; } }
+public static class Demo {
+    public static int Count;
+    static Row<string?> Make() { Count++; return default; }
+    public static string Run() { Make().Touch(); return Count.ToString(); }
+}
+`, strictIl: true, expectedOutput: "2")
+    }
+
+    @Fact
+    func ConditionalInExtensionReceiver_PreservesNestedNullability() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this in Row<string> row, int unused) => 7; }
+public static class Demo {
+    static int Count;
+    static int Next() { Count++; return 0; }
+    public static string Run() {
+        Row<string?>? row = default(Row<string?>);
+        int first = row?.Touch(Next()) ?? -1;
+        row = null;
+        int second = row?.Touch(Next()) ?? -1;
+        return first + ":" + second + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "7:-1:1")
+    }
+
+    @Fact
+    func GenericInExtensionReceiver_UsesConstructedParameterType() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { public int Count; }
+public static class Extensions { public static int Touch<T>(this in Row<T> row, T value) => row.Count; }
+public static class Demo {
+    static Row<string?> Storage;
+    static string Change() { Storage.Count++; return "arg"; }
+    public static string Run() {
+        Storage.Count = 3;
+        int first = Storage.Touch<string>(Change());
+        int second = Storage.Touch(Change());
+        return first + ":" + second;
+    }
+}
+`, strictIl: true, expectedOutput: "4:5")
+        Assert.Contains("Unsafe.As[Row[string?], Row[string]]", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func HandlerInExtensionReceiver_PreservesAliasAndEvaluationOrder() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public int Count; }
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => handler.Seen + ":" + row.Count;
+}
+public static class Demo {
+    public static Row<string?> Storage;
+    static int IndexCalls;
+    static int Change() { Storage.Count++; return 0; }
+    static ref Row<string?> Read() { IndexCalls++; return ref Storage; }
+    public static string Run() {
+        Storage.Count = 3;
+        return Read().Touch($"{Change()}") + ":" + IndexCalls;
+    }
+}
+`, strictIl: true, expectedOutput: "3:4:1")
+    }
+
+    @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`
 namespace Demo

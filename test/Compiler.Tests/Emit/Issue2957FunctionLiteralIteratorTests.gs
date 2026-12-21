@@ -89,7 +89,7 @@ for value in Factory[int32]().make[string]()(42, "ok") {
         }
         IlVerifier.Verify(assemblyPath)
         Assert.NotEmpty(EmittedFixture.Load(assemblyPath).GetTypes())
-        Assert.Equal("ok${Environment.NewLine}", RunBounded(name, assemblyPath))
+        Assert.Equal("ok\n", RunBounded(name, assemblyPath))
     }
 
     shared {
@@ -350,7 +350,7 @@ for value in values() {
                 process!!.Kill(entireProcessTree: true)
                 Assert.True(process!!.WaitForExit(5_000), "$name: child did not stop after kill")
             }
-            let stdout = stdoutTask.GetAwaiter().GetResult().ReplaceLineEndings(Environment.NewLine)
+            let stdout = ProgramOutput.Text(stdoutTask.GetAwaiter().GetResult())
             let stderr = stderrTask.GetAwaiter().GetResult()
             Assert.True(exited, "$name: emitted program timed out")
             Assert.True(process!!.ExitCode == 0, ("$name" + `: emitted program failed:

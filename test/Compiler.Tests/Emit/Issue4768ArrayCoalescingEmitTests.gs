@@ -365,7 +365,7 @@ if !File.Exists(cliArgs[2]) {
             arguments.Add(testRuntimeConfig)
         }
         arguments.AddRange([]string{compiler, "/target:exe", "/targetframework:net10.0", "/out:" + outputPath})
-        arguments.AddRange(RuntimeReferences().Concat(extras).Distinct().Select((path string) -> ("/r:" + path)))
+        arguments.AddRange(HostRuntime.Assemblies().Concat(extras).Distinct().Select((path string) -> ("/r:" + path)))
         arguments.Add(source)
         this.output.WriteLine("Real driver command: dotnet " + string.Join(' ', arguments))
         let result = RunDotnet(arguments)
@@ -387,7 +387,7 @@ if !File.Exists(cliArgs[2]) {
             name string,
             extras IEnumerable[string]? = nil
         ) CSharpCompilation {
-            let paths = RuntimeReferences().Concat(extras ?? Array.Empty[string]()).Distinct()
+            let paths = HostRuntime.Assemblies().Concat(extras ?? Array.Empty[string]()).Distinct()
             return CSharpCompilation.Create(
                 name,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source, path: "Probe.cs")},
@@ -592,12 +592,6 @@ if !File.Exists(cliArgs[2]) {
                 return false
             }
         }
-
-        private func RuntimeReferences() IEnumerable[string] -> Directory.EnumerateFiles(
-            Path.GetDirectoryName(typeof(object).Assembly.Location) ??
-                throw InvalidOperationException("Missing runtime directory."),
-            "*.dll"
-        )
 
         private func InDirectory(action(string) -> void) {
             let directory = Path.Combine(AppContext.BaseDirectory, "issue-4768", Guid.NewGuid().ToString("N"))

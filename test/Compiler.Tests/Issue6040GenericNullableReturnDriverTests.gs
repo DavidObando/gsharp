@@ -2,6 +2,7 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests.LanguageConformance
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -531,7 +532,7 @@ Console.Write(ValueOwner[int32]().Missing[string]() == nil)
             Assert.True(exitCode == 0, diagnostics)
             Assert.DoesNotContain("warning ", diagnostics, StringComparison.Ordinal)
             IlVerifier.Verify(image)
-            Assert.Equal(Encoding.UTF8.GetBytes(expected), fixture.RunBytes(image))
+            Assert.Equal(expected, ProgramOutput.Text(fixture.RunBytes(image)))
         }
 
         internal func CheckRejected(source string, expected[]string) {

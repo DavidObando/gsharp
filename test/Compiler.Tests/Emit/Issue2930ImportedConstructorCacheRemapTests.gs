@@ -132,7 +132,7 @@ Console.WriteLine(Remap[int32, int32](0, 44))`
             let error = errorTask.GetAwaiter().GetResult()
             Assert.True(process!!.ExitCode == 0, ("$name" + `: emitted program failed:
 ` + "$error"))
-            return output.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(output)
         }
     }
 }

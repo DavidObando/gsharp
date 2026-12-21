@@ -907,7 +907,7 @@ class Api {
         let native = CSharpCompilation.Create(
             "Duplicate4755",
             []SyntaxTree{CSharpSyntaxTree.ParseText(nativeSource)},
-            RuntimeReferences().Select((reference string) -> MetadataReference.CreateFromFile(reference)),
+            HostRuntime.Assemblies().Select((reference string) -> MetadataReference.CreateFromFile(reference)),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         )
         Assert.Contains(native.GetDiagnostics(), (diagnostic Diagnostic) -> diagnostic.Id == "CS0111")
@@ -2318,7 +2318,7 @@ class Api {
                 "/out:" + assemblyPath,
                 "/targetframework:net10.0"
             }
-                .Concat(RuntimeReferences().Concat(references).Select((path string) -> ("/reference:" + path)))
+                .Concat(HostRuntime.Assemblies().Concat(references).Select((path string) -> ("/reference:" + path)))
                 .Append(sourcePath)
                 .ToArray()
             using let stdout = StringWriter()
@@ -2341,20 +2341,16 @@ class Api {
             let compilation = CSharpCompilation.Create(
                 name,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
-                RuntimeReferences().Concat(references).Select(
-                    (reference string) -> MetadataReference.CreateFromFile(reference)
-                ),
+                HostRuntime
+                    .Assemblies()
+                    .Concat(references)
+                    .Select((reference string) -> MetadataReference.CreateFromFile(reference)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             let result = compilation.Emit(path)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             return path
         }
-
-        private func RuntimeReferences()[]string -> Directory.GetFiles(
-            Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-            "*.dll"
-        )
 
         private func InDirectory(test(string) -> void) {
             let directory = Directory.CreateTempSubdirectory("gs_issue4755_").FullName

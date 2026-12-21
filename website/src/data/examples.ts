@@ -149,7 +149,7 @@ func main() {
     file: 'workers.gs',
     source: concurrencySource,
     output: concurrencyOutput,
-    to: '/docs/extensions/go-concurrency',
+    to: '/docs/guide/concurrency',
     link: 'Explore channels and scope',
     comparisons: {
       csharp: {

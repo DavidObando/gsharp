@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -209,7 +210,7 @@ stderr:
                 let stdoutTask = process.StandardOutput.ReadToEndAsync()
                 let stderrTask = process.StandardError.ReadToEndAsync()
                 Assert.True(process.WaitForExit(30_000), "dotnet exec timed out.")
-                let stdout = stdoutTask.GetAwaiter().GetResult().ReplaceLineEndings(Environment.NewLine)
+                let stdout = ProgramOutput.Text(stdoutTask.GetAwaiter().GetResult())
                 let stderr = stderrTask.GetAwaiter().GetResult()
                 Assert.True(process.ExitCode == 0, (`dotnet exited ` + "${process.ExitCode}" + `
 stdout:
