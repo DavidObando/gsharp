@@ -14,6 +14,7 @@ import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Text.RegularExpressions
 import Xunit
 
 open class ImportedMemberMatrixTests {
@@ -2312,6 +2313,21 @@ var genericInCallback GenericInPredicate[int32] = (value int32) -> true`
         }
     }
 
+    /// GetDiagnosticIds reads the ID from the code field of each line:
+    /// a path that contains "GS" must not be read as the ID, and a
+    /// location-less diagnostic such as an internal error must still count.
+    @Fact
+    func GetDiagnosticIds_ReadsTheCodeFieldOfLocatedAndLocationLessDiagnostics() {
+        let diagnostics = []string{
+            `C:\GSharp\GS1234\p.gs(1,1,1,2): error GS0155: m`,
+            "/tmp/a: error GS1234:/p.gs(1,1,1,2): error GS0156: m",
+            "/tmp/x(1,1,1,1): error GS1234:/p.gs(1,1,1,2): error GS0157: m",
+            "error GS9998: internal error",
+            "warning GS0042: w",
+        }
+        Assert.Equal([]string{"GS0155", "GS0156", "GS0157", "GS9998", "GS0042"}, GetDiagnosticIds(diagnostics))
+    }
+
     @Fact
     func NamedDelegate_OmittedOptionalArgument_UsesDeclaredDefault() {
         const source = `package OptionalDelegate.Probe
@@ -3241,9 +3257,9 @@ stderr:
         private func GetDiagnosticIds(diagnostics IEnumerable[string]) List[string] {
             let ids = List[string]()
             for diagnostic in diagnostics {
-                let index = diagnostic.IndexOf("GS", StringComparison.Ordinal)
-                if index >= 0 && diagnostic.Length >= index + 6 {
-                    ids.Add(diagnostic.Substring(index, 6))
+                let id = Regex.Match(diagnostic, `^(?:.*\(\d+,\d+,\d+,\d+\): )?(?:error|warning|info) (GS\d+):`)
+                if id.Success {
+                    ids.Add(id.Groups[1].Value)
                 }
             }
             return ids
