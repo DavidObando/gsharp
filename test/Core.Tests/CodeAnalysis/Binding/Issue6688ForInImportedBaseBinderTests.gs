@@ -62,6 +62,29 @@ for item in Numbers() {
         Assert.Equal([]string{"Type 'Numbers' is not indexable."}, messages)
     }
 
+    /// The parameterless `GetEnumerator` is found among all overloads: a class that declares
+    /// `GetEnumerator(skip int32)` before `GetEnumerator() int32` still keeps its own pattern, and GS0116
+    /// names the class.
+    @Fact
+    func DeclaredGetEnumeratorAfterAnOverload_ReportsTheClass() {
+        let result = EmittedOracle.Evaluate(`import System.Collections.Generic
+
+class Numbers : List[int32]() {
+    func GetEnumerator(skip int32) int32 -> skip
+    func GetEnumerator() int32 -> 0
+}
+
+for item in Numbers() {
+    Console.WriteLine(item)
+}`)
+        let messages = result
+            .Diagnostics
+            .Where((d Diagnostic) -> d.Id == "GS0116")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal([]string{"Type 'Numbers' is not indexable."}, messages)
+    }
+
     /// The ambiguity check reads the imported base that the loop iterates: a base that declares two parameterless
     /// `GetEnumerator` methods reports GS0501, as the base itself does.
     @Fact

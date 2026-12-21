@@ -1465,10 +1465,12 @@ internal partial class StatementBinder {
 
     /// DeclaresParameterlessGetEnumerator reports whether the class or one of its G# bases declares a parameterless
     /// `GetEnumerator`, whatever it returns: such a class iterates by its own pattern or reports GS0116, never as its
-    /// imported base. O(h) time, h the hierarchy depth.
+    /// imported base. Every overload counts, whatever its declaration order. O(h + m²) time, h the hierarchy depth
+    /// and m the `GetEnumerator` overloads that the merge of the hierarchy compares.
     private func DeclaresParameterlessGetEnumerator(declared StructSymbol) bool {
-        return TypeMemberModel.TryGetMethodIncludingInherited(declared, "GetEnumerator", out var method) &&
-            method.Parameters.Length == 0
+        return declared.GetMethodsIncludingInherited("GetEnumerator").Any(
+            (method FunctionSymbol) -> method.Parameters.Length == 0
+        )
     }
 
     /// IsIterable reports whether an imported type has an enumerator: an `IEnumerable[T]` (which a dictionary also
