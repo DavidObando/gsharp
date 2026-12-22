@@ -44,6 +44,55 @@ class Issue3288ImpossibleExplicitConversionTests {
         Assert.Equal(coveredText, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
     }
 
+    @Theory
+    @InlineData("func f(value object) string -> cast[string]({ let n = 1\n value })")
+    @InlineData("func f(value object) int32 -> cast[int32]({ let n = 1\n value })")
+    @InlineData("import System\nfunc f(value object) IFormattable -> cast[IFormattable]({ let n = 1\n value })")
+    @InlineData("func f(value object?) string? -> cast[string?]({ let n = 1\n value })")
+    func ExplicitCast_BlockValue_UsesTheOperandConversion(source string) {
+        Assert.Empty(GetErrors(source))
+    }
+
+    @Fact
+    func ExplicitCast_BlockValue_PreservesContextualOperands() {
+        Assert.Empty(GetErrors("func f(value object) string -> cast[string]({ let n = 1\n value })"))
+        Assert.Empty(
+            GetErrors(
+                "import System\nfunc f(value int32) IFormattable -> cast[IFormattable]({ let n = 1\n \"$${value}\" })"
+            )
+        )
+        Assert.Empty(GetErrors("func f() string? -> cast[string?]({ let n = 1\n default })"))
+        Assert.Empty(GetErrors("func f() (int32) -> int32 -> cast[(int32) -> int32]({ let n = 1\n (x) -> x + n })"))
+        Assert.Empty(GetErrors("func f() (int32) -> int64 -> cast[(int32) -> int64]({ let n = 1\n (x int32) -> x })"))
+    }
+
+    @Fact
+    func ExplicitCast_IllegalBlockValue_ReportsTheSameErrorAsPlainOperand() {
+        let plain = Assert.Single(GetErrors("func f(value bool) string -> cast[string](value)"))
+        let block = Assert.Single(GetErrors("func f(value bool) string -> cast[string]({ let n = 1\n value })"))
+        Assert.Equal("GS0155", plain.Id)
+        Assert.Equal(plain.Id, block.Id)
+        Assert.Equal(plain.Message, block.Message)
+        Assert.Equal("value", block.Location.Text!!.ToString(block.Location.Span))
+    }
+
+    @Fact
+    func ExplicitCast_BlockConversionRunsBeforeCleanup() {
+        let result = CompileAndRun(`package Issue6698Cleanup
+import System
+class Source { }
+func operator explicit(value Source) string {
+    Console.Write("cast;")
+    return "ok"
+}
+Console.Write(cast[string]({ defer Console.Write("defer;")
+    Source() }))`)
+        Assert.Equal(0, result.CompileExitCode)
+        Assert.Equal(0, result.RunExitCode)
+        Assert.Equal("cast;defer;ok", result.Stdout)
+        Assert.Equal(string.Empty, result.Stderr)
+    }
+
     @Fact
     func Classifier_SeparatesParsingFromRealExplicitConversions() {
         let dayOfWeek = TypeSymbol.FromClrType(typeof(DayOfWeek))
