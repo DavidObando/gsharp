@@ -4210,6 +4210,12 @@ internal partial class ExpressionBinder {
             let rightToLeft = Conversion.Classify(right, left)
             let leftImplicit = leftToRight.IsImplicit || HasImportedUserDefinedImplicitConversion(left, right)
             let rightImplicit = rightToLeft.IsImplicit || HasImportedUserDefinedImplicitConversion(right, left)
+            // Issue #6663: when either implicit direction rebuilds an arm's value, no pairwise type is chosen;
+            // the best common type decides, which prefers a type that keeps every arm's value.
+            if (leftImplicit && RebuildsValueForCommonType(left, right)) ||
+                (rightImplicit && RebuildsValueForCommonType(right, left)) {
+                return nil
+            }
             // Identity already handled; treat IsIdentity here as implicit too.
             if leftImplicit && !rightImplicit {
                 return right
