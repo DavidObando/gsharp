@@ -1280,12 +1280,21 @@ public sealed class NullableTargetsAnalyzer : DiagnosticAnalyzer
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Sample;
 
-public static class Bridges
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class BridgesAnalyzer : DiagnosticAnalyzer
 {
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray<DiagnosticDescriptor>.Empty;
+
+    public override void Initialize(AnalysisContext context)
+    {
+    }
+
     public static Func<IOperation, SyntaxNode> Syntax() => op => op.Syntax;
 
     public static int Added(List<string> list)
@@ -1303,7 +1312,7 @@ public static class Bridges
         Assert.Contains(
             diagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
-                d.Message.Contains("op.Syntax", StringComparison.Ordinal)
+                (d.Message ?? "").Contains("op.Syntax", StringComparison.Ordinal)
         )
         let inserted = Assert.Single(
             diagnostics,
