@@ -128,7 +128,7 @@ open class Issue1026FixedEmitTests {
                 (finished Task[[][]uint8]) -> finished.Exception,
                 TaskContinuationOptions.OnlyOnFaulted
             )
-            let _ = Task.WhenAny(all, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult()
+            CompilerEventRecorder.WaitWithinHangGuard(all, "Issue1026 pipe snapshots")
         }
         for copy in copies {
             Assert.True(copy.IsCompleted)
@@ -195,7 +195,7 @@ System.Threading.Thread.Sleep(600000)`, "stalled", true)
         using let process = Process.Start(start) ?? throw InvalidOperationException("Failed to start witness")
         let capture = Task.Run[[]uint8](() -> CaptureBytes(process, stdout, stderr, 2_000))
         try {
-            Assert.Same(capture, Task.WhenAny(capture, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult())
+            CompilerEventRecorder.WaitWithinHangGuard(capture, "Issue1026 witness capture")
             let failure = Assert.Throws[InvalidOperationException](() -> capture.GetAwaiter().GetResult())
             Assert.True(process.HasExited)
             Assert.Contains("exited with code 17", failure.Message, StringComparison.Ordinal)

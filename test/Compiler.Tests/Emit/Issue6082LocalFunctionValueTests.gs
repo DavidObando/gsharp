@@ -157,6 +157,32 @@ open class Issue6082LocalFunctionValueTests {
     }
 
     @Fact
+    func RetriedReturns_DeferredReturnSnapshotsCopyOnlyTheirDelta() {
+        using let contract = CSharpFixture(`using System;
+namespace CallbackControl;
+public static class CallbackContract {
+    public static string Pick(Func<int> value, int rank) => "wrong";
+    public static string Pick(object value, long rank) => ((Func<string>)value)();
+}`, assemblyName: "Issue6082Returns", deterministic: true)
+        let entries = List[int64]()
+        for count in[]int32{64, 256, 1024} {
+            var body = "var n = -1\n"
+            for var index = 0; index < count; index++ {
+                body += "if n == $index { return { \"x$index\" } }\n"
+            }
+            body = "return CallbackContract.Pick(() -> {\n${body}return { \"42\" }\n}, 1)"
+            let counters = CompileAndRun("returns-$count", "", body, "42", true, reference: contract.AssemblyPath)
+            entries.Add(Counter(counters, "binder.deferred-return-entries"))
+            output.WriteLine("returns=$count: binder.deferred-return-entries=${entries[entries.Count - 1]}")
+        }
+        // Each target-typed return captures and restores the entries its own pass added. A full snapshot
+        // copies every return held before it, so its 4x steps grow about 16x instead of 4x.
+        let first = entries[1] - entries[0]
+        let second = entries[2] - entries[1]
+        Assert.True(first > 0 && second <= Math.Max(first, 64) * 5, string.Join(", ", entries))
+    }
+
+    @Fact
     func CapturingCallbacks_RetryCacheWorkGrowsWithWrites() {
         using let contract = CSharpFixture(`using System;
 namespace CallbackControl;

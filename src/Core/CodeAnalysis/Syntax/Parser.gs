@@ -692,7 +692,9 @@ open partial class Parser {
     }
 
     private func Peek(offset int32) SyntaxToken {
-        peeks++
+        if CompilerEventSource.Log.IsEnabled() {
+            peeks++
+        }
         let index = position + offset
         if index >= tokens.Length {
             return tokens[tokens.Length - 1]

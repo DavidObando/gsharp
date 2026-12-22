@@ -64,7 +64,10 @@ open class Issue6111ClosureChainEffectAnalysisTests {
             )
             Assert.True(code == 0, diag)
             work.Add(counters)
-            output.WriteLine("count=${count}: binder.expressions=${CounterOf(counters, "binder.expressions")}")
+            output.WriteLine(
+                "count=${count}: binder.expressions=${CounterOf(counters, "binder.expressions")} " +
+                    "binder.callable-state-entries=${CounterOf(counters, "binder.callable-state-entries")}"
+            )
             IlVerifier.Verify(outPath)
             let assembly = EmittedFixture.Load(outPath)
             let probeType = assembly.GetType("Repro.Probe", throwOnError: true)!!
@@ -75,6 +78,11 @@ open class Issue6111ClosureChainEffectAnalysisTests {
         // Pre-fix growth from 32 -> 128 was quadratic (~16x for 4x callbacks) and crashed at 512.
         // With O(1) state sharing, each counter's 128 -> 512 step stays well below 8x its 32 -> 128 step.
         Assert.True(CounterOf(work[3], "binder.expressions") > CounterOf(work[2], "binder.expressions"))
+        // Callable-state captures share persistent collections. Eager copies add every entry on each capture,
+        // so this counter's 128 -> 512 step would far exceed 8x its 32 -> 128 step.
+        Assert.True(
+            CounterOf(work[3], "binder.callable-state-entries") > CounterOf(work[2], "binder.callable-state-entries")
+        )
         let violations = List[string]()
         for name in work[3].Keys {
             let deltaSmall = CounterOf(work[2], name) - CounterOf(work[1], name)

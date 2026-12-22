@@ -4589,13 +4589,11 @@ public static class Demo {
         } finally {
             cancellation.Cancel()
             release.Set()
-            try {
-                await worker.WaitAsync(TimeSpan.FromMinutes(5))
-            } catch (error OperationCanceledException) { }
+            CompilerEventRecorder.WaitWithinHangGuard(worker, "Issue5617 ownership walk")
         }
         await Assert.ThrowsAnyAsync[OperationCanceledException](
             async func () {
-                await worker.WaitAsync(TimeSpan.FromMinutes(5))
+                await worker
             }
         )
         Assert.False(context.HasOwnershipIndex)
@@ -4847,10 +4845,7 @@ public static class Demo {
             cancellation.Cancel()
         } finally {
             release.Set()
-            Assert.Same(
-                translation,
-                Task.WhenAny(translation, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult()
-            )
+            CompilerEventRecorder.WaitWithinHangGuard(translation, "Issue5617 cancelled translation")
             context.AfterStorageComparerFactory = nil
         }
         Assert.ThrowsAny[OperationCanceledException](() -> translation.GetAwaiter().GetResult())
@@ -4909,10 +4904,7 @@ public static class Demo {
             cancellation.Cancel()
         } finally {
             release.Set()
-            Assert.Same(
-                translation,
-                Task.WhenAny(translation, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult()
-            )
+            CompilerEventRecorder.WaitWithinHangGuard(translation, "Issue5617 cancelled translation")
             context.BeforeStorageEffectBody = nil
         }
         Assert.ThrowsAny[OperationCanceledException](() -> translation.GetAwaiter().GetResult())

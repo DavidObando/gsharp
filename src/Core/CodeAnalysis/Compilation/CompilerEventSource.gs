@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Compilation
 
 import System
 import System.Diagnostics.Tracing
+import System.Runtime.CompilerServices
 
 /// ADR-0238: the compiler's `GSharp-Compiler` event source. Callers guard every write with
 /// (cref:EventSource.IsEnabled), so a process without a listener pays one field read per site.
@@ -36,6 +37,7 @@ internal sealed class CompilerEventSource : EventSource {
 
     /// Writes a counter event for a hot site that does not feed request measurements.
     @NonEvent
+    @MethodImpl(MethodImplOptions.AggressiveInlining)
     func Count(name string, amount int64 = 1) {
         if IsEnabled() {
             Counter(name, amount, CompilationMeasurements.CurrentTool)

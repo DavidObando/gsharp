@@ -22,14 +22,15 @@ The compiler has one internal `System.Diagnostics.Tracing.EventSource` named `GS
 
 `CompilationMeasurements` phases and counters write these events, so existing measurement names (`translation.*`, `lsp.model-build`) are also events. Hot sites that do not feed request measurements call `CompilerEventSource.Log.Count(name)`. The request tool is read from the `AsyncLocal` measurement request, so events written on worker tasks stay correlated with the request that started them.
 
-Every write is guarded by `IsEnabled()`. Without a listener a site costs one field read and allocates nothing. The events change no compiler output, and the type is internal, so the public API baseline does not change. Counter names are diagnostics for tests, not a compatibility contract.
+Every write is guarded by `IsEnabled()`, and so is any work that exists only to produce an event (a counter field increment, an amount computation). Without a listener a site costs one branch and allocates nothing. `CompilationMeasurements.Count` returns after one branch when no request and no listener is active. The events change no compiler output, and the type is internal, so the public API baseline does not change. Counter names are diagnostics for tests, not a compatibility contract.
 
 Tests observe the events with an in-process `EventListener` (`test/Shared/CompilerEventRecorder.gs`). They follow these rules:
 
 - Scaling tests run the same work at size N and 2N and fail when a counter grows faster than linearly (`large * 2 > small * 5 + 128`).
 - Bounded-work tests assert a constant or per-item bound on a named counter.
+- A counter must count the exact unit of work whose growth the test guards (for example, the entries a snapshot copies), not a proxy that a regression could leave unchanged. Each conversion records a mutant witness: the regression applied as a product mutant makes the test fail.
 - Process, pipe and synchronization tests assert the observable result (the timeout exception, the reaped child, the captured bytes), not how long it took.
-- A wait remains only as a hang guard of minutes. Compiler work cannot be cancelled, so an expired guard ends the test process with `Environment.FailFast`; runaway work never continues beside later tests. Elapsed times may be written to the test output, never asserted.
+- A wait remains only as a hang guard of minutes. Compiler work cannot be cancelled, so an expired guard ends the test process with `Environment.FailFast` (`RunWithinHangGuard`, or `WaitWithinHangGuard` for started work); runaway work never continues beside later tests. Elapsed times may be written to the test output, never asserted.
 - Allocation-byte growth curves and ratios are as noisy as elapsed time on shared runners, so tests assert event counts instead. An absolute allocation limit on a small fixed workload stays allowed.
 
 Built-in CLR attribute reads on shared host types are outside this event set; #6703 tracks them.

@@ -8858,10 +8858,11 @@ internal partial class StatementBinder {
             return false
         }
 
-        private func CaptureCallableState()(Normal CallableAliasState, AllEntry CallableAliasState) -> (
-            normalCallableState,
-            allEntryCallableState
-        )
+        private func CaptureCallableState()(Normal CallableAliasState, AllEntry CallableAliasState) {
+            // ADR-0238: a capture shares the two persistent states, so it copies two references, not their entries.
+            CompilerEventSource.Log.Count("binder.callable-state-entries", 2)
+            return (normalCallableState, allEntryCallableState)
+        }
 
         private func RestoreCallableState(state(Normal CallableAliasState, AllEntry CallableAliasState)) {
             normalCallableState = state.Normal
@@ -9817,6 +9818,8 @@ internal partial class StatementBinder {
                     object.ReferenceEquals(nextAliasedKeys, AliasedOrExternalKeys) {
                     return this
                 }
+                // ADR-0238: the new state shares its seven persistent collections; it copies no entries.
+                CompilerEventSource.Log.Count("binder.callable-state-entries", 7)
                 return CallableAliasState(
                     nextLiterals,
                     nextUnknown,
@@ -9974,6 +9977,10 @@ internal partial class StatementBinder {
                     }
                     if left.IsEmpty {
                         return right
+                    }
+                    if CompilerEventSource.Log.IsEnabled() {
+                        // ADR-0238: a union traverses the entries of its right operand.
+                        CompilerEventSource.Log.Count("binder.callable-state-entries", right.Count)
                     }
                     return left.Union(right)
                 }

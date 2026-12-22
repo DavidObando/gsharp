@@ -133,10 +133,21 @@ sealed class CompilerEventRecorder : EventListener {
         /// @param work The work to run.
         func RunWithinHangGuard(description string, work Action) {
             let task = Task.Run(work)
-            if !task.Wait(TimeSpan.FromMinutes(5)) {
+            WaitWithinHangGuard(task, description)
+            task.GetAwaiter().GetResult()
+        }
+
+        /// Waits for started work to finish, and stops the test process if it hangs, as
+        /// (cref:RunWithinHangGuard) does. A faulted or cancelled task returns; observe its result after.
+        /// @param task The started work.
+        /// @param description What the work does, for the failure message.
+        func WaitWithinHangGuard(task Task, description string) {
+            if !object.ReferenceEquals(
+                Task.WhenAny(task, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult(),
+                task
+            ) {
                 Environment.FailFast("$description did not finish within the 5-minute hang guard.")
             }
-            task.GetAwaiter().GetResult()
         }
 
         /// Lists the counters that grew too fast from a run of size N to a run of size 2N.

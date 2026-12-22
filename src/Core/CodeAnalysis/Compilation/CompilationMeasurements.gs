@@ -20,6 +20,7 @@ class CompilationMeasurements : IDisposable {
     /// A phase outside any request, written only to (cref:CompilerEventSource).
     private class EventPhase : IDisposable {
         private let name string
+        private var disposed bool
 
         internal init(name string) {
             this.name = name
@@ -27,6 +28,10 @@ class CompilationMeasurements : IDisposable {
         }
 
         func Dispose() {
+            if disposed {
+                return
+            }
+            disposed = true
             CompilerEventSource.Log.PhaseStop(name, string.Empty)
         }
     }
@@ -49,6 +54,7 @@ class CompilationMeasurements : IDisposable {
         this.outputPath = outputPath
         previous = current.Value
         current.Value = this
+        Interlocked.Increment(&activeRequests)
     }
 
     prop Tool string {
@@ -176,6 +182,7 @@ class CompilationMeasurements : IDisposable {
             return
         }
         disposed = true
+        Interlocked.Decrement(&activeRequests)
         current.Value = previous
         if outputPath is {} path {
             WriteJson(path)
@@ -186,6 +193,8 @@ class CompilationMeasurements : IDisposable {
         private let current AsyncLocal[CompilationMeasurements?] = AsyncLocal[CompilationMeasurements?]()
         private let disabled IDisposable = DisabledMeasurement()
         private let processOrigin int64 = Stopwatch.GetTimestamp()
+        // ADR-0238: lets (cref:Count) return after one branch when no request or listener is active.
+        private var activeRequests int32
         /// Gets whether the current request records measurements.
         prop IsEnabled bool -> current.Value != nil
 
@@ -233,6 +242,9 @@ class CompilationMeasurements : IDisposable {
 
         /// Adds a request counter and writes a (cref:CompilerEventSource) counter event when a listener is enabled.
         func Count(name string, amount int64 = 1) {
+            if Volatile.Read(&activeRequests) == 0 && !CompilerEventSource.Log.IsEnabled() {
+                return
+            }
             let owner = current.Value
             owner?.counters.AddOrUpdate[int64](
                 name,

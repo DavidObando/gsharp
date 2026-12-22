@@ -1210,8 +1210,9 @@ namespace Demo
                 return printed
             }
         )
-        // ADR-0238: hang guard only; work and allocation assertions measure cost.
-        Assert.True(translation.Wait(TimeSpan.FromMinutes(5)), "Translation hung for over 5 minutes.")
+        // ADR-0238: hang guard only; work and allocation assertions measure cost. Translation cannot be
+        // cancelled, so a runaway ends the process instead of outliving this test.
+        CompilerEventRecorder.WaitWithinHangGuard(translation, "Issue5633 translation")
         this.output.WriteLine("Translation: ${this.translationElapsedMilliseconds} ms")
         return translation.Result
     }
