@@ -63,6 +63,7 @@ partial class CSharpToGSharpTranslator {
                 this.IsWithinExpressionTreeLambda(value) {
                 return bridged
             }
+            this.ReportInsertedNullAssertion(value, targetSymbol)
             var operatorInput = targetSymbol is IParameterSymbol{ContainingSymbol: IMethodSymbol operatorMethod} &&
                 operatorMethod.MethodKind == MethodKind.Conversion
             let materializedResult = this.state.MaterializedConversionResults.ContainsKey(bridged) ||
@@ -133,6 +134,23 @@ partial class CSharpToGSharpTranslator {
                 projection
             )
             return bridged
+        }
+
+        /// Issue #6702: reports a `!!` that cs2gs inserted where the C# value has no `!`, once per
+        /// source span. The emitted code is unchanged (ADR-0115).
+        private func ReportInsertedNullAssertion(value ExpressionSyntax?, targetSymbol ISymbol?) {
+            if value == nil || this.IsWithinExpressionTreeLambda(value) {
+                return
+            }
+            let target = targetSymbol?.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) ?? "storage"
+            this.context.ReportOnce(
+                TranslationDiagnostic(
+                    CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId,
+                    "'$value' may be null where C# stores it into non-null $target without '!'; cs2gs inserts '!!', which throws if the value is null.",
+                    value.GetLocation(),
+                    TranslationSeverity.Warning
+                ){DiagnosticId = CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId}
+            )
         }
 
         private func ReportImportedNonNullBridge(
@@ -1158,6 +1176,10 @@ partial class CSharpToGSharpTranslator {
         /// generic storage (see the class remarks). A forwarded, non-fatal warning:
         /// every site goes to the app's `translate.log`.
         const GenericStoreBridgeDiagnosticId string = "CS2GS-GENERIC-STORE-BRIDGE"
+
+        /// The diagnostic id for a `!!` that cs2gs inserts where C# stores a maybe-null value into
+        /// non-null storage without a `!` (issue #6702). A forwarded, non-fatal warning.
+        const InsertedNullAssertionDiagnosticId string = "CS2GS-INSERTED-NULL-ASSERTION"
 
         /// Test access to the parameter-slot classification (the visitor is private).
         /// @param parameter The target parameter.

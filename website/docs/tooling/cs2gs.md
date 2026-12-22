@@ -173,6 +173,15 @@ fi
 exit "$status"
 ```
 
+### Inserted null assertions
+
+C# lets a maybe-null value reach non-null storage with only a compile-time warning, but G# requires `!!`. When the C# has no `!`, `cs2gs` omits the `!!` if one of these conditions is true:
+
+- Every branch of the value is non-null.
+- The value initializes a local whose G# type is inferred and which is already used as nullable. The local becomes `T?`.
+
+Otherwise, `cs2gs` inserts `!!` and reports `CS2GS-INSERTED-NULL-ASSERTION` at the value's source location. Unlike the C# program, the translated program throws if the value is null. Review each reported site. The warning is non-fatal, and the generated G# is unchanged. To fail a gate on it, check standard error for the ID, as shown in the previous section.
+
 ### Cross-project task-envelope return contracts
 
 Each project in a migration emits its own member signatures independently. A downstream consumer cannot retroactively widen an upstream source project's already-emitted non-nullable `Task` or `Task[T]` return contract.

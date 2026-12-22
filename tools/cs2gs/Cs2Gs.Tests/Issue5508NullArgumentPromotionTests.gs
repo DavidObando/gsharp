@@ -1311,6 +1311,7 @@ public static class Storage { public static string Value = ""; }
 `)
         )
         let siblings = []CSharpCompilation{a, b}
+        let reported = List[string?]()
         let Translate = func (compilation CSharpCompilation, path string) string {
             let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
             let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
@@ -1328,6 +1329,60 @@ public static class Storage { public static string Value = ""; }
         let storage = Translate(a, "StorageA.cs")
         Assert.Contains("var Value string =", storage, StringComparison.Ordinal)
         Assert.Contains("Set(value string)", storage, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func Issue6702_LinkedLocal_DirectNullSeed_InsertsNoAssertion() {
+        let reader = `
+public static class Reader {
+    public static bool Read() {
+        string copy = Storage.Value;
+        return Sinks.Check(copy);
+    }
+}`
+        let imported = Compile("S", NullableContextOptions.Enable, nil, ("Sinks.cs", `
+public static class Sinks { public static bool Check(string value) => value == null; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(imported.Emit(image).Success)
+        image.Position = 0
+        let a = Compile("A", NullableContextOptions.Enable, nil, ("Reader.cs", reader), ("StorageA.cs", `
+public static class Storage {
+    public static string Value = "";
+    public static void Clear() => Value = null!;
+}
+public static class Sinks { public static bool Check(string value) => value == null; }
+`))
+        let b = Compile(
+            "B",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Reader.cs", reader),
+            ("StorageB.cs", `
+public static class Storage { public static string Value = ""; }
+`)
+        )
+        let siblings = []CSharpCompilation{a, b}
+        let reported = List[string?]()
+        let Translate = func (compilation CSharpCompilation, path string) string {
+            let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
+            let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
+            let text = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)),
+                    context
+                )
+            )
+            reported.AddRange(context.Diagnostics.Select((d TranslationDiagnostic) -> d.DiagnosticId))
+            return text
+        }
+        let readerA = Translate(a, "Reader.cs")
+        let readerB = Translate(b, "Reader.cs")
+        let storage = Translate(a, "StorageA.cs")
+        Assert.DoesNotContain("!!", readerA, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", readerB, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", storage, StringComparison.Ordinal)
+        Assert.DoesNotContain(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, reported)
     }
 
     /// Row 31.

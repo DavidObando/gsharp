@@ -12780,7 +12780,7 @@ partial class CSharpToGSharpTranslator {
                             )
                         } else {
                             // Assert the converted result, never its null-accepting input.
-                            EnsureNonNullAssertion(conversion)
+                            this.InsertStoreNullAssertion(value, conversion, targetSymbol)
                         }
                         this.state.MaterializedConversionResults[converted!!] = conversionOperator
                         return converted
@@ -12921,7 +12921,6 @@ partial class CSharpToGSharpTranslator {
                 targetSymbol is ILocalSymbol &&
                 targetSymbol.IsConst == true ||
                 (this.IsWithinExpressionTreeLambda(value) && !emittedNilableValue) ||
-                IsInitializerOfInferredLocal(value, targetSymbol) ||
                 this.LambdaResultFeedsNullableObservedInvocation(value) || !this.TargetWillRemainNonNullableReference(
                 targetType,
                 targetSymbol,
@@ -12991,6 +12990,9 @@ partial class CSharpToGSharpTranslator {
                 !generatedPromotedValue {
                 return translated
             }
+            if this.InsertedStoreAssertionIsUnnecessary(value, targetSymbol) {
+                return translated
+            }
             let operand GExpression? = if value is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax ||
                 value is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax ||
                 value is ConditionalAccessExpressionSyntax {
@@ -12998,7 +13000,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 translated
             }
-            return EnsureNonNullAssertion(operand)
+            return this.InsertStoreNullAssertion(value, operand, targetSymbol)
         }
 
         private func TryBridgeTupleValue(
@@ -13692,6 +13694,71 @@ partial class CSharpToGSharpTranslator {
             return sb.ToString()
         }
 
+        /// Issue #6702: the one decision that drops a `!!` the C# lacks at a store. The assertion is
+        /// unnecessary when the value is non-null on every branch (gsc would call it redundant), or
+        /// when the store initializes a local whose G# type is inferred from the value.
+        private func InsertedStoreAssertionIsUnnecessary(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            targetSymbol ISymbol?
+        ) bool -> this.ValueIsNonNullOnEveryBranch(value) || this.IsInitializerOfInferredLocal(value, targetSymbol)
+
+        /// Issue #6702: a C# value with no `!` reaches non-null G# storage. The inserted `!!` keeps
+        /// the emitted contract (ADR-0115) and is reported so that every such site is visible.
+        private func InsertStoreNullAssertion(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            operand GExpression?,
+            targetSymbol ISymbol?
+        ) GExpression? {
+            let asserted = EnsureNonNullAssertion(operand)
+            if !object.ReferenceEquals(asserted, operand) {
+                this.ReportInsertedNullAssertion(value, targetSymbol)
+            }
+            return asserted
+        }
+
+        /// Whether every branch of [`value`](paramref) that reaches the store is non-null: an object,
+        /// array or collection creation, or a source conversion operator with a non-null result.
+        private func ValueIsNonNullOnEveryBranch(value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?) bool {
+            if value == nil {
+                return false
+            }
+            let pending = Stack[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            pending.Push(value)
+            while pending.Count > 0 {
+                let next = pending.Pop()
+                if this.context.SemanticModel.GetConversion(next).MethodSymbol is {} conversion {
+                    let resultType = TranslationContext.GetRawCSharpReturnType(
+                        conversion,
+                        RawRoslynTypeReason.CSharpConversionClassification
+                    )
+                    if !resultType.IsReferenceType ||
+                        IsAnnotatedNullableReference(resultType) ||
+                        conversion.DeclaringSyntaxReferences.Length == 0 ||
+                        this.ShouldPromoteToNullableReference(conversion) {
+                        return false
+                    }
+                    continue
+                }
+                switch next {
+                    case parenthesized is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax {
+                        pending.Push(parenthesized.Expression)
+                    }
+                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax {
+                        pending.Push(conditional.WhenTrue)
+                        pending.Push(conditional.WhenFalse)
+                    }
+                    case _ is BaseObjectCreationExpressionSyntax { }
+                    case _ is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax { }
+                    case _ is ImplicitArrayCreationExpressionSyntax { }
+                    case _ is CollectionExpressionSyntax { }
+                    default {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
         private func IsInitializerOfInferredLocal(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             targetSymbol ISymbol?
@@ -13704,11 +13771,19 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
+            // Issue #6702: an explicitly typed C# local whose G# declaration drops the type clause
+            // infers its type from the value too.
             return local.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax declarator &&
+                    declarator.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration &&
                     (
-                    declarator.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax and
-                        {Type: {IsVar: true}}
+                    declaration.Type.IsVar || !this.LocalDeclarationEmitsTypeClause(
+                        declaration,
+                        declarator,
+                        hasInitializer: true,
+                        localAcceptsNil: false,
+                        out _
+                    )
                 ) &&
                     declarator.Initializer?.Value is {} initializer &&
                     initializer.SyntaxTree == value!!.SyntaxTree &&
@@ -14282,7 +14357,9 @@ partial class CSharpToGSharpTranslator {
                         ) is {} parameterType &&
                             (
                             NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
-                                parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T
+                                parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T ||
+                                // Issue #6702: a parameter the translation widens to `T?`.
+                            this.ShouldPromoteToNullableReference(argParam)
                         )
                     )
                 )

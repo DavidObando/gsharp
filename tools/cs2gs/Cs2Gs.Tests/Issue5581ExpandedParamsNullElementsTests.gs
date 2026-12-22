@@ -331,11 +331,85 @@ public static class P {
                 printed string,
                 compiled ProcessRunResult
             ) -> {
+                // Issue #6702: the C# return has no `!`, so no assertion is inserted.
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
                 Assert.DoesNotContain(
                     "List[string?]",
                     printed
                 )
             })
+    }
+
+    /// Issue #6702: every branch converts through a source operator with a non-null result, so
+    /// the return needs no `!!` (gsc would report it redundant).
+    @Fact
+    func Issue6702_UserDefinedBranchConversion_InsertsNoAssertion() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) =>
+        outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+    public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1|0"
+                )
+            }, "1|0")
+    }
+
+    /// Issue #6702: an explicitly typed local whose G# declaration infers its type takes the
+    /// widened field's `string?`, so the null reaches the widened sink as it does in C#.
+    @Fact
+    func Issue6702_InferredLocalOfWidenedField_InsertsNoAssertion() {
+        WithTranslation(`
+#nullable enable
+using System;
+public static class Storage {
+    public static string Value = "";
+    public static void Clear() => Value = null!;
+}
+public static class Sinks { public static bool Check(string value) => value == null; }
+public static class P {
+    static bool Read() {
+        string copy = Storage.Value;
+        return Sinks.Check(copy);
+    }
+    public static void Main() { var before = Read(); Storage.Clear(); Console.Write(before + "|" + Read()); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "False|True"
+                )
+            }, "False|True")
     }
 
     @Fact

@@ -1085,6 +1085,27 @@ public static class C
         Assert.Contains("| result-depends-on-slot=no |", site.Message, StringComparison.Ordinal)
     }
 
+    /// Issue #6702: a `!!` that cs2gs inserts where the C# has no `!` is also reported, once, at
+    /// the value; the emitted code is unchanged.
+    @Fact
+    func InsertedNullAssertion_IsReportedAtTheValue() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+    public static int Added()
+    {
+        var list = new List<string>();
+        list.Add(Branch("x"));
+        return list.Count;
+    }
+` + MaybeNullHelper + "\n}", diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains(".Add(Branch(\"x\")!!)", printed, StringComparison.Ordinal)
+        let site = Assert.Single(sites)
+        Assert.Equal("8:18", Position(site))
+        Assert.Equal(TranslationSeverity.Warning, site.Severity)
+    }
+
     @Fact
     func DelegateInvoke_IsReported() {
         let (printed, sites) = Translate(`using System;
@@ -3289,7 +3310,8 @@ namespace Demo
         private func Translate(
             source string,
             references IReadOnlyList[MetadataReference]? = nil,
-            nullableContext NullableContextOptions = NullableContextOptions.Disable
+            nullableContext NullableContextOptions = NullableContextOptions.Disable,
+            diagnosticId string = CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )(Printed string, Sites List[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Probe.cs", source)}, references)
             Assert.True(
@@ -3307,12 +3329,7 @@ namespace Demo
             )
             let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-            let sites = context
-                .Diagnostics
-                .Where(
-                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-            )
-                .ToList()
+            let sites = context.Diagnostics.Where((d TranslationDiagnostic) -> d.DiagnosticId == diagnosticId).ToList()
             return (printed, sites)
         }
 
