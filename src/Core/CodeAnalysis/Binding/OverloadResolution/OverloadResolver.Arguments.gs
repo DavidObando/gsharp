@@ -1031,7 +1031,8 @@ internal partial class OverloadResolver {
         refKinds ImmutableArray[RefKind],
         methodName string,
         callLocation TextLocation,
-        parameters[]?ParameterInfo = nil
+        parameters[]?ParameterInfo = nil,
+        sourceParameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol])
     ) {
         if refKinds.IsDefault || refKinds.Length == 0 {
             return
@@ -1048,7 +1049,9 @@ internal partial class OverloadResolver {
             }
             if arguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = getRefKindFromModifier(refArgSyntax.RefKindModifier)
-                let defersToReadOnlyDiagnostic = explicitRefKind == RefKind.In &&
+                // A G# callee reports the explicit modifier mismatch (GS0235), as ordinary source calls do.
+                let defersToReadOnlyDiagnostic = sourceParameters.IsDefault &&
+                    explicitRefKind == RefKind.In &&
                     (rk == RefKind.Ref || rk == RefKind.Out) &&
                     RefCapabilities.IsReadOnlyStorage(arguments[i])
                 if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
@@ -1060,6 +1063,8 @@ internal partial class OverloadResolver {
                         parameters[i].Name
                     ) {
                         parameters[i].Name!!
+                    } else if !sourceParameters.IsDefault && i < sourceParameters.Length {
+                        sourceParameters[i].Name
                     } else {
                         methodName
                     }
