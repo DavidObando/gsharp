@@ -218,13 +218,17 @@ partial class CSharpToGSharpTranslator {
                 return
             }
             let calls = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Use PragmaUse)]()
+            let trees = List[Microsoft.CodeAnalysis.SyntaxTree]()
             for reference in symbol.DeclaringSyntaxReferences {
                 let isNode = reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span
-                if !mergedParts && !isNode {
+                if (!mergedParts && !isNode) || trees.Contains(reference.SyntaxTree) {
                     continue
                 }
+                trees.Add(reference.SyntaxTree)
                 for use in this.GetPragmaUses(reference.SyntaxTree) {
-                    if use.ImplicitBase && reference.Span.Contains(use.Start) {
+                    // The declaring type must match exactly: a nested class's
+                    // implicit base call lies inside this declaration's span.
+                    if use.ImplicitBase && SymbolEqualityComparer.Default.Equals(use.Owner, symbol) {
                         calls.Add((reference.SyntaxTree, use))
                     }
                 }
@@ -237,7 +241,13 @@ partial class CSharpToGSharpTranslator {
                     !(
                         typeScopeAttached &&
                             tree == node.SyntaxTree &&
-                            this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId)
+                            this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId) &&
+                            // The type keeps the annotation only when its whole
+                            // emitted scope is safe (RemoveUnmatchedSuppressions).
+                            this.IsEmittedScopeSafe(
+                                List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, node.Span)},
+                                use.EmittedId
+                            )
                     ) {
                     ids.Add(use.EmittedId)
                 }
@@ -851,6 +861,12 @@ partial class CSharpToGSharpTranslator {
             prop ImplicitBase bool {
                 get;
             }
+
+            /// The class whose implicit base-constructor call this is.
+            prop Owner ISymbol? {
+                get;
+                set;
+            }
         }
 
         private let pragmaUses Dictionary[(CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree), List[PragmaUse]] =
@@ -983,11 +999,10 @@ partial class CSharpToGSharpTranslator {
                 !symbol.InstanceConstructors.All((c IMethodSymbol) -> c.IsImplicitlyDeclared) {
                 return
             }
-            let baseConstructor = baseType
-                .InstanceConstructors
-                .Where((c IMethodSymbol) -> c.Parameters.All((p IParameterSymbol) -> p.IsOptional || p.IsParams))
-                .OrderBy((c IMethodSymbol) -> c.Parameters.Length)
-                .FirstOrDefault()
+            if !baseType.InstanceConstructors.Any((c IMethodSymbol) -> c.GetAttributes().Length > 0) {
+                return
+            }
+            let baseConstructor = this.BindImplicitBaseConstructor(tree, type)
             if baseConstructor == nil {
                 return
             }
@@ -996,7 +1011,47 @@ partial class CSharpToGSharpTranslator {
             } else {
                 type.OpenBraceToken.SpanStart
             }
+            // Roslyn reports the use over the whole declaration, from its first
+            // attribute list; C# suppresses it only if a pragma covers that start.
+            let first = uses.Count
             this.AddAttributeUses(tree, baseConstructor, TextSpan.FromBounds(type.SpanStart, end), true, uses)
+            for var i = first; i < uses.Count; i++ {
+                uses[i].Owner = symbol
+            }
+        }
+
+        // Roslyn exposes no bound body for an implicit constructor, so bind an
+        // explicit `C() : base() {}` in a copy of the tree; overload resolution
+        // is the one Roslyn performs for the implicit call.
+        private func BindImplicitBaseConstructor(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            type ClassDeclarationSyntax
+        ) IMethodSymbol? {
+            let annotation = Microsoft.CodeAnalysis.SyntaxAnnotation()
+            let constructor = SyntaxFactory
+                .ConstructorDeclaration(type.Identifier.WithoutTrivia())
+                .WithInitializer(
+                    SyntaxFactory.ConstructorInitializer(
+                        SyntaxKind.BaseConstructorInitializer,
+                        SyntaxFactory.ArgumentList()
+                    )
+                )
+                .WithBody(SyntaxFactory.Block())
+                .WithAdditionalAnnotations(annotation)
+            let root = tree.GetRoot().ReplaceNode(type, type.AddMembers(constructor))
+            let copy = tree.WithRootAndOptions(root, tree.Options)
+            let model = this.context.Compilation.ReplaceSyntaxTree(tree, copy).GetSemanticModel(copy)
+            let initializer = copy
+                .GetRoot()
+                .GetAnnotatedNodes(annotation)
+                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
+                .Single()
+                .Initializer
+            return if initializer == nil {
+                nil
+            } else {
+                model.GetSymbolInfo(initializer).Symbol as IMethodSymbol
+            }
         }
 
         private func HasSuppressedSourceDiagnostic(

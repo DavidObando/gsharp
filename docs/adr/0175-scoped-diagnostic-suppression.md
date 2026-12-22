@@ -303,6 +303,14 @@ Roslyn suppressed:
   unsuppressed uses in its other members. For a partial class, only the
   first declaring part (the part where Roslyn reports the use) gets the
   constructor. cs2gs never synthesizes the constructor in more than one part.
+  The base constructor is the one that Roslyn binds for an explicit
+  `base()` call; cs2gs does not resolve overloads itself. A use belongs
+  only to the class that declares it, not to an enclosing class. The use
+  starts where Roslyn reports it: at the start of the declaration,
+  attribute lists included. A pragma after `[Serializable]` therefore
+  does not suppress it in C#, and the G# warning also stays visible. The
+  type annotation replaces the constructor annotation only when the type
+  keeps that annotation under the widening-safety rule.
 - **One inventory.** The translator makes one list of uses for each syntax
   tree. Each entry has its exact use site, the C# ID, the emitted G# ID,
   and whether the C# source disabled it. The entries come from the Roslyn

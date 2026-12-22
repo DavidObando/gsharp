@@ -1204,6 +1204,110 @@ public class Hidden : Base
         Assert.True(diagnostics.Count == 0, output)
     }
 
+    // Issue #6641: a nested class's suppressed implicit base call belongs to
+    // the nested class only, not to the enclosing one.
+    @Fact
+    func ImplicitBaseConstructor_NestedClassUseStaysOnTheNestedClass() {
+        let source = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+public class Outer
+{
+#pragma warning disable CS0618
+    public class Inner : Base { }
+#pragma warning restore CS0618
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        // Only Base and Inner have constructors; Outer gets none synthesized.
+        Assert.True(output.Split("init()").Length == 3, output)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6641: when a conflicting use removes the type annotation, the
+    // implicit base call still gets the constructor annotation.
+    @Fact
+    func ImplicitBaseConstructor_FallsBackToTheConstructorWhenTheTypeIsUnsafe() {
+        let source = `
+using System;
+public class Base
+{
+    [Obsolete("base", DiagnosticId = "BASE001")] public Base() {}
+    [Obsolete("m", true, DiagnosticId = "BASE001")] public static void M() {}
+}
+#pragma warning disable BASE001
+public class C : Base
+{
+    public void Use() { Base.M(); }
+}
+#pragma warning restore BASE001
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains("@SuppressDiagnostic(\"BASE001\")", output, StringComparison.Ordinal)
+        // Only the obsolete error stays: an error is never suppressed.
+        Assert.True(
+            diagnostics.Count == 1 && diagnostics[0].Id == "BASE001" && diagnostics[0].IsError,
+            output + "\n" + string.Join("\n", diagnostics)
+        )
+    }
+
+    // Issue #6641: the base constructor is the one Roslyn binds; a normal-form
+    // optional overload beats an expanded `params` one declared before it.
+    @Fact
+    func ImplicitBaseConstructor_UsesTheOverloadRoslynBinds() {
+        let source = `
+using System;
+public class Base
+{
+    [Obsolete("p", DiagnosticId = "PARAMS001")] public Base(params int[] xs) {}
+    [Obsolete("o", DiagnosticId = "OPT001")] public Base(int x = 0) {}
+}
+#pragma warning disable OPT001
+public class C : Base
+#pragma warning restore OPT001
+{
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains("@SuppressDiagnostic(\"OPT001\")", output, StringComparison.Ordinal)
+        Assert.True(diagnostics.Count == 0, output + "\n" + string.Join("\n", diagnostics))
+    }
+
+    // Issue #6641: Roslyn reports the implicit base call at the start of the
+    // declaration, attribute lists included, so a pragma after `[Serializable]`
+    // does not suppress it in C#; the G# warning must stay visible too.
+    @Fact
+    func ImplicitBaseConstructor_PragmaAfterAttributesKeepsTheWarning() {
+        let source = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+[Serializable]
+#pragma warning disable CS0618
+public class C : Base
+#pragma warning restore CS0618
+{
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+        Assert.True(diagnostics.Count == 1 && diagnostics[0].Id == "GS0204", output + "\n" + string.Join("\n", diagnostics))
+    }
+
     // Issue #6665: a property use calls the accessor whose attributes it reads.
     @Fact
     func AnnotatedGetter_IsTrackedByThePragma() {
