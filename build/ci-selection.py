@@ -339,6 +339,10 @@ def main():
         pr = payload["pull_request"]
         paths = changed_paths(pr["base"]["sha"], pr["head"]["sha"])
     plan = select(paths, event)
+    # The per-path reasons go only to the summary. Jobs read the plan from environment
+    # variables, and Linux limits one variable to 128 KiB: a repository-wide change would
+    # make the job fail to start.
+    reasons = plan.pop("reasons")
     encoded = json.dumps(plan, separators=(",", ":"))
     with open(os.environ["GITHUB_OUTPUT"], "a") as handle:
         handle.write(f"plan={encoded}\n")
@@ -348,7 +352,7 @@ def main():
         handle.write(f"Build jobs: `{', '.join(plan['jobs'])}`\n\n")
         handle.write(f"Docs jobs: `{', '.join(plan['docs_jobs'])}`\n\n")
         handle.write(f"Test projects: `{plan['projects']}`\n\n")
-        for path, reason in plan["reasons"].items():
+        for path, reason in reasons.items():
             handle.write(f"- `{path}`: {reason}\n")
         if plan["unknown_suites"]:
             handle.write(f"\nUnclassified test projects require full validation: {plan['unknown_suites']}\n")
