@@ -270,7 +270,11 @@ internal class MemberLookup {
             var isApplicable = !hasRequiredOmitted
             if indexArg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    parameterRefKind,
+                    explicitRefKind
+                ) &&
+                    !(explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)) {
                     isApplicable = false
                 }
             }
@@ -286,7 +290,9 @@ internal class MemberLookup {
                 result.Add((property, synthetic, isApplicable))
                 continue
             }
-            if isApplicable && parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+            if isApplicable && parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(
+                parameterRefKind
+            ) {
                 isApplicable = false
             }
             if isApplicable &&
@@ -413,9 +419,13 @@ internal class MemberLookup {
                     let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[paramIndex])
                     if boundArguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None &&
-                            explicitRefKind != parameterRefKind &&
-                            !(explicitRefKind == RefKind.Ref && parameterRefKind == RefKind.In) {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            parameterRefKind,
+                            explicitRefKind
+                        ) &&
+                            !(
+                            explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)
+                        ) {
                             candidateApplicable = false
                             break
                         }
@@ -433,7 +443,7 @@ internal class MemberLookup {
                         parameterTypes.Add(parameterType)
                         continue
                     }
-                    if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                    if parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) {
                         candidateApplicable = false
                         break
                     }
@@ -5776,7 +5786,10 @@ internal class MemberLookup {
                 let clrParamType = clrParams[i].ParameterType
                 let gsParam = callable[i]
                 if clrParamType.IsByRef {
-                    if gsParam.RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        gsParam.RefKind,
+                        RefCapabilities.GetParameterRefKind(clrParams[i])
+                    ) ||
                         !ParameterTypeMatchesSubstituted(
                         gsParam.Type,
                         clrParamType.GetElementType(),
@@ -6078,8 +6091,9 @@ internal class MemberLookup {
                 } else {
                     openParameter.ParameterType
                 }
-                if openParameterType == nil || property.Parameters[i].RefKind != RefCapabilities.GetParameterRefKind(
-                    openParameter
+                if openParameterType == nil || !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    property.Parameters[i].RefKind,
+                    RefCapabilities.GetParameterRefKind(openParameter)
                 ) ||
                     !ParameterTypeMatchesSubstituted(property.Parameters[i].Type, openParameterType, symbolicArgs) {
                     return false

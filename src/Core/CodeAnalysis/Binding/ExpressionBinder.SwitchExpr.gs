@@ -765,7 +765,7 @@ internal partial class ExpressionBinder {
                 } else {
                     RefKind.None
                 }
-                if sourceRefKind != targetRefKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(sourceRefKind, targetRefKind) {
                     return false
                 }
                 if sourceRefKind != RefKind.None {

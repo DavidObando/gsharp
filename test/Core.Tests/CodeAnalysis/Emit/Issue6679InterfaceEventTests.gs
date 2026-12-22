@@ -30,6 +30,23 @@ public interface I {
         Assert.NotNull(ev.RemoveMethod!!.GetMethodBody())
     }
 
+    @Theory
+    @InlineData("")
+    @InlineData("{ add { } remove { } }")
+    func MethodPseudoAttributesApplyToBothAccessorShapes(accessors string) {
+        let asm = Compile(
+            "import System\nimport System.Runtime.InteropServices\npublic interface I { @method:PreserveSig event Changed Action " +
+                accessors +
+                " }",
+            "Issue6679Pseudo"
+        )
+        let ev = asm.GetTypes().Single((t Type) -> t.Name == "I").GetEvent("Changed")!!
+        for method in[]MethodInfo{ev.AddMethod!!, ev.RemoveMethod!!} {
+            Assert.True((method.GetMethodImplementationFlags() & MethodImplAttributes.PreserveSig) != 0)
+            Assert.Equal(accessors.Length == 0, method.IsAbstract)
+        }
+    }
+
     @Fact
     func DefaultAccessorsDispatchThroughInterface() {
         let asm = Compile(`import System

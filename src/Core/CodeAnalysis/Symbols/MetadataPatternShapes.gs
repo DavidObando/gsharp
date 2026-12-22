@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import System
 import System.Collections.Generic
@@ -1073,7 +1074,7 @@ internal shared class MetadataPatternShapes {
                 }
                 var allOut = true
                 for p in sig.Parameters {
-                    if !p.IsOut || MetadataModifiers.Strip(p.Type) is not ByRefTypeSymbol {
+                    if DeclarationBinderHandleQueries.GetMetadataParameterRefKind(p) != RefKind.Out {
                         allOut = false
                         break
                     }

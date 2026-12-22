@@ -976,7 +976,7 @@ internal shared class MetadataOverrideSlots {
             } else {
                 ExtractParameterRefKind(set, derivedParam)
             }
-            if baseRefKind != derivedRefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(baseRefKind, derivedRefKind) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.ParameterRefKindMismatch,
                     "Parameter ${i} ref kind mismatch: expected ${baseRefKind}, got ${derivedRefKind}."
@@ -1129,9 +1129,9 @@ internal shared class MetadataOverrideSlots {
             )
         }
         for var i = 0; i < ifaceSig.Parameters.Length; i++ {
-            if ExtractParameterRefKind(set, ifaceSig.Parameters[i]) != ExtractParameterRefKind(
-                set,
-                candSig.Parameters[i]
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                ExtractParameterRefKind(set, ifaceSig.Parameters[i]),
+                ExtractParameterRefKind(set, candSig.Parameters[i])
             ) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.ParameterRefKindMismatch,
@@ -3220,19 +3220,8 @@ internal shared class MetadataOverrideSlots {
         return builder.MoveToImmutable()
     }
 
-    private func ExtractParameterRefKind(set ReferenceImageSet, parameter MetadataParameter) RefKind {
-        let stripped = MetadataModifiers.Strip(parameter.Type)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut {
-            return RefKind.Out
-        }
-        if parameter.IsIn || HasInModifier(set, parameter.Type) {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    private func ExtractParameterRefKind(set ReferenceImageSet, parameter MetadataParameter) RefKind ->
+    DeclarationBinderHandleQueries.GetMetadataParameterRefKind(parameter)
 
     private func ExtractReturnRefKind(set ReferenceImageSet, returnType TypeSymbol) RefKind {
         let stripped = MetadataModifiers.Strip(returnType)
