@@ -182,10 +182,22 @@ class EnumCase : GNode {
     /// @param payloadParameters The optional payload parameters.
     /// @param explicitValue The explicit int32 constant value (issue #1912), when the source C#
     /// case has one and it differs from the default sequential ordinal.
-    init(name string, payloadParameters IReadOnlyList[Parameter]? = nil, explicitValue int32? = nil) {
+    /// @param attributes The case attributes (issue #6638).
+    init(
+        name string,
+        payloadParameters IReadOnlyList[Parameter]? = nil,
+        explicitValue int32? = nil,
+        attributes IReadOnlyList[AttributeUse]? = nil
+    ) {
         Name = name
         PayloadParameters = payloadParameters ?? List[Parameter]()
         ExplicitValue = explicitValue
+        Attributes = attributes ?? List[AttributeUse]()
+    }
+
+    /// Gets the case attributes.
+    prop Attributes IReadOnlyList[AttributeUse] {
+        get;
     }
 
     /// Gets the case name.
