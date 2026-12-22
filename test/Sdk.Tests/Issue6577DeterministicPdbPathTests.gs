@@ -36,9 +36,14 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     }
 
     func Dispose() {
-        if Directory.Exists(this.root) {
-            Directory.Delete(this.root, recursive: true)
+        if !Directory.Exists(this.root) {
+            return
         }
+        // Git writes object files read-only, and Directory.Delete does not remove them on Windows.
+        for file in Directory.EnumerateFiles(this.root, "*", SearchOption.AllDirectories) {
+            File.SetAttributes(file, FileAttributes.Normal)
+        }
+        Directory.Delete(this.root, recursive: true)
     }
 
     @Fact
