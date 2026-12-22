@@ -256,7 +256,13 @@ shared class GSharpFormatter {
                         // The arguments of a grouped prefix nest only when that prefix breaks at its dots.
                         if ShouldGroupMemberCallPrefix(index, close) && segment.Count > 0 {
                             let prefix = GroupMemberCallPrefix(output, segment, operandSeparators)
-                            segment.Add(Doc.NestIfBroken(prefix, 4, delimited))
+                            segment.Add(
+                                if LinkChain(current) is {} chain && Breaks(chain) {
+                                    Doc.NestIfBroken(prefix, 4, delimited)
+                                } else {
+                                    delimited
+                                }
+                            )
                         } else if ShouldNestLinkArguments(index, close) {
                             segment.Add(Doc.Nest(4, delimited))
                         } else {
