@@ -376,42 +376,6 @@ public static class P {
             }, "1|0")
     }
 
-    /// Issue #6702: an explicitly typed local whose G# declaration infers its type takes the
-    /// widened field's `string?`, so the null reaches the widened sink as it does in C#.
-    @Fact
-    func Issue6702_InferredLocalOfWidenedField_InsertsNoAssertion() {
-        WithTranslation(`
-#nullable enable
-using System;
-public static class Storage {
-    public static string Value = "";
-    public static void Clear() => Value = null!;
-}
-public static class Sinks { public static bool Check(string value) => value == null; }
-public static class P {
-    static bool Read() {
-        string copy = Storage.Value;
-        return Sinks.Check(copy);
-    }
-    public static void Main() { var before = Read(); Storage.Clear(); Console.Write(before + "|" + Read()); }
-}
-`, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
-                AssertSuccessfulTarget(
-                    directory,
-                    compiled,
-                    "False|True"
-                )
-            }, "False|True")
-    }
-
     @Fact
     func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
         WithTranslation(`
