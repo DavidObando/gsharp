@@ -427,7 +427,7 @@ public class Derived : Base {
     }
 
     @Fact
-    func CrossProjectMetadataReference_PinsTheImportedBase() {
+    func CrossProjectMetadataReference_PromotesSourceOwnedBase() {
         let library = Compile("Library", NullableContextOptions.Enable, nil, ("Base.cs", `
 public class Base { public virtual bool Accept(string parent) => true; }
 `))
@@ -456,8 +456,8 @@ public class Derived : Base {
             .OfType[IMethodSymbol]()
             .Single()
             .Parameters[0]
-        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
-        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
     }
 
     @Fact
@@ -1812,6 +1812,47 @@ namespace Demo
             context
         )
         Assert.Contains("parent Frame?", GSharpPrinter.Print(unit))
+    }
+
+    @Fact
+    func MetadataReferenceToMigratedInterface_DoesNotPinNullableProperty() {
+        let contracts = Compile("Contracts", NullableContextOptions.Disable, nil, ("Contracts.cs", `
+public interface IBookMeta { string Author { get; } }
+`))
+        using let image = System.IO.MemoryStream()
+        Assert.True(contracts.Emit(image).Success)
+        image.Position = 0
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Disable,
+            MetadataReference.CreateFromStream(image),
+            ("Entities.cs", `
+public class Book : IBookMeta {
+    public Book Meta { get; set; }
+    public string Author => Meta?.Author;
+}
+public static class Usage {
+    public static string Read(IBookMeta value) => value.Author;
+    public static string Run() => Read(null);
+}
+`)
+        )
+        Assert.DoesNotContain(
+            consumer.GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+        )
+        let tree = consumer.SyntaxTrees.Single()
+        let model = consumer.GetSemanticModel(tree)
+        let context = TranslationContext(consumer, model, tree.FilePath, []CSharpCompilation{contracts, consumer})
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), context)
+        )
+        Assert.Contains("prop Author string? -> Meta?.Author", printed)
+        let importedContext = TranslationContext(consumer, model, tree.FilePath)
+        let imported = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), importedContext)
+        )
+        Assert.Contains("prop Author string -> Meta?.Author", imported)
     }
 
     private func Compile(
