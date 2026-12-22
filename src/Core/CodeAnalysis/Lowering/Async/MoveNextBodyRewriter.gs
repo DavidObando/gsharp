@@ -79,10 +79,8 @@ shared class MoveNextBodyRewriter {
             allLocals.Add(cachedStateLocal)
             let builderInfo = plan.StateMachine.BuilderInfo
             if builderInfo.ResultType != nil && !builderInfo.ResultType.IsSameAs(typeof(Void)) {
-                let resultType = plan.StateMachine.ResultTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    builderInfo.ResultType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let resultType = plan.StateMachine.ResultTypeSymbol ??
+                    TypeSymbol.FromClrTypeWithoutNullability(builderInfo.ResultType, NullabilityFreeReason.EmitShape)
                 this.retValLocal = LocalVariableSymbol("<>retVal", isReadOnly: false, resultType)
                 allLocals.Add(retValLocal!!)
             }
@@ -487,9 +485,8 @@ shared class MoveNextBodyRewriter {
                     )
                     return BoundBlockExpression(nil, ImmutableArray.Create[BoundStatement](decl), newAssign)
                 }
-                if rewrittenTargetExpression != node.TargetExpression || !rewrittenIndices.SequenceEqual(
-                    node.Indices
-                ) ||
+                if rewrittenTargetExpression != node.TargetExpression ||
+                    !rewrittenIndices.SequenceEqual(node.Indices) ||
                     rewrittenValue != node.Value {
                     // Preserve the node's form (see #3333): the expression-target
                     // form carries no Target.
@@ -635,9 +632,9 @@ shared class MoveNextBodyRewriter {
                                 let patchedFilter = if existingFilter is BoundBlockExpression existingBlock {
                                     BoundBlockExpression(
                                         nil,
-                                        ImmutableArray.Create[BoundStatement](copyToField).AddRange(
-                                            existingBlock.Statements
-                                        ),
+                                        ImmutableArray
+                                            .Create[BoundStatement](copyToField)
+                                            .AddRange(existingBlock.Statements),
                                         existingBlock.Expression
                                     )
                                 } else {

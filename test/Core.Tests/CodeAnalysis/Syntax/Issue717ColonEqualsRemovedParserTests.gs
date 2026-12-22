@@ -257,7 +257,7 @@ func main() {
     shared {
         private const DiagnosticId string = "GS0305"
 
-        private func ColonEqualsDiagnostics(source string)[]Diagnostic {
+        private func ColonEqualsDiagnostics(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(source)
             return tree.Diagnostics.Where((d Diagnostic) -> d.Id == DiagnosticId).ToArray()
         }

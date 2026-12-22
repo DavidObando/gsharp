@@ -79,10 +79,8 @@ Console.WriteLine("hi")
         let result = compilation.Emit(peStream)
         Assert.True(
             result.Success,
-            "non-async compilation must still succeed: " + string.Join(
-                "; ",
-                result.Diagnostics.Select((d Diagnostic) -> d.Message)
-            )
+            "non-async compilation must still succeed: " +
+                string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
         )
     }
 

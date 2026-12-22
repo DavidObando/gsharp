@@ -44,7 +44,7 @@ open class Issue3813InheritedProtectedSetterTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func InheritedProtectedSetter_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func InheritedProtectedSetter_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3813_").FullName
         try {
             let outPath = CompileOrThrow(tempDir, name, source)

@@ -227,7 +227,7 @@ class C {
     }
 
     shared {
-        private func EmitErrors(source string)[]Diagnostic {
+        private func EmitErrors(source string) []Diagnostic {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
             using let output = MemoryStream()
             let emit = compilation.Emit(output)

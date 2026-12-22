@@ -210,14 +210,14 @@ open class WorkerProtocolToolIdentityTests : IDisposable {
         let tasks = Enumerable
             .Range(0, 8)
             .Select(
-            (_ int32) -> Task.Run(
-                () -> {
-                    for var i = 0; i < 20; i++ {
-                        results.Add(WorkerProtocol.ToolIdentity(toolPath))
+                (_ int32) -> Task.Run(
+                    () -> {
+                        for var i = 0; i < 20; i++ {
+                            results.Add(WorkerProtocol.ToolIdentity(toolPath))
+                        }
                     }
-                }
+                )
             )
-        )
             .ToArray()
         await Task.WhenAll(tasks)
 

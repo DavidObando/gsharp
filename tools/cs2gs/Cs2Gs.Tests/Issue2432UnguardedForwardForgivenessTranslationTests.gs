@@ -431,9 +431,8 @@ namespace Demo
             "Cs2Gs.Issue2432.EnabledInMemory",
             []SyntaxTree{tree},
             CSharpProjectLoader.RuntimeReferences(),
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithAllowUnsafe(true)
         )
         Assert.DoesNotContain(compilation.GetDiagnostics(), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)

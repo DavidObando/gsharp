@@ -181,7 +181,7 @@ var z = Bad[int32]("42")`
 
     shared {
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 return TrustedPlatformAssemblies().ToArray()
             }
         )
@@ -286,7 +286,7 @@ stderr:
             }
         }
 
-        private func BuildCompilerArgs(outPath string, srcPath string)[]string {
+        private func BuildCompilerArgs(outPath string, srcPath string) []string {
             let args = List[string]{"/out:" + outPath, "/target:exe", "/targetframework:net10.0"}
             args.AddRange(BclReferences.Value.Select((reference string) -> ("/reference:" + reference)))
             args.Add(srcPath)

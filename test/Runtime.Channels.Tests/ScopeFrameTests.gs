@@ -28,7 +28,7 @@ open class ScopeFrameTests {
         let frame = ScopeFrame.Enter(Context.None)
         Spawn(
             frame,
-            async func () ValueTask {
+            async func() ValueTask {
                 await Task.Yield()
             }
         )
@@ -200,7 +200,8 @@ open class ScopeFrameTests {
     }
 
     shared {
-        private func Spawn(frame ScopeFrame, body() -> ValueTask) -> ScopeFrameTests.DelegateWorkItem(frame, body)
+        private func Spawn(frame ScopeFrame, body() -> ValueTask) -> ScopeFrameTests
+            .DelegateWorkItem(frame, body)
             .Start()
     }
 }

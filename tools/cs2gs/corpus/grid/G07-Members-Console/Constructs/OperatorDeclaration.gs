@@ -59,63 +59,63 @@ shared class OperatorDeclarationFixture {
         Console.WriteLine(
             "OperatorDeclaration: equal=" +
                 (
-                if eight == Money(800) {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if eight == Money(800) {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine(
             "OperatorDeclaration: not-equal=" +
                 (
-                if five != three {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if five != three {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine(
             "OperatorDeclaration: less=" +
                 (
-                if three < five {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if three < five {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine(
             "OperatorDeclaration: greater=" +
                 (
-                if three > five {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if three > five {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         let boxedEight object = eight
         Console.WriteLine(
             "OperatorDeclaration: equals-override=" +
                 (
-                if boxedEight.Equals(Money(800)) {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if boxedEight.Equals(Money(800)) {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine(
             "OperatorDeclaration: equals-override-mismatch=" +
                 (
-                if boxedEight.Equals("not money") {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if boxedEight.Equals("not money") {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
     }
 }

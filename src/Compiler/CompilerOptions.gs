@@ -65,7 +65,8 @@ internal shared class CompilerOptions {
             "+",
             "-"
         )
-            .WithOptionalValue().WithAliases("platformnilchecks"),
+            .WithOptionalValue()
+            .WithAliases("platformnilchecks"),
         TextOption("nowarn", "<ids>", "Suppress the given diagnostic IDs (comma/semicolon separated)."),
         TextOption("warnaserror", "<ids>", "Treat warnings as errors, globally or for specific IDs.").WithPlusMinus(),
         BooleanOption("optimize", "Enable/disable JIT optimization (default: enabled)."),

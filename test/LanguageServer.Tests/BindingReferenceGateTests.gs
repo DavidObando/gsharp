@@ -26,10 +26,8 @@ open class BindingReferenceGateTests {
         let unexpected = referenced.Where((name string) -> !Allowed.Contains(name)).ToArray()
         Assert.True(
             unexpected.Length == 0,
-            "GSharp.LanguageServer.dll references binding types that are not on the allowance list: " + string.Join(
-                ", ",
-                unexpected
-            )
+            "GSharp.LanguageServer.dll references binding types that are not on the allowance list: " +
+                string.Join(", ", unexpected)
         )
     }
 
@@ -42,10 +40,8 @@ open class BindingReferenceGateTests {
             .ToArray()
         Assert.True(
             stale.Length == 0,
-            "Remove these types from the allowance list; the server no longer references them: " + string.Join(
-                ", ",
-                stale
-            )
+            "Remove these types from the allowance list; the server no longer references them: " +
+                string.Join(", ", stale)
         )
     }
 

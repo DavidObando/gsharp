@@ -134,9 +134,9 @@ func Reify[T]() {
     let value = Box[Owner[chan[T]].Payload[string]]()
 }`
         let tree = SyntaxTree.Parse(SourceText.From(Source, "issue3255.gs"))
-        let channel = Descendants(tree.Root).OfType[TypeClauseSyntax]().Single(
-            (type TypeClauseSyntax) -> type.IsChannel
-        )
+        let channel = Descendants(tree.Root)
+            .OfType[TypeClauseSyntax]()
+            .Single((type TypeClauseSyntax) -> type.IsChannel)
         let exception = EmitDiagnosticException("channel type failure", channel, ArgumentNullException("key"))
         let diagnostic = Compilation.CreateInternalErrorDiagnostic(exception)
         Assert.Equal("GS9998", diagnostic.Id)

@@ -265,12 +265,12 @@ open class Issue3668ShardedValidationTests {
                 .GetProperty("stages")
                 .EnumerateArray()
                 .Select(
-                (s JsonElement, index int32) -> if index == 0 {
-                    "passed_or_failed"
-                } else {
-                    s.GetProperty("status").GetString()!!
-                }
-            )
+                    (s JsonElement, index int32) -> if index == 0 {
+                        "passed_or_failed"
+                    } else {
+                        s.GetProperty("status").GetString()!!
+                    }
+                )
                 .ToArray()
         )
         Assert.False(merged.RootElement.GetProperty("succeeded").GetBoolean())

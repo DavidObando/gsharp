@@ -8,7 +8,7 @@ package GSharp.Samples.SlicePattern
 
 import System
 
-func classify(xs[]int32) {
+func classify(xs []int32) {
     switch xs {
         case [1, .., 3] {
             Console.WriteLine("bookend")
@@ -19,7 +19,7 @@ func classify(xs[]int32) {
     }
 }
 
-func ends(xs[]int32) {
+func ends(xs []int32) {
     switch xs {
         case [.., l is int32] {
             Console.WriteLine("last=${l}")
@@ -33,7 +33,7 @@ func ends(xs[]int32) {
     }
 }
 
-func heads(xs[]int32) {
+func heads(xs []int32) {
     switch xs {
         case [f is int32, ..] {
             Console.WriteLine("first=${f}")
@@ -44,7 +44,7 @@ func heads(xs[]int32) {
     }
 }
 
-func middle(xs[]int32) {
+func middle(xs []int32) {
     switch xs {
         case [f is int32, .. rest, l is int32] {
             Console.WriteLine("first=${f} last=${l} restLen=${rest.Length}")

@@ -93,9 +93,8 @@ class ConstructInventory {
             if needsIssue && !IsIssueLink(entry.Issue) {
                 errors.Add("$kind: status/rationale requires a github.com/DavidObando/gsharp issue link.")
             }
-            if !string.IsNullOrEmpty(entry.Fixture) && !File.Exists(
-                Path.Combine(repoRoot, entry.Fixture.Replace('/', Path.DirectorySeparatorChar))
-            ) {
+            if !string.IsNullOrEmpty(entry.Fixture) &&
+                !File.Exists(Path.Combine(repoRoot, entry.Fixture.Replace('/', Path.DirectorySeparatorChar))) {
                 errors.Add("$kind: fixture '${entry.Fixture}' does not exist.")
             }
         }
@@ -175,10 +174,8 @@ class ConstructInventory {
         /// @param value The candidate link.
         /// @returns `true` when it is an issue link.
         private func IsIssueLink(value string) bool {
-            return !string.IsNullOrEmpty(value) && value.StartsWith(
-                "https://github.com/DavidObando/gsharp/issues/",
-                StringComparison.Ordinal
-            )
+            return !string.IsNullOrEmpty(value) &&
+                value.StartsWith("https://github.com/DavidObando/gsharp/issues/", StringComparison.Ordinal)
         }
     }
 }

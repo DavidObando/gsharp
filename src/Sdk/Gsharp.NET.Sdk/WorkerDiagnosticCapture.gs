@@ -48,7 +48,7 @@ internal class WorkerDiagnosticCapture : IDisposable {
         if !ready.Wait(30000, cancellation) {
             throw IOException("Worker inherited diagnostic stream did not reach its completion fence.")
         }
-        var captured[]string
+        var captured []string
         lock gate {
             if failure is {} error {
                 throw IOException("Worker inherited diagnostic stream failed: ${error.Message}", error)
@@ -65,7 +65,7 @@ internal class WorkerDiagnosticCapture : IDisposable {
 
     internal func DrainFailure(report(string) -> void) {
         reader.Join(1000)
-        var captured[]string
+        var captured []string
         lock gate {
             if line.Length > 0 {
                 lines.Add(line.ToString())

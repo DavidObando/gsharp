@@ -27,7 +27,7 @@ open class Issue2922FixedSwitchIlTests {
         name string,
         source string,
         expectedOutput string,
-        ignoredVerificationErrors[]string
+        ignoredVerificationErrors []string
     ) {
         using let program = Compile(name, source)
         IlVerifier.Verify(

@@ -124,12 +124,12 @@ class BoundMethodGroupExpression : BoundMethodReferenceOperationExpression {
     /// ```
     override prop Method Symbol? -> Function ??
         (
-        if Candidates.IsDefaultOrEmpty {
-            default(FunctionSymbol?)
-        } else {
-            Candidates[0]
-        }
-    )
+            if Candidates.IsDefaultOrEmpty {
+                default(FunctionSymbol?)
+            } else {
+                Candidates[0]
+            }
+        )
 
     /// ```xmldoc
     /// <inheritdoc />

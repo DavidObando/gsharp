@@ -29,7 +29,8 @@ open class MetadataUpdateHandlerInvokerTests {
         let reports = List[string]()
         let invoker = MetadataUpdateHandlerInvoker((message string) -> reports.Add(message))
         let updatedTypes = []Type{typeof(string), typeof(int32)}
-        invoker.GetUpdateHandlerActions([]Type{typeof(Issue4960FirstHandler), typeof(Issue4960SecondHandler)})
+        invoker
+            .GetUpdateHandlerActions([]Type{typeof(Issue4960FirstHandler), typeof(Issue4960SecondHandler)})
             .MetadataUpdated(updatedTypes)
         Assert.Equal(
             []string{
@@ -40,7 +41,7 @@ open class MetadataUpdateHandlerInvokerTests {
             },
             Issue4960HandlerLog.Entries.ToArray()
         )
-        Assert.All(Issue4960HandlerLog.ReceivedTypes, (received[]?Type) -> Assert.Same(updatedTypes, received))
+        Assert.All(Issue4960HandlerLog.ReceivedTypes, (received []?Type) -> Assert.Same(updatedTypes, received))
         Assert.Equal(4, Issue4960HandlerLog.ReceivedTypes.Count)
         Assert.Empty(reports)
     }
@@ -50,7 +51,8 @@ open class MetadataUpdateHandlerInvokerTests {
         Issue4960HandlerLog.Reset()
         let reports = List[string]()
         let invoker = MetadataUpdateHandlerInvoker((message string) -> reports.Add(message))
-        invoker.GetUpdateHandlerActions([]Type{typeof(Issue4960ThrowingHandler), typeof(Issue4960FirstHandler)})
+        invoker
+            .GetUpdateHandlerActions([]Type{typeof(Issue4960ThrowingHandler), typeof(Issue4960FirstHandler)})
             .MetadataUpdated(Type.EmptyTypes)
         Assert.Equal(
             []string{
@@ -204,12 +206,13 @@ open class MetadataUpdateHandlerInvokerTests {
         // handler first.
         let testAssembly = typeof(Issue4960RegisteredHandler).Assembly
         let coreLibrary = typeof(object).Assembly
-        let assemblies = []Assembly{testAssembly}.Concat(
-            AppDomain
-                .CurrentDomain
-                .GetAssemblies()
-                .Where((assembly Assembly) -> !object.ReferenceEquals(assembly, testAssembly))
-        )
+        let assemblies = []Assembly{testAssembly}
+            .Concat(
+                AppDomain
+                    .CurrentDomain
+                    .GetAssemblies()
+                    .Where((assembly Assembly) -> !object.ReferenceEquals(assembly, testAssembly))
+            )
             .ToArray()
         let sorted = MetadataUpdateHandlerInvoker.TopologicalSort(assemblies)
         // Assemblies are matched by simple name, as dotnet watch does, so a
@@ -311,7 +314,7 @@ internal class LateHandler {
 
 internal class Issue4960LibraryCompiler {
     shared {
-        func EmitLibrary(assemblyName string, source string)[]uint8 {
+        func EmitLibrary(assemblyName string, source string) []uint8 {
             let compilation = Compilation(SyntaxTree.Parse(source)){
                 AssemblyName = assemblyName,
                 IsLibrary = true,
@@ -347,7 +350,7 @@ internal class Issue4960HandlerLog {
             ReceivedTypes.Clear()
         }
 
-        func Record(handler string, phase string, updatedTypes[]?Type) {
+        func Record(handler string, phase string, updatedTypes []?Type) {
             ReceivedTypes.Add(updatedTypes)
             let names = if updatedTypes == nil {
                 "<nil>"
@@ -361,11 +364,11 @@ internal class Issue4960HandlerLog {
 
 internal class Issue4960FirstHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Record("first", "ClearCache", updatedTypes)
         }
 
-        func UpdateApplication(updatedTypes[]?Type) {
+        func UpdateApplication(updatedTypes []?Type) {
             Issue4960HandlerLog.Record("first", "UpdateApplication", updatedTypes)
         }
     }
@@ -373,11 +376,11 @@ internal class Issue4960FirstHandler {
 
 internal class Issue4960SecondHandler {
     shared {
-        private func ClearCache(updatedTypes[]?Type) {
+        private func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Record("second", "ClearCache", updatedTypes)
         }
 
-        private func UpdateApplication(updatedTypes[]?Type) {
+        private func UpdateApplication(updatedTypes []?Type) {
             Issue4960HandlerLog.Record("second", "UpdateApplication", updatedTypes)
         }
     }
@@ -385,12 +388,12 @@ internal class Issue4960SecondHandler {
 
 internal class Issue4960ThrowingHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("throwing ClearCache")
             throw InvalidOperationException("clear-cache-probe")
         }
 
-        func UpdateApplication(updatedTypes[]?Type) {
+        func UpdateApplication(updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("throwing UpdateApplication")
             throw InvalidOperationException("update-application-probe")
         }
@@ -406,14 +409,14 @@ internal class Issue4960MismatchedHandler {
         }
     }
 
-    func UpdateApplication(updatedTypes[]?Type) {
+    func UpdateApplication(updatedTypes []?Type) {
         Issue4960HandlerLog.Entries.Add("mismatched UpdateApplication")
     }
 }
 
 internal class Issue4960GenericMethodHandler {
     shared {
-        func ClearCache[T](updatedTypes[]?Type) {
+        func ClearCache[T](updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("generic ClearCache")
         }
     }
@@ -421,11 +424,11 @@ internal class Issue4960GenericMethodHandler {
 
 internal class Issue4960OverloadedHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Record("overloaded", "ClearCache", updatedTypes)
         }
 
-        func ClearCache[T](updatedTypes[]?Type) {
+        func ClearCache[T](updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("overloaded generic ClearCache")
         }
     }
@@ -433,7 +436,7 @@ internal class Issue4960OverloadedHandler {
 
 internal class Issue4960OpenGenericHandler[T] {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("open generic ClearCache")
         }
     }
@@ -441,17 +444,17 @@ internal class Issue4960OpenGenericHandler[T] {
 
 internal class Issue4960ContentOnlyHandler {
     shared {
-        func UpdateContent(assemblyName string, isApplicationProject bool, relativePath string, contents[]uint8) { }
+        func UpdateContent(assemblyName string, isApplicationProject bool, relativePath string, contents []uint8) { }
     }
 }
 
 internal class Issue4960RegisteredHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("registered ClearCache")
         }
 
-        func UpdateApplication(updatedTypes[]?Type) {
+        func UpdateApplication(updatedTypes []?Type) {
             Issue4960HandlerLog.Entries.Add("registered UpdateApplication")
         }
     }

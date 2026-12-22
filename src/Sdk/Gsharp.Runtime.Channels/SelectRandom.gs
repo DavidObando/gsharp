@@ -30,7 +30,7 @@ shared class SelectRandom {
     private var seeded bool
 
     @ThreadStatic
-    private var buffer[]?int32
+    private var buffer []?int32
 
     /// Returns a uniformly random integer in `[0, n)`.
     /// @param n The exclusive upper bound; must be positive.
@@ -52,7 +52,7 @@ shared class SelectRandom {
             throw ArgumentOutOfRangeException("n", n, "n must be non-negative.")
         }
         EnsureSeeded()
-        var order[]?int32 = buffer
+        var order []?int32 = buffer
         if order == nil || order.Length < n {
             order = (buffer = [Math.Max(n, 8)]int32)
         }

@@ -25,9 +25,9 @@ shared class NerdbankGitVersioningPolicy {
         private let major int32
         private let minor int32
         private let patch int32
-        private let prerelease[]string
+        private let prerelease []string
 
-        private init(major int32, minor int32, patch int32, prerelease[]string) {
+        private init(major int32, minor int32, patch int32, prerelease []string) {
             this.major = major
             this.minor = minor
             this.patch = patch
@@ -106,7 +106,7 @@ shared class NerdbankGitVersioningPolicy {
                 return ComparePrerelease(a.prerelease, b.prerelease)
             }
 
-            private func ComparePrerelease(a[]string, b[]string) int32 {
+            private func ComparePrerelease(a []string, b []string) int32 {
                 let count = Math.Min(a.Length, b.Length)
                 for var i = 0; i < count; i++ {
                     let aNum = int32.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out var an)
@@ -283,7 +283,7 @@ shared class NerdbankGitVersioningPolicy {
         var changed = false
         let result = NbgvElementPattern.Replace(
             msbuildXml,
-            func (element Match) string {
+            func(element Match) string {
                 let attrs = element.Groups["attrs"].Value
                 let versionMatch = VersionAttrPattern.Match(attrs)
                 if !versionMatch.Success {
@@ -319,9 +319,10 @@ shared class NerdbankGitVersioningPolicy {
             return false
         }
         let trimmed = version.Trim()
-        return trimmed.IndexOf("$$(", StringComparison.Ordinal) < 0 && trimmed.IndexOf('*') < 0 && trimmed.IndexOf(
-            '['
-        ) < 0 &&
-            trimmed.IndexOf('(') < 0 && trimmed.IndexOf(',') < 0
+        return trimmed.IndexOf("$$(", StringComparison.Ordinal) < 0 &&
+            trimmed.IndexOf('*') < 0 &&
+            trimmed.IndexOf('[') < 0 &&
+            trimmed.IndexOf('(') < 0 &&
+            trimmed.IndexOf(',') < 0
     }
 }

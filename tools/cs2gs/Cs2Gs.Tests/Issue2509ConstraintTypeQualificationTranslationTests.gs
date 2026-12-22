@@ -211,7 +211,7 @@ namespace App
     }
 }`
 
-        private func TranslateInMemory(sources[](FileName string, Source string), targetFile string)(
+        private func TranslateInMemory(sources [](FileName string, Source string), targetFile string)(
             Printed string,
             Context TranslationContext
         ) {
@@ -224,12 +224,12 @@ namespace App
             let translated = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let unit = translator.TranslateDocument(document, context)
-                    return (document.FilePath, Context: context, Printed: GSharpPrinter.Print(unit))
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let unit = translator.TranslateDocument(document, context)
+                        return (document.FilePath, Context: context, Printed: GSharpPrinter.Print(unit))
+                    }
+                )
                 .ToArray()
             for result in translated {
                 let roundTrip = TranslationTestValidation.ValidateRoundTripOnly(
@@ -251,18 +251,19 @@ namespace App
         }
 
         private func TranslateWithReferences(
-            sources[](FileName string, Source string),
+            sources [](FileName string, Source string),
             targetFile string,
             additionalReferences ...MetadataReference
         ) string {
             let parseOptions = CSharpParseOptions(LanguageVersion.Latest)
-            let trees = sources.Select(
-                (source(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(
-                    source.Source,
-                    parseOptions,
-                    path: source.FileName
+            let trees = sources
+                .Select(
+                    (source(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(
+                        source.Source,
+                        parseOptions,
+                        path: source.FileName
+                    )
                 )
-            )
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 "Cs2Gs.Issue2509.ConstraintQualification",

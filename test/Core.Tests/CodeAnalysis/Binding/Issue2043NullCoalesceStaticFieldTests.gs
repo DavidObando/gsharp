@@ -43,7 +43,7 @@ C.Field ??= "default"
 C.Field
 `
         let exception = Record.Exception(
-            func () object {
+            func() object {
                 return Evaluate(source)
             }
         )

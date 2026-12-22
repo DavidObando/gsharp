@@ -29,10 +29,9 @@ open class Adr0212ScopeConformanceTests {
         let mismatches = List[string]()
         let root = RepositoryRoot()
         var compared = 0
-        for file in Directory.GetFiles(Path.Combine(root, "samples"), "*.gs").OrderBy(
-            (f string) -> f,
-            StringComparer.Ordinal
-        ) {
+        for file in Directory
+            .GetFiles(Path.Combine(root, "samples"), "*.gs")
+            .OrderBy((f string) -> f, StringComparer.Ordinal) {
             let tree = SyntaxTree.Parse(SourceText.From(File.ReadAllText(file), file))
             compared += CompareCompilation(Compilation(tree), mismatches)
         }
@@ -64,8 +63,8 @@ open class Adr0212ScopeConformanceTests {
                 .DescendantNodes()
                 .OfType[FieldDeclarationSyntax]()
                 .First(
-                (f FieldDeclarationSyntax) -> f.Identifier.Text == fieldName && f.Type?.Identifier?.Text == "Color"
-            )
+                    (f FieldDeclarationSyntax) -> f.Identifier.Text == fieldName && f.Type?.Identifier?.Text == "Color"
+                )
             Assert.IsType[EnumSymbol](model.GetSymbolInfo(field.Type!!.Identifier).Symbol)
         }
     }
@@ -753,7 +752,8 @@ class C {
             // bound parameter, so no symbol exists to answer.
             if owner is ParameterSyntax parameterOwner &&
                 parameterOwner.Identifier is {} parameterName &&
-                model.GetDeclaredSymbol(parameterName) == nil && owner.Parent is LambdaExpressionSyntax {
+                model.GetDeclaredSymbol(parameterName) == nil &&
+                owner.Parent is LambdaExpressionSyntax {
                 return
             }
             // Only clauses of declarations: a parameter, a field (also `const` and `shared`), a function result.
@@ -765,7 +765,8 @@ class C {
             let symbol = model.GetSymbolInfo(identifier).Symbol
             if symbol == nil && NamesAType(model, identifier) {
                 mismatches.Add(
-                    "type clause of " + owner?.GetType().Name +
+                    "type clause of " +
+                        owner?.GetType().Name +
                         " answered nothing @ ${file}:${identifier.Span.Start} '${identifier.Text}'"
                 )
             }

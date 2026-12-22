@@ -53,7 +53,7 @@ open class Issue3958NullableDirectionalChannelTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func NullableDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NullableDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3958_").FullName
         try {
             let outPath = Path.Combine(tempDir, name + ".dll")

@@ -236,7 +236,7 @@ func Main() { }`
     @Fact
     func Corpus_HasOneRowPerProbe() {
         let names = Rows()
-            .Select((row[]object) -> cast[string](row[0]))
+            .Select((row []object) -> cast[string](row[0]))
             .OrderBy((n string) -> n, StringComparer.Ordinal)
             .ToArray()
         Assert.Equal(names.Length, names.Distinct().Count())
@@ -10715,9 +10715,9 @@ func Main() { Console.WriteLine(Run()) }`, "", "run", "4", "R6 (#5301)"}
                 return Enumerable.Empty[string]()
             }
             let framework = Path.GetDirectoryName(typeof(object).Assembly.Location)
-            return tpa.Split(Path.PathSeparator).Where(
-                (path string) -> File.Exists(path) && Path.GetDirectoryName(path) == framework
-            )
+            return tpa
+                .Split(Path.PathSeparator)
+                .Where((path string) -> File.Exists(path) && Path.GetDirectoryName(path) == framework)
         }
     }
 }

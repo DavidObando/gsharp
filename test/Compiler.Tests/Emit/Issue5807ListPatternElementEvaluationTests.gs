@@ -71,7 +71,9 @@ async func Value(n int32) Task[int32] {
 }
 `
         for var i = 0; i < patterns.Length; i++ {
-            source += modifier + "func Check" + i.ToString() +
+            source += modifier +
+                "func Check" +
+                i.ToString() +
                 "(items Items[int32]) " +
                 result +
                 " -> items is [" +
@@ -80,7 +82,9 @@ async func Value(n int32) Task[int32] {
         }
         source += "func Run() {\nlet items = Items[int32](2)\n"
         for var i = 0; i < patterns.Length; i++ {
-            source += "{\nItems[int32].Events = \"\"\n" + "let matched = Check" + i.ToString() +
+            source += "{\nItems[int32].Events = \"\"\n" +
+                "let matched = Check" +
+                i.ToString() +
                 "(items)" +
                 call +
                 "\n" +

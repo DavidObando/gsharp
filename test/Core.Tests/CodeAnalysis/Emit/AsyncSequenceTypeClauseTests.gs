@@ -81,12 +81,12 @@ async func consume() int32 {
             let hasField = asm
                 .GetTypes()
                 .SelectMany(
-                func (t Type) IEnumerable[FieldInfo] {
-                    return t.GetFields(
-                        BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                    )
-                }
-            )
+                    func(t Type) IEnumerable[FieldInfo] {
+                        return t.GetFields(
+                            BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+                        )
+                    }
+                )
                 .Any((f FieldInfo) -> f.FieldType == typeof(IAsyncEnumerable[int32]))
             Assert.True(
                 hasField,
@@ -196,10 +196,8 @@ async func explicitModifier() async sequence[int32] {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

@@ -67,9 +67,9 @@ public data class Payload(Value int32) {
         ReplacePayload(selected, old, stale)
 
         using let rewrittenMetadata = OpenMetadataContext()
-        let rewritten = rewrittenMetadata.LoadFromByteArray(File.ReadAllBytes(selected)).GetType(
-            "RewriteStorage.Payload"
-        )!!
+        let rewritten = rewrittenMetadata
+            .LoadFromByteArray(File.ReadAllBytes(selected))
+            .GetType("RewriteStorage.Payload")!!
         Assert.Equal(backing.Name, ImportedAssemblySemantics.GetPrimaryConstructorMember(rewritten, 0)?.Name)
         let consumer = fixture.Compile(`package StorageConsumer
 import RewriteStorage
@@ -152,10 +152,10 @@ public class Probe {
         let values = assembly
             .GetCustomAttributesData()
             .Where(
-            (a CustomAttributeData) ->
-            a.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
-                (a.ConstructorArguments[0].Value as string) == key
-        )
+                (a CustomAttributeData) ->
+                a.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
+                    (a.ConstructorArguments[0].Value as string) == key
+            )
             .Select((a CustomAttributeData) -> a.ConstructorArguments[1].Value as string)
         return Assert.Single(
             values.Where(

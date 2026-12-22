@@ -43,11 +43,9 @@ shared class TypeMemberModel {
                     property.IsStatic != field.IsStatic ||
                     property.IsIndexer ||
                     (
-                    !object.ReferenceEquals(property.BackingField, field) && !object.ReferenceEquals(
-                        property.BackingField,
-                        definitionField
-                    )
-                ) {
+                        !object.ReferenceEquals(property.BackingField, field) &&
+                            !object.ReferenceEquals(property.BackingField, definitionField)
+                    ) {
                     continue
                 }
                 if selected != nil && !object.ReferenceEquals(selected, property) {
@@ -97,10 +95,12 @@ shared class TypeMemberModel {
             members.Add(field)
         }
         for property in type.Properties {
-            if !property.IsStatic && !property.IsIndexer && property.BackingField != nil && property.OwnsBackingField(
-                type
-            ) &&
-                !members.Contains(property.BackingField!!) && !declaredFields.Contains(property.BackingField!!) {
+            if !property.IsStatic &&
+                !property.IsIndexer &&
+                property.BackingField != nil &&
+                property.OwnsBackingField(type) &&
+                !members.Contains(property.BackingField!!) &&
+                !declaredFields.Contains(property.BackingField!!) {
                 members.Add(property)
             }
         }
@@ -125,10 +125,9 @@ shared class TypeMemberModel {
             return LookupInterfaceMember(interfaceSymbol, name, query)
         }
         if type is EnumSymbol enumSymbol {
-            if query.IncludeStatic && (query.Kinds & MemberKinds.Field) != 0 && enumSymbol.TryGetMember(
-                name,
-                out var enumMember
-            ) {
+            if query.IncludeStatic &&
+                (query.Kinds & MemberKinds.Field) != 0 &&
+                enumSymbol.TryGetMember(name, out var enumMember) {
                 return enumMember
             }
             return nil
@@ -478,17 +477,13 @@ shared class TypeMemberModel {
             for candidate in candidates {
                 if object.ReferenceEquals(candidate, boundProperty) ||
                     (
-                    boundProperty.GetterSymbol != nil && object.ReferenceEquals(
-                        candidate.GetterSymbol,
-                        boundProperty.GetterSymbol
-                    )
-                ) ||
+                        boundProperty.GetterSymbol != nil &&
+                            object.ReferenceEquals(candidate.GetterSymbol, boundProperty.GetterSymbol)
+                    ) ||
                     (
-                    boundProperty.SetterSymbol != nil && object.ReferenceEquals(
-                        candidate.SetterSymbol,
-                        boundProperty.SetterSymbol
-                    )
-                ) {
+                        boundProperty.SetterSymbol != nil &&
+                            object.ReferenceEquals(candidate.SetterSymbol, boundProperty.SetterSymbol)
+                    ) {
                     property = candidate
                     declaringType = owner
                     return true
@@ -498,14 +493,13 @@ shared class TypeMemberModel {
                 for candidate in inheritedOwner.InheritedPositionalProperties {
                     if object.ReferenceEquals(candidate, boundProperty) ||
                         (
-                        boundProperty.MetadataMember != nil && object.ReferenceEquals(
-                            candidate.MetadataMember,
-                            boundProperty.MetadataMember
-                        )
-                    ) ||
+                            boundProperty.MetadataMember != nil &&
+                                object.ReferenceEquals(candidate.MetadataMember, boundProperty.MetadataMember)
+                        ) ||
                         (
-                        boundProperty.ImportedMember != nil && candidate.ImportedMember == boundProperty.ImportedMember
-                    ) {
+                            boundProperty.ImportedMember != nil &&
+                                candidate.ImportedMember == boundProperty.ImportedMember
+                        ) {
                         property = candidate
                         if candidate.MetadataMember is MetadataPropertySymbol metaProp &&
                             GetNearestImportedBase(inheritedOwner) is {} nearestMetaBase &&
@@ -568,13 +562,13 @@ shared class TypeMemberModel {
         }
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) &&
             MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(
-            expectedOwner,
-            if legacyClr.IsGenericType {
-                legacyClr.GetGenericTypeDefinition()
-            } else {
-                legacyClr
-            }
-        )
+                expectedOwner,
+                if legacyClr.IsGenericType {
+                    legacyClr.GetGenericTypeDefinition()
+                } else {
+                    legacyClr
+                }
+            )
     }
 
     private func MatchesLegacyDeclaringType(candidate TypeSymbol, declaringClr Type) bool {
@@ -685,12 +679,12 @@ shared class TypeMemberModel {
         if bareLeft is MetadataArrayTypeSymbol leftMetaArr && bareRight is MetadataArrayTypeSymbol rightMetaArr {
             return leftMetaArr.IsVector == rightMetaArr.IsVector &&
                 ArePositionalRuntimeTypesEquivalentCore(
-                leftMetaArr.ElementType,
-                rightMetaArr.ElementType,
-                depth + 1,
-                &visits,
-                &memo
-            )
+                    leftMetaArr.ElementType,
+                    rightMetaArr.ElementType,
+                    depth + 1,
+                    &visits,
+                    &memo
+                )
         }
         if bareLeft is MetadataArrayTypeSymbol leftMetaSlice &&
             leftMetaSlice.IsVector &&
@@ -720,20 +714,20 @@ shared class TypeMemberModel {
         if bareLeft is ImportedTypeSymbol leftImported && bareRight is ImportedTypeSymbol rightImported {
             let leftOpen = leftImported.OpenDefinition ??
                 (
-                if leftImported.Type is {IsGenericType: true} leftClr && !leftClr.IsGenericTypeDefinition {
-                    leftClr.GetGenericTypeDefinition()
-                } else {
-                    default(Type?)
-                }
-            )
+                    if leftImported.Type is {IsGenericType: true} leftClr && !leftClr.IsGenericTypeDefinition {
+                        leftClr.GetGenericTypeDefinition()
+                    } else {
+                        default(Type?)
+                    }
+                )
             let rightOpen = rightImported.OpenDefinition ??
                 (
-                if rightImported.Type is {IsGenericType: true} rightClr && !rightClr.IsGenericTypeDefinition {
-                    rightClr.GetGenericTypeDefinition()
-                } else {
-                    default(Type?)
-                }
-            )
+                    if rightImported.Type is {IsGenericType: true} rightClr && !rightClr.IsGenericTypeDefinition {
+                        rightClr.GetGenericTypeDefinition()
+                    } else {
+                        default(Type?)
+                    }
+                )
             if leftOpen != nil && rightOpen != nil && ClrTypeUtilities.AreSame(leftOpen, rightOpen) {
                 let leftPositions = left.GetElementPositions()
                 let rightPositions = right.GetElementPositions()
@@ -779,10 +773,8 @@ shared class TypeMemberModel {
             leftElemPositions.Length == rightElemPositions.Length &&
             leftElemPositions.Length > 0 &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(bareLeft, out var bareLeftClr) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareRight, out var bareRightClr) && ClrTypeUtilities.AreSame(
-            bareLeftClr,
-            bareRightClr
-        ) {
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareRight, out var bareRightClr) &&
+            ClrTypeUtilities.AreSame(bareLeftClr, bareRightClr) {
             for var i = 0; i < leftElemPositions.Length; i++ {
                 if !ArePositionalRuntimeTypesEquivalentCore(
                     leftElemPositions[i],
@@ -834,10 +826,10 @@ shared class TypeMemberModel {
             }
             return object.ReferenceEquals(sourceFn.ReturnType, TypeSymbol.Void) ||
                 PositionalTypeSatisfiedByInheritedGetter(
-                sourceFn.ReturnType,
-                targetFn.ReturnType,
-                allowTopLevelWidening: allowTopLevelWidening
-            )
+                    sourceFn.ReturnType,
+                    targetFn.ReturnType,
+                    allowTopLevelWidening: allowTopLevelWidening
+                )
         }
         let isTuplePair = bareSource is TupleTypeSymbol && bareTarget is TupleTypeSymbol
         let sourcePositions = source.GetElementPositions()
@@ -1074,10 +1066,8 @@ shared class TypeMemberModel {
             }
             var clrCurrent Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBase)
             while clrCurrent != nil {
-                let includeInternal = references != nil && references.CanAccessInternalMembers(
-                    clrCurrent.Assembly,
-                    effectiveConsumer
-                )
+                let includeInternal = references != nil &&
+                    references.CanAccessInternalMembers(clrCurrent.Assembly, effectiveConsumer)
                 let declaredFlags = System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.Public |
                 System.Reflection.BindingFlags.NonPublic |
@@ -1267,9 +1257,8 @@ shared class TypeMemberModel {
                     metaProp,
                     metaPropType
                 )
-                let isInitOnly = visibleSetter != nil && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
-                    visibleSetter
-                )
+                let isInitOnly = visibleSetter != nil &&
+                    DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(visibleSetter)
                 let isVirtual = (getterSym.Flags & MethodAttributes.Virtual) != 0
                 let isOverride = isVirtual && (getterSym.Flags & MethodAttributes.NewSlot) == 0
                 let isAbstract = (getterSym.Flags & MethodAttributes.Abstract) != 0
@@ -1614,9 +1603,8 @@ shared class TypeMemberModel {
     /// @returns The imported base, or null.
     func GetNearestImportedBase(type StructSymbol) TypeSymbol? {
         for c in GetHierarchy(type) {
-            if c.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
-                importedBase
-            ) {
+            if c.ImportedBaseType is {} importedBase &&
+                MetadataTypeSymbolQueries.IsImportedOrBuiltInType(importedBase) {
                 return importedBase
             }
         }
@@ -1714,25 +1702,26 @@ shared class TypeMemberModel {
         }
         // Source headers expose declaration names before member contracts are bound.
         let declaration = (type.Definition ?? type).Declaration
-        if declaration != nil && declaration.Fields.Any(
-            (field FieldDeclarationSyntax) -> field.IsConst && field.Identifier.ValueText == name
-        ) {
+        if declaration != nil &&
+            declaration.Fields.Any(
+                (field FieldDeclarationSyntax) -> field.IsConst && field.Identifier.ValueText == name
+            ) {
             return true
         }
         if declaration?.SharedBlock is {} sharedBlock {
             return sharedBlock.Fields.Any((field FieldDeclarationSyntax) -> field.Identifier.ValueText == name) ||
                 sharedBlock.Properties.Any(
-                (property PropertyDeclarationSyntax) -> !property.HasExplicitInterfaceClause &&
-                    property.Identifier.ValueText == name
-            ) ||
+                    (property PropertyDeclarationSyntax) -> !property.HasExplicitInterfaceClause &&
+                        property.Identifier.ValueText == name
+                ) ||
                 sharedBlock.Events.Any(
-                (event EventDeclarationSyntax) -> !event.HasExplicitInterfaceClause &&
-                    event.Identifier.ValueText == name
-            ) ||
+                    (event EventDeclarationSyntax) -> !event.HasExplicitInterfaceClause &&
+                        event.Identifier.ValueText == name
+                ) ||
                 sharedBlock.Methods.Any(
-                (method FunctionDeclarationSyntax) -> !method.HasExplicitInterfaceClause &&
-                    method.Identifier.ValueText == name
-            )
+                    (method FunctionDeclarationSyntax) -> !method.HasExplicitInterfaceClause &&
+                        method.Identifier.ValueText == name
+                )
         }
         return false
     }
@@ -1870,70 +1859,70 @@ shared class TypeMemberModel {
         for c in GetHierarchy(structSymbol) {
             if (query.Kinds & MemberKinds.Property) != 0 &&
                 TryFirst(
-                if query.IncludeInstance {
-                    c.Properties
-                } else {
-                    ImmutableArray[PropertySymbol].Empty
-                },
-                if query.IncludeStatic {
-                    c.StaticProperties
-                } else {
-                    ImmutableArray[PropertySymbol].Empty
-                },
-                name,
-                out var property
-            ) {
+                    if query.IncludeInstance {
+                        c.Properties
+                    } else {
+                        ImmutableArray[PropertySymbol].Empty
+                    },
+                    if query.IncludeStatic {
+                        c.StaticProperties
+                    } else {
+                        ImmutableArray[PropertySymbol].Empty
+                    },
+                    name,
+                    out var property
+                ) {
                 return property
             }
             if (query.Kinds & MemberKinds.Field) != 0 &&
                 TryFirst(
-                if query.IncludeInstance {
-                    c.Fields
-                } else {
-                    ImmutableArray[FieldSymbol].Empty
-                },
-                if query.IncludeStatic {
-                    c.StaticFields
-                } else {
-                    ImmutableArray[FieldSymbol].Empty
-                },
-                name,
-                out var field
-            ) {
+                    if query.IncludeInstance {
+                        c.Fields
+                    } else {
+                        ImmutableArray[FieldSymbol].Empty
+                    },
+                    if query.IncludeStatic {
+                        c.StaticFields
+                    } else {
+                        ImmutableArray[FieldSymbol].Empty
+                    },
+                    name,
+                    out var field
+                ) {
                 return field
             }
             if (query.Kinds & MemberKinds.Event) != 0 &&
                 TryFirst(
-                if query.IncludeInstance {
-                    c.Events
-                } else {
-                    ImmutableArray[EventSymbol].Empty
-                },
-                if query.IncludeStatic {
-                    c.StaticEvents
-                } else {
-                    ImmutableArray[EventSymbol].Empty
-                },
-                name,
-                out var event
-            ) {
+                    if query.IncludeInstance {
+                        c.Events
+                    } else {
+                        ImmutableArray[EventSymbol].Empty
+                    },
+                    if query.IncludeStatic {
+                        c.StaticEvents
+                    } else {
+                        ImmutableArray[EventSymbol].Empty
+                    },
+                    name,
+                    out var event
+                ) {
                 return event
             }
             if (query.Kinds & MemberKinds.Method) != 0 &&
                 TryFirst(
-                if query.IncludeInstance {
-                    c.GetMethods(name)
-                } else {
-                    ImmutableArray[FunctionSymbol].Empty
-                },
-                if query.IncludeStatic {
-                    c.StaticMethods
-                } else {
-                    ImmutableArray[FunctionSymbol].Empty
-                },
-                name,
-                out var method
-            ) {
+                    if query.IncludeInstance {
+                        c.GetMethods(name)
+                    } else {
+                        ImmutableArray[FunctionSymbol].Empty
+                    },
+                    if query.IncludeStatic {
+                        c.StaticMethods
+                    } else {
+                        ImmutableArray[FunctionSymbol].Empty
+                    },
+                    name,
+                    out var method
+                ) {
                 return method
             }
             if !query.IncludeInherited {

@@ -47,13 +47,14 @@ internal shared class SubmissionBinding {
         @NotNullWhen(true) out importedClass ImportedClassSymbol?
     ) bool {
         importedClass = nil
-        if $scope.SubmissionImports is not{} submissions || !submissions.TryResolveType(
-            $scope.References!!,
-            name,
-            preferredArity,
-            $scope.ConsumerAssemblyName,
-            out var submissionType
-        ) ||
+        if $scope.SubmissionImports is not{} submissions ||
+            !submissions.TryResolveType(
+                $scope.References!!,
+                name,
+                preferredArity,
+                $scope.ConsumerAssemblyName,
+                out var submissionType
+            ) ||
             submissionType.IsGenericTypeDefinition {
             return false
         }
@@ -68,13 +69,14 @@ internal shared class SubmissionBinding {
         @NotNullWhen(true) out type TypeSymbol?
     ) bool {
         type = nil
-        if $scope.SubmissionImports is not{} submissions || !submissions.TryResolveType(
-            $scope.References!!,
-            name,
-            preferredArity,
-            $scope.ConsumerAssemblyName,
-            out var submissionClrType
-        ) {
+        if $scope.SubmissionImports is not{} submissions ||
+            !submissions.TryResolveType(
+                $scope.References!!,
+                name,
+                preferredArity,
+                $scope.ConsumerAssemblyName,
+                out var submissionClrType
+            ) {
             return false
         }
         if $scope.TryCreateSemanticAggregate(submissionClrType, out var submissionAggregate) {
@@ -94,12 +96,13 @@ internal shared class SubmissionBinding {
         @NotNullWhen(true) out programType Type?
     ) bool {
         programType = nil
-        return $scope.SubmissionImports is {} submissions && submissions.TryFindMemberContainer(
-            $scope.References!!,
-            name,
-            $scope.ConsumerAssemblyName,
-            out programType
-        ) &&
+        return $scope.SubmissionImports is {} submissions &&
+            submissions.TryFindMemberContainer(
+                $scope.References!!,
+                name,
+                $scope.ConsumerAssemblyName,
+                out programType
+            ) &&
             programType != nil
     }
 
@@ -109,12 +112,13 @@ internal shared class SubmissionBinding {
         @NotNullWhen(true) out programType Type?
     ) bool {
         programType = nil
-        return $scope.SubmissionImports is {} submissions && submissions.TryFindFunctionContainer(
-            $scope.References!!,
-            name,
-            $scope.ConsumerAssemblyName,
-            out programType
-        ) &&
+        return $scope.SubmissionImports is {} submissions &&
+            submissions.TryFindFunctionContainer(
+                $scope.References!!,
+                name,
+                $scope.ConsumerAssemblyName,
+                out programType
+            ) &&
             programType != nil
     }
 
@@ -126,13 +130,14 @@ internal shared class SubmissionBinding {
     ) bool {
         programType = nil
         declared = nil
-        return $scope.SubmissionImports is {} submissions && submissions.TryFindGlobalVariable(
-            $scope.References!!,
-            name,
-            $scope.ConsumerAssemblyName,
-            out programType,
-            out declared
-        ) &&
+        return $scope.SubmissionImports is {} submissions &&
+            submissions.TryFindGlobalVariable(
+                $scope.References!!,
+                name,
+                $scope.ConsumerAssemblyName,
+                out programType,
+                out declared
+            ) &&
             programType != nil &&
             declared != nil
     }
@@ -160,11 +165,9 @@ internal shared class SubmissionBinding {
         ) &&
             declared is {} previous &&
             (
-            previous.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                previous.Type,
-                out _
+                previous.Type is FunctionPointerTypeSymbol ||
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(previous.Type, out _)
             )
-        )
     }
 
     internal func TryBindCall(

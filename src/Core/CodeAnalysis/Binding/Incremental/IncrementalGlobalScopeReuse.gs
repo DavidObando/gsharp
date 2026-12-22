@@ -127,7 +127,8 @@ internal shared class IncrementalGlobalScopeReuse {
         // cuts of one prefix chain do (ADR-0225 D6.6). The bound global statements then keep valid spans
         // and the same text, and the skeleton check below proves that the statements did not change.
         let hasTopLevel = previousScan.HasTopLevelStatements || updatedScan.HasTopLevelStatements
-        let sharesText = hasTopLevel && object.ReferenceEquals(previousText, updatedText) &&
+        let sharesText = hasTopLevel &&
+            object.ReferenceEquals(previousText, updatedText) &&
             ReusableGlobalStatements($scope, previousTree, updatedTree, previousScan, updatedScan)
         if (hasTopLevel && !sharesText) ||
             (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
@@ -136,12 +137,12 @@ internal shared class IncrementalGlobalScopeReuse {
         // Check cross-body top-level dependencies even when the edited tree is declarations-only (#6178).
         if !hasTopLevel &&
             AreTopLevelCallEffectsAffectedByEdit(
-            $scope.TopLevelCallEffects,
-            previousTree,
-            updatedTree,
-            previousScan,
-            updatedScan
-        ) {
+                $scope.TopLevelCallEffects,
+                previousTree,
+                updatedTree,
+                previousScan,
+                updatedScan
+            ) {
             return false
         }
         // Blank out every body-bearing member body and require everything else —
@@ -171,40 +172,40 @@ internal shared class IncrementalGlobalScopeReuse {
         // each declaration kind; defensively assert matching counts.
         if !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Imports, updatedScan.Imports, out var importMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.Functions,
-            updatedScan.Functions,
-            out var functionMap
-        ) ||
+                previousScan.Functions,
+                updatedScan.Functions,
+                out var functionMap
+            ) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Structs, updatedScan.Structs, out var structMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.Interfaces,
-            updatedScan.Interfaces,
-            out var interfaceMap
-        ) ||
+                previousScan.Interfaces,
+                updatedScan.Interfaces,
+                out var interfaceMap
+            ) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.Constructors,
-            updatedScan.Constructors,
-            out var constructorMap
-        ) ||
+                previousScan.Constructors,
+                updatedScan.Constructors,
+                out var constructorMap
+            ) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Deinits, updatedScan.Deinits, out var deinitMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Fields, updatedScan.Fields, out var fieldMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.Properties,
-            updatedScan.Properties,
-            out var propertyMap
-        ) ||
+                previousScan.Properties,
+                updatedScan.Properties,
+                out var propertyMap
+            ) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Events, updatedScan.Events, out var eventMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Enums, updatedScan.Enums, out var enumMap) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.Delegates,
-            updatedScan.Delegates,
-            out var delegateMap
-        ) ||
+                previousScan.Delegates,
+                updatedScan.Delegates,
+                out var delegateMap
+            ) ||
             !SyntaxTreeDeclarationScan.TryBuildMap(
-            previousScan.TypeAliases,
-            updatedScan.TypeAliases,
-            out var typeAliasMap
-        ) {
+                previousScan.TypeAliases,
+                updatedScan.TypeAliases,
+                out var typeAliasMap
+            ) {
             return false
         }
         // Reusing the prior scope keeps the prior (signature-level) diagnostics
@@ -420,10 +421,10 @@ internal shared class IncrementalGlobalScopeReuse {
                     ): cast[SyntaxNode](updatedField)
                     case _ is ParameterSyntax when structSymbol.Declaration is {} structDeclaration &&
                         TryMapStruct(structDeclaration, structMap, out var updatedStruct): (
-                        updatedStruct.PrimaryConstructorParameters?.FirstOrDefault(
-                            (parameter ParameterSyntax) -> parameter.Identifier!!.ValueText == field.Name
-                        ) as SyntaxNode?
-                    )
+                            updatedStruct.PrimaryConstructorParameters?.FirstOrDefault(
+                                (parameter ParameterSyntax) -> parameter.Identifier!!.ValueText == field.Name
+                            ) as SyntaxNode?
+                        )
                     default: nil
                 }
                 if updated == nil {
@@ -498,10 +499,8 @@ internal shared class IncrementalGlobalScopeReuse {
                 if declaration == nil || declaration.SyntaxTree != previousTree {
                     continue
                 }
-                if declaration is not FieldDeclarationSyntax fieldDeclaration || !fieldMap.TryGetValue(
-                    fieldDeclaration,
-                    out var updated
-                ) {
+                if declaration is not FieldDeclarationSyntax fieldDeclaration ||
+                    !fieldMap.TryGetValue(fieldDeclaration, out var updated) {
                     return false
                 }
                 fieldsToRepoint.Add((field, updated))
@@ -896,11 +895,8 @@ internal shared class IncrementalGlobalScopeReuse {
         stack.Push(newBody)
         while stack.Count > 0 {
             let node = stack.Pop()
-            if node is VariableDeclarationSyntax variable && string.Equals(
-                variable.Identifier.ValueText,
-                typeName,
-                StringComparison.Ordinal
-            ) {
+            if node is VariableDeclarationSyntax variable &&
+                string.Equals(variable.Identifier.ValueText, typeName, StringComparison.Ordinal) {
                 hasShadowingLocal = true
             } else if node is ReturnStatementSyntax ret {
                 returnCount++
@@ -1000,10 +996,8 @@ internal shared class IncrementalGlobalScopeReuse {
         }
         if !decl.PartialPartLocations.IsDefaultOrEmpty {
             for loc in decl.PartialPartLocations {
-                if object.ReferenceEquals(loc.Text, oldTree.Text) || SourcePathIdentity.AreSame(
-                    loc.FileName,
-                    oldTree.Text?.FileName
-                ) {
+                if object.ReferenceEquals(loc.Text, oldTree.Text) ||
+                    SourcePathIdentity.AreSame(loc.FileName, oldTree.Text?.FileName) {
                     for changed in changedOldBodies {
                         if loc.Span.Start <= changed.End && changed.Start <= loc.Span.End {
                             return true
@@ -1036,11 +1030,11 @@ internal shared class IncrementalGlobalScopeReuse {
             // is set (prefix-bind chains, #6426), fall back to a full rebuild or fork.
             if !allowPartialTypes &&
                 (
-                node is StructDeclarationSyntax and
-                    {IsPartial: true} or
-                    InterfaceDeclarationSyntax and
-                    {IsPartial: true}
-            ) {
+                    node is StructDeclarationSyntax and
+                        {IsPartial: true} or
+                        InterfaceDeclarationSyntax and
+                        {IsPartial: true}
+                ) {
                 return true
             }
         }

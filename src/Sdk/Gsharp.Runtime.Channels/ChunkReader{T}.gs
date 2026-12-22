@@ -111,9 +111,9 @@ class ChunkReader[T] : ChannelReader[ReadOnlyMemory[T]] {
         // wait to fill. A full-fill barrier is ReceiveBatch's business, not a
         // chunked loop's — waiting for a whole chunk would stall a pipeline
         // whose producer is slower than its consumer.
-        let taken = await source.ReceiveBatch(buffer, atLeast: 1, Context.FromToken(cancellationToken)).ConfigureAwait(
-            false
-        )
+        let taken = await source
+            .ReceiveBatch(buffer, atLeast: 1, Context.FromToken(cancellationToken))
+            .ConfigureAwait(false)
         if taken == 0 {
             throw ChannelClosedException()
         }

@@ -900,14 +900,17 @@ namespace Demo {
                 Assert.Contains("Counter.Strict(List[string]{\"ok\"})", compact)
                 Assert.Contains("Counter.Nullable(cast[IEnumerable[string?]](List[string?]{nil,\"x\"}))", compact)
                 Assert.DoesNotContain("!!", printed)
-                let contract = CSharpCompilation.Create(
-                    "ContractProbe",
-                    references: CSharpProjectLoader.RuntimeReferences().Concat(
-                        []MetadataReference{
-                            MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
-                        }
+                let contract = CSharpCompilation
+                    .Create(
+                        "ContractProbe",
+                        references: CSharpProjectLoader
+                            .RuntimeReferences()
+                            .Concat(
+                                []MetadataReference{
+                                    MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
+                                }
+                            )
                     )
-                )
                     .GetTypeByMetadataName("Demo.Counter")!!
                 let strict = cast[INamedTypeSymbol](
                     cast[IMethodSymbol](contract.GetMembers("Strict").Single()).Parameters[0].Type
@@ -1168,11 +1171,11 @@ public class Bag<T> : List<string> { }
                 let diagnostics = Regex
                     .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                     .Select(
-                    (match_ Match) -> string.Join(
-                        ",",
-                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        (match_ Match) -> string.Join(
+                            ",",
+                            Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        )
                     )
-                )
                     .ToArray()
                 let expected = []string{
                     "ForwardRead",
@@ -1397,9 +1400,9 @@ public static class P {
                         .References
                         .OfType[PortableExecutableReference]()
                         .Single(
-                        (candidate PortableExecutableReference) ->
-                        loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
-                    )
+                            (candidate PortableExecutableReference) ->
+                            loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
+                        )
                     Assert.EndsWith(Path.Combine("ref", "Library.dll"), reference.FilePath)
                     let tree = loaded
                         .Compilation
@@ -1494,10 +1497,8 @@ public static class P {
 
         internal func AssertStrictIl(assembly string, additionalReferences ...string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references.Concat(additionalReferences) {

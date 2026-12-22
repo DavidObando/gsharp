@@ -82,9 +82,8 @@ public class Exports {
     }
 }`
         let apiReference = Path.Combine(fixture.Directory, "Widening.ref.dll")
-        let arguments = []string{"/assemblyname:Widening", "/r:" + selected, "/refout:" + apiReference}.Concat(
-            runtimeReferences.Select((path string) -> "/r:" + path)
-        )
+        let arguments = []string{"/assemblyname:Widening", "/r:" + selected, "/refout:" + apiReference}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
         let api = fixture.Compile(source, "Widening", executable: false, arguments)
         let firstImage = File.ReadAllBytes(api)
@@ -171,9 +170,8 @@ public static class Probe {
                     "\n",
                 "Rejected",
                 executable: false,
-                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             let start = 28 + target.Length
@@ -197,9 +195,8 @@ public static class Probe {
                     " value)\n}",
                 "ByRef",
                 executable: false,
-                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             Assert.NotEqual(0, code)
@@ -223,12 +220,12 @@ public static class Probe {
         const depth = 24
         let csharpView = Nest("System.Collections.Generic.IReadOnlyList<", depth, "string", ">")
         let csharpInner = Nest("System.Collections.Generic.IReadOnlyList<", depth - 1, "string", ">")
-        let values = string.Concat(Enumerable.Repeat("One(", depth)) + "(string)null" + string.Concat(
-            Enumerable.Repeat(")", depth)
-        )
-        let inner = string.Concat(Enumerable.Repeat("One(", depth - 1)) + "(string)null" + string.Concat(
-            Enumerable.Repeat(")", depth - 1)
-        )
+        let values = string.Concat(Enumerable.Repeat("One(", depth)) +
+            "(string)null" +
+            string.Concat(Enumerable.Repeat(")", depth))
+        let inner = string.Concat(Enumerable.Repeat("One(", depth - 1)) +
+            "(string)null" +
+            string.Concat(Enumerable.Repeat(")", depth - 1))
         let contract = fixture.CompileCSharp(
             "#nullable disable\nusing System.Collections.Generic;\nnamespace DeepView5413;\n" +
                 "public static class Api {\n" +
@@ -253,9 +250,8 @@ public static class Probe {
             source,
             "DeepViewApi",
             executable: false,
-            []string{"/assemblyname:DeepViewApi", "/r:" + contract}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/assemblyname:DeepViewApi", "/r:" + contract}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let caller = fixture.CompileCSharp(
@@ -302,9 +298,8 @@ public static class Probe {
                 "import System.Collections.Generic\nimport DeepView5413\npublic func Rejected() $rejected -> Api.View()\n",
                 "DeepRejected",
                 executable: false,
-                []string{"/r:" + contract, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + contract, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             let start = 28 + rejected.Length
@@ -334,12 +329,12 @@ public static class Probe {
                 view +
                 "]" +
                 (
-                if level < depth {
-                    "?"
-                } else {
-                    ""
-                }
-            )
+                    if level < depth {
+                        "?"
+                    } else {
+                        ""
+                    }
+                )
         }
         return view
     }
@@ -387,9 +382,8 @@ public static class Api {
                 "\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let start = 28 + target.Length
@@ -433,9 +427,8 @@ public static class Api {
                 " value)\n}\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         Assert.NotEqual(0, code)
@@ -462,7 +455,8 @@ public class Exports {
         }
     }
 }`, "Storage", executable: false, []string{"/assemblyname:Storage", "/r:" + selected, "/refout:" + apiReference}
-                .Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray())
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+                .ToArray())
         let caller = fixture.CompileCSharp(`using System;
 using Storage5413;
 public static class Probe {
@@ -502,7 +496,8 @@ public class Exports {
         public func Closed(value (int32, int32)) System.ValueTuple[int32, int32]? -> value
     }
 }`, "Lifts", executable: false, []string{"/assemblyname:Lifts", "/refout:" + reference}
-                .Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray())
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+                .ToArray())
         let caller = fixture.CompileCSharp(`using System;
 using TupleLifts5413;
 public static class Probe {
@@ -636,9 +631,8 @@ public static class Api {
                 "\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let start = 28 + target.Length
@@ -670,9 +664,8 @@ public static class Api {
             "import ReviewMixed5413\npublic func Rejected() int32 -> Api.Consume(Api.Mixed())\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         Assert.NotEqual(0, code)
@@ -785,9 +778,8 @@ public static class Api {
                 "public func NestedNullableList() S[S[List[string?]?]] -> Api.NestedNullList()\n} }\n",
             "Values",
             executable: false,
-            []string{"/assemblyname:Values", "/r:" + selected, "/refout:" + apiReference}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/assemblyname:Values", "/r:" + selected, "/refout:" + apiReference}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let assertion = if context == "stored" {
@@ -863,9 +855,8 @@ return $"{Api.Writes}|{Api.Calls}";`
                         "\n",
                     "Rejected",
                     executable: false,
-                    []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                        runtimeReferences.Select((path string) -> "/r:" + path)
-                    )
+                    []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                        .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                         .ToArray()
                 )
                 let start = 28 + targets[i].Length
@@ -915,9 +906,8 @@ return $"{Api.Writes}|{Api.Calls}";`
                 "\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let start = 28 + target.Length
@@ -1013,9 +1003,8 @@ return pair
                 "\n} }\n",
             "Views",
             executable: false,
-            []string{"/assemblyname:Views", "/r:" + selected, "/refout:" + apiReference}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/assemblyname:Views", "/r:" + selected, "/refout:" + apiReference}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let assertion = if context == "outer" {
@@ -1098,9 +1087,8 @@ return $"{lifted.HasValue}|{lifted.Value.Item1 == null}|{ReferenceEquals(lifted.
             "package OuterReject5413\nimport ContextOuter5413\npublic class C {}\n" + rejectedLine + "\n",
             "Rejected",
             executable: false,
-            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                runtimeReferences.Select((path string) -> "/r:" + path)
-            )
+            []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                 .ToArray()
         )
         let start = rejectedLine.IndexOf("->", StringComparison.Ordinal) + 4
@@ -1211,9 +1199,8 @@ public static class Api {
                     "let value = Producer[$sourceArgument].$make\nreturn value\n}\n",
                 "Rejected",
                 executable: false,
-                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             Assert.NotEqual(0, code)
@@ -1250,7 +1237,8 @@ public func Symbolic(value C) IView[string?, [3]C] -> Producer[[3]C].View([3]C{v
             "/refout:" + apiReference,
             "/pdb:" + apiPdb
         }
-            .Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
         let api = fixture.Compile(source, "ArrayViews", executable: false, arguments)
         let first = []string{api, apiReference, apiPdb}.Select((path string) -> File.ReadAllBytes(path)).ToArray()
         fixture.Compile(source, "ArrayViews", executable: false, arguments)
@@ -1372,7 +1360,8 @@ public func Closed() IView[string?, (string, int32)] -> Maker[(string, int32)].C
             "/refout:" + apiReference,
             "/pdb:" + apiPdb
         }
-            .Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
         let api = fixture.Compile(source, "TupleViews", executable: false, arguments)
         let first = []string{api, apiReference, apiPdb}.Select((path string) -> File.ReadAllBytes(path)).ToArray()
         fixture.Compile(source, "TupleViews", executable: false, arguments)
@@ -1436,9 +1425,8 @@ public static class Probe {
                     "let view = Maker[(C, int32)].Create((value, 42))\nreturn view\n}\n",
                 "Rejected",
                 executable: false,
-                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             Assert.NotEqual(0, code)
@@ -1508,7 +1496,8 @@ public static class Api {
             "/refout:" + apiReference,
             "/pdb:" + apiPdb
         }
-            .Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
         let api = fixture.Compile(source, "MapViews", executable: false, arguments)
         let first = []string{api, apiReference, apiPdb}.Select((path string) -> File.ReadAllBytes(path)).ToArray()
         fixture.Compile(source, "MapViews", executable: false, arguments)
@@ -1568,9 +1557,8 @@ public static class Probe {
                     "public func Rejected() Dictionary[$target] {\nlet value = Build($producer)\nreturn value\n}\n",
                 "Rejected",
                 executable: false,
-                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}.Concat(
-                    runtimeReferences.Select((path string) -> "/r:" + path)
-                )
+                []string{"/r:" + selected, "/refout:" + rejectedReference, "/pdb:" + pdb}
+                    .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
                     .ToArray()
             )
             Assert.NotEqual(0, code)

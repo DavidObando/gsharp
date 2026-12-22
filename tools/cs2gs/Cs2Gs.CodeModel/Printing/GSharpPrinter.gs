@@ -227,16 +227,17 @@ shared class GSharpPrinter {
             }
             case tuple is TupleTypeReference {
                 // ADR-0172: element names render name-first — `(line int32, column int32)`.
-                return "(" + string.Join(
-                    ", ",
-                    tuple.ElementTypes.Select(
-                        (t GTypeReference, i int32) -> if tuple.ElementNames?[i] is {} elementName {
-                            "$elementName ${RenderType(t)}"
-                        } else {
-                            RenderType(t)
-                        }
-                    )
-                ) +
+                return "(" +
+                    string.Join(
+                        ", ",
+                        tuple.ElementTypes.Select(
+                            (t GTypeReference, i int32) -> if tuple.ElementNames?[i] is {} elementName {
+                                "$elementName ${RenderType(t)}"
+                            } else {
+                                RenderType(t)
+                            }
+                        )
+                    ) +
                     ")"
             }
             case arrow is ArrowTypeReference {
@@ -668,7 +669,7 @@ shared class GSharpPrinter {
         let continuation = Indent(indent + 1)
         if expression is BinaryExpression{Operator: "&&" or "||"} chainRoot {
             let operands = List[GExpression]()
-            let Flatten = func (node GExpression) {
+            let Flatten = func(node GExpression) {
                 if node is BinaryExpression nested && nested.Operator == chainRoot.Operator {
                     Flatten(nested.Left)
                     Flatten(nested.Right)
@@ -681,7 +682,8 @@ shared class GSharpPrinter {
             let parts = operands.Select(
                 (operand GExpression) -> {
                     let text = RenderBinaryOperand(operand, indent + 1, operandMin)
-                    return if operand is InvocationExpression && text.IndexOf('\n') < 0 &&
+                    return if operand is InvocationExpression &&
+                        text.IndexOf('\n') < 0 &&
                         continuation.Length +
                         text.Length > MaxLineWidth {
                         RenderWrapped(operand, indent + 1, continuation.Length) ?? text
@@ -1125,12 +1127,12 @@ shared class GSharpPrinter {
             invocation.TypeArguments.Count > 0 &&
             collection.Elements.Count > 0 &&
             !(
-            collection.Elements[0].Kind == CollectionInitializerElementKind.Keyed &&
-                collection.Elements[0].Key is IdentifierExpression
-        ) &&
+                collection.Elements[0].Kind == CollectionInitializerElementKind.Keyed &&
+                    collection.Elements[0].Key is IdentifierExpression
+            ) &&
             !collection.Elements.Any(
-            (element CollectionInitializerElement) -> element.Value is SpreadElementExpression
-        ) {
+                (element CollectionInitializerElement) -> element.Value is SpreadElementExpression
+            ) {
             let typeArgs = "[${string.Join(", ", invocation.TypeArguments.Select(RenderType))}]"
             target = "${RenderPostfixTarget(invocation.Target, indent)}$typeArgs"
         } else {
@@ -1173,7 +1175,8 @@ shared class GSharpPrinter {
                 // lines. Backtick strings process no escapes and normalize
                 // CR at lexing, so values containing CR keep the escaped
                 // form; trivially short values do too.
-                if literal.Value.IndexOf('\n') >= 0 && literal.Value.IndexOf('\r') < 0 &&
+                if literal.Value.IndexOf('\n') >= 0 &&
+                    literal.Value.IndexOf('\r') < 0 &&
                     HasOnlyRawStringSafeCharacters(literal.Value) &&
                     (literal.Value.Length > 120 || literal.Value.IndexOf('\n') != literal.Value.LastIndexOf('\n')) {
                     if literal.Value.IndexOf('`') < 0 {
@@ -1309,20 +1312,20 @@ shared class GSharpPrinter {
             let arrowOpen = if lambda.IsFunctionLiteral {
                 "${asyncPrefix}func ($parameters)" +
                     (
-                    if lambda.ReturnType != nil {
-                        " " +
-                            (
-                            if lambda.IsRefReturn {
-                                "ref "
-                            } else {
-                                string.Empty
-                            }
-                        ) +
-                            RenderTypeReference(lambda.ReturnType)
-                    } else {
-                        string.Empty
-                    }
-                ) +
+                        if lambda.ReturnType != nil {
+                            " " +
+                                (
+                                    if lambda.IsRefReturn {
+                                        "ref "
+                                    } else {
+                                        string.Empty
+                                    }
+                                ) +
+                                RenderTypeReference(lambda.ReturnType)
+                        } else {
+                            string.Empty
+                        }
+                    ) +
                     " {"
             } else {
                 "$asyncPrefix($parameters) -> {"
@@ -1536,8 +1539,10 @@ shared class GSharpPrinter {
                 sb.Append(RenderInterpolationText(part.Text))
                 continue
             }
-            let canUseShorthand = part.Expression is IdentifierExpression && string.IsNullOrEmpty(part.Alignment) &&
-                string.IsNullOrEmpty(part.Format) && !NextLiteralContinuesIdentifier(interpolated.Parts, i)
+            let canUseShorthand = part.Expression is IdentifierExpression &&
+                string.IsNullOrEmpty(part.Alignment) &&
+                string.IsNullOrEmpty(part.Format) &&
+                !NextLiteralContinuesIdentifier(interpolated.Parts, i)
             if canUseShorthand {
                 sb.Append('$')
                 sb.Append((cast[IdentifierExpression](part.Expression)).Name)
@@ -1677,24 +1682,25 @@ shared class GSharpPrinter {
                 return assignmentHead + RenderWrappable(assignment.Value, indent, assignmentHead.Length)
             }
             case multiAssignment is MultiAssignmentStatement {
-                return "$pad" + string.Join(
-                    ", ",
-                    multiAssignment.Targets.Select(
-                        (target GExpression, index int32) -> (
-                            if multiAssignment.TargetBindings[index] is {} binding {
-                                RenderBinding(binding) + " "
-                            } else {
-                                string.Empty
-                            }
-                        ) +
-                            RenderExpression(target, indent)
-                    )
-                ) +
+                return "$pad" +
+                    string.Join(
+                        ", ",
+                        multiAssignment.Targets.Select(
+                            (target GExpression, index int32) -> (
+                                if multiAssignment.TargetBindings[index] is {} binding {
+                                    RenderBinding(binding) + " "
+                                } else {
+                                    string.Empty
+                                }
+                            ) +
+                                RenderExpression(target, indent)
+                        )
+                    ) +
                     " = " +
                     string.Join(
-                    ", ",
-                    multiAssignment.Values.Select((value GExpression) -> RenderExpression(value, indent))
-                )
+                        ", ",
+                        multiAssignment.Values.Select((value GExpression) -> RenderExpression(value, indent))
+                    )
             }
             case ret is ReturnStatement {
                 return if ret.Expression == nil {
@@ -1847,9 +1853,9 @@ shared class GSharpPrinter {
                 // Go-style comma list `case 1, 2, 3`.
                 let patterns = string.Join(
                     ", ",
-                    []GPattern{arm.Pattern!!}.Concat(arm.AdditionalPatterns).Select(
-                        (p GPattern) -> RenderPattern(p, indent + 1)
-                    )
+                    []GPattern{arm.Pattern!!}
+                        .Concat(arm.AdditionalPatterns)
+                        .Select((p GPattern) -> RenderPattern(p, indent + 1))
                 )
                 head = "case $patterns"
             }
@@ -2451,8 +2457,8 @@ shared class GSharpPrinter {
             // parser disambiguation at all). Spell those with an ADR-0131 arrow
             // get accessor inside a block, where the type ends unambiguously at
             // the '{'.
-            if RenderType(property.Type).StartsWith("(", StringComparison.Ordinal) || RenderType(property.Type)
-                .EndsWith(")", StringComparison.Ordinal) {
+            if RenderType(property.Type).StartsWith("(", StringComparison.Ordinal) ||
+                RenderType(property.Type).EndsWith(")", StringComparison.Ordinal) {
                 sb.Append(" {\n")
                 sb.Append("${Indent(indent + 1)}get -> ${RenderArrowInline(property.ExpressionBody, indent + 1)}")
                 sb.Append('\n')
@@ -2608,10 +2614,9 @@ shared class GSharpPrinter {
             // only the top-level tuple-return shape (`func F() (A, B) -> e`,
             // Parser.LooksLikeTupleReturnTypeBeforeArrowBody), which keeps the
             // flat arrow spelling; everything else falls back to a block body.
-            if method.ReturnType != nil && !IsSingleTopLevelParenGroup(RenderType(method.ReturnType)) && RenderType(
-                method.ReturnType
-            )
-                .EndsWith(")", StringComparison.Ordinal) {
+            if method.ReturnType != nil &&
+                !IsSingleTopLevelParenGroup(RenderType(method.ReturnType)) &&
+                RenderType(method.ReturnType).EndsWith(")", StringComparison.Ordinal) {
                 sb.Append(" {\n")
                 sb.Append(RenderStatement(method.ExpressionBody, indent + 1))
                 sb.Append('\n')

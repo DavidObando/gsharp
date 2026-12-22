@@ -202,11 +202,13 @@ internal class DataStructSynthesizer {
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), field.Type)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), field.Type)
+            )
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Void,
             ImmutableArray.Create(ParameterSymbol(field.Name, field.Type))
@@ -215,13 +217,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: synthesizedRows.First
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows, emitCompilerGenerated: false)
         return synthesizedMethod
     }
@@ -290,11 +292,13 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().Object()
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Object()
+            )
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Bool,
             ImmutableArray.Create(ParameterSymbol("obj", NullableTypeSymbol.Get(TypeSymbol.Object)))
@@ -303,13 +307,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("Equals"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("Equals"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         this.cache.MethodHandles[structSym.DataEqualsObject] = synthesizedMethod
     }
@@ -351,11 +355,13 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
+            )
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Bool,
             ImmutableArray.Create(ParameterSymbol("other", structSym))
@@ -364,13 +370,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("Equals"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("Equals"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         this.cache.MethodHandles[structSym.DataEqualsSelf] = synthesizedMethod
     }
@@ -397,13 +403,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         this.cache.MethodHandles[structSym.DataGetHashCode] = synthesizedMethod
     }
@@ -434,13 +440,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("ToString"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("ToString"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         if structSym.DataToString is {} toString {
             this.cache.MethodHandles[toString] = synthesizedMethod
@@ -507,22 +513,22 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this
-                .emitCtx
-                .Metadata
-                .GetOrAddString(
-                if isInequality {
-                    "op_Inequality"
-                } else {
-                    "op_Equality"
-                }
-            ),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this
+                    .emitCtx
+                    .Metadata
+                    .GetOrAddString(
+                        if isInequality {
+                            "op_Inequality"
+                        } else {
+                            "op_Equality"
+                        }
+                    ),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
     }
 
@@ -547,11 +553,13 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(isByRef: true), field.Type)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(isByRef: true), field.Type)
+            )
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Void,
             ImmutableArray.Create(ParameterSymbol(field.Name, field.Type, refKind: RefKind.Out))
@@ -560,13 +568,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("Deconstruct"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("Deconstruct"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         this.cache.MethodHandles[structSym.DataDeconstruct] = synthesizedMethod
     }
@@ -663,20 +671,19 @@ internal class DataStructSynthesizer {
         let signature = BlobBuilder()
         BlobEncoder(signature).PropertySignature(isInstanceProperty: true).Parameters(
             0,
-            (r ReturnTypeEncoder) -> r.Type().Type(
-                this.getTypeReference(this.emitCtx.CoreSystemType),
-                isValueType: false
-            ),
+            (r ReturnTypeEncoder) -> r
+                .Type()
+                .Type(this.getTypeReference(this.emitCtx.CoreSystemType), isValueType: false),
             (_ ParametersEncoder) -> { }
         )
         let property = this
             .emitCtx
             .Metadata
             .AddProperty(
-            PropertyAttributes.None,
-            this.emitCtx.Metadata.GetOrAddString("EqualityContract"),
-            this.emitCtx.Metadata.GetOrAddBlob(signature)
-        )
+                PropertyAttributes.None,
+                this.emitCtx.Metadata.GetOrAddString("EqualityContract"),
+                this.emitCtx.Metadata.GetOrAddBlob(signature)
+            )
         this
             .emitCtx
             .Metadata
@@ -700,10 +707,9 @@ internal class DataStructSynthesizer {
         let signature = BlobBuilder()
         BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
             0,
-            (r ReturnTypeEncoder) -> r.Type().Type(
-                this.getTypeReference(this.emitCtx.CoreSystemType),
-                isValueType: false
-            ),
+            (r ReturnTypeEncoder) -> r
+                .Type()
+                .Type(this.getTypeReference(this.emitCtx.CoreSystemType), isValueType: false),
             (_ ParametersEncoder) -> { }
         )
         var attributes = MethodAttributes.HideBySig | MethodAttributes.SpecialName
@@ -725,13 +731,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("get_EqualityContract"),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            synthesizedRows.First
-        )
+                attributes,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("get_EqualityContract"),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         return synthesizedMethod
     }
@@ -769,11 +775,13 @@ internal class DataStructSynthesizer {
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
         }
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
+            )
         let visibility = if IsDataTypeSealed(structSym) {
             MethodAttributes.Private
         } else {
@@ -787,13 +795,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            synthesizedRows.First
-        )
+                visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                synthesizedRows.First
+            )
         this.StampSynthesized(copyConstructor, synthesizedRows)
         if structSym.IsClass &&
             structSym.IsSealedHierarchy &&
@@ -807,10 +815,10 @@ internal class DataStructSynthesizer {
                 .emitCtx
                 .Metadata
                 .AddCustomAttribute(
-                parent: copyConstructor,
-                constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
-                value: this.emitCtx.Metadata.GetOrAddBlob(featureBlob)
-            )
+                    parent: copyConstructor,
+                    constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+                    value: this.emitCtx.Metadata.GetOrAddBlob(featureBlob)
+                )
         }
         if this.cache.DataClassCopyConstructorHandles.TryGetValue(structSym, out var plannedCopyConstructor) &&
             copyConstructor != plannedCopyConstructor {
@@ -853,13 +861,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("<Clone>$$"),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            synthesizedRows.First
-        )
+                attributes,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("<Clone>$$"),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                synthesizedRows.First
+            )
         this.StampSynthesized(cloneMethod, synthesizedRows)
         if this.cache.DataClassCloneHandles.TryGetValue(structSym, out var plannedClone) &&
             cloneMethod != plannedClone {
@@ -876,10 +884,10 @@ internal class DataStructSynthesizer {
                 .emitCtx
                 .Metadata
                 .AddCustomAttribute(
-                cloneMethod,
-                this.wellKnown.GetPreserveBaseOverridesAttributeCtorRef(),
-                this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-            )
+                    cloneMethod,
+                    this.wellKnown.GetPreserveBaseOverridesAttributeCtorRef(),
+                    this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+                )
         }
     }
 
@@ -887,11 +895,8 @@ internal class DataStructSynthesizer {
         cloneToken = default(EntityHandle)
         let baseClass StructSymbol? = structSym.GetDataCloneAncestor()
         if baseClass == nil {
-            if structSym.ImportedBaseType is {} importedBase && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-                importedBase,
-                out var mdBaseDef,
-                out _
-            ) {
+            if structSym.ImportedBaseType is {} importedBase &&
+                MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBase, out var mdBaseDef, out _) {
                 return this.TryResolveMetadataBaseCloneToken(importedBase, mdBaseDef, out cloneToken)
             }
             return false
@@ -902,7 +907,9 @@ internal class DataStructSynthesizer {
                 importedBase,
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
             ) {
-                if method.Name != "<Clone>$$" || method.IsGenericMethod || method.GetParameters().Length != 0 ||
+                if method.Name != "<Clone>$$" ||
+                    method.IsGenericMethod ||
+                    method.GetParameters().Length != 0 ||
                     !method.IsVirtual ||
                     !ClrTypeUtilities.AreSame(method.ReturnType, importedBase) {
                     continue
@@ -944,11 +951,8 @@ internal class DataStructSynthesizer {
         let set = initialDef.Module.Set
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         var current TypeSymbol? = importedBase
-        while current != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-            current,
-            out var def,
-            out var typeArgs
-        ) {
+        while current != nil &&
+            MetadataSymbolEmitter.TryGetHandleBackedDefinition(current, out var def, out var typeArgs) {
             if !visited.Add(def) {
                 break
             }
@@ -1058,12 +1062,13 @@ internal class DataStructSynthesizer {
                         } else {
                             ctor.Signature
                         }
-                        if sig.Parameters.Length == 1 && MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                            set,
-                            sig.Parameters[0].Type,
-                            importedBase,
-                            this.emitCtx.ImportContext
-                        ) {
+                        if sig.Parameters.Length == 1 &&
+                            MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                set,
+                                sig.Parameters[0].Type,
+                                importedBase,
+                                this.emitCtx.ImportContext
+                            ) {
                             copyConstructorToken = this.RequireSymbolEmitter(set).GetMethodReference(ctor, importedBase)
                             return true
                         }
@@ -1077,8 +1082,8 @@ internal class DataStructSynthesizer {
                 }
                 let clrBase = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBase) ??
                     throw InvalidOperationException(
-                    "Class '${structSym.Name}' imported direct base has no CLR representation."
-                )
+                        "Class '${structSym.Name}' imported direct base has no CLR representation."
+                    )
                 if ClrTypeUtilities.AreSame(clrBase, this.emitCtx.CoreObjectType) {
                     return false
                 }
@@ -1090,9 +1095,9 @@ internal class DataStructSynthesizer {
                     if parameters.Length == 1 &&
                         parameters[0].ParameterType == clrBase &&
                         ClrMemberVisibility.IsVisibleFromDerived(
-                        constructor,
-                        this.emitCtx.CanAccessInternalMembers(clrBase.Assembly)
-                    ) {
+                            constructor,
+                            this.emitCtx.CanAccessInternalMembers(clrBase.Assembly)
+                        ) {
                         copyConstructorToken = this.resolveImportedConstructorRef(constructor, importedBase)
                         return true
                     }
@@ -1120,11 +1125,13 @@ internal class DataStructSynthesizer {
             return true
         }
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), baseDefinition)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), baseDefinition)
+            )
         copyConstructorToken = this.resolveUserMethodRef(baseClass, baseCopyConstructor, ".ctor", signature)
         return true
     }
@@ -1192,13 +1199,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: synthesizedRows.First
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(
             synthesizedMethod,
             synthesizedRows,
@@ -1247,11 +1254,13 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().Object()
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Object()
+            )
         let synthesizedRows = this.AddSynthesizedRows(
             TypeSymbol.Bool,
             ImmutableArray.Create(structSym.DataEqualsObject.Parameters[0])
@@ -1260,13 +1269,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: DataObjectOverrideAttributes(structSym),
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("Equals"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: this.FinishInlineBody(il),
-            parameterList: synthesizedRows.First
-        )
+                attributes: DataObjectOverrideAttributes(structSym),
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("Equals"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: this.FinishInlineBody(il),
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(handle, synthesizedRows)
         this.cache.MethodHandles[structSym.DataEqualsObject] = handle
     }
@@ -1360,11 +1369,13 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
+            )
         var attributes = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot
         if IsDataTypeSealed(structSym) {
             attributes |= MethodAttributes.Final
@@ -1377,13 +1388,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: attributes,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("Equals"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: this.FinishInlineBody(il),
-            parameterList: synthesizedRows.First
-        )
+                attributes: attributes,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("Equals"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: this.FinishInlineBody(il),
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         return synthesizedMethod
     }
@@ -1405,23 +1416,25 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Ret)
         }
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), method.Parameters[0].Type)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), method.Parameters[0].Type)
+            )
         let synthesizedRows = this.AddSynthesizedRows(TypeSymbol.Bool, ImmutableArray.Create(method.Parameters[0]))
         let handle = this
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString("Equals"),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            this.FinishInlineBody(il),
-            synthesizedRows.First
-        )
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString("Equals"),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                this.FinishInlineBody(il),
+                synthesizedRows.First
+            )
         this.StampSynthesized(handle, synthesizedRows)
         this.cache.MethodHandles[method] = handle
         if !this.TryResolveDirectBaseEqualsToken(structSym, out var baseEqualsToken) {
@@ -1435,7 +1448,8 @@ internal class DataStructSynthesizer {
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
-            case _ when metadataMethod != nil: this.RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+            case _ when metadataMethod != nil: this
+                .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
                 .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(sourceBase, sourceBase.DataEqualsSelf)
             default: throw InvalidOperationException(
@@ -1603,10 +1617,10 @@ internal class DataStructSynthesizer {
                 .emitCtx
                 .MethodBodyStream
                 .AddMethodBody(
-                il,
-                maxStack: MaxStackTracker.ComputeMaxStack(il),
-                localVariablesSignature: localsSignature
-            )
+                    il,
+                    maxStack: MaxStackTracker.ComputeMaxStack(il),
+                    localVariablesSignature: localsSignature
+                )
         }
         let sig = BlobBuilder()
         BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
@@ -1619,13 +1633,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: DataObjectOverrideAttributes(structSym),
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: synthesizedRows.First
-        )
+                attributes: DataObjectOverrideAttributes(structSym),
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         if !structSym.IsClass {
             this.cache.MethodHandles[structSym.DataGetHashCode] = synthesizedMethod
@@ -1696,18 +1710,20 @@ internal class DataStructSynthesizer {
                 .emitCtx
                 .MethodBodyStream
                 .AddMethodBody(
-                il,
-                maxStack: MaxStackTracker.ComputeMaxStack(il),
-                localVariablesSignature: localsSignature
-            )
+                    il,
+                    maxStack: MaxStackTracker.ComputeMaxStack(il),
+                    localVariablesSignature: localsSignature
+                )
         }
         let builderRef = this.wellKnown.GetStringBuilderTypeReference()
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().Type(builderRef, isValueType: false)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Type(builderRef, isValueType: false)
+            )
         var attributes = MethodAttributes.HideBySig
         if IsPrintMembersVirtual(structSym) {
             attributes |= MethodAttributes.Family | MethodAttributes.Virtual
@@ -1722,13 +1738,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: attributes,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(DataPrintMembersModel.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: synthesizedRows.First
-        )
+                attributes: attributes,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(DataPrintMembersModel.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(handle, synthesizedRows)
         if this.cache.MethodHandles.TryGetValue(slot, out var planned) && planned != handle {
             throw InvalidOperationException(
@@ -1747,7 +1763,8 @@ internal class DataStructSynthesizer {
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
-            case _ when metadataMethod != nil: this.RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+            case _ when metadataMethod != nil: this
+                .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
                 .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(
                 sourceBase,
@@ -1791,9 +1808,8 @@ internal class DataStructSynthesizer {
         this.EmitAppendLiteral(il, loadBuilder, label)
         loadBuilder()
         let type = member.Type
-        let printsThroughAddress = !IsPointerOrFunctionPointer(type) && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            type
-        ) &&
+        let printsThroughAddress = !IsPointerOrFunctionPointer(type) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(type) &&
             !type.IsStatedNullable
         if member.Field is {} field {
             // A readonly field is copied before ToString runs, as C# does: taking
@@ -1876,12 +1892,12 @@ internal class DataStructSynthesizer {
     private func BuildLocalsSignature(includeBuilder bool, temps List[TypeSymbol]) StandaloneSignatureHandle {
         let count = temps.Count +
             (
-            if includeBuilder {
-                1
-            } else {
-                0
-            }
-        )
+                if includeBuilder {
+                    1
+                } else {
+                    0
+                }
+            )
         if count == 0 {
             return default(StandaloneSignatureHandle)
         }
@@ -1912,7 +1928,7 @@ internal class DataStructSynthesizer {
             il.OpCode(ILOpCode.Newobj)
             il.Token(this.wellKnown.GetStringBuilderCtorReference())
             il.StoreLocal(0)
-            let LoadBuilder = func () {
+            let LoadBuilder = func() {
                 il.LoadLocal(0)
             }
             if structSym.IsAnonymousLiteral {
@@ -1971,10 +1987,10 @@ internal class DataStructSynthesizer {
                 .emitCtx
                 .MethodBodyStream
                 .AddMethodBody(
-                il,
-                maxStack: MaxStackTracker.ComputeMaxStack(il),
-                localVariablesSignature: localsSignature
-            )
+                    il,
+                    maxStack: MaxStackTracker.ComputeMaxStack(il),
+                    localVariablesSignature: localsSignature
+                )
         }
         let sig = BlobBuilder()
         BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
@@ -1987,13 +2003,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: DataObjectOverrideAttributes(structSym),
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("ToString"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: synthesizedRows.First
-        )
+                attributes: DataObjectOverrideAttributes(structSym),
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("ToString"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         if !structSym.IsClass && structSym.DataToString is {} toString {
             this.cache.MethodHandles[toString] = synthesizedMethod
@@ -2094,22 +2110,22 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this
-                .emitCtx
-                .Metadata
-                .GetOrAddString(
-                if isInequality {
-                    "op_Inequality"
-                } else {
-                    "op_Equality"
-                }
-            ),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: this.FinishInlineBody(il),
-            parameterList: synthesizedRows.First
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this
+                    .emitCtx
+                    .Metadata
+                    .GetOrAddString(
+                        if isInequality {
+                            "op_Inequality"
+                        } else {
+                            "op_Equality"
+                        }
+                    ),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: this.FinishInlineBody(il),
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         return synthesizedMethod
     }
@@ -2143,15 +2159,14 @@ internal class DataStructSynthesizer {
                     if (members[i] is PropertySymbol and {ReturnRefKind: not RefKind.None}) {
                         this.EmitDeconstructRefDereference(il, memberType)
                     }
-                } else if members[i] is PropertySymbol inheritedProperty && !structSym.Properties.Contains(
-                    inheritedProperty
-                ) &&
+                } else if members[i] is PropertySymbol inheritedProperty &&
+                    !structSym.Properties.Contains(inheritedProperty) &&
                     TypeMemberModel.TryGetProperty(
-                    structSym,
-                    inheritedProperty.Name,
-                    out var resolvedProperty,
-                    out var declaringStruct
-                ) &&
+                        structSym,
+                        inheritedProperty.Name,
+                        out var resolvedProperty,
+                        out var declaringStruct
+                    ) &&
                     declaringStruct != nil {
                     il.OpCode(
                         if structSym.IsClass {
@@ -2171,10 +2186,9 @@ internal class DataStructSynthesizer {
                         (result ReturnTypeEncoder) -> {
                             let property = cast[PropertySymbol](members[i])
                             if property.ReturnRefKind == RefKind.RefReadOnly {
-                                result.CustomModifiers().AddModifier(
-                                    this.wellKnown.GetInAttributeTypeRef(),
-                                    isOptional: false
-                                )
+                                result
+                                    .CustomModifiers()
+                                    .AddModifier(this.wellKnown.GetInAttributeTypeRef(), isOptional: false)
                             }
                             this.encodeTypeSymbol(
                                 result.Type(isByRef: property.ReturnRefKind != RefKind.None),
@@ -2187,10 +2201,10 @@ internal class DataStructSynthesizer {
                         .emitCtx
                         .MetadataRows
                         .AddMemberReference(
-                        this.resolveUserTypeToken(structSym),
-                        this.emitCtx.Metadata.GetOrAddString("get_" + members[i].Name),
-                        this.emitCtx.Metadata.GetOrAddBlob(signature)
-                    )
+                            this.resolveUserTypeToken(structSym),
+                            this.emitCtx.Metadata.GetOrAddString("get_" + members[i].Name),
+                            this.emitCtx.Metadata.GetOrAddBlob(signature)
+                        )
                     il.OpCode(
                         if structSym.IsClass {
                             ILOpCode.Callvirt
@@ -2246,13 +2260,13 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.HideBySig,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("Deconstruct"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: this.FinishInlineBody(il),
-            parameterList: synthesizedRows.First
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("Deconstruct"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: this.FinishInlineBody(il),
+                parameterList: synthesizedRows.First
+            )
         this.StampSynthesized(synthesizedMethod, synthesizedRows)
         return synthesizedMethod
     }
@@ -2270,11 +2284,16 @@ internal class DataStructSynthesizer {
             return equalsTypedHandle
         }
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym.Definition ?? structSym)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(
+                    ps.AddParameter().Type(),
+                    structSym.Definition ?? structSym
+                )
+            )
         return this.resolveUserMethodRef(structSym, equalsTypedHandle, "Equals", sig)
     }
 
@@ -2286,11 +2305,13 @@ internal class DataStructSynthesizer {
             return copyConstructor
         }
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
+            )
         return this.resolveUserMethodRef(structSym, copyConstructor, ".ctor", signature)
     }
 
@@ -2302,10 +2323,9 @@ internal class DataStructSynthesizer {
         let signature = BlobBuilder()
         BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
             0,
-            (r ReturnTypeEncoder) -> r.Type().Type(
-                this.getTypeReference(this.emitCtx.CoreSystemType),
-                isValueType: false
-            ),
+            (r ReturnTypeEncoder) -> r
+                .Type()
+                .Type(this.getTypeReference(this.emitCtx.CoreSystemType), isValueType: false),
             (_ ParametersEncoder) -> { }
         )
         return this.resolveUserMethodRef(structSym, getter, "get_EqualityContract", signature)
@@ -2391,9 +2411,9 @@ internal class DataStructSynthesizer {
             let declaredFields = (structSym.Definition ?? structSym).Fields
             builder.AddRange(structSym.Fields)
             for property in structSym.Properties {
-                if property.BackingField != nil && property.OwnsBackingField(structSym) && !builder.Contains(
-                    property.BackingField!!
-                ) &&
+                if property.BackingField != nil &&
+                    property.OwnsBackingField(structSym) &&
+                    !builder.Contains(property.BackingField!!) &&
                     !declaredFields.Contains(property.BackingField!!) {
                     builder.Add(property.BackingField!!)
                 }
@@ -2410,9 +2430,8 @@ internal class DataStructSynthesizer {
         /// such a type.
         /// @param structSym The data-struct/data-class symbol to check.
         /// @returns `true` if the type has no deconstruction members; otherwise `false`.
-        func HasZeroDeconstructionMembers(structSym StructSymbol) bool -> TypeMemberModel.GetDataDeconstructionMembers(
-            structSym
-        )
+        func HasZeroDeconstructionMembers(structSym StructSymbol) bool -> TypeMemberModel
+            .GetDataDeconstructionMembers(structSym)
             .IsDefaultOrEmpty
 
         /// Issue #2361: `true` when [`structSym`](paramref)
@@ -2429,9 +2448,8 @@ internal class DataStructSynthesizer {
         /// @param structSym The data class/struct symbol to check.
         /// @returns `true` when a compatible user-declared ToString is present.
         func HasUserToStringOverride(structSym StructSymbol) bool {
-            return !structSym.Methods.IsDefaultOrEmpty && structSym.Methods.Any(
-                (m FunctionSymbol) -> m.Name == "ToString"
-            )
+            return !structSym.Methods.IsDefaultOrEmpty &&
+                structSym.Methods.Any((m FunctionSymbol) -> m.Name == "ToString")
         }
 
         /// Returns the (cref:MethodAttributes) for a synthesized
@@ -2486,10 +2504,10 @@ internal class DataStructSynthesizer {
             structSym
         ) ??
             Invariant.Required(
-            structSym.DataPrintMembers,
-            "a data type owns a print-members slot",
-            expression: "structSym.DataPrintMembers"
-        )
+                structSym.DataPrintMembers,
+                "a data type owns a print-members slot",
+                expression: "structSym.DataPrintMembers"
+            )
 
         private func GetDeconstructionMemberType(structSym StructSymbol, index int32, member Symbol) TypeSymbol {
             let memberType = GetDeconstructionMemberType(member)
@@ -2520,9 +2538,8 @@ internal class DataStructSynthesizer {
             field FieldSymbol
         ) bool -> switch member {
             case FieldSymbol: structSym.Fields.Contains(field)
-            case property is PropertySymbol: structSym.Properties.Contains(property) && property.OwnsBackingField(
-                structSym
-            )
+            case property is PropertySymbol: structSym.Properties.Contains(property) &&
+                property.OwnsBackingField(structSym)
             default: false
         }
 

@@ -117,7 +117,7 @@ func Build(values []int32) int32 {
  return 0
 }`
 
-        private func DiagnosticLocations(output string)[]string {
+        private func DiagnosticLocations(output string) []string {
             let matches = Regex.Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
             Assert.NotEmpty(matches)
             return matches.Select((match Match) -> match.Groups[2].Value + "@" + match.Groups[1].Value).ToArray()

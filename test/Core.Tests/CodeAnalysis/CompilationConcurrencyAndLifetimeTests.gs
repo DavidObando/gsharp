@@ -255,7 +255,8 @@ func BuildSummary(box Box[RecordItem]) string {
         // Borrowed resolver (default): disposing Compilation leaves resolver open and usable.
         using let sharedResolver = ReferenceResolver.WithReferences(references)
         let sharedContext = cast[MetadataLoadContext](
-            typeof(ReferenceResolver).GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
+            typeof(ReferenceResolver)
+                .GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.GetValue(sharedResolver)!!
         )
         let tree1 = SyntaxTree.Parse(SourceText.From(RichModelSource, "Borrowed1.gs"))
@@ -888,7 +889,8 @@ func Keep() int32 {
     private func CreateBindAndDisposeOwnedCompilation(references IReadOnlyList[string]) WeakReference {
         let resolver = ReferenceResolver.WithReferences(references)
         let context = cast[MetadataLoadContext](
-            typeof(ReferenceResolver).GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
+            typeof(ReferenceResolver)
+                .GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?.GetValue(resolver)!!
         )
         Assert.NotNull(context.LoadFromAssemblyName("System.Runtime"))

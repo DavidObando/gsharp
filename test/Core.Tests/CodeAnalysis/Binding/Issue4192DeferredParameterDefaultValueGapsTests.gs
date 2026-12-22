@@ -78,14 +78,12 @@ open class Issue4192DeferredParameterDefaultValueGapsTests {
             "func UseRefType(b Box) sequence[RefBox?] { return b.Items[RefBox]() }\n" +
             "func UseValueType(b Box) sequence[int32?] { return b.Items[int32]() }\n"
         SourceNullableKindAssertions.Reject(source, "T", 1)
-        let referenceSource = source.Replace("Items[T]", "Items[T class?]").Replace(
-            "func UseValueType(b Box) sequence[int32?] { return b.Items[int32]() }\n",
-            ""
-        )
-        let valueSource = source.Replace("Items[T]", "Items[T struct]").Replace(
-            "func UseRefType(b Box) sequence[RefBox?] { return b.Items[RefBox]() }\n",
-            ""
-        )
+        let referenceSource = source
+            .Replace("Items[T]", "Items[T class?]")
+            .Replace("func UseValueType(b Box) sequence[int32?] { return b.Items[int32]() }\n", "")
+        let valueSource = source
+            .Replace("Items[T]", "Items[T struct]")
+            .Replace("func UseRefType(b Box) sequence[RefBox?] { return b.Items[RefBox]() }\n", "")
         Assert.Empty(GetDiagnostics(referenceSource))
         Assert.Empty(GetDiagnostics(valueSource))
     }

@@ -19,12 +19,13 @@ internal partial class OverloadResolver {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        if bindImportedClrStaticCall != nil && submissionImports.TryFindFunctionContainer(
-            Scope.References!!,
-            syntax.Identifier.ValueText,
-            Scope.ConsumerAssemblyName,
-            out var submissionProgramType
-        ) &&
+        if bindImportedClrStaticCall != nil &&
+            submissionImports.TryFindFunctionContainer(
+                Scope.References!!,
+                syntax.Identifier.ValueText,
+                Scope.ConsumerAssemblyName,
+                out var submissionProgramType
+            ) &&
             submissionProgramType != nil {
             result = bindImportedClrStaticCall(submissionProgramType, syntax)
             return true

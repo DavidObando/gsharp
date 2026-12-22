@@ -154,9 +154,9 @@ public static class Consumer2498
                 let compilation = CSharpCompilation.Create(
                     "Issue2498.Consumer",
                     []SyntaxTree{CSharpSyntaxTree.ParseText(consumerSource)},
-                    TrustedPlatformAssemblies().Select((path string) -> MetadataReference.CreateFromFile(path)).Append(
-                        MetadataReference.CreateFromFile(dllPath)
-                    ),
+                    TrustedPlatformAssemblies()
+                        .Select((path string) -> MetadataReference.CreateFromFile(path))
+                        .Append(MetadataReference.CreateFromFile(dllPath)),
                     CSharpCompilationOptions(
                         OutputKind.DynamicallyLinkedLibrary,
                         nullableContextOptions: NullableContextOptions.Enable,

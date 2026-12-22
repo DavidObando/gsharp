@@ -15,10 +15,10 @@ import System.Runtime.InteropServices
 /// A copied descriptor over shared, GC-owned array storage.
 /// @typeparam T The invariant element type.
 struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
-    private let owner[]?T
+    private let owner []?T
     private let offset int32
 
-    private init(owner[]?T, offset int32, length int32, capacity int32) {
+    private init(owner []?T, offset int32, length int32, capacity int32) {
         this.owner = owner
         this.offset = offset
         Length = length
@@ -38,7 +38,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     /// Gets a value indicating whether the logical range is empty.
     prop IsEmpty bool -> Length == 0
 
-    private prop Owner[]T -> owner ?? Array.Empty[T]()
+    private prop Owner []T -> owner ?? Array.Empty[T]()
 
     /// Gets a writable reference to a logical element.
     /// @param index The zero-based logical index.
@@ -221,7 +221,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
 
     /// Copies the logical range to an independent exact-length array.
     /// @returns The copied array.
-    func ToArray()[]T {
+    func ToArray() []T {
         let result = [Length]T
         AsSpan().CopyTo(result)
         return result
@@ -242,7 +242,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
     /// Exposes the owner only when this descriptor covers the whole array.
     /// @param result The exact owner, or null on failure.
     /// @returns Whether offset is zero and Length, Capacity, and owner length agree.
-    func TryGetArray(@NotNullWhen(true) out result[]?T) bool {
+    func TryGetArray(@NotNullWhen(true) out result []?T) bool {
         if offset == 0 && Length == Capacity && Capacity == Owner.Length {
             result = Owner
             return true
@@ -348,7 +348,7 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
         /// Shares an entire exact-runtime-type array; covariant arrays are rejected.
         /// @param array The non-null exact `T` array.
         /// @returns A whole-array descriptor.
-        func FromArray(array[]T) Slice[T] {
+        func FromArray(array []T) Slice[T] {
             ArgumentNullException.ThrowIfNull(array, paramName: "array")
             // Runtime handles intentionally require exact CLR identity, not a
             // structural name match or the compiler's metadata-context equivalence.
@@ -370,13 +370,14 @@ struct Slice[T] : IEquatable[Slice[T]], IEnumerable[T] {
             // Reject those owners before that normalization loses their identity.
             if MemoryMarshal.TryGetMemoryManager[T, MemoryManager[T]](memory, out _) ||
                 (
-                typeof(T).TypeHandle.Equals(typeof(char).TypeHandle) && MemoryMarshal.TryGetString(
-                    Unsafe.As[ReadOnlyMemory[T], ReadOnlyMemory[char]](&memory),
-                    out _,
-                    out _,
-                    out _
-                )
-            ) {
+                    typeof(T).TypeHandle.Equals(typeof(char).TypeHandle) &&
+                        MemoryMarshal.TryGetString(
+                            Unsafe.As[ReadOnlyMemory[T], ReadOnlyMemory[char]](&memory),
+                            out _,
+                            out _,
+                            out _
+                        )
+                ) {
                 result = default(Slice[T])
                 return false
             }

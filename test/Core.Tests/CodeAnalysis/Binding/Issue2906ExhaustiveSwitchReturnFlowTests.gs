@@ -200,7 +200,7 @@ func F(x E?) int32 {
 }`)
         }
 
-        private func Case(name string, body string)[]object -> []object{
+        private func Case(name string, body string) []object -> []object{
             name,
             "package Issue2906.$name${Environment.NewLine}$body"
         }

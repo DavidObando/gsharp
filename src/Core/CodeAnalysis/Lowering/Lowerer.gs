@@ -75,9 +75,8 @@ class Lowerer : BoundTreeRewriter {
     /// ```
     protected override func RewritePatternSwitchStatement(node BoundPatternSwitchStatement) BoundStatement {
         let discriminant = RewriteExpression(node.Discriminant)
-        if discriminant is not BoundLiteralExpression literal || node.Arms.Any(
-            (arm BoundPatternSwitchArm) -> arm.Guard != nil
-        ) ||
+        if discriminant is not BoundLiteralExpression literal ||
+            node.Arms.Any((arm BoundPatternSwitchArm) -> arm.Guard != nil) ||
             node.Arms.Any(HasFallthroughEntryLabel) {
             // Issue #3501 A3: an arm carrying a fallthrough entry label is a
             // goto target from the PREVIOUS arm — the constant fast path
@@ -713,19 +712,20 @@ class Lowerer : BoundTreeRewriter {
             patternImp.OpenDefinition != nil &&
             !patternImp.TypeArguments.IsDefaultOrEmpty &&
             MemberLookup.TryResolveClrPatternAsyncEnumerator(
-            patternImp.OpenDefinition,
-            out var openGetAsyncEnumerator,
-            out _,
-            out var openCurrentMember
-        ) {
+                patternImp.OpenDefinition,
+                out var openGetAsyncEnumerator,
+                out _,
+                out var openCurrentMember
+            ) {
             // ADR-0193 Phase 2: the lowered locals take the bare enumerator
             // shape; the Current read takes the merged element the binder
             // gave the loop variable (MemberLookup.TryGetAsyncEnumerableElementType).
-            enumeratorType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openGetAsyncEnumerator,
-                patternImp.OpenDefinition,
-                patternImp.TypeArguments
-            )
+            enumeratorType = MemberLookup
+                .GetClrOpenMethodReturnTypeSymbol(
+                    openGetAsyncEnumerator,
+                    patternImp.OpenDefinition,
+                    patternImp.TypeArguments
+                )
                 .StripToBareShape()
             currentType = if (openCurrentMember is PropertyInfo or FieldInfo) {
                 MemberLookup.GetClrMemberValueTypeSymbol(
@@ -737,7 +737,8 @@ class Lowerer : BoundTreeRewriter {
                 valueVariable.Type
             }
         } else if ConversionMetadataHelpers.IsHandleBackedType(stream.Type) {
-            enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
+            enumeratorType = MemberLookup
+                .GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
                 .StripToBareShape()
             currentType = switch currentMember {
                 case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
@@ -1402,7 +1403,8 @@ class Lowerer : BoundTreeRewriter {
             ) {
                 let getEnumerator MethodInfo? = MemberLookup.ResolveGetEnumerator(clrType, out _)
                 if getEnumerator != nil {
-                    enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
+                    enumeratorType = MemberLookup
+                        .GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
                         .StripToBareShape()
                     getEnumeratorCall = BoundImportedInstanceCallExpression(
                         nil,
@@ -1414,10 +1416,8 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            if collection.Type is StructSymbol userType && userType.TryGetMethodIncludingInherited(
-                "GetEnumerator",
-                out var userGetEnumerator
-            ) &&
+            if collection.Type is StructSymbol userType &&
+                userType.TryGetMethodIncludingInherited("GetEnumerator", out var userGetEnumerator) &&
                 userGetEnumerator.Parameters.Length == 0 {
                 enumeratorType = userType.SubstituteMemberType(userGetEnumerator.Type)
                 getEnumeratorCall = BoundUserInstanceCallExpression(
@@ -1434,9 +1434,8 @@ class Lowerer : BoundTreeRewriter {
                 // GetEnumerator may legally return nil, and the loop dereferences
                 // the enumerator at once, so this is an ADR-0186 §4 coercion:
                 // checked and unwrapped in one step.
-                if enumeratorType is {} nonNullEnumerator && nonNullEnumerator.TryGetPlatformUnderlying(
-                    out var platformEnumerator
-                ) {
+                if enumeratorType is {} nonNullEnumerator &&
+                    nonNullEnumerator.TryGetPlatformUnderlying(out var platformEnumerator) {
                     enumeratorType = platformEnumerator
                     getEnumeratorCall = PlatformCoercion.InsertCheck(
                         getEnumeratorCall!!,
@@ -1498,13 +1497,13 @@ class Lowerer : BoundTreeRewriter {
             // enumerator on every loop.
             if collectionType is ImportedTypeSymbol structEnumeratorReceiver &&
                 TryBuildSymbolicStructGetEnumeratorCall(
-                collection,
-                structEnumeratorReceiver,
-                openDef,
-                typeArguments,
-                out getEnumeratorCall,
-                out enumeratorType
-            ) {
+                    collection,
+                    structEnumeratorReceiver,
+                    openDef,
+                    typeArguments,
+                    out getEnumeratorCall,
+                    out enumeratorType
+                ) {
                 return true
             }
             // Determine the IEnumerable<X> element CLR type from the open
@@ -1713,10 +1712,8 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            if enumeratorType is StructSymbol userEnumerator && userEnumerator.TryGetMethodIncludingInherited(
-                "MoveNext",
-                out var userMoveNext
-            ) &&
+            if enumeratorType is StructSymbol userEnumerator &&
+                userEnumerator.TryGetMethodIncludingInherited("MoveNext", out var userMoveNext) &&
                 userMoveNext.Parameters.Length == 0 &&
                 userMoveNext.Type == TypeSymbol.Bool &&
                 MemberLookup.TryGetUserEnumeratorCurrent(userEnumerator, out var currentMember, out var currentType) {
@@ -1757,7 +1754,8 @@ class Lowerer : BoundTreeRewriter {
         /// (Span<T>.Enumerator's `Current` is `ref T`) reads as a
         /// (cref:ByRefTypeSymbol), so ADR-0056 §1 auto-dereference sees a
         /// managed pointer and inserts the load-indirect.
-        private func GetClrMemberType(member MemberInfo) TypeSymbol -> MemberLookup.GetClrMemberValueTypeSymbol(member)
+        private func GetClrMemberType(member MemberInfo) TypeSymbol -> MemberLookup
+            .GetClrMemberValueTypeSymbol(member)
             .StripToBareShape()
 
         /// Issue #737: returns `true` when control flow falling

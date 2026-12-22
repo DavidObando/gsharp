@@ -253,12 +253,12 @@ internal shared class PartialTypeMerger {
         }
         let accessibilityModifier = ResolveAccessibility(parts, name, diagnostics)
         ValidateOpenSealed(parts, name, diagnostics)
-        let openModifier = parts.Select((p StructDeclarationSyntax) -> p.OpenModifier).FirstOrDefault(
-            (t SyntaxToken?) -> t != nil
-        )
-        let sealedKeyword = parts.Select((p StructDeclarationSyntax) -> p.SealedKeyword).FirstOrDefault(
-            (t SyntaxToken?) -> t != nil
-        )
+        let openModifier = parts
+            .Select((p StructDeclarationSyntax) -> p.OpenModifier)
+            .FirstOrDefault((t SyntaxToken?) -> t != nil)
+        let sealedKeyword = parts
+            .Select((p StructDeclarationSyntax) -> p.SealedKeyword)
+            .FirstOrDefault((t SyntaxToken?) -> t != nil)
         // GS0479: data / inline / ref must appear on every part or none.
         let hasData(StructDeclarationSyntax) -> bool = (part StructDeclarationSyntax) -> part.DataKeyword != nil
         let hasInline(StructDeclarationSyntax) -> bool = (part StructDeclarationSyntax) -> part.InlineKeyword != nil
@@ -295,9 +295,9 @@ internal shared class PartialTypeMerger {
         // GS0480: identical type-parameter lists (names + arity + constraints).
         let primaryTypeParams = NormalizeNodeText(primary.TypeParameterList)
         var typeParametersMatch = true
-        for part in parts.Skip(1).Where(
-            (p StructDeclarationSyntax) -> NormalizeNodeText(p.TypeParameterList) != primaryTypeParams
-        ) {
+        for part in parts
+            .Skip(1)
+            .Where((p StructDeclarationSyntax) -> NormalizeNodeText(p.TypeParameterList) != primaryTypeParams) {
             typeParametersMatch = false
             diagnostics.ReportPartialTypeParameterMismatch(part.Identifier?.Location ?? default(TextLocation), name)
         }
@@ -378,31 +378,30 @@ internal shared class PartialTypeMerger {
                 activeCode
             ),
             TypeParameterList = primary.TypeParameterList,
-            RefModifier = parts.Select((p StructDeclarationSyntax) -> p.RefModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
-            AbstractModifier = parts.Select((p StructDeclarationSyntax) -> p.AbstractModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
-            SharedModifier = parts.Select((p StructDeclarationSyntax) -> p.SharedModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
+            RefModifier = parts
+                .Select((p StructDeclarationSyntax) -> p.RefModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
+            AbstractModifier = parts
+                .Select((p StructDeclarationSyntax) -> p.AbstractModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
+            SharedModifier = parts
+                .Select((p StructDeclarationSyntax) -> p.SharedModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
             SharedInitializers = parts.SelectMany(
-                func (p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
+                func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
                     return p.SharedInitializers
                 }
             )
                 .ToImmutableArray(),
-            UnsafeModifier = parts.Select((p StructDeclarationSyntax) -> p.UnsafeModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
-            PartialModifier = parts.Select((p StructDeclarationSyntax) -> p.PartialModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
+            UnsafeModifier = parts
+                .Select((p StructDeclarationSyntax) -> p.UnsafeModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
+            PartialModifier = parts
+                .Select((p StructDeclarationSyntax) -> p.PartialModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
             SealedKeyword = sealedKeyword,
-            PartialPartLocations = parts.Select(
-                (p StructDeclarationSyntax) -> p.Identifier?.Location ?? default(TextLocation)
-            )
+            PartialPartLocations = parts
+                .Select((p StructDeclarationSyntax) -> p.Identifier?.Location ?? default(TextLocation))
                 .ToImmutableArray(),
             PartialPartExtents = parts.Select((p StructDeclarationSyntax) -> p.Location).ToImmutableArray(),
             PartialTypeParameterLists = if typeParametersMatch {
@@ -413,7 +412,8 @@ internal shared class PartialTypeMerger {
             } else {
                 ImmutableArray[TypeParameterListSyntax].Empty
             },
-            DocumentationSource = parts.Select((p StructDeclarationSyntax) -> p.DocumentationSource ?? p)
+            DocumentationSource = parts
+                .Select((p StructDeclarationSyntax) -> p.DocumentationSource ?? p)
                 .FirstOrDefault((p StructDeclarationSyntax) -> p.SyntaxTree?.GetDocumentation(p) != nil) ??
                 (primary.DocumentationSource ?? primary)
         }
@@ -438,17 +438,17 @@ internal shared class PartialTypeMerger {
                 bp?.AdditionalBaseTypeIdentifiers ?? ImmutableArray[SyntaxToken?].Empty,
                 bp?.BaseTypeClauses ??
                     GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SeparatedSyntaxList[TypeClauseSyntax](ImmutableArray[SyntaxNode].Empty),
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SeparatedSyntaxList[TypeClauseSyntax](ImmutableArray[SyntaxNode].Empty),
                 bp?.BaseConstructorOpenParenthesisToken,
                 bp?.BaseConstructorArguments ??
                     GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SeparatedSyntaxList[ExpressionSyntax](ImmutableArray[SyntaxNode].Empty),
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SeparatedSyntaxList[ExpressionSyntax](ImmutableArray[SyntaxNode].Empty),
                 bp?.BaseConstructorCloseParenthesisToken
             )
         }
@@ -516,15 +516,15 @@ internal shared class PartialTypeMerger {
             }
         }
         let accessibilityModifier = ResolveInterfaceAccessibility(parts, name, diagnostics)
-        let sealedKeyword = parts.Select((p InterfaceDeclarationSyntax) -> p.SealedKeyword).FirstOrDefault(
-            (t SyntaxToken?) -> t != nil
-        )
+        let sealedKeyword = parts
+            .Select((p InterfaceDeclarationSyntax) -> p.SealedKeyword)
+            .FirstOrDefault((t SyntaxToken?) -> t != nil)
         // GS0480: identical type-parameter lists.
         let primaryTypeParams = NormalizeNodeText(primary.TypeParameterList)
         var typeParametersMatch = true
-        for part in parts.Skip(1).Where(
-            (p InterfaceDeclarationSyntax) -> NormalizeNodeText(p.TypeParameterList) != primaryTypeParams
-        ) {
+        for part in parts
+            .Skip(1)
+            .Where((p InterfaceDeclarationSyntax) -> NormalizeNodeText(p.TypeParameterList) != primaryTypeParams) {
             typeParametersMatch = false
             diagnostics.ReportPartialTypeParameterMismatch(part.Identifier?.Location ?? default(TextLocation), name)
         }
@@ -578,12 +578,11 @@ internal shared class PartialTypeMerger {
                 parts,
                 (p InterfaceDeclarationSyntax) -> p.StaticFields
             ),
-            PartialModifier = parts.Select((p InterfaceDeclarationSyntax) -> p.PartialModifier).FirstOrDefault(
-                (t SyntaxToken?) -> t != nil
-            ),
-            PartialPartLocations = parts.Select(
-                (p InterfaceDeclarationSyntax) -> p.Identifier?.Location ?? default(TextLocation)
-            )
+            PartialModifier = parts
+                .Select((p InterfaceDeclarationSyntax) -> p.PartialModifier)
+                .FirstOrDefault((t SyntaxToken?) -> t != nil),
+            PartialPartLocations = parts
+                .Select((p InterfaceDeclarationSyntax) -> p.Identifier?.Location ?? default(TextLocation))
                 .ToImmutableArray(),
             PartialPartExtents = parts.Select((p InterfaceDeclarationSyntax) -> p.Location).ToImmutableArray(),
             PartialTypeParameterLists = if typeParametersMatch {
@@ -594,7 +593,8 @@ internal shared class PartialTypeMerger {
             } else {
                 ImmutableArray[TypeParameterListSyntax].Empty
             },
-            DocumentationSource = parts.Select((p InterfaceDeclarationSyntax) -> p.DocumentationSource ?? p)
+            DocumentationSource = parts
+                .Select((p InterfaceDeclarationSyntax) -> p.DocumentationSource ?? p)
                 .FirstOrDefault((p InterfaceDeclarationSyntax) -> p.SyntaxTree?.GetDocumentation(p) != nil) ??
                 (primary.DocumentationSource ?? primary)
         }

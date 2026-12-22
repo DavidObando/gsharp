@@ -246,7 +246,7 @@ class Issue4167SelfHostedEnumPatternRegressionTests {
                 fileNames.Select(Path.GetFileNameWithoutExtension).ToArray()
             )
             return files.ToDictionary(
-                func (pair KeyValuePair[string, SelfMigratedCompilerSource.MigratedFile]) string {
+                func(pair KeyValuePair[string, SelfMigratedCompilerSource.MigratedFile]) string {
                     return (pair.Key + ".cs")
                 },
                 (pair KeyValuePair[string, SelfMigratedCompilerSource.MigratedFile]) -> pair.Value.Text,

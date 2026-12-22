@@ -124,9 +124,8 @@ internal shared class NativeSliceTypes {
             TryGetElement(unwrappedSource, out var from, out _) &&
             TryGetElement(unwrappedTarget, out var to, out _) &&
             (
-            !Conversion.ClassifyNonStructural(from, to).IsIdentity || !NullableFlagsBuilder.Build(from).SequenceEqual(
-                NullableFlagsBuilder.Build(to)
+                !Conversion.ClassifyNonStructural(from, to).IsIdentity ||
+                    !NullableFlagsBuilder.Build(from).SequenceEqual(NullableFlagsBuilder.Build(to))
             )
-        )
     }
 }

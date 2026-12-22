@@ -239,20 +239,16 @@ namespace Corpus.Issue2009
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Source.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             CSharpToGSharpTranslator().TranslateDocument(document, context)
             Assert.Contains(
                 context.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                    "receiver parameter modifier",
-                    StringComparison.Ordinal
-                )
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                    d.Message!!.Contains("receiver parameter modifier", StringComparison.Ordinal)
             )
         }
 
@@ -271,10 +267,8 @@ Printed:
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Source.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

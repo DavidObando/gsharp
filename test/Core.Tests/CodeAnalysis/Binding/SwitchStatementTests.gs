@@ -160,10 +160,8 @@ open class SwitchStatementTests {
         let diagnostics = Bind(src)
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.Message.Contains("Cannot convert type", StringComparison.Ordinal) && d.Message.Contains(
-                "'bool'",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Message.Contains("Cannot convert type", StringComparison.Ordinal) &&
+                d.Message.Contains("'bool'", StringComparison.Ordinal)
         )
     }
 

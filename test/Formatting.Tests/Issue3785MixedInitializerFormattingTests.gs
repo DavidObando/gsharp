@@ -32,7 +32,7 @@ class Issue3785MixedInitializerFormattingTests {
     }
 
     shared {
-        private func Tokens(node SyntaxNode)[]string -> if node is SyntaxToken token {
+        private func Tokens(node SyntaxNode) []string -> if node is SyntaxToken token {
             []string{token.Kind.ToString() + ":" + token.Text}
         } else {
             node.GetChildren().SelectMany(Tokens).ToArray()

@@ -8,7 +8,7 @@ import System
 
 shared class RangeExpressionFixture {
     func Run() {
-        let a[]int32 = []int32{1, 2, 3, 4, 5, 6}
+        let a []int32 = []int32{1, 2, 3, 4, 5, 6}
         let mid = a[1 .. 3]
         Console.WriteLine("RangeExpression: mid=${string.Join(",", mid)}")
         let head = a[.. 2]

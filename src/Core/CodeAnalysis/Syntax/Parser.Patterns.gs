@@ -206,9 +206,9 @@ open partial class Parser {
         if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.IsKeyword {
             return ParseTypePattern()
         }
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "_" && Peek(
-            1
-        ).Kind != SyntaxKind.OpenParenthesisToken &&
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "_" &&
+            Peek(1).Kind != SyntaxKind.OpenParenthesisToken &&
             Peek(1).Kind != SyntaxKind.DotToken {
             return DiscardPatternSyntax(syntaxTree, MatchToken(SyntaxKind.IdentifierToken))
         }
@@ -308,10 +308,8 @@ open partial class Parser {
     )
 
     private func TryTakeCachedConditionalTail(condition ExpressionSyntax) ExpressionSyntax? {
-        if conditionalTailCache == nil || !conditionalTailCache!!.TryGetValue(
-            GetConditionalTailCacheKey(),
-            out var cached
-        ) ||
+        if conditionalTailCache == nil ||
+            !conditionalTailCache!!.TryGetValue(GetConditionalTailCacheKey(), out var cached) ||
             cached is not{} tail {
             return nil
         }
@@ -355,7 +353,8 @@ open partial class Parser {
         if next.Kind == SyntaxKind.OpenBraceToken {
             return false
         }
-        if CanFollowBareTypePattern(next) && next.Kind.GetUnaryOperatorPrecedence() == 0 &&
+        if CanFollowBareTypePattern(next) &&
+            next.Kind.GetUnaryOperatorPrecedence() == 0 &&
             next.Kind != SyntaxKind.PlusPlusToken &&
             next.Kind != SyntaxKind.MinusMinusToken &&
             next.Kind != SyntaxKind.HatToken {
@@ -547,7 +546,8 @@ open partial class Parser {
         let dotDot = MatchToken(SyntaxKind.DotDotToken)
         var captureIdentifier SyntaxToken? = nil
         var pattern PatternSyntax? = nil
-        let isBareIdentifier = Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind != SyntaxKind.IsKeyword &&
+        let isBareIdentifier = Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind != SyntaxKind.IsKeyword &&
             (Peek(1).Kind == SyntaxKind.CommaToken || Peek(1).Kind == SyntaxKind.CloseSquareBracketToken)
         if isBareIdentifier && Current.Text != "_" {
             captureIdentifier = NextToken()
@@ -580,10 +580,10 @@ open partial class Parser {
             // candidate there as well.
             isCandidate = Diagnostics.Count == savedDiagnosticCount &&
                 (
-                CanFollowBareTypePattern(Current) ||
-                    IsTokenOnNewLineAfter(Current, trialType) ||
-                    IsPatternDesignationCandidate(trialType)
-            )
+                    CanFollowBareTypePattern(Current) ||
+                        IsTokenOnNewLineAfter(Current, trialType) ||
+                        IsPatternDesignationCandidate(trialType)
+                )
         } finally {
             position = savedPosition
             tokens = savedTokens
@@ -639,10 +639,10 @@ open partial class Parser {
             Diagnostics.Count == expressionDiagnosticCount &&
             candidateFollowKind != SyntaxKind.OpenBraceToken &&
             (
-            patternParseContext is PatternParseContext.General or
-                PatternParseContext.SwitchStatement or
-                PatternParseContext.SwitchExpression
-        ) {
+                patternParseContext is PatternParseContext.General or
+                    PatternParseContext.SwitchStatement or
+                    PatternParseContext.SwitchExpression
+            ) {
             position = savedPosition
             tokens = savedTokens
             Diagnostics.TruncateTo(savedDiagnosticCount)
@@ -681,9 +681,9 @@ open partial class Parser {
         if Current.Kind != SyntaxKind.OpenBraceToken {
             return nil
         }
-        if patternParseContext == PatternParseContext.IsExpressionBodyHeader && patternNestingDepth == 0 && Peek(
-            1
-        ).Kind != SyntaxKind.CloseBraceToken &&
+        if patternParseContext == PatternParseContext.IsExpressionBodyHeader &&
+            patternNestingDepth == 0 &&
+            Peek(1).Kind != SyntaxKind.CloseBraceToken &&
             (Peek(1).Kind != SyntaxKind.IdentifierToken || Peek(2).Kind != SyntaxKind.ColonToken) {
             return nil
         }
@@ -994,9 +994,9 @@ open partial class Parser {
         if Current.Kind == SyntaxKind.IdentifierToken &&
             Current.Text == "cancelled" &&
             (
-            Peek(1).Kind == SyntaxKind.OpenBraceToken ||
-                (Peek(1).Kind == SyntaxKind.IdentifierToken && Peek(1).Text == "when")
-        ) {
+                Peek(1).Kind == SyntaxKind.OpenBraceToken ||
+                    (Peek(1).Kind == SyntaxKind.IdentifierToken && Peek(1).Text == "when")
+            ) {
             NextToken() // consume `cancelled`
             let (cancelledWhen, cancelledGuard) = ParseOptionalWhenGuard(bodyFollows: true)
             let cancelledBody = ParseBlockStatement()
@@ -1031,9 +1031,9 @@ open partial class Parser {
             )
         }
         // case let v = await task { ... } — a Task[T] arm.
-        if Current.Kind == SyntaxKind.LetKeyword && Peek(1).Kind == SyntaxKind.IdentifierToken && Peek(
-            2
-        ).Kind == SyntaxKind.EqualsToken &&
+        if Current.Kind == SyntaxKind.LetKeyword &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.AwaitKeyword {
             NextToken() // consume `let`
             let awaitIdentifier = MatchToken(SyntaxKind.IdentifierToken)
@@ -1073,9 +1073,9 @@ open partial class Parser {
             )
         }
         // case let v = <-ch { ... } — receive, bind (ADR-0077).
-        if Current.Kind == SyntaxKind.LetKeyword && Peek(1).Kind == SyntaxKind.IdentifierToken && Peek(
-            2
-        ).Kind == SyntaxKind.EqualsToken &&
+        if Current.Kind == SyntaxKind.LetKeyword &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
+            Peek(2).Kind == SyntaxKind.EqualsToken &&
             Peek(3).Kind == SyntaxKind.LeftArrowToken {
             NextToken() // consume `let`
             let identifier = MatchToken(SyntaxKind.IdentifierToken)
@@ -1099,10 +1099,9 @@ open partial class Parser {
         // case v := <-ch { ... } — legacy receive-bind. ADR-0077 / issue #717
         // removes `:=`; emit GS0305 and recover by binding the identifier as
         // a `case let v = <-ch` would.
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.ColonEqualsToken && Peek(
-            2
-        ).Kind == SyntaxKind
-            .LeftArrowToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.ColonEqualsToken &&
+            Peek(2).Kind == SyntaxKind.LeftArrowToken {
             let identifier = MatchToken(SyntaxKind.IdentifierToken)
             let colonEquals = MatchToken(SyntaxKind.ColonEqualsToken)
             Diagnostics.ReportColonEqualsRemoved(colonEquals.Location, "case let ${identifier.Text} = <-ch")

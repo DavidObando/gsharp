@@ -91,10 +91,8 @@ open class ReportTests {
         )
         Assert.Contains(
             gaps.EnumerateArray(),
-            (g JsonElement) -> g.GetProperty("fingerprint").GetString() == "sha256:shared00aaaa" && g.GetProperty(
-                "occurrences"
-            )
-                .GetArrayLength() == 2
+            (g JsonElement) -> g.GetProperty("fingerprint").GetString() == "sha256:shared00aaaa" &&
+                g.GetProperty("occurrences").GetArrayLength() == 2
         )
         // Byte-stable on re-serialization of an independently-built model.
         let model2 = ReportModel.FromRunDirectory(runDir)

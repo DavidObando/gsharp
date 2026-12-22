@@ -118,7 +118,7 @@ open class Issue3902InlineCompletionTests {
         cancellingThread = Environment.CurrentManagedThreadId
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return wait.WaitAsync(Issue3902InlineCompletionTests.Timeout)
             }
         )

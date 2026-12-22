@@ -110,18 +110,20 @@ internal shared class ProtectedReceiverDiagnostics {
             // so each reports at its member name in the literal.
             let usesPrimaryCtor = node.CallsDataConstructor || node.CallsPrimaryConstructor
             for init in node.Initializers {
-                if usesPrimaryCtor && BoundStructLiteralExpression.GetPrimaryMember(
-                    node.StructType,
-                    init.MemberName
-                ) is {} primaryMember &&
+                if usesPrimaryCtor &&
+                    BoundStructLiteralExpression.GetPrimaryMember(
+                        node.StructType,
+                        init.MemberName
+                    ) is {} primaryMember &&
                     (init.Field == primaryMember || init.Property == primaryMember) {
                     continue
                 }
                 if init.Field is {IsStatic: false} field {
-                    let declaring = init.FieldDeclaringType ?? ProtectedReceiverDiagnostics.FindDeclaringClass(
-                        node.StructType,
-                        (level StructSymbol) -> level.Fields.Contains(field)
-                    )
+                    let declaring = init.FieldDeclaringType ??
+                        ProtectedReceiverDiagnostics.FindDeclaringClass(
+                            node.StructType,
+                            (level StructSymbol) -> level.Fields.Contains(field)
+                        )
                     CheckLiteralMember(node, field.Name, field.Accessibility, declaring)
                 } else if init.Property is {IsStatic: false} property {
                     let declaring = ProtectedReceiverDiagnostics.FindPropertyDeclaringClass(node.StructType, property)
@@ -160,14 +162,14 @@ internal shared class ProtectedReceiverDiagnostics {
                 // checked at all (GS0472 / GS0379), before the receiver rule.
                 if declaring == nil ||
                     (
-                    AccessibilityChecker.IsAccessible(accessibility, declaring, function) &&
-                        !AccessibilityChecker.ViolatesProtectedReceiverRule(
-                        accessibility,
-                        declaring,
-                        node.Type,
-                        function
-                    )
-                ) {
+                        AccessibilityChecker.IsAccessible(accessibility, declaring, function) &&
+                            !AccessibilityChecker.ViolatesProtectedReceiverRule(
+                                accessibility,
+                                declaring,
+                                node.Type,
+                                function
+                            )
+                    ) {
                     continue
                 }
                 let location = if member.Syntax is PropertyPatternFieldSyntax fieldSyntax {
@@ -202,10 +204,8 @@ internal shared class ProtectedReceiverDiagnostics {
                 // Name the indexer, so `r[i] += 1` reports once, as `Item`.
                 var name = node.Method.Name
                 for property in declaring.Properties {
-                    if object.ReferenceEquals(property.GetterSymbol, node.Method) || object.ReferenceEquals(
-                        property.SetterSymbol,
-                        node.Method
-                    ) {
+                    if object.ReferenceEquals(property.GetterSymbol, node.Method) ||
+                        object.ReferenceEquals(property.SetterSymbol, node.Method) {
                         name = property.Name
                         break
                     }
@@ -218,12 +218,12 @@ internal shared class ProtectedReceiverDiagnostics {
         protected override func VisitMethodGroupExpression(node BoundMethodGroupExpression) {
             let method FunctionSymbol? = node.Function ??
                 (
-                if node.Candidates.Length == 1 {
-                    node.Candidates[0]
-                } else {
-                    default(FunctionSymbol?)
-                }
-            )
+                    if node.Candidates.Length == 1 {
+                        node.Candidates[0]
+                    } else {
+                        default(FunctionSymbol?)
+                    }
+                )
             if node.Receiver != nil &&
                 method != nil &&
                 !method.IsStatic &&
@@ -261,11 +261,8 @@ internal shared class ProtectedReceiverDiagnostics {
             var location TextLocation? = nil
             if node.Syntax is StructLiteralExpressionSyntax literalSyntax {
                 for element in literalSyntax.Elements {
-                    if element is FieldInitializerSyntax initializer && string.Equals(
-                        initializer.FieldIdentifier.ValueText,
-                        memberName,
-                        StringComparison.Ordinal
-                    ) {
+                    if element is FieldInitializerSyntax initializer &&
+                        string.Equals(initializer.FieldIdentifier.ValueText, memberName, StringComparison.Ordinal) {
                         location = initializer.FieldIdentifier.Location
                         break
                     }

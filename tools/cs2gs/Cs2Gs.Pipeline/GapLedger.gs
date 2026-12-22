@@ -121,7 +121,8 @@ class GapLedger {
                         GapLedgerEntry.StatusOpen,
                         StringComparison.Ordinal
                     ) &&
-                        !seen.Contains(e.Fingerprint) && WasEntryStageExecuted(e, executedStages, executedStagesByApp)
+                        !seen.Contains(e.Fingerprint) &&
+                        WasEntryStageExecuted(e, executedStages, executedStagesByApp)
                 )
             )
         }

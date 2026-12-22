@@ -23,12 +23,11 @@ open class Issue2894LambdaBodyGenericClosureTests {
         name string,
         expectedOutput string,
         expectedClosureCount int32,
-        expectedTypeParameters[]string,
+        expectedTypeParameters []string,
         source string
     ) {
-        let directory = Directory.CreateDirectory(
-            Path.Combine(AppContext.BaseDirectory, "issue2894", Guid.NewGuid().ToString("N"))
-        )
+        let directory = Directory
+            .CreateDirectory(Path.Combine(AppContext.BaseDirectory, "issue2894", Guid.NewGuid().ToString("N")))
             .FullName
         try {
             let sourcePath = Path.Combine(directory, name + ".gs")
@@ -224,9 +223,9 @@ func Main() int32 {
             name string,
             expectedOutput string,
             expectedClosureCount int32,
-            expectedTypeParameters[]string,
+            expectedTypeParameters []string,
             source string
-        )[]object -> []object{name, expectedOutput, expectedClosureCount, expectedTypeParameters, source}
+        ) []object -> []object{name, expectedOutput, expectedClosureCount, expectedTypeParameters, source}
 
         private func Run(assemblyPath string, directory string) string {
             let runtimeConfig = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json")

@@ -116,10 +116,10 @@ shared class HoverComputer {
         var body string
         if enclosing.IsAsyncFunction &&
             (
-            token.Kind == SyntaxKind.AsyncKeyword ||
-                token.Kind == SyntaxKind.FuncKeyword ||
-                token.Kind == SyntaxKind.RightArrowToken
-        ) {
+                token.Kind == SyntaxKind.AsyncKeyword ||
+                    token.Kind == SyntaxKind.FuncKeyword ||
+                    token.Kind == SyntaxKind.RightArrowToken
+            ) {
             body = ("```" + `gsharp
 async (...) -> R
 ` + "```" + `
@@ -317,9 +317,8 @@ async sequence[T]
         root SyntaxNode,
         token SyntaxToken
     ) FieldAssignmentExpressionSyntax? {
-        return FindNodes[FieldAssignmentExpressionSyntax](root).Where(
-            (f FieldAssignmentExpressionSyntax) -> MatchesToken(f.FieldIdentifier, token)
-        )
+        return FindNodes[FieldAssignmentExpressionSyntax](root)
+            .Where((f FieldAssignmentExpressionSyntax) -> MatchesToken(f.FieldIdentifier, token))
             .FirstOrDefault()
     }
 
@@ -361,12 +360,12 @@ async sequence[T]
     private func MatchesToken(candidate SyntaxToken?, token SyntaxToken?) bool {
         return object.ReferenceEquals(candidate, token) ||
             (
-            candidate != nil &&
-                token != nil &&
-                candidate.Span.Start == token.Span.Start &&
-                candidate.Span.End == token.Span.End &&
-                string.Equals(candidate.Text, token.Text, StringComparison.Ordinal)
-        )
+                candidate != nil &&
+                    token != nil &&
+                    candidate.Span.Start == token.Span.Start &&
+                    candidate.Span.End == token.Span.End &&
+                    string.Equals(candidate.Text, token.Text, StringComparison.Ordinal)
+            )
     }
 
     private func FindNodes[T SyntaxNode](root SyntaxNode) sequence[T] {
@@ -388,14 +387,14 @@ async sequence[T]
             sb.Append(`
 
 *(+ `).Append(
-                others
-            ).Append(
-                if others == 1 {
-                    " overload)*"
-                } else {
-                    " overloads)*"
-                }
-            )
+                    others
+                ).Append(
+                    if others == 1 {
+                        " overload)*"
+                    } else {
+                        " overloads)*"
+                    }
+                )
         }
         for section in model.Documentation {
             sb.Append(`
@@ -422,19 +421,31 @@ async sequence[T]
         // ADR-0112: count via the canonical layer (non-inherited, matching the
         // historic single-declaring-type count).
         if function.StaticOwnerType is StructSymbol staticOwner {
-            return TypeMemberModel.GetMethods(
-                staticOwner,
-                function.Name,
-                MemberQuery(includeInstance: false, includeStatic: true, includeInherited: false, MemberKinds.Method)
-            )
+            return TypeMemberModel
+                .GetMethods(
+                    staticOwner,
+                    function.Name,
+                    MemberQuery(
+                        includeInstance: false,
+                        includeStatic: true,
+                        includeInherited: false,
+                        MemberKinds.Method
+                    )
+                )
                 .Length
         }
         if function.ReceiverType is StructSymbol owner {
-            return TypeMemberModel.GetMethods(
-                owner,
-                function.Name,
-                MemberQuery(includeInstance: true, includeStatic: false, includeInherited: false, MemberKinds.Method)
-            )
+            return TypeMemberModel
+                .GetMethods(
+                    owner,
+                    function.Name,
+                    MemberQuery(
+                        includeInstance: true,
+                        includeStatic: false,
+                        includeInherited: false,
+                        MemberKinds.Method
+                    )
+                )
                 .Length
         }
         var count = 0
@@ -444,9 +455,8 @@ async sequence[T]
                 continue
             }
             for declaration in tree.Root.Members.OfType[FunctionDeclarationSyntax]() {
-                if declaration.Identifier.ValueText == function.Name && model.GetDeclaredSymbol(
-                    declaration
-                ) is FunctionSymbol declared &&
+                if declaration.Identifier.ValueText == function.Name &&
+                    model.GetDeclaredSymbol(declaration) is FunctionSymbol declared &&
                     declared.Name == function.Name &&
                     (declared.IsExtension || (declared.ReceiverType == nil && declared.StaticOwnerType == nil)) {
                     count++
@@ -551,7 +561,7 @@ shared class ReferencesComputer {
 
     private func FindSmallestContainingDeclaration(node SyntaxNode, token SyntaxToken) SyntaxNode? {
         var best SyntaxNode? = nil
-        let Visit = func (current SyntaxNode) {
+        let Visit = func(current SyntaxNode) {
             if current.Span.Start <= token.Span.Start && token.Span.End <= current.Span.End {
                 if current is VariableDeclarationSyntax ||
                     current is FunctionDeclarationSyntax ||
@@ -1048,12 +1058,11 @@ shared class SignatureHelpComputer {
         // One signature per candidate that overload resolution considered (ADR-0212 slice S4); the
         // overload the call resolved to is the active one.
         let group = BoundSemantics.GetMemberGroup(compilation, funcToken)
-        let boundSymbol = BoundSemantics.GetImportedSymbol(compilation, funcToken) ?? BoundSemantics.GetSymbol(
-            compilation,
-            funcToken
-        )
+        let boundSymbol = BoundSemantics.GetImportedSymbol(compilation, funcToken) ??
+            BoundSemantics.GetSymbol(compilation, funcToken)
         let resolved = boundSymbol ?? SemanticLookup.ResolveSymbol(compilation, funcToken, ct)
-        let candidates = group.Where((g Symbol) -> g is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(g))
+        let candidates = group
+            .Where((g Symbol) -> g is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(g))
             .ToList()
         if candidates.Count == 0 && resolved is FunctionSymbol single {
             candidates.Add(single)
@@ -1065,10 +1074,8 @@ shared class SignatureHelpComputer {
         // A constructed owner substitutes the candidates; the selected callee is the declared one.
         if active < 0 && resolved is FunctionSymbol{Declaration: {} resolvedDeclaration} {
             active = candidates.FindIndex(
-                (c Symbol) -> c is FunctionSymbol candidate && object.ReferenceEquals(
-                    candidate.Declaration,
-                    resolvedDeclaration
-                )
+                (c Symbol) -> c is FunctionSymbol candidate &&
+                    object.ReferenceEquals(candidate.Declaration, resolvedDeclaration)
             )
         }
         if active < 0 && ImportedSymbolQueries.IsImportedMethod(resolved) {
@@ -1151,7 +1158,8 @@ shared class SignatureHelpComputer {
                 .Skip(skip)
                 .Select((p ParameterSymbol) -> ParameterInformation{Label: "${p.Name} ${FormatType(p.Type)}"})
                 .ToList()
-            case _ when ImportedSymbolQueries.IsImportedMethod(candidate): ImportedParameters(candidate).Skip(skip)
+            case _ when ImportedSymbolQueries.IsImportedMethod(candidate): ImportedParameters(candidate)
+                .Skip(skip)
                 .ToList()
             default: List[ParameterInformation]()
         }
@@ -1377,11 +1385,11 @@ shared class CompletionComputer {
         let collection CollectionInitializerExpressionSyntax? = EnumerateNodes(root)
             .OfType[CollectionInitializerExpressionSyntax]()
             .Where(
-            (candidate CollectionInitializerExpressionSyntax) -> candidate
-                .Elements
-                .OfType[MemberCollectionElementSyntax]()
-                .Any((member MemberCollectionElementSyntax) -> IsInInitializerNamePosition(member, offset))
-        )
+                (candidate CollectionInitializerExpressionSyntax) -> candidate
+                    .Elements
+                    .OfType[MemberCollectionElementSyntax]()
+                    .Any((member MemberCollectionElementSyntax) -> IsInInitializerNamePosition(member, offset))
+            )
             .OrderBy((candidate CollectionInitializerExpressionSyntax) -> candidate.Span.Length)
             .FirstOrDefault()
         let creation = EnumerateNodes(root)
@@ -1460,17 +1468,17 @@ shared class CompletionComputer {
         let block BlockStatementSyntax? = EnumerateNodes(root)
             .OfType[BlockStatementSyntax]()
             .Where(
-            (b BlockStatementSyntax) -> b.OpenBraceToken != nil &&
-                !b.OpenBraceToken.IsMissing &&
-                offset >= b.OpenBraceToken.Span.End &&
-                offset <= (
-                if b.CloseBraceToken != nil && !b.CloseBraceToken.IsMissing {
-                    b.CloseBraceToken.Span.Start
-                } else {
-                    b.Span.End
-                }
+                (b BlockStatementSyntax) -> b.OpenBraceToken != nil &&
+                    !b.OpenBraceToken.IsMissing &&
+                    offset >= b.OpenBraceToken.Span.End &&
+                    offset <= (
+                        if b.CloseBraceToken != nil && !b.CloseBraceToken.IsMissing {
+                            b.CloseBraceToken.Span.Start
+                        } else {
+                            b.Span.End
+                        }
+                    )
             )
-        )
             .OrderBy((b BlockStatementSyntax) -> b.Span.Length)
             .FirstOrDefault()
         if block == nil {
@@ -1577,9 +1585,11 @@ shared class CompletionComputer {
             return true
         }
         return switch member {
-            case property is PropertySymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(property) ||
+            case property is PropertySymbol: receiver is StructSymbol &&
+                !BoundSemantics.IsImportedMember(property) ||
                 property.HasSetter
-            case field is FieldSymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(field) ||
+            case field is FieldSymbol: receiver is StructSymbol &&
+                !BoundSemantics.IsImportedMember(field) ||
                 (!field.IsReadOnly && !field.IsConst)
             default: false
         }
@@ -1640,9 +1650,10 @@ shared class CompletionComputer {
         offset int32
     ) IReadOnlyList[CompletionItem]? {
         let accessor AccessorExpressionSyntax? = FindReceiverAccessor(content.SyntaxTree.Root, offset)
-        if accessor == nil || EnumerateNodes(content.SyntaxTree.Root).OfType[MemberCollectionElementSyntax]().Any(
-            (member MemberCollectionElementSyntax) -> IsInInitializerNamePosition(member, offset)
-        ) {
+        if accessor == nil ||
+            EnumerateNodes(content.SyntaxTree.Root)
+                .OfType[MemberCollectionElementSyntax]()
+                .Any((member MemberCollectionElementSyntax) -> IsInInitializerNamePosition(member, offset)) {
             // A qualified construction's outer accessor must not steal an
             // explicit initializer designator from member-name completion.
             return nil
@@ -1661,10 +1672,8 @@ shared class CompletionComputer {
             let receiverExpression ExpressionSyntax? = ReconstructReceiverExpression(content, chainRoot, accessor)
             if receiverExpression != nil {
                 let boundReceiverType = BoundSemantics.GetExpressionType(compilation, accessor.LeftPart)
-                if boundReceiverType == nil && BoundSemantics.GetNodeSymbol(
-                    compilation,
-                    accessor.LeftPart
-                ) is TypeSymbol staticQualifier {
+                if boundReceiverType == nil &&
+                    BoundSemantics.GetNodeSymbol(compilation, accessor.LeftPart) is TypeSymbol staticQualifier {
                     AddMembers(items, seen, content, compilation, offset, staticQualifier, staticMembers: true)
                     return items
                 }
@@ -1674,9 +1683,9 @@ shared class CompletionComputer {
                 // the document's own tree, which the binder indexed.
                 let receiverType TypeSymbol? = boundReceiverType ??
                     BoundSemantics
-                    .GetPositionModel(compilation, content.SyntaxTree)
-                    ?.GetSpeculativeTypeInfo(offset, receiverExpression)
-                    .Type
+                        .GetPositionModel(compilation, content.SyntaxTree)
+                        ?.GetSpeculativeTypeInfo(offset, receiverExpression)
+                        .Type
                 if receiverType != nil {
                     AddMembers(items, seen, content, compilation, offset, receiverType, staticMembers: false)
                 }

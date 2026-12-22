@@ -329,7 +329,7 @@ stdout:
 ` + "$compileOut" + `
 stderr:
 ` + "$compileErr"))
-                let verifyRefs[]?string = if probeDllPath != nil {
+                let verifyRefs []?string = if probeDllPath != nil {
                     []string{probeDllPath}
                 } else {
                     default([]?string)

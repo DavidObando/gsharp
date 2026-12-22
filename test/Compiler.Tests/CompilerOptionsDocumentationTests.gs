@@ -16,12 +16,12 @@ import Xunit
 /// `tooling/gsc.md` and the compiler flags in `tooling/debugging.md`.
 open class CompilerOptionsDocumentationTests {
     shared {
-        private let GscPageForms[]string = DocumentationOptionTable.FirstColumnCode(
+        private let GscPageForms []string = DocumentationOptionTable.FirstColumnCode(
             "tooling/gsc.md",
             "## Command-line options"
         )
 
-        private let DebuggingPageForms[]string = DocumentationOptionTable.FirstColumnCode(
+        private let DebuggingPageForms []string = DocumentationOptionTable.FirstColumnCode(
             "tooling/debugging.md",
             "## Compiler flags"
         )

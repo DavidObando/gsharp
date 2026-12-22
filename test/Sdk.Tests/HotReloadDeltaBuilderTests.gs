@@ -44,7 +44,7 @@ class Bootstrap {
             .Select(reader.GetMethodDefinition)
             .Single((method MethodDefinition) -> reader.GetString(method.Name) == ".cctor")
         Assert.NotEqual(0, moduleInitializer.RelativeVirtualAddress)
-        let il[]?uint8 = peReader.GetMethodBody(moduleInitializer.RelativeVirtualAddress).GetILBytes()
+        let il []?uint8 = peReader.GetMethodBody(moduleInitializer.RelativeVirtualAddress).GetILBytes()
         Assert.Equal(0x28, int32(il!![0]))
         Assert.Equal(0x2a, int32(il!![^1]))
     }
@@ -378,7 +378,7 @@ func Value() int32 { return Math.Abs(-1) }`)
     }
 
     shared {
-        private func Emit(source string)[]uint8 {
+        private func Emit(source string) []uint8 {
             let compilation = Compilation(SyntaxTree.Parse(source)){
                 AssemblyName = "HotReloadTests",
                 IsLibrary = true,
@@ -402,7 +402,7 @@ func Value() int32 { return Math.Abs(-1) }`)
             return peStream.ToArray()
         }
 
-        private func GetTypeNames(image[]uint8, tokens ImmutableArray[int32])[]string {
+        private func GetTypeNames(image []uint8, tokens ImmutableArray[int32]) []string {
             using let stream = MemoryStream(image, writable: false)
             using let peReader = PEReader(stream)
             let reader = peReader.GetMetadataReader()
@@ -429,7 +429,7 @@ func Value() int32 { return Math.Abs(-1) }`)
             }
         }
 
-        private func GetMethodDefinitionRows(image[]uint8, methodNames IEnumerable[string]) Dictionary[string, int32] {
+        private func GetMethodDefinitionRows(image []uint8, methodNames IEnumerable[string]) Dictionary[string, int32] {
             let names = methodNames.ToHashSet(StringComparer.Ordinal)
             using let stream = MemoryStream(image, writable: false)
             using let peReader = PEReader(stream)
@@ -437,28 +437,28 @@ func Value() int32 { return Math.Abs(-1) }`)
             return reader
                 .MethodDefinitions
                 .Select(
-                (handle MethodDefinitionHandle) -> (
-                    Name: reader.GetString(reader.GetMethodDefinition(handle).Name),
-                    Row: MetadataTokens.GetRowNumber(handle)
+                    (handle MethodDefinitionHandle) -> (
+                        Name: reader.GetString(reader.GetMethodDefinition(handle).Name),
+                        Row: MetadataTokens.GetRowNumber(handle)
+                    )
                 )
-            )
                 .Where((method(Name string, Row int32)) -> names.Contains(method.Item1))
                 .ToDictionary(
-                func (method(Name string, Row int32)) string {
-                    return method.Item1
-                },
-                (method(Name string, Row int32)) -> method.Item2,
-                StringComparer.Ordinal
-            )
+                    func(method(Name string, Row int32)) string {
+                        return method.Item1
+                    },
+                    (method(Name string, Row int32)) -> method.Item2,
+                    StringComparer.Ordinal
+                )
         }
 
-        private func GetTableRowCount(image[]uint8, table TableIndex) int32 {
+        private func GetTableRowCount(image []uint8, table TableIndex) int32 {
             using let stream = MemoryStream(image, writable: false)
             using let peReader = PEReader(stream)
             return peReader.GetMetadataReader().GetTableRowCount(table)
         }
 
-        private func ReadReturnedInt32(ilDelta[]uint8, methodBodyOffset int32) int32 {
+        private func ReadReturnedInt32(ilDelta []uint8, methodBodyOffset int32) int32 {
             Assert.InRange(methodBodyOffset, 0, ilDelta.Length - 1)
             let body = ilDelta.AsSpan(methodBodyOffset)
             let format = int32(body[0]) & 0x3

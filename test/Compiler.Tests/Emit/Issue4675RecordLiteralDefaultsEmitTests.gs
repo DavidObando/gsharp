@@ -188,7 +188,7 @@ public struct Outer<T> {
         }
     }
 
-    private func VerifyPrimaryShapeIl(assemblyPath string, additionalReferences[]?string = nil) {
+    private func VerifyPrimaryShapeIl(assemblyPath string, additionalReferences []?string = nil) {
         Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
         IlVerifier.Verify(
             assemblyPath,
@@ -231,8 +231,11 @@ public struct Box<T> {
     public CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace("MARKER", marker, StringComparison.Ordinal)
-                    .Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
+`).Replace(
+                        "MARKER",
+                        marker,
+                        StringComparison.Ordinal
+                    ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly {
@@ -726,49 +729,49 @@ func Main() {
     Console.WriteLine(Counter.Count)
     BARE
 }`.Replace(
-            "KIND",
-            kind,
-            StringComparison.Ordinal
-        ).Replace(
-            "IMPORT",
-            if parameterType == "ImportedPayload" {
-                "import DefaultContracts"
-            } else {
-                string.Empty
-            },
-            StringComparison.Ordinal
-        ).Replace(
-            "PARAMETER",
-            parameterType,
-            StringComparison.Ordinal
-        ).Replace(
-            "EXPLICIT_READ",
-            read.Replace("box.", "constructed.", StringComparison.Ordinal),
-            StringComparison.Ordinal
-        ).Replace(
-            "COPY_READ",
-            read.Replace("box.", "copied.", StringComparison.Ordinal),
-            StringComparison.Ordinal
-        ).Replace(
-            "READ",
-            read,
-            StringComparison.Ordinal
-        ).Replace(
-            "SUPPLIED",
-            supplied,
-            StringComparison.Ordinal
-        ).Replace(
-            "BARE",
-            if kind == "data struct" {
-                `var bare Box
+                "KIND",
+                kind,
+                StringComparison.Ordinal
+            ).Replace(
+                "IMPORT",
+                if parameterType == "ImportedPayload" {
+                    "import DefaultContracts"
+                } else {
+                    string.Empty
+                },
+                StringComparison.Ordinal
+            ).Replace(
+                "PARAMETER",
+                parameterType,
+                StringComparison.Ordinal
+            ).Replace(
+                "EXPLICIT_READ",
+                read.Replace("box.", "constructed.", StringComparison.Ordinal),
+                StringComparison.Ordinal
+            ).Replace(
+                "COPY_READ",
+                read.Replace("box.", "copied.", StringComparison.Ordinal),
+                StringComparison.Ordinal
+            ).Replace(
+                "READ",
+                read,
+                StringComparison.Ordinal
+            ).Replace(
+                "SUPPLIED",
+                supplied,
+                StringComparison.Ordinal
+            ).Replace(
+                "BARE",
+                if kind == "data struct" {
+                    `var bare Box
 Console.WriteLine(bare.Marker)
 Console.WriteLine(bare.Items.Length)
 Console.WriteLine(Counter.Count)`
-            } else {
-                string.Empty
-            },
-            StringComparison.Ordinal
-        )
+                } else {
+                    string.Empty
+                },
+                StringComparison.Ordinal
+            )
         let dll = fixture.Compile(
             source,
             "LiteralDefaults",
@@ -786,15 +789,15 @@ Console.WriteLine(Counter.Count)`
 2
 2
 ` + (
-                if kind == "data struct" {
-                    `0
+                    if kind == "data struct" {
+                        `0
 0
 2
 `
-                } else {
-                    string.Empty
-                }
-            ), fixture.Run(dll))
+                    } else {
+                        string.Empty
+                    }
+                ), fixture.Run(dll))
     }
 
     @Theory
@@ -1601,14 +1604,14 @@ System.Console.WriteLine(nullable.Items == nil)
 let call = BOX[int32](7)
 System.Console.WriteLine(System.Object.ReferenceEquals(call.Items, nil))
 `).Replace(
-                "BOX",
-                box,
-                StringComparison.Ordinal
-            ).Replace(
-                "SUPPLIED",
-                supplied,
-                StringComparison.Ordinal
-            ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
+                    "BOX",
+                    box,
+                    StringComparison.Ordinal
+                ).Replace(
+                    "SUPPLIED",
+                    supplied,
+                    StringComparison.Ordinal
+                ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
         IlVerifier.Verify(controls, additionalReferences: []string{contract})
         Assert.Equal("7\n0\nTrue\nTrue\n", fixture.Run(controls))
         let negativeReference = System.IO.Path.Combine(fixture.Directory, "SpreadRejected.ref.dll")
@@ -1683,7 +1686,8 @@ public data class ArgumentBox[T](Items T)
         }
         using let context = MetadataLoadContext(
             PathAssemblyResolver(
-                (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))).Split(System.IO.Path.PathSeparator)
+                (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                    .Split(System.IO.Path.PathSeparator)
                     .Concat([]string{selected})
             )
         )
@@ -1694,11 +1698,11 @@ public data class ArgumentBox[T](Items T)
         let markers = metadata
             .GetCustomAttributesData()
             .Where(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Reflection.AssemblyMetadataAttribute" &&
-                cast[string](attribute.ConstructorArguments[0].Value) == "GSharp.MagicCollectionFields"
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Reflection.AssemblyMetadataAttribute" &&
+                    cast[string](attribute.ConstructorArguments[0].Value) == "GSharp.MagicCollectionFields"
+            )
             .Select((attribute CustomAttributeData) -> cast[string](attribute.ConstructorArguments[1].Value))
             .ToArray()
         Assert.NotEmpty(markers)
@@ -1772,17 +1776,20 @@ public class BodyOnly { public var Items []int32 }
         }
         using let context = MetadataLoadContext(
             PathAssemblyResolver(
-                (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))).Split(System.IO.Path.PathSeparator)
+                (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                    .Split(System.IO.Path.PathSeparator)
                     .Concat([]string{selected})
             )
         )
         let metadata = context.LoadFromAssemblyPath(selected)
         let marker = Assert.Single(
-            metadata.GetCustomAttributesData().Where(
-                (attribute CustomAttributeData) ->
-                attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
-                    cast[string](attribute.ConstructorArguments[0].Value) == "GSharp.MagicCollectionFields"
-            )
+            metadata
+                .GetCustomAttributesData()
+                .Where(
+                    (attribute CustomAttributeData) ->
+                    attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
+                        cast[string](attribute.ConstructorArguments[0].Value) == "GSharp.MagicCollectionFields"
+                )
         )
         Assert.Equal(
             metadata.GetType("OwnedShape5425.Box`1", throwOnError: true)!!.MetadataToken.ToString() +
@@ -1841,8 +1848,11 @@ public class Box<T> {
     public readonly CARRIER Items;
     public Box(CARRIER Items) { this.Items = Items; }
 }
-`).Replace("MARKER", marker, StringComparison.Ordinal)
-                    .Replace(
+`).Replace(
+                        "MARKER",
+                        marker,
+                        StringComparison.Ordinal
+                    ).Replace(
                     "CARRIER",
                     if rectangular {
                         "int[,]"

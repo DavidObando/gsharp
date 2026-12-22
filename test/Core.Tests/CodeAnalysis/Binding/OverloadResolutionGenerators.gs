@@ -40,10 +40,10 @@ shared class OverloadResolutionGenerators {
         .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture")
         .GetMethods(BindingFlags.Public | BindingFlags.Static)
         .Where(
-        (m MethodInfo) -> m.DeclaringType == NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture"
+            (m MethodInfo) -> m.DeclaringType == NativeMetadataFixtures.GetType(
+                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture"
+            )
         )
-    )
         .ToImmutableArray()
     private let TypeGen Gen[Type] = Gen.Elements(ArgumentTypes.ToArray())!!
 
@@ -53,14 +53,17 @@ shared class OverloadResolutionGenerators {
         let gen = Gen
             .Choose(0, Math.Min(8, Methods.Length))
             .SelectMany(
-            (candidateCount int32) -> Gen.ArrayOf(Gen.Choose(0, Methods.Length - 1), candidateCount),
-            (candidateCount int32, indexes[]int32) -> {
-                return (candidateCount, indexes)
-            }
-        )
+                (candidateCount int32) -> Gen.ArrayOf(Gen.Choose(0, Methods.Length - 1), candidateCount),
+                (candidateCount int32, indexes []int32) -> {
+                    return (candidateCount, indexes)
+                }
+            )
             .Select(
-            ((candidateCount int32, indexes[]int32)) -> indexes.Distinct().Select((i int32) -> Methods[i]).ToArray()
-        )
+                ((candidateCount int32, indexes []int32)) -> indexes
+                    .Distinct()
+                    .Select((i int32) -> Methods[i])
+                    .ToArray()
+            )
         return Arb.From(gen)!!
     }
 
@@ -70,12 +73,12 @@ shared class OverloadResolutionGenerators {
         let gen = Gen
             .Choose(0, 3)
             .SelectMany(
-            (argumentCount int32) -> Gen.ArrayOf(TypeGen, argumentCount),
-            (argumentCount int32, argumentTypes[]Type) -> {
-                return (argumentCount, argumentTypes)
-            }
-        )
-            .Select(((argumentCount int32, argumentTypes[]Type)) -> argumentTypes)
+                (argumentCount int32) -> Gen.ArrayOf(TypeGen, argumentCount),
+                (argumentCount int32, argumentTypes []Type) -> {
+                    return (argumentCount, argumentTypes)
+                }
+            )
+            .Select(((argumentCount int32, argumentTypes []Type)) -> argumentTypes)
         return Arb.From(gen)
     }
 
@@ -85,14 +88,12 @@ shared class OverloadResolutionGenerators {
         return Arb.From(TypeGen)!!
     }
 
-    internal func FindOneParameterMethods() ImmutableArray[MethodInfo] -> Methods.Where(
-        (m MethodInfo) -> m.GetParameters().Length == 1
-    )
+    internal func FindOneParameterMethods() ImmutableArray[MethodInfo] -> Methods
+        .Where((m MethodInfo) -> m.GetParameters().Length == 1)
         .ToImmutableArray()
 
-    internal func FindNumericOneParameterMethods() ImmutableArray[MethodInfo] -> FindOneParameterMethods().Where(
-        (m MethodInfo) -> IsNumericOrChar(m.GetParameters()[0].ParameterType)
-    )
+    internal func FindNumericOneParameterMethods() ImmutableArray[MethodInfo] -> FindOneParameterMethods()
+        .Where((m MethodInfo) -> IsNumericOrChar(m.GetParameters()[0].ParameterType))
         .ToImmutableArray()
 
     internal func CompareExpected(

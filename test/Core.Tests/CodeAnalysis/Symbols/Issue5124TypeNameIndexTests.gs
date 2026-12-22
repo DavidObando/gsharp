@@ -41,10 +41,8 @@ open class Issue5124TypeNameIndexTests {
                 firstDifference++
             }
             let around = if firstDifference < expectedNames.Count && firstDifference < index.TypeNames[i].Length {
-                "at ${firstDifference}: expected " + string.Join(
-                    " | ",
-                    expectedNames.Skip(firstDifference - 4).Take(14)
-                ) +
+                "at ${firstDifference}: expected " +
+                    string.Join(" | ", expectedNames.Skip(firstDifference - 4).Take(14)) +
                     " ACTUAL " +
                     string.Join(" | ", index.TypeNames[i].Skip(firstDifference - 4).Take(14))
             } else {
@@ -225,7 +223,7 @@ open class Issue5124TypeNameIndexTests {
         }
     }
 
-    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false)[]uint8 {
+    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false) []uint8 {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
             0,
@@ -485,7 +483,7 @@ open class Issue5124TypeNameIndexTests {
             return path
         }
 
-        private func AssertIndexMatchesReflection(paths[]string, cell string) {
+        private func AssertIndexMatchesReflection(paths []string, cell string) {
             using let resolver = ReferenceResolver.WithReferences(paths)
             let index = resolver.ExportMetadataIndex()
             let oracle = Dictionary[string, Type](StringComparer.Ordinal)

@@ -59,7 +59,7 @@ class Issue3846EvaluatedProjectReferenceTests : IDisposable {
             (item DeclaredProjectItem) -> Assert.True(DeclaredProjectItems.HasMsbuildExpressionInclude(item))
         )
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return DeclaredProjectItems.ProjectReferencePaths(this.appProject)
             }
         )

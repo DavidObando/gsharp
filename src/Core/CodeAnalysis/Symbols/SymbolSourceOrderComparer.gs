@@ -205,8 +205,11 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
                         }
                     )
                         .Append(
-                        (structure.Definition ?? structure).TypeParameters.Length.ToString(CultureInfo.InvariantCulture)
-                    )
+                            (structure.Definition ?? structure)
+                                .TypeParameters
+                                .Length
+                                .ToString(CultureInfo.InvariantCulture)
+                        )
                     AppendArguments(builder, structure.EnclosingTypeArguments)
                     AppendArguments(builder, structure.TypeArguments)
                 }

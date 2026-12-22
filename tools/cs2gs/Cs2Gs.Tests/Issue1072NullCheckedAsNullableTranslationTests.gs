@@ -311,11 +311,11 @@ namespace Demo
         let printed = project
             .Documents
             .Select(
-            (document LoadedDocument) -> {
-                let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                return GSharpPrinter.Print(translator.TranslateDocument(document, context))
-            }
-        )
+                (document LoadedDocument) -> {
+                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                    return GSharpPrinter.Print(translator.TranslateDocument(document, context))
+                }
+            )
             .ToArray()
         Assert.Contains("References Resolver?", printed[0], StringComparison.Ordinal)
         Assert.Contains("$$scope.References!!.Run()", printed[1], StringComparison.Ordinal)

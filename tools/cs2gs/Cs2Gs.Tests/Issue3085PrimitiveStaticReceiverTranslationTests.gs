@@ -98,10 +98,8 @@ public static class Host
         AssertRoundTrip(emitted)
         Assert.True(
             app.Succeeded,
-            "Expected translated int.Parse fixture to compile and run. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected translated int.Parse fixture to compile and run. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

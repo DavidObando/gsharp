@@ -398,11 +398,8 @@ shared class PdbSourceLocator {
             return path
         }
         let leaf = Path.GetFileName(directory)
-        if !string.Equals(leaf, "refint", StringComparison.OrdinalIgnoreCase) && !string.Equals(
-            leaf,
-            "ref",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if !string.Equals(leaf, "refint", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(leaf, "ref", StringComparison.OrdinalIgnoreCase) {
             return path
         }
         let parent = Path.GetDirectoryName(directory)

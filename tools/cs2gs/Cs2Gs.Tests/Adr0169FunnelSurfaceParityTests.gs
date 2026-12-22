@@ -304,13 +304,14 @@ namespace GSharp.Core.CodeAnalysis.Binding
             )
             Assert.True(
                 result.Success,
-                "The translated funnel-surface analyzer should compile:\n" + string.Join(
-                    "\n",
-                    result
-                        .Diagnostics
-                        .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-                        .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                ) +
+                "The translated funnel-surface analyzer should compile:\n" +
+                    string.Join(
+                        "\n",
+                        result
+                            .Diagnostics
+                            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                            .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                    ) +
                     `
 ---
 ` +
@@ -382,10 +383,10 @@ namespace GSharp.Core.CodeAnalysis.Binding
                 .GetResult()
                 .Where((d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "GSA0007")
                 .Select(
-                (d Microsoft.CodeAnalysis.Diagnostic) -> (
-                    RoslynMember(d.Location) + ": " + d.GetMessage(CultureInfo.InvariantCulture)
+                    (d Microsoft.CodeAnalysis.Diagnostic) -> (
+                        RoslynMember(d.Location) + ": " + d.GetMessage(CultureInfo.InvariantCulture)
+                    )
                 )
-            )
                 .OrderBy((m string) -> m, StringComparer.Ordinal)
                 .ToList()
         }
@@ -431,12 +432,14 @@ namespace GSharp.Core.CodeAnalysis.Binding
                         name = field.Identifier.Text
                     }
                 }
-                current = current.GetChildren().FirstOrDefault(
-                    (child GSharp.Core.CodeAnalysis.Syntax.SyntaxNode) -> child.Span.Start <= span.Start &&
-                        span.Start +
-                        span.Length <= child.Span.Start +
-                        child.Span.Length
-                )
+                current = current
+                    .GetChildren()
+                    .FirstOrDefault(
+                        (child GSharp.Core.CodeAnalysis.Syntax.SyntaxNode) -> child.Span.Start <= span.Start &&
+                            span.Start +
+                            span.Length <= child.Span.Start +
+                            child.Span.Length
+                    )
             }
             return name
         }

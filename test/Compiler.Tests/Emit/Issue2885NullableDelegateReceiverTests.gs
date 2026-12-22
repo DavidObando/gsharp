@@ -270,7 +270,7 @@ func Run(holder Holder) {
 
     @Fact
     func DiagnosticAdvice_UsesGeneralNullConditionalInvocation() {
-        let AssertNameAdvice = func (source string) {
+        let AssertNameAdvice = func(source string) {
             let message = GetGs0503(source).Message
             Assert.Contains("'?(...)'", message, StringComparison.Ordinal)
             Assert.DoesNotContain("'?.Invoke(...)'", message, StringComparison.Ordinal)

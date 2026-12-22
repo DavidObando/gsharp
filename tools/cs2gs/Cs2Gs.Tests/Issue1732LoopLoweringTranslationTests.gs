@@ -253,7 +253,8 @@ namespace Demo
         let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains("try") &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("try") &&
                 d.Message!!.Contains("finally")
         )
     }

@@ -791,7 +791,7 @@ public class InImpl : IInIndexer {
             return count
         }
 
-        private func GetMethodSignaturesNamed(reader MetadataReader, type TypeDefinition, name string)[][]uint8 {
+        private func GetMethodSignaturesNamed(reader MetadataReader, type TypeDefinition, name string) [][]uint8 {
             let list = System.Collections.Generic.List[[]uint8]()
             for mh in type.GetMethods() {
                 let md = reader.GetMethodDefinition(mh)

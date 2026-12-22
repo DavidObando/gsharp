@@ -154,12 +154,12 @@ class FunctionSymbol : Symbol {
         ExplicitReceiverParameter = explicitReceiverParameter
         ThisParameter = explicitReceiverParameter ??
             (
-            if receiverType != nil {
-                ParameterSymbol("this", receiverType)
-            } else {
-                default(ParameterSymbol?)
-            }
-        )
+                if receiverType != nil {
+                    ParameterSymbol("this", receiverType)
+                } else {
+                    default(ParameterSymbol?)
+                }
+            )
         // ADR-0184: mark whichever parameter is the receiver, so the static
         // ref-capability classifiers (which have no enclosing-function context)
         // can tell the CLR's writable, caller-scoped `ref S` receiver apart
@@ -779,11 +779,11 @@ class FunctionSymbol : Symbol {
     /// Gets a value indicating whether a fieldless direct-call host needs no enclosing generic slots.
     internal prop HasNonGenericLexicalOwner bool -> LexicalEnclosingType is {} owner &&
         (
-        owner is StructSymbol and
-            {TypeParameters: {IsEmpty: true}} or
-            InterfaceSymbol and
-            {TypeParameters: {IsEmpty: true}}
-    ) &&
+            owner is StructSymbol and
+                {TypeParameters: {IsEmpty: true}} or
+                InterfaceSymbol and
+                {TypeParameters: {IsEmpty: true}}
+        ) &&
         StructSymbol.CollectEnclosingTypeParameters(owner).IsEmpty
 
     /// Gets or sets a value indicating whether a function literal's body is bound under this symbol.
@@ -892,10 +892,8 @@ class FunctionSymbol : Symbol {
         if paramBare is MetadataTypeSymbol paramMeta && ctxBare is MetadataTypeSymbol ctxMeta {
             return MetadataTypeSymbolQueries.AreSameDefinition(paramMeta, ctxMeta)
         }
-        return declaredContextTypeName != nil && MetadataTypeSymbolQueries.TryGetFullName(
-            parameterType,
-            out var paramName
-        ) &&
+        return declaredContextTypeName != nil &&
+            MetadataTypeSymbolQueries.TryGetFullName(parameterType, out var paramName) &&
             string.Equals(paramName, declaredContextTypeName, StringComparison.Ordinal)
     }
 

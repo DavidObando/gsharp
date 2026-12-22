@@ -67,7 +67,8 @@ internal class BatchFixer {
         return FixAllResult(
             applied.ToImmutable(),
             dropped.ToImmutable(),
-            documents.OrderBy((d FixAllDocument) -> d.Original.Text.FileName, StringComparer.Ordinal)
+            documents
+                .OrderBy((d FixAllDocument) -> d.Original.Text.FileName, StringComparer.Ordinal)
                 .ToImmutableArray(),
             compilations.ToImmutable(),
             rounds

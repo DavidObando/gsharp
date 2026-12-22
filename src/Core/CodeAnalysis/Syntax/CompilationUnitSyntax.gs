@@ -35,13 +35,11 @@ open partial class CompilationUnitSyntax : SyntaxNode {
         } else {
             fileAttributes
         }
-        AssemblyAttributes = FileAttributes.Where(
-            (attribute AnnotationSyntax) -> attribute.Target?.KindIdentifier.Text == "assembly"
-        )
+        AssemblyAttributes = FileAttributes
+            .Where((attribute AnnotationSyntax) -> attribute.Target?.KindIdentifier.Text == "assembly")
             .ToImmutableArray()
-        ModuleAttributes = FileAttributes.Where(
-            (attribute AnnotationSyntax) -> attribute.Target?.KindIdentifier.Text == "module"
-        )
+        ModuleAttributes = FileAttributes
+            .Where((attribute AnnotationSyntax) -> attribute.Target?.KindIdentifier.Text == "module")
             .ToImmutableArray()
         Members = members
         EndOfFileToken = endOfFileToken

@@ -89,7 +89,7 @@ func Main() {
     Console.WriteLine(First(Both()))
 }`
         let ex = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return CompileAndRun(source, library, "i4559conflictlib")
             }
         )
@@ -189,7 +189,7 @@ stderr:
             }
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

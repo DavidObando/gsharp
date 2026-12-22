@@ -546,7 +546,8 @@ p.Pc_Roundtrip().Wait()`
             let finished = thread.Join(timeoutMs)
             Assert.True(
                 finished,
-                "Compiled entry-point did not complete within " + timeoutMs.ToString() +
+                "Compiled entry-point did not complete within " +
+                    timeoutMs.ToString() +
                     " ms — async lowering hang (bug #502 sub-bug 502-b regression)."
             )
             if captured != nil {

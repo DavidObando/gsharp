@@ -157,10 +157,9 @@ internal class BindingServices {
     /// one replaces the declared body, else the declared body.
     func BodyOf(function FunctionSymbol) BlockStatementSyntax? {
         let declaration FunctionDeclarationSyntax? = function.Declaration
-        if declaration != nil && SpeculativeBodies != nil && SpeculativeBodies!!.TryGetValue(
-            declaration,
-            out var replacement
-        ) {
+        if declaration != nil &&
+            SpeculativeBodies != nil &&
+            SpeculativeBodies!!.TryGetValue(declaration, out var replacement) {
             return replacement
         }
         return declaration?.Body
@@ -1101,9 +1100,10 @@ internal data struct BodyBindingOptions(
     AssemblyAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute]),
     ModuleAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute])
 ) {
-    func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
-        tree
-    )
+    func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly &&
+        DirtyTrees != nil &&
+        tree != nil &&
+        DirtyTrees.Contains(tree)
 
     func IsDirty(tree SyntaxTree?, member FunctionSymbol?) bool -> IsDirty(tree) ||
         (DirtyMembers != nil && member != nil && DirtyMembers.Contains(member))

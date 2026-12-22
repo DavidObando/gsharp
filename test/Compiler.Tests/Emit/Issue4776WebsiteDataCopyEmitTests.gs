@@ -84,9 +84,9 @@ public static class Driver
             IlVerifier.Verify(nativePath)
             IlVerifier.Verify(path)
             let assemblies = EmittedFixture.LoadTogether(nativePath, path)
-            let expected = File.ReadAllText(Path.Combine(root, "samples", "WebsiteData.golden")).ReplaceLineEndings(
-                Environment.NewLine
-            )
+            let expected = File
+                .ReadAllText(Path.Combine(root, "samples", "WebsiteData.golden"))
+                .ReplaceLineEndings(Environment.NewLine)
             for assembly in assemblies {
                 let entry MethodInfo? = assembly.EntryPoint
                 Assert.NotNull(entry)
@@ -132,11 +132,11 @@ public static class Driver
                 let calls = instructions
                     .Where((instruction IlInstruction) -> (instruction.MetadataToken != nil))
                     .Select(
-                    (instruction IlInstruction) -> (
-                        Instruction: instruction,
-                        Method: entry!!.Module.ResolveMethod(instruction.MetadataToken!!)
+                        (instruction IlInstruction) -> (
+                            Instruction: instruction,
+                            Method: entry!!.Module.ResolveMethod(instruction.MetadataToken!!)
+                        )
                     )
-                )
                     .Where((call(Instruction IlInstruction, Method MethodBase)) -> call.Item2.DeclaringType == point)
                     .ToArray()
                 let clone = Assert.Single(

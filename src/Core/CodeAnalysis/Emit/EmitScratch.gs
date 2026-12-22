@@ -298,20 +298,30 @@ internal class SessionScratch {
 
     /// Gets the storage the collections keep, counting unused capacity. It stays high after
     /// `Reset` for a collection that grew, which is why `Reset` decides on it and not on `HeldCount`.
-    prop RetainedCapacity int32 -> this.Locals.EnsureCapacity(0) + this.Labels.EnsureCapacity(0) +
+    prop RetainedCapacity int32 -> this.Locals.EnsureCapacity(0) +
+        this.Labels.EnsureCapacity(0) +
         this.LocalTypes.Capacity +
-        this.StructLiteralSlots.EnsureCapacity(0) + this.DefaultExpressionSlots.EnsureCapacity(0) +
-        this.MapIndexSlots.EnsureCapacity(0) + this.PatternSwitchSlots.EnsureCapacity(0) +
-        this.TypePatternScratchSlots.EnsureCapacity(0) + this.SwitchExpressionSlots.EnsureCapacity(0) +
-        this.ChannelOpSlots.EnsureCapacity(0) + this.ReceiverSpillSlots.EnsureCapacity(0) +
-        this.StackAllocResultSlots.EnsureCapacity(0) + this.IndexAssignmentValueSlots.EnsureCapacity(0) +
-        this.LiftedBinaryOperatorSlots.EnsureCapacity(0) + this.NullableCoalesceSpillSlots.EnsureCapacity(0) +
-        this.ConstValues.EnsureCapacity(0) + (this.planner?.RetainedCapacity ?? 0)
+        this.StructLiteralSlots.EnsureCapacity(0) +
+        this.DefaultExpressionSlots.EnsureCapacity(0) +
+        this.MapIndexSlots.EnsureCapacity(0) +
+        this.PatternSwitchSlots.EnsureCapacity(0) +
+        this.TypePatternScratchSlots.EnsureCapacity(0) +
+        this.SwitchExpressionSlots.EnsureCapacity(0) +
+        this.ChannelOpSlots.EnsureCapacity(0) +
+        this.ReceiverSpillSlots.EnsureCapacity(0) +
+        this.StackAllocResultSlots.EnsureCapacity(0) +
+        this.IndexAssignmentValueSlots.EnsureCapacity(0) +
+        this.LiftedBinaryOperatorSlots.EnsureCapacity(0) +
+        this.NullableCoalesceSpillSlots.EnsureCapacity(0) +
+        this.ConstValues.EnsureCapacity(0) +
+        (this.planner?.RetainedCapacity ?? 0)
 
     /// Empties every collection. Returns `false` when the scratch keeps too much storage to reuse.
     func Reset() bool {
-        let keep = this.RetainedCapacity <= MaxRetainedEntries && this.Locals.EnsureCapacity(0) <= 512 &&
-            this.Labels.EnsureCapacity(0) <= 512 && this.IlBuilder.Count <= 32768
+        let keep = this.RetainedCapacity <= MaxRetainedEntries &&
+            this.Locals.EnsureCapacity(0) <= 512 &&
+            this.Labels.EnsureCapacity(0) <= 512 &&
+            this.IlBuilder.Count <= 32768
         if this.IlBuilder.Count != 0 {
             this.IlBuilder.Clear()
         }

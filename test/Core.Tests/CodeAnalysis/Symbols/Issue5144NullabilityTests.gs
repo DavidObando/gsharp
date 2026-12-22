@@ -336,14 +336,16 @@ open class Issue5144NullabilityTests {
             .Emit
             .AssemblyBuilder
             .DefineDynamicAssembly(
-            System.Reflection.AssemblyName("Namesake5144"),
-            System.Reflection.Emit.AssemblyBuilderAccess.Run
-        )
-        let builder = assembly.DefineDynamicModule("Namesake5144").DefineType(
-            "System.Nullable`1",
-            System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Sealed,
-            typeof(ValueType)
-        )
+                System.Reflection.AssemblyName("Namesake5144"),
+                System.Reflection.Emit.AssemblyBuilderAccess.Run
+            )
+        let builder = assembly
+            .DefineDynamicModule("Namesake5144")
+            .DefineType(
+                "System.Nullable`1",
+                System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Sealed,
+                typeof(ValueType)
+            )
         builder.DefineGenericParameters([]string{"T"})
         let namesake = builder.CreateType().MakeGenericType(typeof(int))
         Assert.Equal("System.Nullable`1", namesake.GetGenericTypeDefinition().FullName)
@@ -586,7 +588,7 @@ open class Issue5144NullabilityTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
@@ -608,20 +610,24 @@ open class Issue5144NullabilityTests {
 
         private func PropertyMarks(property MetadataPropertySymbol) string {
             let signature = property.NullableSignature
-            return "r" + MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) + string.Concat(
-                signature.Parameters.Select(
-                    (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+            return "r" +
+                MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) +
+                string.Concat(
+                    signature.Parameters.Select(
+                        (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+                    )
                 )
-            )
         }
 
         private func MethodMarks(type MetadataTypeSymbol, name string) string {
             let signature = type.Methods.First((m MetadataMethodSymbol) -> m.Name == name).NullableSignature
-            return "r" + MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) + string.Concat(
-                signature.Parameters.Select(
-                    (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+            return "r" +
+                MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) +
+                string.Concat(
+                    signature.Parameters.Select(
+                        (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+                    )
                 )
-            )
         }
     }
 }

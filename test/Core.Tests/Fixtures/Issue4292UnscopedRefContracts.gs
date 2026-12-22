@@ -306,7 +306,7 @@ public interface IRuntimeScoped
         }
     }
 
-    prop Paths[]string -> []string{lookalike!!.AssemblyPath, contracts!!.AssemblyPath}
+    prop Paths []string -> []string{lookalike!!.AssemblyPath, contracts!!.AssemblyPath}
 
     func Dispose() {
         contracts!!.Dispose()
@@ -357,8 +357,8 @@ public interface IRuntimeScoped
                 (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) == name
             ) +
                 reader.TypeReferences.Count(
-                (handle TypeReferenceHandle) -> reader.GetString(reader.GetTypeReference(handle).Name) == name
-            )
+                    (handle TypeReferenceHandle) -> reader.GetString(reader.GetTypeReference(handle).Name) == name
+                )
         }
     }
 }

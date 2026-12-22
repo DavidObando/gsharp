@@ -14,7 +14,7 @@ open class TranslationTestValidationTests {
     @Fact
     func AssertBinds_RejectsSourceThatParsesButDoesNotBind() {
         let exception = Assert.Throws[TrueException](
-            func () object? {
+            func() object? {
                 return TranslationTestValidation.AssertBinds(`package Demo
 var value = missing
 `)
@@ -26,7 +26,7 @@ var value = missing
     @Fact
     func AssertBinds_RejectsUnboundReferenceInsideFunctionBody() {
         let exception = Assert.Throws[TrueException](
-            func () object? {
+            func() object? {
                 return TranslationTestValidation.AssertBinds(`package Demo
 func Run() {
     let value = missing
@@ -40,7 +40,7 @@ func Run() {
     @Fact
     func ValidateRoundTripOnly_RequiresAJustification() {
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return TranslationTestValidation.ValidateRoundTripOnly(`package Demo
 var value = missing
 `, reason: string.Empty)

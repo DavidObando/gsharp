@@ -123,10 +123,9 @@ public static class Probe
         let signature = printed.IndexOf("func Values", StringComparison.Ordinal)
         Assert.True(signature >= 0, printed)
         Assert.True(
-            printed.Substring(signature, Math.Min(80, printed.Length - signature)).StartsWith(
-                "func Values() []object?",
-                StringComparison.Ordinal
-            ),
+            printed
+                .Substring(signature, Math.Min(80, printed.Length - signature))
+                .StartsWith("func Values() []object?", StringComparison.Ordinal),
             printed.Substring(signature, Math.Min(300, printed.Length - signature))
         )
         Assert.DoesNotContain("argument.Value!!", printed, StringComparison.Ordinal)

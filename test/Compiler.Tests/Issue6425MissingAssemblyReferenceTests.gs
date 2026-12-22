@@ -107,18 +107,14 @@ public shared class Probe {
         Assert.NotEmpty(gs0647)
         Assert.Contains(
             gs0647,
-            (d GSharpDiagnostic) -> d.Location.StartLine == 8 && d.Message.Contains(
-                "ParseOptions",
-                StringComparison.Ordinal
-            ) &&
+            (d GSharpDiagnostic) -> d.Location.StartLine == 8 &&
+                d.Message.Contains("ParseOptions", StringComparison.Ordinal) &&
                 d.Message.Contains("Microsoft.CodeAnalysis", StringComparison.Ordinal)
         )
         Assert.Contains(
             gs0647,
-            (d GSharpDiagnostic) -> d.Location.StartLine == 12 && d.Message.Contains(
-                "SyntaxToken",
-                StringComparison.Ordinal
-            ) &&
+            (d GSharpDiagnostic) -> d.Location.StartLine == 12 &&
+                d.Message.Contains("SyntaxToken", StringComparison.Ordinal) &&
                 d.Message.Contains("Microsoft.CodeAnalysis", StringComparison.Ordinal)
         )
     }
@@ -188,9 +184,9 @@ public shared class Program {
         let outerPath = EmitCSharp(
             "OuterIface6425",
             "using MidIface; namespace OuterIface { public interface IOuter : IIntermediate { } }",
-            bclRefs.Append(MetadataReference.CreateFromFile(deepMissingPath)).Append(
-                MetadataReference.CreateFromFile(midPath)
-            )
+            bclRefs
+                .Append(MetadataReference.CreateFromFile(deepMissingPath))
+                .Append(MetadataReference.CreateFromFile(midPath))
         )
         using let ifaceResolver = ReferenceResolver.WithReferences([]string{midPath, outerPath})
         let ifaceSource = `package Probe
@@ -222,9 +218,9 @@ public shared class P {
         let fwdConsumerPath = EmitCSharp(
             "ForwardConsumer6425",
             "using Fwd; namespace FwdUse { public sealed class Api { public static ForwardedToken Make() => default; } }",
-            bclRefs.Append(MetadataReference.CreateFromFile(facadePath)).Append(
-                MetadataReference.CreateFromFile(implPath)
-            )
+            bclRefs
+                .Append(MetadataReference.CreateFromFile(facadePath))
+                .Append(MetadataReference.CreateFromFile(implPath))
         )
         using let fwdResolver = ReferenceResolver.WithReferences([]string{facadePath, fwdConsumerPath})
         let fwdSource = `package Probe
@@ -303,10 +299,9 @@ public shared class P {
         for expectedLine in[]int32{5, 6, 10, 11, 13, 15, 17, 20, 22} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Private property -> GS0158 (NOT GS0647).
@@ -378,10 +373,9 @@ public shared class P {
         for expectedLine in[]int32{5, 6, 9, 10, 11, 12, 13, 14} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 15)
@@ -417,10 +411,9 @@ public shared class P {
         for missingLine in[]int32{6, 8} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == missingLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == missingLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Derived(1, 2) must NOT report GS0647 for non-inherited Base(int, SyntaxToken); it must report an ordinary overload error (line 9).
@@ -474,10 +467,9 @@ public shared class P {
         for expectedLine in[]int32{5, 9, 10, 12, 15, 17, 18, 19, 20} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Outside subclass, ProtectedMid.M() binds cleanly to Root.M() (line 21).
@@ -514,10 +506,9 @@ public shared class P {
         for missingLine in[]int32{7, 9} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == missingLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == missingLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
     }
@@ -564,10 +555,9 @@ public shared class P {
         for expectedLine in[]int32{7, 8, 9, 13, 17} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Healthy lines must have ZERO errors (0-based lines 14 and 19).
@@ -620,10 +610,9 @@ public shared class P {
         for expectedLine in[]int32{6, 10, 12, 15, 16, 18} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Healthy lines must have ZERO errors (0-based lines 11, 13, 19).
@@ -679,10 +668,9 @@ public shared class P {
         for expectedLine in[]int32{5, 7, 10, 12, 14, 17, 19, 21} {
             Assert.Contains(
                 errors,
-                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
-                    "MissingDep6425",
-                    StringComparison.Ordinal
-                )
+                (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                    d.Location.StartLine == expectedLine &&
+                    d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
             )
         }
         // Healthy resolved OwnProp and MidDerivedOptions[0] remain unaffected (0-based line 23).
@@ -990,26 +978,24 @@ public shared class P {
             .OverloadResolution
             .ClrOverloadResolution
             .Resolve(
-            echoMethods,
-            []Type? {typeof(string)},
-            projectTypeArgument: (t Type) -> {
-                let ex = InvalidOperationException("Missing")
-                ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"
-                ex.Data[
-                    "GSharp.UnprojectableAssemblyName"
-                ] = "MissingDep6425, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null"
-                throw ex
-            }
-        )
+                echoMethods,
+                []Type? {typeof(string)},
+                projectTypeArgument: (t Type) -> {
+                    let ex = InvalidOperationException("Missing")
+                    ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"
+                    ex.Data[
+                        "GSharp.UnprojectableAssemblyName"
+                    ] = "MissingDep6425, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null"
+                    throw ex
+                }
+            )
         Assert.Equal(
             GSharp.Core.CodeAnalysis.Binding.OverloadResolution.ClrOverloadResolution.ResolutionOutcome.NoneApplicable,
             echoResolution.Outcome
         )
         Assert.True(
-            echoResolution.MissingAssemblyReference is {} missingEchoRef && missingEchoRef.AssemblyName.Contains(
-                "MissingDep6425",
-                StringComparison.Ordinal
-            )
+            echoResolution.MissingAssemblyReference is {} missingEchoRef &&
+                missingEchoRef.AssemblyName.Contains("MissingDep6425", StringComparison.Ordinal)
         )
     }
 
@@ -1245,7 +1231,7 @@ public shared class P {
         }
     }
 
-    private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
+    private func BclMetadataReferences() []MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
         .ToArray()
@@ -1659,7 +1645,7 @@ namespace DirectRef {
         directory string,
         assemblyName string,
         source string,
-        extraReferences[]string
+        extraReferences []string
     ) string {
         let srcPath = Path.Combine(directory, assemblyName + ".cs")
         let outPath = Path.Combine(directory, assemblyName + ".dll")
@@ -1731,7 +1717,7 @@ namespace DirectRef {
         return bestPath!!
     }
 
-    private func RunDriver(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+    private func RunDriver(args []string)(ExitCode int32, Stdout string, Stderr string) {
         using let outWriter = StringWriter()
         using let errWriter = StringWriter()
         let prevOut = Console.Out

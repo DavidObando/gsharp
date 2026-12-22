@@ -15,7 +15,7 @@ abstract class ReadOnlyManagedRef[T] : ManagedLocation[T] {
 
     override func GetHashCode() int32 -> base.GetHashCode()
 
-    private class ArrayLocation(owner[]T, index int32) : ReadOnlyManagedRef[T] {
+    private class ArrayLocation(owner []T, index int32) : ReadOnlyManagedRef[T] {
         private var location ManagedLocationKey?
 
         override func Borrow() ref readonly T {
@@ -33,9 +33,9 @@ abstract class ReadOnlyManagedRef[T] : ManagedLocation[T] {
     }
 
     shared {
-        func FromArray(array[]T, index int32) ReadOnlyManagedRef[T] -> FromArrayNative(array, index)
+        func FromArray(array []T, index int32) ReadOnlyManagedRef[T] -> FromArrayNative(array, index)
 
-        func FromArrayNative(array[]T, index nint) ReadOnlyManagedRef[T] {
+        func FromArrayNative(array []T, index nint) ReadOnlyManagedRef[T] {
             ManagedRef[T].CheckArray(array, index)
             return ArrayLocation(array, int32(index))
         }

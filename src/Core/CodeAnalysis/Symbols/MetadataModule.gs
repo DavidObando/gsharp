@@ -27,14 +27,14 @@ internal class MetadataModule {
     private var friendAssemblies ImmutableHashSet[string]?
     private let hasExtensionAttribute Lazy[bool]
     // One slot for each TypeRef row. A race publishes one winner (ADR-0209 section 11).
-    private let typeReferences[]ResolvedTypeReference?
+    private let typeReferences []ResolvedTypeReference?
     // One slot for each TypeDef row, indexed by row number.
-    private let typeSymbols[]MetadataTypeSymbol?
+    private let typeSymbols []MetadataTypeSymbol?
     // One slot for each Method, Field, Property and Event row, indexed by row number.
-    private let methodSymbols[]MetadataMethodSymbol?
-    private let fieldSymbols[]MetadataFieldSymbol?
-    private let propertySymbols[]MetadataPropertySymbol?
-    private let eventSymbols[]MetadataEventSymbol?
+    private let methodSymbols []MetadataMethodSymbol?
+    private let fieldSymbols []MetadataFieldSymbol?
+    private let propertySymbols []MetadataPropertySymbol?
+    private let eventSymbols []MetadataEventSymbol?
 
     /// Creates a module over an image.
     /// @param set The set that owns the module.
@@ -47,7 +47,7 @@ internal class MetadataModule {
     internal init(
         set ReferenceImageSet,
         index int32,
-        image[]uint8,
+        image []uint8,
         path string?,
         isSearched bool,
         isRawMetadata bool = false
@@ -100,7 +100,7 @@ internal class MetadataModule {
     internal prop Index int32
 
     /// Gets the image bytes.
-    internal prop Image[]uint8
+    internal prop Image []uint8
 
     /// Gets the path that the image was read from, or `null`.
     internal prop Path string?
@@ -312,7 +312,7 @@ internal class MetadataModuleNames {
     internal init(
         defined List[string],
         byName Dictionary[string, TypeDefinitionHandle],
-        byRow[]string?,
+        byRow []string?,
         forwarded List[KeyValuePair[string, string]],
         forwardTargets Dictionary[string, List[string]],
         publicNested Dictionary[string, List[string]]
@@ -327,7 +327,7 @@ internal class MetadataModuleNames {
 
     internal prop Defined List[string]
     internal prop ByName Dictionary[string, TypeDefinitionHandle]
-    internal prop ByRow[]string?
+    internal prop ByRow []string?
     internal prop Forwarded List[KeyValuePair[string, string]]
     internal prop ForwardTargets Dictionary[string, List[string]]
     internal prop PublicNested Dictionary[string, List[string]]

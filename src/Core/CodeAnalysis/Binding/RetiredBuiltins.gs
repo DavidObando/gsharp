@@ -29,11 +29,8 @@ internal shared class RetiredBuiltins {
         }
         let isChannel = receiverType != nil && ChannelTypeSymbol.TryGetChannelShape(receiverType, out _, out _, out _)
         var nativeSliceIsReadOnly = false
-        let isNativeSlice = receiverType != nil && NativeSliceTypes.TryGetElement(
-            receiverType,
-            out _,
-            out nativeSliceIsReadOnly,
-        )
+        let isNativeSlice = receiverType != nil &&
+            NativeSliceTypes.TryGetElement(receiverType, out _, out nativeSliceIsReadOnly,)
         switch name {
             case "len" {
                 if receiverType is MapTypeSymbol {

@@ -73,9 +73,8 @@ class ImportedTypeSymbol : TypeSymbol {
     /// arguments that include an in-scope generic type parameter (#313), in
     /// which case it is an open/partially-constructed generic whose emit form
     /// is type-erased to `System.Object`.
-    prop HasTypeParameterArgument bool -> !TypeArguments.IsDefaultOrEmpty && TypeArguments.Any(
-        TypeSymbol.ContainsTypeParameter
-    )
+    prop HasTypeParameterArgument bool -> !TypeArguments.IsDefaultOrEmpty &&
+        TypeArguments.Any(TypeSymbol.ContainsTypeParameter)
 
     /// Gets a value indicating whether this symbol's symbolic type arguments
     /// should be substituted back through its (cref:OpenDefinition) when
@@ -90,14 +89,18 @@ class ImportedTypeSymbol : TypeSymbol {
     /// enumerable path both rely on this so iterating `List[Item]`
     /// recovers the member-bearing user `Item` symbol rather than the
     /// type-erased `object`.
-    prop HasSubstitutableTypeArgument bool -> !TypeArguments.IsDefaultOrEmpty && TypeArguments.Any(
-        (a TypeSymbol) -> a.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(a) ||
-            (
-            a is ImportedTypeSymbol nested && nested.OpenDefinition != nil && !nested.TypeArguments.IsDefaultOrEmpty
-        ) ||
-            a is TupleTypeSymbol &&
-            a.HasNames == true
-    )
+    prop HasSubstitutableTypeArgument bool -> !TypeArguments.IsDefaultOrEmpty &&
+        TypeArguments.Any(
+            (a TypeSymbol) -> a.ClrType == nil ||
+                TypeSymbol.RequiresSymbolicProjection(a) ||
+                (
+                    a is ImportedTypeSymbol nested &&
+                        nested.OpenDefinition != nil &&
+                        !nested.TypeArguments.IsDefaultOrEmpty
+                ) ||
+                a is TupleTypeSymbol &&
+                a.HasNames == true
+        )
 
     /// Gets the type arguments this instantiation was constructed with,
     /// preferring the SYMBOLIC (cref:TypeArguments) over the CLR ones
@@ -414,7 +417,9 @@ class ImportedTypeSymbol : TypeSymbol {
             hasExplicitConsumerAssemblyName bool = false
         ) bool {
             aggregate = nil
-            if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+            if type == nil ||
+                type.IsPrimitive ||
+                ClrTypeUtilities.SafeIsEnum(type) ||
                 type.IsGenericParameter ||
                 type.IsInterface {
                 return false
@@ -515,12 +520,12 @@ class ImportedTypeSymbol : TypeSymbol {
             if baseType is not ImportedTypeSymbol imported ||
                 !imported.TypeArguments.IsDefaultOrEmpty ||
                 !TryCreateSemanticAggregate(
-                clrType,
-                references,
-                out var aggregate,
-                consumerAssemblyName,
-                hasExplicitConsumerAssemblyName
-            ) {
+                    clrType,
+                    references,
+                    out var aggregate,
+                    consumerAssemblyName,
+                    hasExplicitConsumerAssemblyName
+                ) {
                 return type
             }
             let normalized TypeSymbol = if !hasAnnotation || !unwrapped.TryGetAnnotatedNullableFlags(out var flags) {
@@ -594,11 +599,11 @@ class ImportedTypeSymbol : TypeSymbol {
                         !field.Name.StartsWith("<", StringComparison.Ordinal)
                     case property is PropertyInfo: property.GetIndexParameters().Length == 0 &&
                         (
-                        property.GetMethod is {} getter &&
-                            IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
-                            property.SetMethod is {} setter &&
-                            IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
-                    )
+                            property.GetMethod is {} getter &&
+                                IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
+                                property.SetMethod is {} setter &&
+                                IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
+                        )
                     default: false
                 }
             )
@@ -716,15 +721,12 @@ class ImportedTypeSymbol : TypeSymbol {
             // A class needs no reconstruction: its literal always calls the
             // REAL parameterless constructor, which already runs these
             // initializers in-type.
-            if semantics.IsValueType && ImportedAssemblySemantics.TryGetMagicCollectionFields(
-                type,
-                out var magicFieldKinds
-            ) {
+            if semantics.IsValueType &&
+                ImportedAssemblySemantics.TryGetMagicCollectionFields(type, out var magicFieldKinds) {
                 let fieldsByName = aggregate.Fields.ToDictionary((f FieldSymbol) -> f.Name, StringComparer.Ordinal)
                 for (fieldName, kind) in magicFieldKinds {
-                    if !fieldsByName.TryGetValue(fieldName, out var fieldSymbol) || instanceInitBuilder.ContainsKey(
-                        fieldSymbol
-                    ) {
+                    if !fieldsByName.TryGetValue(fieldName, out var fieldSymbol) ||
+                        instanceInitBuilder.ContainsKey(fieldSymbol) {
                         continue
                     }
                     let reflectedField FieldInfo? = type.GetField(fieldName, bindingFlags)
@@ -873,9 +875,10 @@ class ImportedTypeSymbol : TypeSymbol {
                     } else {
                         member = ImportedAssemblySemantics.GetPrimaryConstructorSignatureMember(definition, i)
                     }
-                    if member == nil || !ClrNullability.GetSignatureType(parameters[i]).Equals(
-                        ImportedAssemblySemantics.GetPositionalValueSignatureType(member)
-                    ) {
+                    if member == nil ||
+                        !ClrNullability
+                            .GetSignatureType(parameters[i])
+                            .Equals(ImportedAssemblySemantics.GetPositionalValueSignatureType(member)) {
                         matches = false
                         break
                     }
@@ -913,10 +916,8 @@ class ImportedTypeSymbol : TypeSymbol {
         }
 
         private func GrantsInternalAccess(declaringType Type?, consumerAssemblyName string) bool ->
-        declaringType != nil && ImportedAssemblySemantics.GrantsInternalAccessTo(
-            declaringType.Assembly,
-            consumerAssemblyName
-        )
+        declaringType != nil &&
+            ImportedAssemblySemantics.GrantsInternalAccessTo(declaringType.Assembly, consumerAssemblyName)
 
         private func BuildMethods(type Type, aggregate StructSymbol, consumerAssemblyName string) ImmutableArray[
             FunctionSymbol

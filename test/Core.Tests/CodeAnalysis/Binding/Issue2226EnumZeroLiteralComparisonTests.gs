@@ -162,10 +162,8 @@ c == 1
         let result = Evaluate(source)
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Message.Contains("GS0129", StringComparison.Ordinal) || d.Message.Contains(
-                "is not defined for types",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Message.Contains("GS0129", StringComparison.Ordinal) ||
+                d.Message.Contains("is not defined for types", StringComparison.Ordinal)
         )
     }
 
@@ -190,10 +188,8 @@ Console.WriteLine(hasAlt(ConsoleModifiers.Shift | ConsoleModifiers.Control))
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "compilation should succeed: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((d Diagnostic) -> d.Message)
-            )
+            "compilation should succeed: " +
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.Message))
         )
         peStream.Position = 0
         let loadContext = AssemblyLoadContext(

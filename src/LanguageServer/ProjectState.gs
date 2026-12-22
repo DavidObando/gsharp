@@ -265,7 +265,7 @@ open class ProjectState {
     /// @param text The current text content of the file.
     /// @param rawBytes Original file bytes, when loaded from disk rather than an editor buffer.
     /// @returns The parsed (cref:SyntaxTree).
-    func UpdateFile(filePath string, text string, rawBytes[]?uint8 = nil) SyntaxTree {
+    func UpdateFile(filePath string, text string, rawBytes []?uint8 = nil) SyntaxTree {
         lock compilationLock {
             MarkAccessed()
             let key = NormalizePath(filePath)
@@ -273,12 +273,12 @@ open class ProjectState {
                 existing.Text?.FileName == filePath &&
                 existing.Text.ToString() == text &&
                 (
-                if rawBytes == nil {
-                    !HasRawByteEncodingDiagnostic(existing) || existing.Text.RawBytes == nil
-                } else {
-                    existing.Text.RawBytes is {} existingRaw && rawBytes.SequenceEqual(existingRaw)
-                }
-            ) {
+                    if rawBytes == nil {
+                        !HasRawByteEncodingDiagnostic(existing) || existing.Text.RawBytes == nil
+                    } else {
+                        existing.Text.RawBytes is {} existingRaw && rawBytes.SequenceEqual(existingRaw)
+                    }
+                ) {
                 return existing
             }
             let sourceText = SourceText.From(text, filePath, rawBytes)
@@ -386,14 +386,15 @@ open class ProjectState {
             }
             let text = loadedSource.ToString()
             let rawBytes = loadedSource.RawBytes
-            if existing.Text?.FileName == filePath && existing.Text.ToString() == text &&
+            if existing.Text?.FileName == filePath &&
+                existing.Text.ToString() == text &&
                 (
-                if rawBytes == nil {
-                    existing.Text.RawBytes == nil || !HasRawByteEncodingDiagnostic(existing)
-                } else {
-                    existing.Text.RawBytes != nil && rawBytes.SequenceEqual(existing.Text.RawBytes)
-                }
-            ) {
+                    if rawBytes == nil {
+                        existing.Text.RawBytes == nil || !HasRawByteEncodingDiagnostic(existing)
+                    } else {
+                        existing.Text.RawBytes != nil && rawBytes.SequenceEqual(existing.Text.RawBytes)
+                    }
+                ) {
                 return false
             }
             syntaxTrees[key] = SyntaxTree.Parse(loadedSource)
@@ -967,7 +968,7 @@ open class ProjectState {
     /// @param trees The current set of syntax trees.
     /// @param resolver The current reference resolver (may be null).
     /// @returns The successor compilation, or `null` to fall back.
-    private func TryBuildSuccessor_NoLock(trees[]SyntaxTree, resolver ReferenceResolver?) Compilation? {
+    private func TryBuildSuccessor_NoLock(trees []SyntaxTree, resolver ReferenceResolver?) Compilation? {
         let previous Compilation? = compilation
         if previous == nil || trees.Length == 0 {
             return nil
@@ -1113,10 +1114,9 @@ open class ProjectState {
         // empty instances when there is no `.rsp`). Check the cache before
         // bootstrapping from disk so a cached bootstrapped resolver is neither
         // re-read nor detached while the current compilation still references it (issue #5134).
-        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) && object.ReferenceEquals(
-            resolverTargetingPacks,
-            targetingPacks
-        ) {
+        if cachedResolver != nil &&
+            object.ReferenceEquals(resolverReferences, references) &&
+            object.ReferenceEquals(resolverTargetingPacks, targetingPacks) {
             return cachedResolver!!
         }
         var effectiveReferences = references
@@ -1252,10 +1252,9 @@ open class ProjectState {
                 var relative = pair.Key
                 try {
                     if !string.IsNullOrEmpty(ProjectDirectory) {
-                        relative = Path.GetRelativePath(ProjectDirectory, pair.Key).Replace(
-                            Path.DirectorySeparatorChar,
-                            '/'
-                        )
+                        relative = Path
+                            .GetRelativePath(ProjectDirectory, pair.Key)
+                            .Replace(Path.DirectorySeparatorChar, '/')
                     }
                 } catch (ArgumentException) {
                     relative = pair.Key

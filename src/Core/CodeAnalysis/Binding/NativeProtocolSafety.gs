@@ -383,9 +383,8 @@ internal shared class NativeProtocolSafety {
         parameters ImmutableArray[ParameterSymbol],
         receiverType TypeSymbol? = nil
     ) bool ->
-    ContainsSavedProtocol(returnType) || parameters.Any(
-        (parameter ParameterSymbol) -> ContainsSavedProtocol(parameter.Type)
-    ) ||
+    ContainsSavedProtocol(returnType) ||
+        parameters.Any((parameter ParameterSymbol) -> ContainsSavedProtocol(parameter.Type)) ||
         receiverType is {} receiver &&
         ContainsSavedProtocol(receiver)
 
@@ -672,22 +671,21 @@ internal shared class NativeProtocolSafety {
             }
             if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(type, out var delegateDef, out _, out _) &&
                 delegateDef.Kinds.IsDelegate &&
-                importedDelegates.Add(delegateDef) && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                type,
-                out var metaSignature
-            ) &&
+                importedDelegates.Add(delegateDef) &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out var metaSignature) &&
                 metaSignature is {} targetMetaSignature {
                 if ContainsDependency(targetMetaSignature, includeStorage, seen, importedDelegates) {
                     return true
                 }
             } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) &&
-                ClrTypeUtilities.IsDelegateType(imported) && importedDelegates.Add(
-                if imported.IsGenericType {
-                    imported.GetGenericTypeDefinition()
-                } else {
-                    imported
-                }
-            ) &&
+                ClrTypeUtilities.IsDelegateType(imported) &&
+                importedDelegates.Add(
+                    if imported.IsGenericType {
+                        imported.GetGenericTypeDefinition()
+                    } else {
+                        imported
+                    }
+                ) &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out var signature) &&
                 signature is {} targetSignature {
                 if ContainsDependency(targetSignature, includeStorage, seen, importedDelegates) {
@@ -734,10 +732,9 @@ internal shared class NativeProtocolSafety {
         }
         if (function.IsAsyncOrSuspending || function.IsGeneric) &&
             (
-            ContainsProtocol(function.Type) || function.Parameters.Any(
-                (parameter ParameterSymbol) -> ContainsProtocol(parameter.Type)
-            )
-        ) {
+                ContainsProtocol(function.Type) ||
+                    function.Parameters.Any((parameter ParameterSymbol) -> ContainsProtocol(parameter.Type))
+            ) {
             diagnostics.ReportNativeProtocol(
                 location,
                 "generic or suspending native protocol signatures are not supported in this synchronous core"
@@ -802,9 +799,8 @@ internal shared class NativeProtocolSafety {
         if !seen.Add(type) || visited != nil && !ContainsSavedProtocol(type) {
             return
         }
-        if type.ReferenceNullability == ReferenceNullabilityKind.Platform && NativeProtocolOperations.GetProtocol(
-            type
-        ) != nil {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Platform &&
+            NativeProtocolOperations.GetProtocol(type) != nil {
             diagnostics.ReportNativeProtocol(
                 location,
                 "native protocol boundaries require explicit P/P? presence, not an oblivious platform contract"
@@ -813,9 +809,9 @@ internal shared class NativeProtocolSafety {
         if NativeProtocolOperations.GetProtocol(type) is {} protocolType &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(protocolType, out var imported) &&
             !NativeProtocolMetadata
-            .Read(imported.Assembly)
-            .Protocols
-            .Any((candidate System.Type) -> ClrTypeUtilities.AreSame(candidate, imported)) {
+                .Read(imported.Assembly)
+                .Protocols
+                .Any((candidate System.Type) -> ClrTypeUtilities.AreSame(candidate, imported)) {
             diagnostics.ReportNativeProtocol(
                 location,
                 "missing or invalid imported native protocol declaration evidence"
@@ -824,9 +820,9 @@ internal shared class NativeProtocolSafety {
         let shape = StorageShape(type)
         let tuple = shape is TupleTypeSymbol || MemberLookupHandleQueries.IsCoreLibValueTuple(shape)
         if (
-            shape is FunctionTypeSymbol || shape is DelegateTypeSymbol || ConversionMetadataHelpers.IsDelegateType(
-                shape
-            ) ||
+            shape is FunctionTypeSymbol ||
+                shape is DelegateTypeSymbol ||
+                ConversionMetadataHelpers.IsDelegateType(shape) ||
                 shape is MapTypeSymbol ||
                 shape is ChannelTypeSymbol ||
                 shape is SequenceTypeSymbol ||
@@ -978,17 +974,16 @@ internal shared class NativeProtocolSafety {
                 if call.Method.IsGenericMethod &&
                     !call.TypeArgumentSymbols.IsDefaultOrEmpty &&
                     call.TypeArgumentSymbols.Any(
-                    (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
-                ) {
+                        (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
+                    ) {
                     diagnostics.ReportNativeProtocol(
                         location,
                         "native protocol generic invocation contracts are not admitted"
                     )
                 }
             }
-            case group is BoundMethodGroupExpression when group.Receiver != nil && NativeProtocolOperations.GetProtocol(
-                group.Receiver.Type
-            ) != nil {
+            case group is BoundMethodGroupExpression when group.Receiver != nil &&
+                NativeProtocolOperations.GetProtocol(group.Receiver.Type) != nil {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol method-group export requires a separately admitted delegate contract"
@@ -1002,20 +997,18 @@ internal shared class NativeProtocolSafety {
                 )
             }
             case call is BoundImportedCallExpression {
-                if IsEqualityMember(call.Function.Method.Name) && call.Arguments.Any(
-                    (argument BoundExpression) -> ContainsSavedProtocol(argument.Type)
-                ) {
+                if IsEqualityMember(call.Function.Method.Name) &&
+                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) {
                     diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
                 }
                 ValidateForeignCall(
                     call.Function.Method,
-                    ContainsSavedProtocol(call.Type) || call.Arguments.Any(
-                        (argument BoundExpression) -> ContainsSavedProtocol(argument.Type)
-                    ) ||
+                    ContainsSavedProtocol(call.Type) ||
+                        call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
                         !call.TypeArgumentSymbols.IsDefaultOrEmpty &&
                         call.TypeArgumentSymbols.Any(
-                        (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
-                    ),
+                            (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
+                        ),
                     location,
                     diagnostics
                 )
@@ -1023,9 +1016,8 @@ internal shared class NativeProtocolSafety {
             case call is BoundClrConstructorCallExpression {
                 ValidateForeignCall(
                     call.Constructor,
-                    ContainsSavedProtocol(call.Type) || call.Arguments.Any(
-                        (argument BoundExpression) -> ContainsSavedProtocol(argument.Type)
-                    ),
+                    ContainsSavedProtocol(call.Type) ||
+                        call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
                     location,
                     diagnostics
                 )
@@ -1098,9 +1090,8 @@ internal shared class NativeProtocolSafety {
                     diagnostics
                 )
             }
-            case call is BoundCallExpression when IsEqualityMember(call.Function.Name) && call.Arguments.Any(
-                (argument BoundExpression) -> ContainsSavedProtocol(argument.Type)
-            ) {
+            case call is BoundCallExpression when IsEqualityMember(call.Function.Name) &&
+                call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) {
                 diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
             }
             case call is BoundUserInstanceCallExpression when IsEqualityMember(call.Method.Name) &&
@@ -1109,10 +1100,10 @@ internal shared class NativeProtocolSafety {
             }
             case call is BoundCallExpression when call.Function.IsGeneric &&
                 (
-                call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                    !call.MethodTypeArguments.IsDefaultOrEmpty &&
-                    call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
-            ) {
+                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
+                        !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                        call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol generic invocation contracts are not admitted"
@@ -1120,10 +1111,10 @@ internal shared class NativeProtocolSafety {
             }
             case call is BoundUserInstanceCallExpression when call.Method.IsGeneric &&
                 (
-                call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                    !call.MethodTypeArguments.IsDefaultOrEmpty &&
-                    call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
-            ) {
+                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
+                        !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                        call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol generic invocation contracts are not admitted"

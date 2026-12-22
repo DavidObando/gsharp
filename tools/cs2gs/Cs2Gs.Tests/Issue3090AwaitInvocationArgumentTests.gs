@@ -278,11 +278,12 @@ B
         let appResult = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         AssertInOrder(emitted, "Y: Side.Log(\"Y\", 2)", "X: Side.Log(\"X\", 1)", "Z: 9")
@@ -314,11 +315,12 @@ B
         let appResult = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         Assert.Contains("after: Trace(", emitted, StringComparison.Ordinal)
@@ -405,9 +407,9 @@ B
         ) +
             Environment.NewLine +
             string.Join(
-            Environment.NewLine,
-            app.Artifacts.Select((path string) -> ReadArtifact(Path.Combine(outputRoot, result.RunId, path)))
-        )
+                Environment.NewLine,
+                app.Artifacts.Select((path string) -> ReadArtifact(Path.Combine(outputRoot, result.RunId, path)))
+            )
 
         private func ReadArtifact(path string) string {
             try {

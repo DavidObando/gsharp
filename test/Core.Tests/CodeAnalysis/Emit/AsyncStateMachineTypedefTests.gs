@@ -163,12 +163,12 @@ func numbers() IAsyncEnumerable[int32] {
             let interfaces = smType!!
                 .GetInterfaces()
                 .Select(
-                (i Type) -> if i.IsGenericType {
-                    i.GetGenericTypeDefinition().FullName!!
-                } else {
-                    i.FullName!!
-                }
-            )
+                    (i Type) -> if i.IsGenericType {
+                        i.GetGenericTypeDefinition().FullName!!
+                    } else {
+                        i.FullName!!
+                    }
+                )
                 .ToHashSet()
             // Async iterators implement IAsyncEnumerable<T> and IAsyncEnumerator<T>
             Assert.Contains("System.Collections.Generic.IAsyncEnumerable`1", interfaces)
@@ -276,9 +276,9 @@ Console.WriteLine(t.Result)
         )
         try {
             let asm = loadContext.LoadFromStream(peStream)
-            let smType Type? = asm.GetTypes().FirstOrDefault(
-                (t Type) -> t.GetInterfaces().Contains(typeof(IAsyncStateMachine))
-            )
+            let smType Type? = asm
+                .GetTypes()
+                .FirstOrDefault((t Type) -> t.GetInterfaces().Contains(typeof(IAsyncStateMachine)))
             Assert.NotNull(smType)
             // Capture-bearing async lambda SM nests inside its closure class.
             Assert.True(smType!!.IsNested, "SM type should be nested")

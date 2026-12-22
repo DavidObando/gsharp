@@ -356,10 +356,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 // `IEnumerable<Local<string>[]>` stay distinct and match legacy SliceTypeSymbol.
                 if mdArray.IsVector &&
                     (
-                    mdArray.IsCompilationOwned ||
-                        ContainsMetadataFunctionPointer(mdArray.ElementType) ||
-                        ContainsSourceType(mdArray.ElementType)
-                ) {
+                        mdArray.IsCompilationOwned ||
+                            ContainsMetadataFunctionPointer(mdArray.ElementType) ||
+                            ContainsSourceType(mdArray.ElementType)
+                    ) {
                     return "[]${FormatTypeArgument(mdArray.ElementType, ownerSet, hasSymbolicSourceProvenance)}"
                 }
                 let effectiveSet = ownerSet ?? TryFindOwnerImageSet(mdArray)
@@ -697,9 +697,8 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
             let effectiveSet = ownerSet ?? TryFindOwnerImageSet(statedInner!!)
             let (innerName, innerAsm) = FormatClrElementParts(statedInner!!, effectiveSet)
-            let nullableAsm = if effectiveSet != nil && effectiveSet.GetTypeSymbol(
-                effectiveSet.WellKnown.Get(SpecialType.Nullable)
-            ) is {} nullableDef {
+            let nullableAsm = if effectiveSet != nil &&
+                effectiveSet.GetTypeSymbol(effectiveSet.WellKnown.Get(SpecialType.Nullable)) is {} nullableDef {
                 nullableDef.Module.Identity.ToString()
             } else {
                 innerAsm
@@ -713,9 +712,9 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         // Resolve built-in primitives against the owning target ReferenceImageSet rather than host ClrType.
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
-        if builtInSpecial != SpecialType.None && ownerSet != nil && ownerSet.GetTypeSymbol(
-            ownerSet.WellKnown.Get(builtInSpecial)
-        ) is {} wellKnownDef {
+        if builtInSpecial != SpecialType.None &&
+            ownerSet != nil &&
+            ownerSet.GetTypeSymbol(ownerSet.WellKnown.Get(builtInSpecial)) is {} wellKnownDef {
             return (wellKnownDef.FullName, wellKnownDef.Module.Identity.ToString())
         }
         if type is MetadataTypeSymbol md {
@@ -896,8 +895,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         let retIsVoid = object.ReferenceEquals(unwrappedReturn, TypeSymbol.Void) ||
             (
-            unwrappedReturn is MetadataTypeSymbol retMd && retMd.Module.IsCoreLibrary && retMd.FullName == "System.Void"
-        )
+                unwrappedReturn is MetadataTypeSymbol retMd &&
+                    retMd.Module.IsCoreLibrary &&
+                    retMd.FullName == "System.Void"
+            )
         if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Default {
             return if !retIsVoid {
                 "*func(${string.Join(", ", paramParts)}) ${FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)}"

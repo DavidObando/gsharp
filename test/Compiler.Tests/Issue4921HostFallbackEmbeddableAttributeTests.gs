@@ -535,9 +535,8 @@ public class Box {
                 var hasEmbeddedIsReadOnly = false
                 for handle in reader.TypeDefinitions {
                     let definition = reader.GetTypeDefinition(handle)
-                    if reader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" && reader.GetString(
-                        definition.Name
-                    ) == "IsReadOnlyAttribute" {
+                    if reader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" &&
+                        reader.GetString(definition.Name) == "IsReadOnlyAttribute" {
                         hasEmbeddedIsReadOnly = true
                     }
                 }
@@ -554,16 +553,18 @@ public class Box {
                             .ReturnParameter
                             .GetCustomAttributesData()
                             .Any(
-                            (a CustomAttributeData) -> a.AttributeType.FullName ==
-                            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-                        ) {
-                            foundReadOnlyStamp = true
-                        }
-                        for param in method.GetParameters() {
-                            if param.GetCustomAttributesData().Any(
                                 (a CustomAttributeData) -> a.AttributeType.FullName ==
                                 "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                             ) {
+                            foundReadOnlyStamp = true
+                        }
+                        for param in method.GetParameters() {
+                            if param
+                                .GetCustomAttributesData()
+                                .Any(
+                                    (a CustomAttributeData) -> a.AttributeType.FullName ==
+                                    "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                                ) {
                                 foundReadOnlyStamp = true
                             }
                         }
@@ -966,21 +967,18 @@ Console.WriteLine("${r1 == r2 && r1.GetHashCode() == r2.GetHashCode()} ${r1 == r
                 if cachedNetStandard20Path != nil && File.Exists(cachedNetStandard20Path) {
                     return cachedNetStandard20Path
                 }
-                let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    ".nuget",
-                    "packages"
-                )
+                let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ??
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages")
                 let packageRoot = Path.Combine(packages, "netstandard.library")
                 if Directory.Exists(packageRoot) {
                     let packaged string? = Directory
                         .GetFiles(packageRoot, "netstandard.dll", SearchOption.AllDirectories)
                         .Where(
-                        (p string) -> p.Contains(
-                            Path.Combine("build", "netstandard2.0", "ref"),
-                            StringComparison.Ordinal
+                            (p string) -> p.Contains(
+                                Path.Combine("build", "netstandard2.0", "ref"),
+                                StringComparison.Ordinal
+                            )
                         )
-                    )
                         .OrderByDescending((p string) -> p, StringComparer.Ordinal)
                         .FirstOrDefault()
                     if packaged != nil {
@@ -997,9 +995,8 @@ Console.WriteLine("${r1 == r2 && r1.GetHashCode() == r2.GetHashCode()} ${r1 == r
                 } else {
                     ""
                 }
-                if !Directory.Exists(packRoot) && Directory.Exists(
-                    "/usr/local/share/dotnet/packs/NETStandard.Library.Ref"
-                ) {
+                if !Directory.Exists(packRoot) &&
+                    Directory.Exists("/usr/local/share/dotnet/packs/NETStandard.Library.Ref") {
                     packRoot = "/usr/local/share/dotnet/packs/NETStandard.Library.Ref"
                 }
                 if !Directory.Exists(packRoot) {

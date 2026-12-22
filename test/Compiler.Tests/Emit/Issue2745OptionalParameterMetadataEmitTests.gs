@@ -191,7 +191,8 @@ class Caller {
                 let interop = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(csharpInteropPath)))
                 let caller = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(callerPath)))
                 let pickParam = library.GetType("Issue5871.DecimalDefaults", throwOnError: true)!!.GetMethod("Pick")!!
-                    .GetParameters().Single()
+                    .GetParameters()
+                    .Single()
                 Assert.True(pickParam.IsOptional)
                 Assert.True(pickParam.HasDefaultValue)
                 Assert.Equal(1m, pickParam.DefaultValue)
@@ -239,7 +240,7 @@ class Caller {
                 .ToArray()
             Assert.Equal(2, methods.Length)
             for parameter in methods.SelectMany(
-                func (method MethodDefinition) IEnumerable[ParameterHandle] {
+                func(method MethodDefinition) IEnumerable[ParameterHandle] {
                     return method.GetParameters()
                 }
             )
