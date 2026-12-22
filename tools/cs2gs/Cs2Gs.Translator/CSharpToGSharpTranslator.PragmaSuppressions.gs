@@ -243,11 +243,11 @@ partial class CSharpToGSharpTranslator {
                             tree == node.SyntaxTree &&
                             this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId) &&
                             // The type keeps the annotation only when its whole
-                            // emitted scope is safe (RemoveUnmatchedSuppressions).
-                            this.IsEmittedScopeSafe(
-                                List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, node.Span)},
-                                use.EmittedId
-                            )
+                        // emitted scope is safe (RemoveUnmatchedSuppressions).
+                        this.IsEmittedScopeSafe(
+                            List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, node.Span)},
+                            use.EmittedId
+                        )
                     ) {
                     ids.Add(use.EmittedId)
                 }

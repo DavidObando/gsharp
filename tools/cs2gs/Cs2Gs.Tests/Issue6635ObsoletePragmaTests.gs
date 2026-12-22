@@ -1305,7 +1305,10 @@ public class C : Base
             []string{}
         )
         Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
-        Assert.True(diagnostics.Count == 1 && diagnostics[0].Id == "GS0204", output + "\n" + string.Join("\n", diagnostics))
+        Assert.True(
+            diagnostics.Count == 1 && diagnostics[0].Id == "GS0204",
+            output + "\n" + string.Join("\n", diagnostics)
+        )
     }
 
     // Issue #6665: a property use calls the accessor whose attributes it reads.
