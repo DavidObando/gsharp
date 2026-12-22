@@ -40,6 +40,9 @@ shared class GSharpFormatter {
         private let memberChains Dictionary[int32, MemberChainInfo] = Dictionary[int32, MemberChainInfo]()
         // The start positions of the constructs that blocks and condition continuations indent from.
         private let anchorStarts HashSet[int32] = HashSet[int32]()
+        private let separatorAnchorCache Dictionary[SyntaxNode, int32] = Dictionary[SyntaxNode, int32](
+            ReferenceEqualityComparer.Instance
+        )
 
         init(tree SyntaxTree) {
             this.tree = tree
@@ -61,9 +64,10 @@ shared class GSharpFormatter {
         }
 
         // The start of the construct that owns a structural brace or an operand separator: an
-        // `else` block and an `else if` belong to the first `if` of their chain. -1 when none.
+        // `else` block and an `else if` belong to the first `if` of their chain. A standalone block,
+        // a statement of an enclosing block, is its own construct. -1 when none.
         private func AnchorOf(node SyntaxNode?) int32 {
-            var owner = if (node is BlockStatementSyntax or BlockExpressionSyntax) {
+            var owner = if IsBlock(node) && !IsBlock(node?.Parent) {
                 node?.Parent
             } else {
                 node
@@ -82,18 +86,31 @@ shared class GSharpFormatter {
             return owner?.Span.Start ?? -1
         }
 
+        private func IsBlock(node SyntaxNode?) bool -> (node is BlockStatementSyntax or BlockExpressionSyntax)
+
         // The construct whose header contains an operand separator: the `if` or `switch` expression
-        // around a condition. -1 when none.
+        // around a condition. -1 when none. Each node is resolved once (`separatorAnchorCache`), so the
+        // separators of a long left-associated expression take O(n) in total, not O(n²).
         private func SeparatorAnchor(token LayoutToken) int32 {
+            let visited = List[SyntaxNode]()
             var node = token.Parent
-            while node != nil && !(node is IfExpressionSyntax or SwitchExpressionSyntax) {
+            var anchor = -1
+            while node != nil {
+                if separatorAnchorCache.TryGetValue(node, out var cached) {
+                    anchor = cached
+                    break
+                }
+                if (node is IfExpressionSyntax or SwitchExpressionSyntax) {
+                    anchor = AnchorOf(node)
+                    break
+                }
+                visited.Add(node)
                 node = node.Parent
             }
-            return if node == nil {
-                -1
-            } else {
-                AnchorOf(node)
+            for unresolved in visited {
+                separatorAnchorCache[unresolved] = anchor
             }
+            return anchor
         }
 
         func Build() Doc -> if tokens.Count == 0 {

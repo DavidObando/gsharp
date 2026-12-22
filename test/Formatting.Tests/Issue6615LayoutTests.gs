@@ -393,6 +393,35 @@ var greet Action = func() {
 `)
     }
 
+    // CSharpToGSharpTranslator.Expressions.gs: a standalone block indents from its own `{` line, not
+    // from the `{` of the enclosing block after a wrapped condition.
+    @Fact
+    func Format_IndentsAStandaloneBlockFromItsOwnBraceAfterAWrappedCondition() {
+        AssertFormats(`func F() {
+    if returnType is ArrayTypeSymbol && invokedMethodWithALongName.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax declaration {
+        var mapped int32
+        {
+            mapped = Compute()
+        }
+        Use(mapped)
+    }
+}
+`, `func F() {
+    if returnType is ArrayTypeSymbol &&
+        invokedMethodWithALongName
+            .DeclaringSyntaxReferences
+            .FirstOrDefault()
+            ?.GetSyntax() is MethodDeclarationSyntax declaration {
+        var mapped int32
+        {
+            mapped = Compute()
+        }
+        Use(mapped)
+    }
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
