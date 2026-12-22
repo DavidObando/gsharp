@@ -422,6 +422,88 @@ var greet Action = func() {
 `)
     }
 
+    @Fact
+    func Format_NestsTheBlocksOfAConditionalOperandUnderTheConditional() {
+        AssertFormats(`func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
+    return resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol {
+        LocalVariableSymbol("_result", isReadOnly: false, type)
+    } else {
+        default(VariableSymbol?)
+    }
+}
+`, `func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
+    return resultSlot ??
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying is TypeParameterSymbol {
+            LocalVariableSymbol("_result", isReadOnly: false, type)
+        } else {
+            default(VariableSymbol?)
+        }
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsAConditionalOperandThatFitsOnTheLineOfItsOperator() {
+        AssertFormats(`func Slot(slot string?, ready bool) string {
+    return slot ?? if ready { "ready" } else { "waiting" }
+}
+`, `func Slot(slot string?, ready bool) string {
+    return slot ?? if ready {
+        "ready"
+    } else {
+        "waiting"
+    }
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfAnUnbrokenCalleeAfterAnEarlierWrappedCall() {
+        AssertFormats(`func Matches(ready bool) bool {
+    return ready && Compare("a fairly long literal argument number one", "a fairly long literal argument number two", "three") == Service.Check("a fairly long literal argument number four", "a fairly long literal argument number five", "six")
+}
+`, `func Matches(ready bool) bool {
+    return ready &&
+        Compare(
+            "a fairly long literal argument number one",
+            "a fairly long literal argument number two",
+            "three"
+        ) == Service.Check(
+            "a fairly long literal argument number four",
+            "a fairly long literal argument number five",
+            "six"
+        )
+}
+`)
+    }
+
+    // The guard continuations of an `if let` operand nest under the `if let`, as an `if` operand's do.
+    @Fact
+    func Format_NestsTheGuardOfAnIfLetOperandUnderTheIfLet() {
+        AssertFormats(`class C {
+    init() {
+        ResultSlot = resultSlot ?? if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() && underlying is TypeParameterSymbol {
+            LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+        } else {
+            default(VariableSymbol?)
+        }
+    }
+}
+`, `class C {
+    init() {
+        ResultSlot = resultSlot ??
+            if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() &&
+                underlying is TypeParameterSymbol {
+                LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+            } else {
+                default(VariableSymbol?)
+            }
+    }
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

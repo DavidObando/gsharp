@@ -69,8 +69,8 @@ internal abstract class Doc {
         }
     }
 
-    // Indents Document only when Group was laid out broken, so text after a group can
-    // follow the group's layout (Prettier's indentIfBreak).
+    // Indents Document only when Group, a group or an OwnLine, was laid out broken, so text after
+    // it can follow its layout (Prettier's indentIfBreak).
     private class NestIfBrokenDoc : Doc {
         init(group Doc, indentation int32, document Doc) {
             Group = group
@@ -193,7 +193,12 @@ internal abstract class Doc {
 
         func Group(document Doc) Doc -> GroupDoc(document)
 
-        // NestIfBroken nests document when group, rendered before it, breaks; flat otherwise.
+        // OwnLine is a line with the layout of Line or SoftLine that NestIfBroken can follow: Line
+        // and SoftLine are shared by every place that uses them.
+        func OwnLine(flatText string) Doc -> LineDoc(flatText)
+
+        // NestIfBroken nests document when group, a group or an OwnLine rendered before it, breaks;
+        // flat otherwise.
         func NestIfBroken(group Doc, indentation int32, document Doc) Doc -> NestIfBrokenDoc(
             group,
             indentation,
@@ -216,7 +221,7 @@ internal abstract class Doc {
             // The indentation of the current output line, for Mark. O(m) space for m marks.
             var lineIndentation = 0
             let marks = Dictionary[int32, int32]()
-            // Groups rendered broken, by identity, for NestIfBroken. O(g) space.
+            // Groups and lines rendered broken, by identity, for NestIfBroken. O(g) space.
             let brokenGroups = HashSet[Doc](ReferenceEqualityComparer.Instance)
             while pending.Count > 0 {
                 let item = pending.Pop()
@@ -246,6 +251,7 @@ internal abstract class Doc {
                             builder.Append(line.FlatText)
                             column += line.FlatText.Length
                         } else {
+                            brokenGroups.Add(line)
                             builder.Append('\n')
                             pendingIndentation = item.Indentation
                             column = item.Indentation
