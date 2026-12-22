@@ -7610,6 +7610,33 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    // Issue #6687: the one rule for a typed default that flows into container storage.
+    // An accepted leaf must be lowerable once the storage widens: an authored null is
+    // retyped with the storage's contract (recorded here for the emitter), unless that
+    // retyping could change which overload a call selects. A struct-capable `default(T)`
+    // keeps its own type, so it is accepted only where the widened contract is covariant
+    // (`IEnumerable<>`); any other storage pins.
+    private func AcceptNullArgumentTypedDefault(
+        target ISymbol?,
+        leaf DefaultExpressionSyntax,
+        model SemanticModel,
+        graph NullArgumentGraph
+    ) bool {
+        let storage = NullArgumentStorageType(target)
+        if storage == nil {
+            return false
+        }
+        if !IsAuthoredNullValue(model, leaf) {
+            return storage is INamedTypeSymbol named &&
+                named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+        }
+        if NullArgumentHasOverloads(target) {
+            return false
+        }
+        graph.NullLeafContracts[leaf] = storage
+        return true
+    }
+
     private func NullArgumentSourceContainerValue(
         target ISymbol?,
         value ExpressionSyntax,
@@ -7627,14 +7654,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return false
             }
             if ArgumentWritesNullValue(model, expression) {
-                if expression is DefaultExpressionSyntax && IsAuthoredNullValue(model, expression) {
-                    // A typed default is lowered with the storage's contract, which can
-                    // change which overload a call selects; it then pins the storage.
-                    let storage = NullArgumentStorageType(target)
-                    if storage == nil || NullArgumentHasOverloads(target) {
-                        return false
-                    }
-                    graph.NullLeafContracts[expression] = storage
+                if expression is DefaultExpressionSyntax typedDefault &&
+                    !AcceptNullArgumentTypedDefault(target, typedDefault, model, graph) {
+                    return false
                 }
                 continue
             }
@@ -8036,7 +8058,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
-    /// A literal or concrete reference default is authored nil, not a checked dereference.
+    /// A literal or a default of a known reference type is authored nil, not a checked
+    /// dereference. A type parameter counts only when its constraints make it a reference
+    /// type (`class` or a class-type bound); otherwise `default(T)` can be a struct.
     func IsAuthoredNullValue(model SemanticModel, expression ExpressionSyntax) bool {
         let value = Unwrap(expression, unwrapSuppressions: true)
         if value.IsKind(SyntaxKind.NullLiteralExpression) {
@@ -8044,8 +8068,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let type = TranslationContext.GetRawCSharpExpressionType(model, value, RawRoslynTypeReason.PrePassAnalysis)
         return (value is DefaultExpressionSyntax || value.IsKind(SyntaxKind.DefaultLiteralExpression)) &&
-            type?.IsReferenceType == true &&
-            type is not ITypeParameterSymbol
+            type?.IsReferenceType == true
     }
 
     // The semantic half of `ArgumentWritesNull`: `default(int)` boxed into an

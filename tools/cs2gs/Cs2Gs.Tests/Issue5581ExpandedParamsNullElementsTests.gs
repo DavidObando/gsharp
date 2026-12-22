@@ -502,6 +502,72 @@ public static class P {
     }
 
     @Fact
+    func Issue6687_ListConstrainedTypeParameterDefaultReturn_UsesTheWidenedReturn() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string>? Create<T>(bool missing) where T : List<string> {
+        if (missing) return default(T);
+        return new List<string> { null! };
+    }
+    public static void Main() {
+        object? missing = Create<List<string>>(true);
+        object? present = Create<List<string>>(false);
+        Console.Write(missing is null ? "null" : "value");
+        Console.Write(present is null ? "null" : "value");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nullvalue"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "nullvalue")
+    }
+
+    @Fact
+    func Issue6687_OverloadedTypedDefaultArgument_Pins() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> { }
+public static class P {
+    static string Count(List<string>? xs) => "list";
+    static string Count(object? o) => "object";
+    public static void Main() {
+        Console.Write(Count(default(Strings)));
+        Console.Write(Count(new List<string> { null! }));
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "default(Strings)",
+                    printed
+                )
+            })
+    }
+
+    @Fact
     func Issue6687_TypeParameterDefaultReturn_KeepsTheStructValue() {
         WithTranslation(`
 #nullable enable
