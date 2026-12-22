@@ -44,9 +44,9 @@ unsafe class P {
 
     @Fact
     func ImportedVoidPointerReturn_BindsAsNonNullablePointer() {
-        let toPointer = typeof(nint).GetMethods().First(
-            (m MethodInfo) -> m.Name == "ToPointer" && m.GetParameters().Length == 0
-        )
+        let toPointer = typeof(nint)
+            .GetMethods()
+            .First((m MethodInfo) -> m.Name == "ToPointer" && m.GetParameters().Length == 0)
         let returnType = ClrNullability.GetReturnTypeSymbol(toPointer)
         Assert.IsType[PointerTypeSymbol](returnType)
         Assert.IsNotType[NullableTypeSymbol](returnType)

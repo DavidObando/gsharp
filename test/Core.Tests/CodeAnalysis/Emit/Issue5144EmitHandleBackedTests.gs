@@ -636,10 +636,8 @@ public class RefStructHost {
                                 reader.GetTypeReference(TypeReferenceHandle(openHandle)).Name
                             )
                             Assert.False(
-                                openName.StartsWith("Func`", StringComparison.Ordinal) || openName.StartsWith(
-                                    "Action`",
-                                    StringComparison.Ordinal
-                                ),
+                                openName.StartsWith("Func`", StringComparison.Ordinal) ||
+                                    openName.StartsWith("Action`", StringComparison.Ordinal),
                                 "Ref struct SpanBox must never appear as a cached System.Func/Action field type."
                             )
                         }
@@ -685,7 +683,7 @@ public class RefStructHost {
             referencePath string,
             source string,
             assemblyName string
-        )[]uint8 {
+        ) []uint8 {
             using let override_ = MetadataModel.Override(mode)
             let refs = []string{referencePath, typeof(Gsharp.Concurrency.GoroutineRuntime).Assembly.Location}
             using let resolver = ReferenceResolver.WithReferences(refs)

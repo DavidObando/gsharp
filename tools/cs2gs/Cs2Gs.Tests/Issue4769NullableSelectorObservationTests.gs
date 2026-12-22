@@ -116,20 +116,23 @@ namespace Issue4769
             TestFixtureSource.Resolve("tools", "cs2gs", "Cs2Gs.Translator", "CSharpToGSharpTranslator.Invocations.cs")!!
         )
         let constructorRoot = CSharpSyntaxTree.ParseText(constructors).GetRoot()
-        let query = Assert.Single(
-            constructorRoot.DescendantNodes().OfType[LocalFunctionStatementSyntax](),
-            (node LocalFunctionStatementSyntax) -> node.Identifier.ValueText == "ReferencesEnclosingTypeParameter"
-        )
+        let query = Assert
+            .Single(
+                constructorRoot.DescendantNodes().OfType[LocalFunctionStatementSyntax](),
+                (node LocalFunctionStatementSyntax) -> node.Identifier.ValueText == "ReferencesEnclosingTypeParameter"
+            )
             .ToFullString()
-        let insideNameOf = Assert.Single(
-            constructorRoot.DescendantNodes().OfType[LocalFunctionStatementSyntax](),
-            (node LocalFunctionStatementSyntax) -> node.Identifier.ValueText == "IsInsideNameOf"
-        )
+        let insideNameOf = Assert
+            .Single(
+                constructorRoot.DescendantNodes().OfType[LocalFunctionStatementSyntax](),
+                (node LocalFunctionStatementSyntax) -> node.Identifier.ValueText == "IsInsideNameOf"
+            )
             .ToFullString()
-        let containsTypeParameter = Assert.Single(
-            CSharpSyntaxTree.ParseText(invocations).GetRoot().DescendantNodes().OfType[MethodDeclarationSyntax](),
-            (node MethodDeclarationSyntax) -> node.Identifier.ValueText == "TypeContainsTypeParameter"
-        )
+        let containsTypeParameter = Assert
+            .Single(
+                CSharpSyntaxTree.ParseText(invocations).GetRoot().DescendantNodes().OfType[MethodDeclarationSyntax](),
+                (node MethodDeclarationSyntax) -> node.Identifier.ValueText == "TypeContainsTypeParameter"
+            )
             .ToFullString()
         let source = `using System;
 using System.Collections.Generic;
@@ -171,7 +174,7 @@ namespace Issue4769
             assertMetadata: (assembly Assembly) -> {
                 let selector = Assert.Single(
                     assembly.GetTypes().SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods()
                         }
                     ),
@@ -191,13 +194,13 @@ namespace Issue4769
             let references IReadOnlyList[MetadataReference] = CSharpProjectLoader
                 .RuntimeReferences()
                 .Concat(
-                []PortableExecutableReference{
-                    MetadataReference.CreateFromFile(typeof(SyntaxNode).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(TranslationContext).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(TypeSymbol).Assembly.Location)
-                }
-            )
+                    []PortableExecutableReference{
+                        MetadataReference.CreateFromFile(typeof(SyntaxNode).Assembly.Location),
+                        MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location),
+                        MetadataReference.CreateFromFile(typeof(TranslationContext).Assembly.Location),
+                        MetadataReference.CreateFromFile(typeof(TypeSymbol).Assembly.Location)
+                    }
+                )
                 .DistinctBy((reference MetadataReference) -> reference.Display!!)
                 .ToArray()
             let project = CSharpProjectLoader.LoadInMemory(

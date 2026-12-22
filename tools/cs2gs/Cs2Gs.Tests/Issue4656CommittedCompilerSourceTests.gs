@@ -21,12 +21,12 @@ class Issue4656CommittedCompilerSourceTests {
             Assert.False(CommittedCompilerSource.IsGSharp(csharp))
             Assert.True(CommittedCompilerSource.IsGSharp(gsharp))
             Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return CommittedCompilerSource.IsGSharp(mixed)
                 }
             )
             Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return CommittedCompilerSource.IsGSharp(neither)
                 }
             )
@@ -45,12 +45,12 @@ class Issue4656CommittedCompilerSourceTests {
             Assert.Single(CommittedCompilerSource.GSharpFiles(root, "src", "src/Core"))
             Directory.CreateDirectory(Path.Combine(root, "tools", "empty"))
             Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return CommittedCompilerSource.GSharpFiles(root, "tools/empty")
                 }
             )
             Assert.Throws[DirectoryNotFoundException](
-                func () object? {
+                func() object? {
                     return CommittedCompilerSource.GSharpFiles(root, "tools/missing")
                 }
             )

@@ -89,9 +89,8 @@ public func values() sequence[int32] {
         let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
         let method MethodInfo? = program.GetMethod("values", BindingFlags.Public | BindingFlags.Static)
         Assert.NotNull(method)
-        let values = await Task.Run(
-            () -> (cast[IEnumerable](method!!.Invoke(nil, nil))).Cast[object]().Select(Convert.ToInt32).ToArray()
-        )
+        let values = await Task
+            .Run(() -> (cast[IEnumerable](method!!.Invoke(nil, nil))).Cast[object]().Select(Convert.ToInt32).ToArray())
             .WaitAsync(TimeSpan.FromSeconds(30))
         Assert.Equal([]int32{0, 1}, values)
     }
@@ -487,7 +486,7 @@ func direct() string {
             iteratorCall string,
             directCall string,
             expected string
-        )[]object {
+        ) []object {
             let source = (`package Issue2907` + "$name" + `
 import System
 

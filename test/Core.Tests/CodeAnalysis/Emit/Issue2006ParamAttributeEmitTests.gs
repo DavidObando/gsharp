@@ -117,7 +117,8 @@ data struct Item(Maybe string?, Pair (Name string, Count int32)) {
         let names = (
             cast[ReadOnlyCollection[CustomAttributeTypedArgument]](Assert.Single(tupleNames.ConstructorArguments).Value)
         )
-            .Select((argument CustomAttributeTypedArgument) -> cast[string](argument.Value)).ToArray()
+            .Select((argument CustomAttributeTypedArgument) -> cast[string](argument.Value))
+            .ToArray()
         Assert.Equal([]string{"Name", "Count"}, names)
     }
 
@@ -155,10 +156,8 @@ class NoteAttribute(Text string) : Attribute {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

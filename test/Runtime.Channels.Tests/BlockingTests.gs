@@ -34,7 +34,7 @@ open class BlockingTests {
     func Wait_FaultedValueTask_RethrowsTheFault() {
         let faulted = ValueTask[int32](Task.FromException[int32](InvalidOperationException("boom")))
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Blocking.Wait(faulted)
             }
         )

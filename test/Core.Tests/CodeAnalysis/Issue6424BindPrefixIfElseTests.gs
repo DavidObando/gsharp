@@ -310,10 +310,8 @@ public class Server {
                     .ToList()
                 Assert.True(
                     finals.Count == 0,
-                    "Unexpected Final diagnostics at cut ${cut} (${remainder}): " + string.Join(
-                        ", ",
-                        finals.Select((d ClassifiedDiagnostic) -> d.ToString())
-                    )
+                    "Unexpected Final diagnostics at cut ${cut} (${remainder}): " +
+                        string.Join(", ", finals.Select((d ClassifiedDiagnostic) -> d.ToString()))
                 )
             }
             lineEnd = source.IndexOf('\n', cut)

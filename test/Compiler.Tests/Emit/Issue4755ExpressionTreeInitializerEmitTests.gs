@@ -124,9 +124,11 @@ class Api {
                 Assert.Equal(tree.ReturnType, memberInit.NewExpression.Constructor!!.DeclaringType)
                 Assert.Equal(
                     []Type{typeof(int32), typeof(int32)},
-                    memberInit.NewExpression.Constructor!!.GetParameters().Select(
-                        (parameter ParameterInfo) -> parameter.ParameterType
-                    )
+                    memberInit
+                        .NewExpression
+                        .Constructor!!
+                        .GetParameters()
+                        .Select((parameter ParameterInfo) -> parameter.ParameterType)
                 )
                 let compiled = tree.Compile()
                 for var invocation = 0; invocation < 2; invocation++ {
@@ -264,8 +266,8 @@ class Api {
     shared {
         private func Tree(assembly Assembly, type string, method string) ExpressionsLambdaExpression -> Assert
             .IsAssignableFrom[ExpressionsLambdaExpression](
-            assembly.GetType(type, throwOnError: true)!!.GetMethod(method)!!.Invoke(nil, nil)
-        )
+                assembly.GetType(type, throwOnError: true)!!.GetMethod(method)!!.Invoke(nil, nil)
+            )
 
         private func Constructions(tree ExpressionsLambdaExpression) List[NewExpression] {
             let visitor = ConstructorVisitor()
@@ -275,13 +277,13 @@ class Api {
 
         private func Describe(value object?) string {
             let type = value!!.GetType()
-            return type.GetField("First")!!.GetValue(value)?.ToString() + "/" + type.GetField("Second")!!.GetValue(
-                value
-            )
-                ?.ToString() + "/" + type.GetMethod("Read")!!.Invoke(value, nil)?.ToString() + "/" + type.GetField(
-                "Extra"
-            )!!
-                .GetValue(value)?.ToString()
+            return type.GetField("First")!!.GetValue(value)?.ToString() +
+                "/" +
+                type.GetField("Second")!!.GetValue(value)?.ToString() +
+                "/" +
+                type.GetMethod("Read")!!.Invoke(value, nil)?.ToString() +
+                "/" +
+                type.GetField("Extra")!!.GetValue(value)?.ToString()
         }
 
         private func EmitNative(directory string) string {
@@ -335,8 +337,8 @@ public static class Oracle
 }`)}, HostRuntime
                     .Assemblies()
                     .Select(
-                    (reference string) -> MetadataReference.CreateFromFile(reference)
-                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                        (reference string) -> MetadataReference.CreateFromFile(reference)
+                    ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             let result = compilation.Emit(path)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             IlVerifier.Verify(path)

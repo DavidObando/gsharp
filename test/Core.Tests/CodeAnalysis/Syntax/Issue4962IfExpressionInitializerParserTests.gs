@@ -151,7 +151,8 @@ let act = () -> { if var v = g(); v > 3 { Console.WriteLine(v) } else { Console.
         Assert.Null(outer.Initializer)
         let nested = Walk(outer.Condition).OfType[IfExpressionSyntax]().Single()
         Assert.IsType[VariableDeclarationSyntax](nested.Initializer)
-        let nestedInStatement = Walk(FindFirst[IfStatementSyntax](statementTree).Condition).OfType[IfExpressionSyntax]()
+        let nestedInStatement = Walk(FindFirst[IfStatementSyntax](statementTree).Condition)
+            .OfType[IfExpressionSyntax]()
             .Single()
         Assert.IsType[VariableDeclarationSyntax](nestedInStatement.Initializer)
     }

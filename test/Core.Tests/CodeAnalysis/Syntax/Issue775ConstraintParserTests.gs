@@ -196,7 +196,7 @@ class Box[T init()] {
 
         private func FindAllTypeParameters(tree SyntaxTree) List[TypeParameterSyntax] {
             let results = List[TypeParameterSyntax]()
-            let Walk = func (node SyntaxNode) {
+            let Walk = func(node SyntaxNode) {
                 if node is TypeParameterSyntax tp {
                     results.Add(tp)
                 }

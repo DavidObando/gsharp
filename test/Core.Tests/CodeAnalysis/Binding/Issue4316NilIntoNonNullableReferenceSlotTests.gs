@@ -481,7 +481,7 @@ func F(c bool, r R) {
             yield Row("default-argument-bare-class", `func D(b Box = nil) int32 -> 0`, "GS0265")
         }
 
-        private func Row(name string, body string, expectedId string)[]object -> []object{
+        private func Row(name string, body string, expectedId string) []object -> []object{
             name,
             Prelude + body,
             expectedId

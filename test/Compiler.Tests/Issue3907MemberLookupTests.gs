@@ -102,7 +102,7 @@ Console.WriteLine("commit=$commit")
     }
 
     shared {
-        private func CompileVerifyAndRun(source string)[]string {
+        private func CompileVerifyAndRun(source string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3907_lookup_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "Program.gs")
@@ -147,10 +147,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-                return stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                    Environment.NewLine,
-                    StringSplitOptions.RemoveEmptyEntries
-                )
+                return stdout
+                    .ReplaceLineEndings(Environment.NewLine)
+                    .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)

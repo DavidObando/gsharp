@@ -169,20 +169,25 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
             )
         }
 
-        private func WithReferences(arguments[]string)[]string -> arguments.Concat(
-            RuntimeReferences().OrderBy((path string) -> path, StringComparer.Ordinal).Select(
-                (path string) -> "/r:" + path
+        private func WithReferences(arguments []string) []string -> arguments
+            .Concat(
+                RuntimeReferences()
+                    .OrderBy((path string) -> path, StringComparer.Ordinal)
+                    .Select((path string) -> "/r:" + path)
             )
-        )
             .ToArray()
 
-        private func RuntimeReferences()[]string {
+        private func RuntimeReferences() []string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> string.Equals(Path.GetDirectoryName(path), runtime, StringComparison.OrdinalIgnoreCase)
-            )
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtime,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             return paths
@@ -195,7 +200,7 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
             return path
         }
 
-        private func Standalone(directory string, arguments[]string)(Exit int32, Diagnostics string) {
+        private func Standalone(directory string, arguments []string)(Exit int32, Diagnostics string) {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 WorkingDirectory = directory,

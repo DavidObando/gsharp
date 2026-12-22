@@ -318,10 +318,8 @@ internal class ClrInterfaceClosure {
         out underlying TypeSymbol?
     ) bool {
         let unwrapped = UnwrapNonModifierAnnotations(set, type)
-        if unwrapped.TryGetStatedNullableUnderlying(out var inner) && MetadataAssignability.IsNonNullableValueType(
-            set,
-            inner
-        ) {
+        if unwrapped.TryGetStatedNullableUnderlying(out var inner) &&
+            MetadataAssignability.IsNonNullableValueType(set, inner) {
             underlying = inner
             return true
         }

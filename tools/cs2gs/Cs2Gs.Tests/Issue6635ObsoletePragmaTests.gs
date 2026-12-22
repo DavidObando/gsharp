@@ -238,7 +238,7 @@ public class C {
         let method = type_.GetMethod("Use")!!
         Assert.Equal(42, Convert.ToInt32(method.Invoke(nil, []object? {0, 0})))
         let error = Assert.Throws[System.Reflection.TargetInvocationException](
-            func () object? {
+            func() object? {
                 return method.Invoke(nil, []object? {1, 0})
             }
         )

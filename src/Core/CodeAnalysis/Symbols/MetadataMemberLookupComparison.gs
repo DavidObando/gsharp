@@ -241,11 +241,8 @@ internal shared class MetadataMemberLookupComparison {
         let isConcreteDelegate = ClrTypeUtilities.IsDelegateType(type) &&
             type.FullName != "System.Delegate" &&
             type.FullName != "System.MulticastDelegate"
-        let expected = if isConcreteDelegate && ClrLoadContext.TryGetDelegateSignature(
-            type,
-            out var expectedParams,
-            out var expectedReturn
-        ) {
+        let expected = if isConcreteDelegate &&
+            ClrLoadContext.TryGetDelegateSignature(type, out var expectedParams, out var expectedReturn) {
             FormatDelegateSignature(
                 MetadataTypeKeys.Of(expectedReturn),
                 expectedParams.Select((p Type) -> MetadataTypeKeys.Of(p))
@@ -272,7 +269,8 @@ internal shared class MetadataMemberLookupComparison {
 
     private func FormatDelegateSignature(returnType string, parameters IEnumerable[string]) string -> returnType +
         "(" +
-        string.Join(";", parameters) + ")"
+        string.Join(";", parameters) +
+        ")"
 
     private func CompareMemberIndexAndAccessibility(
         result List[ModelDisagreement],
@@ -311,10 +309,8 @@ internal shared class MetadataMemberLookupComparison {
             }
             let expectedOps = RowList(
                 orderedMethods.Where(
-                    (m MethodBase) -> (m.Attributes & MethodAttributes.SpecialName) != 0 && m.Name.StartsWith(
-                        "op_",
-                        StringComparison.Ordinal
-                    )
+                    (m MethodBase) -> (m.Attributes & MethodAttributes.SpecialName) != 0 &&
+                        m.Name.StartsWith("op_", StringComparison.Ordinal)
                 )
             )
             let actualOps = RowList(symbol.Operators)
@@ -360,11 +356,10 @@ internal shared class MetadataMemberLookupComparison {
                 if expectedAll != actualAll {
                     result.Add(ModelDisagreement("Q6.name-index", subject + "." + name, expectedAll, actualAll))
                 }
-                let expectedCombinedCount = LookupGroup(methodGroups, name).Count + LookupGroup(
-                    fieldGroups,
-                    name
-                ).Count +
-                    LookupGroup(propertyGroups, name).Count + LookupGroup(eventGroups, name).Count
+                let expectedCombinedCount = LookupGroup(methodGroups, name).Count +
+                    LookupGroup(fieldGroups, name).Count +
+                    LookupGroup(propertyGroups, name).Count +
+                    LookupGroup(eventGroups, name).Count
                 let actualCombined = symbol.GetMembers(name)
                 if expectedCombinedCount != actualCombined.Length || !symbol.HasMemberNamed(name) {
                     result.Add(
@@ -469,12 +464,12 @@ internal shared class MetadataMemberLookupComparison {
         selfConsumer string
     ) string -> string
         .Join(
-        "/",
-        MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, nil, false),
-        MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, nil, true),
-        MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, selfConsumer, false),
-        MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, selfConsumer, true)
-    )
+            "/",
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, nil, false),
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, nil, true),
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, selfConsumer, false),
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, selfConsumer, true)
+        )
 
     private func FormatFieldAccessibility(field FieldInfo) string -> string.Join(
         "/",
@@ -490,12 +485,12 @@ internal shared class MetadataMemberLookupComparison {
         selfConsumer string
     ) string -> string
         .Join(
-        "/",
-        MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, nil, false),
-        MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, nil, true),
-        MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, selfConsumer, false),
-        MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, selfConsumer, true)
-    )
+            "/",
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, nil, false),
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, nil, true),
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, selfConsumer, false),
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, selfConsumer, true)
+        )
 
     private func FormatPropertyAccessibility(property PropertyInfo) string -> string.Join(
         "/",
@@ -729,9 +724,10 @@ internal shared class MetadataMemberLookupComparison {
         let rows = List[string]()
         let seen = HashSet[int32]()
         try {
-            let methods = holder.GetMethods(
-                BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-            )
+            let methods = holder
+                .GetMethods(
+                    BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+                )
                 .OrderBy((m MethodInfo) -> m.MetadataToken)
             for method in methods {
                 if !HasReflectionExtensionAttribute(method) {

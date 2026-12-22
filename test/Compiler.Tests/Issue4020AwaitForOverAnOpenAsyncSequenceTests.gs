@@ -82,7 +82,7 @@ open class Issue4020AwaitForOverAnOpenAsyncSequenceTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func AnOpenAsyncSequence_IteratesWithAwaitFor(name string, source string, expectedLines[]string) {
+    func AnOpenAsyncSequence_IteratesWithAwaitFor(name string, source string, expectedLines []string) {
         RunCase("gs_4020_", name, source, expectedLines)
     }
 
@@ -92,7 +92,7 @@ open class Issue4020AwaitForOverAnOpenAsyncSequenceTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("ControlCases")
-    func AShapeThatAlreadyIterated_StillIterates(name string, source string, expectedLines[]string) {
+    func AShapeThatAlreadyIterated_StillIterates(name string, source string, expectedLines []string) {
         RunCase("gs_4020_control_", name, source, expectedLines)
     }
 
@@ -469,7 +469,7 @@ async func run() {
 run().Wait()`, "GS0134", "'sequence[T]'"}
         }
 
-        private func RunCase(prefix string, name string, source string, expectedLines[]string) {
+        private func RunCase(prefix string, name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory(prefix).FullName
             try {
                 let appPath = Path.Combine(tempDir, name + ".dll")
@@ -486,7 +486,7 @@ run().Wait()`, "GS0134", "'sequence[T]'"}
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

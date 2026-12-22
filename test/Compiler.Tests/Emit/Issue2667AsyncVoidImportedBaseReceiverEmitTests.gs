@@ -205,9 +205,8 @@ Console.WriteLine(MainWindow().DescribeAsync().Result)`)
 
         shared {
             private func EmitLibrary(path string) {
-                let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                    Path.PathSeparator
-                )
+                let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                    .Split(Path.PathSeparator)
                     .Select((file string) -> MetadataReference.CreateFromFile(file))
                 let compilation = CSharpCompilation.Create(
                     "Avalonia.Controls",

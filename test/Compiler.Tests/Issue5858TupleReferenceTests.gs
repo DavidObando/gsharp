@@ -523,12 +523,12 @@ func Main() {
         }
         let method = "func Borrow" +
             (
-            if owner == "function" {
-                "[T any]"
-            } else {
-                ""
-            }
-        ) +
+                if owner == "function" {
+                    "[T any]"
+                } else {
+                    ""
+                }
+            ) +
             "(ref value (Value T, Code int32)) ref (Value T, Code int32) {\n" +
             body +
             "\n}"

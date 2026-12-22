@@ -309,7 +309,7 @@ public static class Host {
     }
 
     shared {
-        private func AssertRejected(printed string, expected[]string) {
+        private func AssertRejected(printed string, expected []string) {
             let directory = Path.Combine(AppContext.BaseDirectory, "issue-5597", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
             try {

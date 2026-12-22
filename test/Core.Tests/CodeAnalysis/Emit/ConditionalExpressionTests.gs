@@ -155,10 +155,8 @@ Console.WriteLine(b)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -199,10 +197,8 @@ Console.WriteLine(b)
             let result = compilation.Emit(peStream)
             Assert.False(
                 result.Success,
-                "compilation was expected to fail: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Id + ":" + d.Message)
-                )
+                "compilation was expected to fail: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Id + ":" + d.Message))
             )
             return result.Diagnostics
         }

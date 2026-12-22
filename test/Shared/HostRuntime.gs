@@ -28,25 +28,25 @@ internal shared class HostRuntime {
     /// O(f log f) time on the first call, f files in the folder (one PE
     /// header read each, then the sort); O(1) afterwards.
     /// @returns The managed runtime assemblies, sorted by ordinal path.
-    func Assemblies()[]string -> assemblies.Value
+    func Assemblies() []string -> assemblies.Value
 
     /// SystemAssemblies returns the `System.*`, `mscorlib` and `netstandard`
     /// assemblies among (cref:Assemblies), for tests that leave out the
     /// `Microsoft.*` assemblies. O(1) after the first call.
     /// @returns The managed system assemblies of the host runtime folder.
-    func SystemAssemblies()[]string -> systemAssemblies.Value
+    func SystemAssemblies() []string -> systemAssemblies.Value
 
     /// ManagedAssembliesIn returns the managed assemblies of folder, such as a
     /// shared framework folder; native libraries, which carry no metadata, are
     /// left out. O(f log f) time, f files in the folder.
     /// @returns The managed assemblies of folder, sorted by ordinal path.
-    func ManagedAssembliesIn(folder string)[]string -> Directory
+    func ManagedAssembliesIn(folder string) []string -> Directory
         .EnumerateFiles(folder, "*.dll", SearchOption.TopDirectoryOnly)
         .Where(HasMetadata)
         .Order(StringComparer.Ordinal)
         .ToArray()
 
-    private func ManagedAssemblies()[]string {
+    private func ManagedAssemblies() []string {
         let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
         let managed = ManagedAssembliesIn(runtimeDir)
         if managed.Length == 0 {

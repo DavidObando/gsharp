@@ -72,10 +72,8 @@ open class Issue2412SdkBackedCrossProjectObliviousNullabilityTests {
         let firstAppResult = firstRun.Apps.Single((a AppResult) -> a.AppId == "test/App")
         Assert.True(
             firstAppResult.Succeeded,
-            "Expected the --via-sdk build to succeed for the App project. Stages: " + string.Join(
-                "; ",
-                firstAppResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the --via-sdk build to succeed for the App project. Stages: " +
+                string.Join("; ", firstAppResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
         let firstConsumerGs = ReadEmittedFile(outputRoot, firstRun.RunId, "test_App", "Consumer.gs")
         AssertExpectedForgiveness(firstConsumerGs)
@@ -97,10 +95,8 @@ open class Issue2412SdkBackedCrossProjectObliviousNullabilityTests {
         let secondAppResult = secondRun.Apps.Single((a AppResult) -> a.AppId == "test/App")
         Assert.True(
             secondAppResult.Succeeded,
-            "Expected the second (repeated) --via-sdk run to succeed identically. Stages: " + string.Join(
-                "; ",
-                secondAppResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the second (repeated) --via-sdk run to succeed identically. Stages: " +
+                string.Join("; ", secondAppResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
         let secondConsumerGs = ReadEmittedFile(outputRoot, secondRun.RunId, "test_App", "Consumer.gs")
         Assert.Equal(Compact(firstConsumerGs), Compact(secondConsumerGs))

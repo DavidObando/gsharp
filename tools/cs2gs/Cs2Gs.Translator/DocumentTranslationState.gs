@@ -937,17 +937,18 @@ internal class ProjectedBareContractKeyComparer : IEqualityComparer[
         y(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
     ) bool -> SymbolEqualityComparer
         .IncludeNullability
-        .Equals(x.Pattern, y.Pattern) && SymbolEqualityComparer.Default.Equals(x.TargetTp, y.TargetTp) &&
+        .Equals(x.Pattern, y.Pattern) &&
+        SymbolEqualityComparer.Default.Equals(x.TargetTp, y.TargetTp) &&
         SymbolEqualityComparer.Default.Equals(x.TargetType, y.TargetType)
 
     func GetHashCode(
         obj(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
     ) int32 -> HashCode
         .Combine(
-        SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Pattern),
-        SymbolEqualityComparer.Default.GetHashCode(obj.TargetTp),
-        SymbolEqualityComparer.Default.GetHashCode(obj.TargetType)
-    )
+            SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Pattern),
+            SymbolEqualityComparer.Default.GetHashCode(obj.TargetTp),
+            SymbolEqualityComparer.Default.GetHashCode(obj.TargetType)
+        )
 
     shared {
         let Instance ProjectedBareContractKeyComparer = ProjectedBareContractKeyComparer()

@@ -444,10 +444,8 @@ public static class Factory
         /// The flags a reader sees at a position: its own `[Nullable]`, or —
         /// when it repeats the context, which gsc then omits as csc does
         /// (issue #4988) — the enclosing `[NullableContext]`, expanded.
-        private func GetNullableFlags(parameter ParameterInfo)[]uint8 -> ClrNullability.ExpandNullableFlags(
-            parameter.ParameterType,
-            ClrNullability.ReadNullableFlags(parameter, parameter.Member)
-        )
+        private func GetNullableFlags(parameter ParameterInfo) []uint8 -> ClrNullability
+            .ExpandNullableFlags(parameter.ParameterType, ClrNullability.ReadNullableFlags(parameter, parameter.Member))
             .ToArray()
 
         private func CompileDiagnostic(source string) string {
@@ -467,7 +465,7 @@ public static class Factory
             }
         }
 
-        private func RunCase(name string, source string, expectedLines[]string) {
+        private func RunCase(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4059_4066_run_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -483,7 +481,7 @@ public static class Factory
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

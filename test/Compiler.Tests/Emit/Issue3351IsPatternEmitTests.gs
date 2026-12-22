@@ -95,22 +95,22 @@ Console.WriteLine(boxed is PATTERN matched)
 Console.WriteLine(switch boxed { case PATTERN: "hit" default: "miss" })`
         let source = Source
             .Replace(
-            "ANNOTATION",
-            if annotation {
-                "QUALIFIED"
-            } else {
-                string.Empty
-            }
-        )
+                "ANNOTATION",
+                if annotation {
+                    "QUALIFIED"
+                } else {
+                    string.Empty
+                }
+            )
             .Replace("CONSTRUCTION", construction)
             .Replace(
-            "PATTERN",
-            if annotation {
-                "object"
-            } else {
-                "QUALIFIED"
-            }
-        )
+                "PATTERN",
+                if annotation {
+                    "object"
+                } else {
+                    "QUALIFIED"
+                }
+            )
         let expected = Encoding.UTF8.GetBytes(
             string.Join(
                 Environment.NewLine,
@@ -283,15 +283,15 @@ Console.WriteLine(Demo.Role(1) == Role.One)`
             .Replace("CALL", call)
             .Replace("COMPARISON", comparison)
             .Replace(
-            "EXTRA",
-            if call.Contains("Outer.Wrapper", StringComparison.Ordinal) {
-                "Console.WriteLine(Outer.Wrapper.Calls)"
-            } else if call.Contains("Wrapper", StringComparison.Ordinal) {
-                "Console.WriteLine(Wrapper.Calls)"
-            } else {
-                ""
-            }
-        )
+                "EXTRA",
+                if call.Contains("Outer.Wrapper", StringComparison.Ordinal) {
+                    "Console.WriteLine(Outer.Wrapper.Calls)"
+                } else if call.Contains("Wrapper", StringComparison.Ordinal) {
+                    "Console.WriteLine(Wrapper.Calls)"
+                } else {
+                    ""
+                }
+            )
         let result = CompileAndRun(source)
         Assert.Equal(
             Encoding.UTF8.GetBytes((expected + "True\n").Replace("\n", Environment.NewLine)),

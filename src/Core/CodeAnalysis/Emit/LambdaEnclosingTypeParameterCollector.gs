@@ -727,7 +727,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                         let visitedArguments = [delSym.TypeArguments.Length]bool
                         var localVisited = visited
                         var localVisitCount = visitCount
-                        let VisitArgumentSlot = func (index int32) {
+                        let VisitArgumentSlot = func(index int32) {
                             if visitedArguments[index] {
                                 return
                             }
@@ -744,7 +744,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                         }
                         if !activePath.Contains(signatureKey) {
                             let declarationPath = activePath.Add(signatureKey)
-                            let VisitSignatureParameter = func (parameter TypeParameterSymbol) {
+                            let VisitSignatureParameter = func(parameter TypeParameterSymbol) {
                                 let index = definition.TypeParameters.IndexOf(parameter)
                                 if index >= 0 && index < boundParameters {
                                     VisitArgumentSlot(index)

@@ -61,7 +61,7 @@ func viaStatement(statement StatementSyntax) string {
     }
 
     shared {
-        private func RunCompiler(arguments[]string, out diagnostics string) int32 {
+        private func RunCompiler(arguments []string, out diagnostics string) int32 {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

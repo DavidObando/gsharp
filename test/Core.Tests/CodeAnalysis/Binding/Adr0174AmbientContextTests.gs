@@ -252,7 +252,8 @@ func f() {
 
         private func ChannelOps(body BoundStatement) List[BoundImportedCallExpression] -> Collect[
             BoundImportedCallExpression
-        ](body).Where((c BoundImportedCallExpression) -> c.Function.ImportedClass.ClassType.Name == "ChannelOps")
+        ](body)
+            .Where((c BoundImportedCallExpression) -> c.Function.ImportedClass.ClassType.Name == "ChannelOps")
             .ToList()
 
         private func Bind(source string) BoundProgram {

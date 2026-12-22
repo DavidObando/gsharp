@@ -339,9 +339,9 @@ func Run() {
             Errors(resolver, sources)
         )
 
-        private func Errors(sources ...string)[]Diagnostic -> Errors(references: nil, sources)
+        private func Errors(sources ...string) []Diagnostic -> Errors(references: nil, sources)
 
-        private func Errors(references ReferenceResolver?, sources ...string)[]Diagnostic {
+        private func Errors(references ReferenceResolver?, sources ...string) []Diagnostic {
             let trees = sources.Select((source string) -> SyntaxTree.Parse(SourceText.From(source))).ToArray()
             let compilation = Compilation(references, trees){IsLibrary = true}
             return compilation

@@ -104,9 +104,9 @@ open class BootstrapSdkLayoutTests {
     func BootstrapTargets_OverridesCoreCompile_WithBuildTask() {
         let path = Path.Combine(BootstrapSourceDir, "build", "Gsharp.NET.Sdk.Bootstrap.targets")
         let doc = XDocument.Load(path)
-        let coreCompile XElement? = doc.Descendants(MsbuildNs + "Target").FirstOrDefault(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile"
-        )
+        let coreCompile XElement? = doc
+            .Descendants(MsbuildNs + "Target")
+            .FirstOrDefault((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile")
         Assert.NotNull(coreCompile)
         // The override must invoke the same BuildTask the consumer SDK
         // uses so behavior is identical.

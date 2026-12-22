@@ -262,7 +262,7 @@ Console.WriteLine(F(DateTimeKind(99)))`)
 Console.WriteLine(F(DateTimeKind(99)))`)
         }
 
-        private func Case(name string, body string)[]object -> []object{
+        private func Case(name string, body string) []object -> []object{
             name,
             "package Issue2953.$name${Environment.NewLine}import System${Environment.NewLine}$body"
         }

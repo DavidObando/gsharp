@@ -133,9 +133,9 @@ list.CursorIndex = 1`))
                 .MemberReferences
                 .Select(reader.GetMemberReference)
                 .Single(
-                (reference MemberReference) -> reference.Parent.Kind == HandleKind.TypeSpecification &&
-                    reader.GetString(reference.Name) == accessorName
-            )
+                    (reference MemberReference) -> reference.Parent.Kind == HandleKind.TypeSpecification &&
+                        reader.GetString(reference.Name) == accessorName
+                )
             Assert.Equal(reader.GetBlobBytes(definition.Signature), reader.GetBlobBytes(memberRef.Signature))
             let context = AssemblyLoadContext("issue2733-reflection-" + accessorName, isCollectible: true)
             try {

@@ -17,7 +17,8 @@ import System.Runtime.InteropServices
 /// as the code model grows: when a new node type is added, add printer
 /// coverage and a tiny sample here.
 shared class GNodeSamples {
-    internal func IsConcreteNodeType(type Type) bool -> type.IsClass && typeof(GNode).IsAssignableFrom(type) &&
+    internal func IsConcreteNodeType(type Type) bool -> type.IsClass &&
+        typeof(GNode).IsAssignableFrom(type) &&
         type.IsSealed
 
     /// Gets, for every concrete (cref:GNode) subclass, a factory

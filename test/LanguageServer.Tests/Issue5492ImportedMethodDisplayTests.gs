@@ -90,20 +90,20 @@ INHERITED
 func Use(d RECEIVER, s sequence[ELEMENT], value ELEMENT) {
     EXPRESSION
 }`.Replace(
-            "INHERITED",
-            if inherited {
-                "class Items : Dictionary[string, Item] { }"
-            } else {
-                ""
-            }
-        ).Replace(
-            "RECEIVER",
-            if inherited {
-                "Items"
-            } else {
-                "Dictionary[string, ELEMENT]"
-            }
-        ).Replace("ELEMENT", element).Replace("EXPRESSION", expression)
+                "INHERITED",
+                if inherited {
+                    "class Items : Dictionary[string, Item] { }"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "RECEIVER",
+                if inherited {
+                    "Items"
+                } else {
+                    "Dictionary[string, ELEMENT]"
+                }
+            ).Replace("ELEMENT", element).Replace("EXPRESSION", expression)
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = ServerCompilation.Create(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -131,9 +131,9 @@ func Use(d RECEIVER, s sequence[ELEMENT], value ELEMENT) {
         )
         let signature = help.Signatures.ElementAt(help.ActiveSignature)
         let completion = Assert.Single(
-            CompletionComputer.ComputeCompletions(content, position).Where(
-                (item CompletionItem) -> item.Label == member
-            )
+            CompletionComputer
+                .ComputeCompletions(content, position)
+                .Where((item CompletionItem) -> item.Label == member)
         )
         output.WriteLine("receiver: ${SymbolDisplay.ToTypeDisplayString(call.Receiver.Type)}")
         output.WriteLine("bound type: ${SymbolDisplay.ToTypeDisplayString(boundType)}")
@@ -190,9 +190,9 @@ func Use(items List[Item], converter Converter[Item, string]) {
         )
         let label = HoverComputer.FormatSymbol(symbol)
         let completion = Assert.Single(
-            CompletionComputer.ComputeCompletions(content, position).Where(
-                (item CompletionItem) -> item.Label == "ConvertAll"
-            )
+            CompletionComputer
+                .ComputeCompletions(content, position)
+                .Where((item CompletionItem) -> item.Label == "ConvertAll")
         )
         output.WriteLine("closed generic symbol: $label")
         output.WriteLine("open generic completion: ${completion.Detail}")
@@ -246,11 +246,12 @@ func Use(items List[Item], converter Converter[Item, string]) {
         )
         Assert.Equal(
             expected,
-            Assert.Single(
-                CompletionComputer.ComputeCompletions(content, position).Where(
-                    (item CompletionItem) -> item.Label == member
+            Assert
+                .Single(
+                    CompletionComputer
+                        .ComputeCompletions(content, position)
+                        .Where((item CompletionItem) -> item.Label == member)
                 )
-            )
                 .Detail
         )
     }
@@ -327,9 +328,9 @@ func Use(item Item) {
             )
         )
         let completion = Assert.Single(
-            CompletionComputer.ComputeCompletions(content, position).Where(
-                (item CompletionItem) -> item.Label == "Repeat"
-            )
+            CompletionComputer
+                .ComputeCompletions(content, position)
+                .Where((item CompletionItem) -> item.Label == "Repeat")
         )
         let label = HoverComputer.FormatSymbol(symbol)
         let hover = Assert.IsType[Hover](HoverComputer.ComputeHover(content, position)).Contents.ToString()

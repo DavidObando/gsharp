@@ -15,7 +15,7 @@ class Holder {
 func run() int32 {
     var h = Holder()
     h.Value = 42
-    var getter = func () int32 {
+    var getter = func() int32 {
         return h.Value
     }
     return getter()

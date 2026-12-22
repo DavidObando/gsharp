@@ -63,7 +63,7 @@ open class MoveNextBodyBuilderTests {
     @Fact
     func Build_NullBody_Throws() {
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return MoveNextBodyBuilder.Build(nil, ImmutableDictionary[BoundAwaitExpression, int32].Empty)
             }
         )

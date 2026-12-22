@@ -229,7 +229,7 @@ public class GlobalOnly5167 { }
         }
     }
 
-    private func EmitManyAssemblyMetadataImage(assemblyName string, trailingNamedArg bool)[]uint8 {
+    private func EmitManyAssemblyMetadataImage(assemblyName string, trailingNamedArg bool) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,

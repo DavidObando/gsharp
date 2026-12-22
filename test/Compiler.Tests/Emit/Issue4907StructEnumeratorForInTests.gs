@@ -262,10 +262,9 @@ func SequenceLoop(items sequence[Node]) int32 {
         Assert.Equal(11, Invoke(program, "SumSet", Invoke(program, "MakeSet")))
         Assert.Equal(
             2,
-            GetMethod(program, "CountGeneric").MakeGenericMethod(typeof(string)).Invoke(
-                nil,
-                []object? {List[string](){"a", "b"}}
-            )
+            GetMethod(program, "CountGeneric")
+                .MakeGenericMethod(typeof(string))
+                .Invoke(nil, []object? {List[string](){"a", "b"}})
         )
         Assert.Equal(int64(103), Invoke(program, "SumTuples", Invoke(program, "MakeTuples")))
         Assert.Equal(5, Invoke(program, "ReturnFromLoop", Invoke(program, "MakeNodes")))
@@ -346,12 +345,12 @@ func SequenceLoop(items sequence[Node]) int32 {
         ) ??
             throw InvalidOperationException("Missing method ${type.FullName}.$name")
 
-        private func ReadOpCodes(method MethodInfo)[]OpCode {
+        private func ReadOpCodes(method MethodInfo) []OpCode {
             let il = method.GetMethodBody()!!.GetILAsByteArray()
             return IlInstructionReader.Read(il).Select((i IlInstruction) -> i.OpCode).ToArray()
         }
 
-        private func ReadCalls(method MethodInfo)[]MethodBase {
+        private func ReadCalls(method MethodInfo) []MethodBase {
             let il = method.GetMethodBody()!!.GetILAsByteArray()
             let methodArguments = if method.IsGenericMethodDefinition {
                 method.GetGenericArguments()

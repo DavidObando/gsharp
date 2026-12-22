@@ -44,7 +44,7 @@ open class Issue3394LocalSdkPackageSelectionTests {
                 "9.0.0-glower",
                 "10.0.0-ghigher",
                 "10.0.0-ghigher",
-                func ()(NupkgPath string, Version string)? {
+                func()(NupkgPath string, Version string)? {
                     return GsharpTestProjectRunner.ResolveLocalSdkPackage(root)
                 }
             )
@@ -65,7 +65,7 @@ open class Issue3394LocalSdkPackageSelectionTests {
                 "1.0",
                 "1.0.0",
                 "1.0",
-                func ()(NupkgPath string, Version string)? {
+                func()(NupkgPath string, Version string)? {
                     return GsharpTestProjectRunner.ResolveNewestSdkPackage(packages)
                 }
             )

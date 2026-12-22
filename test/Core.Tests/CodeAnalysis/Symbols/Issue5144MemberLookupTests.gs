@@ -2315,7 +2315,7 @@ open class Issue5144MemberLookupTests {
         Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
     }
 
-    private func BuildIvtAssembly(assemblyName string, payloads[][]uint8)[]uint8 {
+    private func BuildIvtAssembly(assemblyName string, payloads [][]uint8) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2369,9 +2369,9 @@ open class Issue5144MemberLookupTests {
 
     private func BuildIvtAndAssemblyMetadataAssembly(
         assemblyName string,
-        ivtPayload[]uint8,
-        metadataPayload[]uint8
-    )[]uint8 {
+        ivtPayload []uint8,
+        metadataPayload []uint8
+    ) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2436,7 +2436,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildIvtAndMalformedTypeSpecAssembly(assemblyName string, ivtPayload[]uint8)[]uint8 {
+    private func BuildIvtAndMalformedTypeSpecAssembly(assemblyName string, ivtPayload []uint8) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2498,7 +2498,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionEarlierUnresolvedAttrAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionEarlierUnresolvedAttrAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2623,7 +2623,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildUnresolvedExtensionAttributeAssembly(assemblyName string)[]uint8 {
+    private func BuildUnresolvedExtensionAttributeAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2705,7 +2705,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionBlockEarlierUnresolvedAttrAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionBlockEarlierUnresolvedAttrAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2854,7 +2854,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildIvtUnqualifiedTypeArgAssembly(assemblyName string)[]uint8 {
+    private func BuildIvtUnqualifiedTypeArgAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -2950,7 +2950,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildTruncatedDelegateInvokeAssembly(assemblyName string)[]uint8 {
+    private func BuildTruncatedDelegateInvokeAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3011,7 +3011,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildRank33TypeSpecExtensionAssembly(assemblyName string)[]uint8 {
+    private func BuildRank33TypeSpecExtensionAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3083,7 +3083,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPartialBaseChainHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildPartialBaseChainHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3156,7 +3156,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionBlockMissingReturnAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionBlockMissingReturnAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3306,7 +3306,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildMalformedBaseTypeSpecHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildMalformedBaseTypeSpecHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3382,7 +3382,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildTruncatedExtensionBlockAssembly(assemblyName string)[]uint8 {
+    private func BuildTruncatedExtensionBlockAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3525,7 +3525,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildTruncatedPropertyHeaderAssembly(assemblyName string)[]uint8 {
+    private func BuildTruncatedPropertyHeaderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3603,7 +3603,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildMalformedAncestorHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildMalformedAncestorHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3673,7 +3673,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildIvtMultiInstanceFieldEnumAssembly(assemblyName string)[]uint8 {
+    private func BuildIvtMultiInstanceFieldEnumAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3764,7 +3764,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildDerivedAliasHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildDerivedAliasHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -3874,7 +3874,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionBlockBadGroupingAttrAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionBlockBadGroupingAttrAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4016,7 +4016,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPartialScopeHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildPartialScopeHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4108,7 +4108,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildHideDerivedHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildHideDerivedHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4200,16 +4200,18 @@ open class Issue5144MemberLookupTests {
             (p ParametersEncoder) -> { }
         )
         let eventAccSigBlob = BlobBuilder()
-        BlobEncoder(eventAccSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (ret ReturnTypeEncoder) -> ret.Void(),
-            (p ParametersEncoder) -> p
-                .AddParameter()
-                .Type()
-                .GenericInstantiation(action1Ref, 1, false)
-                .AddArgument()
-                .Type(missingPayloadRef, false)
-        )
+        BlobEncoder(eventAccSigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (ret ReturnTypeEncoder) -> ret.Void(),
+                (p ParametersEncoder) -> p
+                    .AddParameter()
+                    .Type()
+                    .GenericInstantiation(action1Ref, 1, false)
+                    .AddArgument()
+                    .Type(missingPayloadRef, false)
+            )
 
         metadata.AddTypeDefinition(
             cast[TypeAttributes](0),
@@ -4309,7 +4311,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionBlockBadSkeletonAttrAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionBlockBadSkeletonAttrAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4458,7 +4460,7 @@ open class Issue5144MemberLookupTests {
         baseTypeName string,
         holderNamespace string,
         holderTypeName string
-    )[]uint8 {
+    ) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4540,7 +4542,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildMixedAccessibilityEventBaseAssembly(assemblyName string)[]uint8 {
+    private func BuildMixedAccessibilityEventBaseAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4576,11 +4578,13 @@ open class Issue5144MemberLookupTests {
             metadata.GetOrAddString("Action")
         )
         let accSigBlob = BlobBuilder()
-        BlobEncoder(accSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (ret ReturnTypeEncoder) -> ret.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(actionRef, false)
-        )
+        BlobEncoder(accSigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (ret ReturnTypeEncoder) -> ret.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(actionRef, false)
+            )
         let accSig = metadata.GetOrAddBlob(accSigBlob)
         metadata.AddTypeDefinition(
             cast[TypeAttributes](0),
@@ -4625,7 +4629,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildNonHideBySigDerivedMethodHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildNonHideBySigDerivedMethodHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4688,11 +4692,13 @@ open class Issue5144MemberLookupTests {
         )
         let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
         let badMethodSig = BlobBuilder()
-        BlobEncoder(badMethodSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (ret ReturnTypeEncoder) -> ret.Type().Int32(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(missingArgRef, false)
-        )
+        BlobEncoder(badMethodSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (ret ReturnTypeEncoder) -> ret.Type().Int32(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(missingArgRef, false)
+            )
 
         metadata.AddTypeDefinition(
             cast[TypeAttributes](0),
@@ -4736,7 +4742,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildVirtualOverrideMissingReturnHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildVirtualOverrideMissingReturnHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4847,7 +4853,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildExtensionBlockMultiArgMarkerAssembly(assemblyName string)[]uint8 {
+    private func BuildExtensionBlockMultiArgMarkerAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -4984,7 +4990,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildVirtualOverrideMismatchedArityHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildVirtualOverrideMismatchedArityHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5048,11 +5054,13 @@ open class Issue5144MemberLookupTests {
         let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
         // Generic instance method void M<T>(MissingT) with generic arity 1.
         let genOvSig = BlobBuilder()
-        BlobEncoder(genOvSig).MethodSignature(isInstanceMethod: true, genericParameterCount: 1).Parameters(
-            1,
-            (ret ReturnTypeEncoder) -> ret.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(missingTRef, false)
-        )
+        BlobEncoder(genOvSig)
+            .MethodSignature(isInstanceMethod: true, genericParameterCount: 1)
+            .Parameters(
+                1,
+                (ret ReturnTypeEncoder) -> ret.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(missingTRef, false)
+            )
 
         metadata.AddTypeDefinition(
             cast[TypeAttributes](0),
@@ -5097,7 +5105,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildAttributedStaticCtorHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildAttributedStaticCtorHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5180,7 +5188,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildBaseStaticCollidingPropHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildBaseStaticCollidingPropHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5277,7 +5285,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPropertyAccessorOrderHoldersAssembly(assemblyName string)[]uint8 {
+    private func BuildPropertyAccessorOrderHoldersAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5367,11 +5375,13 @@ open class Issue5144MemberLookupTests {
         let missingGetBlob = metadata.GetOrAddBlob(missingGetSig)
 
         let missingSetSig = BlobBuilder()
-        BlobEncoder(missingSetSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (ret ReturnTypeEncoder) -> ret.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(missingTRef, false)
-        )
+        BlobEncoder(missingSetSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (ret ReturnTypeEncoder) -> ret.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(missingTRef, false)
+            )
         let missingSetBlob = metadata.GetOrAddBlob(missingSetSig)
         let extIfBlob = metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08})
 
@@ -5485,7 +5495,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildIvtValueTypeRefEnumAssembly(assemblyName string)[]uint8 {
+    private func BuildIvtValueTypeRefEnumAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5579,7 +5589,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPartialChainMidWithExtensionsAssembly(assemblyName string)[]uint8 {
+    private func BuildPartialChainMidWithExtensionsAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5678,7 +5688,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPartialChainInheritedExtensionHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildPartialChainInheritedExtensionHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5769,7 +5779,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildUnflaggedCtorNamedMethodsAssembly(assemblyName string)[]uint8 {
+    private func BuildUnflaggedCtorNamedMethodsAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5848,7 +5858,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildIvtModoptMissingEnumAssembly(assemblyName string)[]uint8 {
+    private func BuildIvtModoptMissingEnumAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -5952,7 +5962,10 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildReadableTypeSpecAttributesAssembly(assemblyName string, addResolvedModifier bool = false)[]uint8 {
+    private func BuildReadableTypeSpecAttributesAssembly(
+        assemblyName string,
+        addResolvedModifier bool = false
+    ) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6150,7 +6163,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildMissingModTypeSpecIvtAssembly(assemblyName string)[]uint8 {
+    private func BuildMissingModTypeSpecIvtAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6227,7 +6240,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildPropertyGetterOmittedModoptAssembly(assemblyName string)[]uint8 {
+    private func BuildPropertyGetterOmittedModoptAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6339,7 +6352,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildTypeSpecBaseEncodingAssembly(assemblyName string)[]uint8 {
+    private func BuildTypeSpecBaseEncodingAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6471,7 +6484,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildModoptDelegateBaseAssembly(assemblyName string)[]uint8 {
+    private func BuildModoptDelegateBaseAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6549,7 +6562,7 @@ open class Issue5144MemberLookupTests {
         return blob.ToArray()
     }
 
-    private func BuildMixedPropBaseHolderAssembly(assemblyName string)[]uint8 {
+    private func BuildMixedPropBaseHolderAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6690,7 +6703,7 @@ open class Issue5144MemberLookupTests {
         return module.GetTypeSymbol(handle)
     }
 
-    private func HandleResolver(paths[]string) ReferenceResolver {
+    private func HandleResolver(paths []string) ReferenceResolver {
         using let _ = MetadataModel.Override(MetadataModelMode.Handles)
         return ReferenceResolver.WithReferences(paths)
     }

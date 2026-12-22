@@ -43,8 +43,10 @@ open class Issue5037SuspendingForInDisposalTests {
                 let names = metadata
                     .AssemblyReferences
                     .Select(
-                    (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
-                )
+                        (handle AssemblyReferenceHandle) -> metadata.GetString(
+                            metadata.GetAssemblyReference(handle).Name
+                        )
+                    )
                     .ToArray()
                 Assert.Contains("System.Runtime", names)
                 Assert.DoesNotContain("System.Private.CoreLib", names)

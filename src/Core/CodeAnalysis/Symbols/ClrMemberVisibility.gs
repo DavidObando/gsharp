@@ -150,12 +150,12 @@ shared class ClrMemberVisibility {
     internal func IsNestedTypeVisible(nestedType Type?, includeInternal bool, hasFamilyAccess bool) bool ->
     nestedType != nil &&
         (
-        nestedType.IsNestedPublic ||
-            (nestedType.IsNestedAssembly && includeInternal) ||
-            (nestedType.IsNestedFamily && hasFamilyAccess) ||
-            (nestedType.IsNestedFamORAssem && (hasFamilyAccess || includeInternal)) ||
-            (nestedType.IsNestedFamANDAssem && hasFamilyAccess && includeInternal)
-    )
+            nestedType.IsNestedPublic ||
+                (nestedType.IsNestedAssembly && includeInternal) ||
+                (nestedType.IsNestedFamily && hasFamilyAccess) ||
+                (nestedType.IsNestedFamORAssem && (hasFamilyAccess || includeInternal)) ||
+                (nestedType.IsNestedFamANDAssem && hasFamilyAccess && includeInternal)
+        )
 
     /// Returns the event's `add` accessor when it is visible here.
     /// @param eventInfo The event to inspect.

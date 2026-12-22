@@ -53,7 +53,7 @@ internal shared class PeAssemblyReferenceReader {
         return ReadAssemblySimpleName(data)
     }
 
-    internal func ReadAssemblySimpleName(data[]uint8) string? {
+    internal func ReadAssemblySimpleName(data []uint8) string? {
         let layout = ReadMetadataLayout(data)
         if layout == nil || layout.Rows[AssemblyTable] <= 0 {
             return nil
@@ -75,12 +75,12 @@ internal shared class PeAssemblyReferenceReader {
 
     /// Reads the `Name` column of every row in the `AssemblyRef` table of a
     /// managed PE file.
-    internal func ReadAssemblyReferenceNames(assemblyPath string)[]string {
+    internal func ReadAssemblyReferenceNames(assemblyPath string) []string {
         let data = File.ReadAllBytes(assemblyPath)
         return ReadAssemblyReferenceNames(data)
     }
 
-    internal func ReadAssemblyReferenceNames(data[]uint8)[]string {
+    internal func ReadAssemblyReferenceNames(data []uint8) []string {
         let layout = ReadMetadataLayout(data)
         if layout == nil {
             return Array.Empty[string]()!!
@@ -111,7 +111,7 @@ internal shared class PeAssemblyReferenceReader {
         return names.ToArray()
     }
 
-    private func ReadMetadataLayout(data[]uint8) MetadataLayout? {
+    private func ReadMetadataLayout(data []uint8) MetadataLayout? {
         if data.Length < 0x40 || data[0] != 0x4D || data[1] != 0x5A {
             throw InvalidDataException("Not a PE image.")
         }
@@ -252,13 +252,13 @@ internal shared class PeAssemblyReferenceReader {
         return cursor
     }
 
-    private func ReadStringIndex(data[]uint8, offset int32, stringWidth int32) int32 -> if stringWidth == 4 {
+    private func ReadStringIndex(data []uint8, offset int32, stringWidth int32) int32 -> if stringWidth == 4 {
         ReadInt32(data, offset)
     } else {
         cast[int32](ReadUInt16(data, offset))
     }
 
-    private func ReadMetadataString(data[]uint8, stringsOffset int32, stringsSize int32, stringIndex int32) string {
+    private func ReadMetadataString(data []uint8, stringsOffset int32, stringsSize int32, stringIndex int32) string {
         if stringIndex < 0 || stringIndex >= stringsSize {
             throw InvalidDataException("Metadata Name index outside #Strings heap.")
         }
@@ -271,7 +271,7 @@ internal shared class PeAssemblyReferenceReader {
         return Encoding.UTF8.GetString(data, begin, end - begin)
     }
 
-    private func RvaToOffset(data[]uint8, sectionsOffset int32, sectionCount int32, rva uint32) int32 {
+    private func RvaToOffset(data []uint8, sectionsOffset int32, sectionCount int32, rva uint32) int32 {
         for var i = 0; i < sectionCount; i++ {
             let entry = sectionsOffset + i * 40
             if entry + 40 > data.Length {
@@ -299,7 +299,7 @@ internal shared class PeAssemblyReferenceReader {
         2
     }
 
-    private func CodedIndexWidth(rows List[int32], tagBits int32, targets[]int32) int32 {
+    private func CodedIndexWidth(rows List[int32], tagBits int32, targets []int32) int32 {
         var maxRows = 0
         for t in targets {
             if t >= 0 && rows[t] > maxRows {
@@ -398,17 +398,17 @@ internal shared class PeAssemblyReferenceReader {
         return size
     }
 
-    private func ReadUInt16(data[]uint8, offset int32) uint16 ->
+    private func ReadUInt16(data []uint8, offset int32) uint16 ->
     cast[uint16](cast[int32](data[offset]) | (cast[int32](data[offset + 1]) << 8))
 
-    private func ReadUInt32(data[]uint8, offset int32) uint32 ->
+    private func ReadUInt32(data []uint8, offset int32) uint32 ->
     cast[uint32](data[offset]) |
     (cast[uint32](data[offset + 1]) << 8) |
     (cast[uint32](data[offset + 2]) << 16) |
     (cast[uint32](data[offset + 3]) << 24)
 
-    private func ReadInt32(data[]uint8, offset int32) int32 -> cast[int32](ReadUInt32(data, offset))
+    private func ReadInt32(data []uint8, offset int32) int32 -> cast[int32](ReadUInt32(data, offset))
 
-    private func ReadUInt64(data[]uint8, offset int32) uint64 ->
+    private func ReadUInt64(data []uint8, offset int32) uint64 ->
     cast[uint64](ReadUInt32(data, offset)) | (cast[uint64](ReadUInt32(data, offset + 4)) << 32)
 }

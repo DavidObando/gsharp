@@ -116,11 +116,13 @@ shared class PartialMethodPairReconciler {
         for pair in partsByKey {
             let declaring = pair.Value.Where(IsDeclaringPart).ToList()
             let implementing = pair.Value.Where((part MethodDeclaration) -> !IsDeclaringPart(part)).ToList()
-            let matches = declaring.Count == 1 && implementing.Count == 1 && string.Equals(
-                GSharpPrinter.RenderMethodSignature(declaring[0]),
-                GSharpPrinter.RenderMethodSignature(implementing[0]),
-                StringComparison.Ordinal
-            )
+            let matches = declaring.Count == 1 &&
+                implementing.Count == 1 &&
+                string.Equals(
+                    GSharpPrinter.RenderMethodSignature(declaring[0]),
+                    GSharpPrinter.RenderMethodSignature(implementing[0]),
+                    StringComparison.Ordinal
+                )
             if !matches {
                 mismatched.Add(pair.Key)
             }

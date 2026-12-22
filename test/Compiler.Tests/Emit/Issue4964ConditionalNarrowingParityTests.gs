@@ -1504,7 +1504,7 @@ func f() int32 {
 
     @Fact
     func Left_Associated_Arithmetic_Chain_In_Narrowed_Arm_Scales_Linearly() {
-        let buildChainSource = func (terms int32) string {
+        let buildChainSource = func(terms int32) string {
             let chain = string.Join(" + ", Enumerable.Repeat("F()", terms))
             var nested = "1"
             let nestedDepth = terms / 2
@@ -1672,9 +1672,11 @@ func f(` + parameters + ") " + returnType + " -> " + body + `
             let diagnostics = compilation.Emit(peStream).Diagnostics
             return string.Join(
                 ";",
-                diagnostics.OrderBy((d Diagnostic) -> d.Location.Span.Start).Select(
-                    (d Diagnostic) -> d.Id + ":" + source.Substring(d.Location.Span.Start, d.Location.Span.Length)
-                )
+                diagnostics
+                    .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+                    .Select(
+                        (d Diagnostic) -> d.Id + ":" + source.Substring(d.Location.Span.Start, d.Location.Span.Length)
+                    )
             )
         }
 

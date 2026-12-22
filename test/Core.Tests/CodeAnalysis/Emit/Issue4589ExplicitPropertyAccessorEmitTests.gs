@@ -37,9 +37,10 @@ open class Issue4589ExplicitPropertyAccessorEmitTests {
     @InlineData("ValueProbe", "Computed")
     func PropertyAccessors_AreSpecialName(typeName string, propertyName string) {
         let type = CompileToAssembly().GetTypes().Single((t Type) -> t.Name == typeName)
-        let property = type.GetProperties(
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
-        )
+        let property = type
+            .GetProperties(
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+            )
             .Single((p PropertyInfo) -> p.Name == propertyName)
         // Issue #4628: collect only the accessors that exist. A get-only
         // property has no SetMethod; storing that null in an array and

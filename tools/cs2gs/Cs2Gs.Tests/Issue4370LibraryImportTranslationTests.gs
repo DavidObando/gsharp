@@ -460,12 +460,12 @@ public static partial class Registry
             .Compilation
             .SyntaxTrees
             .Select(
-            (tree Microsoft.CodeAnalysis.SyntaxTree) -> LoadedDocument(
-                tree.FilePath,
-                tree,
-                project.Compilation.GetSemanticModel(tree)
+                (tree Microsoft.CodeAnalysis.SyntaxTree) -> LoadedDocument(
+                    tree.FilePath,
+                    tree,
+                    project.Compilation.GetSemanticModel(tree)
+                )
             )
-        )
             .ToList()
         let translator = CSharpToGSharpTranslator(
             translatedFilePaths: documents.Select((document LoadedDocument) -> document.FilePath).ToList()
@@ -831,10 +831,11 @@ public static partial class Native
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "Emit failed:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                ) +
+                "Emit failed:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    ) +
                     `
 
 ` +

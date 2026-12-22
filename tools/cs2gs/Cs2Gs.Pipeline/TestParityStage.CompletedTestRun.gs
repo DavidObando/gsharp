@@ -13,11 +13,12 @@ partial class TestParityStage : IMigrationStage {
         /// @param output The captured `dotnet test` output.
         /// @returns `true` when a test run completed.
         internal func CompletedTestRun(output string?) bool {
-            return !string.IsNullOrEmpty(output) && Regex.IsMatch(
-                output,
-                "^\\s*(Passed|Failed)!\\s+-\\s+Failed:",
-                RegexOptions.Multiline | RegexOptions.CultureInvariant
-            )
+            return !string.IsNullOrEmpty(output) &&
+                Regex.IsMatch(
+                    output,
+                    "^\\s*(Passed|Failed)!\\s+-\\s+Failed:",
+                    RegexOptions.Multiline | RegexOptions.CultureInvariant
+                )
         }
     }
 }

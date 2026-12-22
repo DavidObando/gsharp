@@ -118,11 +118,13 @@ open class SourceTextTests {
             Assert.Equal(expectedHash, reader.GetBlobBytes(doc.Hash))
 
             let embeddedKind = Guid("0E8A571B-6926-466E-B4AD-8AB04611F5FE")
-            let cdiHandle = reader.GetCustomDebugInformation(docHandle).Single(
-                (h CustomDebugInformationHandle) -> reader.GetGuid(
-                    reader.GetCustomDebugInformation(h).Kind
-                ) == embeddedKind
-            )
+            let cdiHandle = reader
+                .GetCustomDebugInformation(docHandle)
+                .Single(
+                    (h CustomDebugInformationHandle) -> reader.GetGuid(
+                        reader.GetCustomDebugInformation(h).Kind
+                    ) == embeddedKind
+                )
             let blob = reader.GetBlobBytes(reader.GetCustomDebugInformation(cdiHandle).Value)
             Assert.Equal(bytes, blob.Skip(4).ToArray())
         } finally {

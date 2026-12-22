@@ -535,13 +535,13 @@ func F() int32 {
 Console.WriteLine("r=" + F().ToString())`)
         }
 
-        private func Case(name string, expected int32, body string)[]object -> []object{
+        private func Case(name string, expected int32, body string) []object -> []object{
             name,
             expected,
             "package Issue2891.Emit$name\n$body"
         }
 
-        private func OutputCase(name string, expectedOutput string, body string)[]object -> []object{
+        private func OutputCase(name string, expectedOutput string, body string) []object -> []object{
             name,
             expectedOutput,
             "package Issue2891.Emit$name\n$body"

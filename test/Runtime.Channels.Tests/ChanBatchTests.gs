@@ -49,7 +49,7 @@ open class ChanBatchTests {
         let ch = Chan[int32](2)
         ch.Close()
         Assert.Throws[ChannelClosedException](
-            func () object? {
+            func() object? {
                 return ch.TrySendBatch([]int32{1})
             }
         )
@@ -134,7 +134,7 @@ open class ChanBatchTests {
         let pending = ch.ReceiveBatchAsync([3]int32, atLeast: 1, cts.Token).AsTask()
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return pending.WaitAsync(ChanBatchTests.Timeout)
             }
         )
@@ -173,7 +173,7 @@ open class ChanBatchTests {
         let pending = ch.SendBatchAsync([]int32{1, 2, 3}).AsTask()
         ch.Close()
         await Assert.ThrowsAsync[ChannelClosedException](
-            func () Task {
+            func() Task {
                 return pending.WaitAsync(ChanBatchTests.Timeout)
             }
         )

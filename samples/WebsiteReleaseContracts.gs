@@ -32,5 +32,5 @@ Console.WriteLine(b"\xFF\0".Length)
 Console.WriteLine(ByteString.EncodeUtf8("hi", Utf16Encoding.Strict).DecodeUtf8(Utf8Decoding.Strict))
 var missing string
 Console.WriteLine(object.ReferenceEquals(missing, nil))
-var array[]int32
+var array []int32
 Console.WriteLine(array.Length)

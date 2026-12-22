@@ -26,7 +26,7 @@ open class InvariantTests {
     func Required_Throws_WhenTheInvariantIsViolated() {
         let absent string? = nil
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Invariant.Required(absent, "the test deliberately omitted it", expression: "absent")
             }
         )
@@ -38,7 +38,7 @@ open class InvariantTests {
     func Required_NamesTheReason_InTheMessage() {
         let absent string? = nil
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Invariant.Required(absent, "a nested type always has a declaring type", expression: "absent")
             }
         )
@@ -51,7 +51,7 @@ open class InvariantTests {
     func Required_NamesTheExpression_InTheMessage() {
         let someDeclaringType string? = nil
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Invariant.Required(someDeclaringType, "reason", expression: "someDeclaringType")
             }
         )

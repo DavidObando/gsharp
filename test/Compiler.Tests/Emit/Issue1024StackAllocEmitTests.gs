@@ -230,8 +230,8 @@ run()`
     }
 
     shared {
-        private let SafeSpanIlVerifyIgnored[]string = []string{"Unverifiable"}
-        private let UnsafePointerIlVerifyIgnored[]string = []string{
+        private let SafeSpanIlVerifyIgnored []string = []string{"Unverifiable"}
+        private let UnsafePointerIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -246,9 +246,9 @@ run()`
         // the unsafe pointer form), which trips the additional unmanaged-pointer
         // verification codes — so the initializer safe-form tests ignore the same
         // codes as the unsafe form while still asserting runtime behaviour.
-        private let SafeSpanInitializerIlVerifyIgnored[]string = UnsafePointerIlVerifyIgnored
+        private let SafeSpanInitializerIlVerifyIgnored []string = UnsafePointerIlVerifyIgnored
 
-        private func CompileAndRun(source string, ilVerifyIgnored[]string) string {
+        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1024_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

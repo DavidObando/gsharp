@@ -81,7 +81,7 @@ class Issue3413NestedPrivateClassTranslationTests {
         // `@ExtensionOwner`, which reaches the owner's private nested type and
         // field. It is not kept as an in-owner helper plus a public forwarding
         // companion on the package's `<Program>`.
-        let extensionNames[]string = []string{
+        let extensionNames []string = []string{
             "Identity",
             "AddCached",
             "DelayIdentityAsync",
@@ -298,7 +298,7 @@ namespace Issue3413
             Assert.NotEmpty(
                 publicHelper.Attributes.Concat(
                     publicHelper.Parameters.SelectMany(
-                        func (parameter Parameter) IEnumerable[AttributeUse] {
+                        func(parameter Parameter) IEnumerable[AttributeUse] {
                             return parameter.Attributes
                         }
                     )
@@ -312,7 +312,7 @@ namespace Issue3413
             Assert.Empty(companion.Attributes)
             Assert.Empty(
                 companion.Parameters.SelectMany(
-                    func (parameter Parameter) IEnumerable[AttributeUse] {
+                    func(parameter Parameter) IEnumerable[AttributeUse] {
                         return parameter.Attributes
                     }
                 )
@@ -348,10 +348,11 @@ namespace Issue3413
         // A null array argument (`[Marker(null)]` for a `Type[]` parameter) names no type and
         // must not break the check (its `Values` is the default array): the method is lifted.
         Assert.Contains(
-            Assert.Single(
-                unit.Members.OfType[MethodDeclaration](),
-                (method MethodDeclaration) -> method.Name == "NullArray"
-            )
+            Assert
+                .Single(
+                    unit.Members.OfType[MethodDeclaration](),
+                    (method MethodDeclaration) -> method.Name == "NullArray"
+                )
                 .Attributes,
             (attribute AttributeUse) -> attribute.Name == "ExtensionOwner"
         )
@@ -554,9 +555,8 @@ namespace Issue3413
         // escape; the legal func_ members keep their own names.
         let externalEscaped = Assert.Single(
             unit.Members.OfType[MethodDeclaration](),
-            (method MethodDeclaration) -> method.Name == "$$func" && method.Attributes.Any(
-                (attribute AttributeUse) -> attribute.Name == "ExtensionOwner"
-            )
+            (method MethodDeclaration) -> method.Name == "$$func" &&
+                method.Attributes.Any((attribute AttributeUse) -> attribute.Name == "ExtensionOwner")
         )
         Assert.Equal("string", GSharpPrinter.RenderTypeReference(externalEscaped.Receiver!!.Type))
         Assert.Contains(shared.OfType[MethodDeclaration](), (method MethodDeclaration) -> method.Name == "$$func")
@@ -884,7 +884,7 @@ public static class Use
     public static string Run(string value) => value.Echo();
 }`)}, CSharpProjectLoader.RuntimeReferences().Append(producerReference).ToList(), "Issue3413.Consumer")
         Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
-        let siblings[]CSharpCompilation = []CSharpCompilation{producer.Compilation, consumer.Compilation}
+        let siblings []CSharpCompilation = []CSharpCompilation{producer.Compilation, consumer.Compilation}
         let producerDocument = Assert.Single(producer.Documents)
         let consumerDocument = Assert.Single(consumer.Documents)
         let printedProducer = GSharpPrinter.Print(
@@ -1118,9 +1118,9 @@ namespace Issue3413
         ) +
             Environment.NewLine +
             string.Join(
-            Environment.NewLine,
-            app.Artifacts.Select((path string) -> ReadArtifact(Path.Combine(outputRoot, result.RunId, path)))
-        )
+                Environment.NewLine,
+                app.Artifacts.Select((path string) -> ReadArtifact(Path.Combine(outputRoot, result.RunId, path)))
+            )
 
         private func ReadArtifact(path string) string {
             try {

@@ -411,8 +411,8 @@ namespace System.Runtime.CompilerServices {
         // Supply ONLY the unchanged external copy of System.Linq.dll via /r: (not inside packRoot).
         let externalRefs = RuntimeReferences()
             .Where(
-            (p string) -> !string.Equals(Path.GetFileName(p), "System.Linq.dll", StringComparison.OrdinalIgnoreCase)
-        )
+                (p string) -> !string.Equals(Path.GetFileName(p), "System.Linq.dll", StringComparison.OrdinalIgnoreCase)
+            )
             .Append(externalLinqPath)
             .ToArray()
         let packs = []string{packRoot}
@@ -481,11 +481,16 @@ namespace System {
 `)
         // Put the shadowing netstandard assembly before runtime references so FriendConsumer resolves
         // System.Object from netstandard (downlevel) while StrangerConsumer resolves the public CoreLib Object.
-        let refs = []string{shadowNetstandard}.Concat(
-            RuntimeReferences().Where(
-                (p string) -> !string.Equals(Path.GetFileName(p), "netstandard.dll", StringComparison.OrdinalIgnoreCase)
+        let refs = []string{shadowNetstandard}
+            .Concat(
+                RuntimeReferences().Where(
+                    (p string) -> !string.Equals(
+                        Path.GetFileName(p),
+                        "netstandard.dll",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
             )
-        )
             .ToArray()
         let hostOnlyType = typeof(Issue5145ConsumerIndependentResolverTests)
 
@@ -747,22 +752,25 @@ namespace System.Collections.Generic {
     }
 
     shared {
-        private func RuntimeReferences()[]string {
+        private func RuntimeReferences() []string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> string.Equals(Path.GetDirectoryName(path), runtime, StringComparison.OrdinalIgnoreCase)
-            )
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtime,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             return paths
         }
 
         private func EmitCSharpLibrary(outputPath string, assemblyName string, source string) string {
-            let references = RuntimeReferences().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = RuntimeReferences()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 assemblyName,

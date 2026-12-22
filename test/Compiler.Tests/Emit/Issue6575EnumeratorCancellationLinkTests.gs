@@ -835,9 +835,9 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
 
         private func CompileLifetimeNative() Type {
             using let fixture = NativeSliceLanguageTests.Fixture()
-            return EmittedFixture.Load(fixture.CompileCSharp(LifetimeOracle, "LifetimeOracle6575")).GetType(
-                "LifetimeOracle6575"
-            )!!
+            return EmittedFixture
+                .Load(fixture.CompileCSharp(LifetimeOracle, "LifetimeOracle6575"))
+                .GetType("LifetimeOracle6575")!!
         }
 
         private func AssertLifetimeOracle(methodName string, probeName string, scenario string) {
@@ -1429,19 +1429,17 @@ public static class LifetimeOracle6575 {
 }`
 
         private func GetCurrentField(stateMachine object) object? {
-            let field FieldInfo? = stateMachine.GetType().GetField(
-                "<>2__current",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-            )
+            let field FieldInfo? = stateMachine
+                .GetType()
+                .GetField("<>2__current", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             Assert.NotNull(field)
             return field!!.GetValue(stateMachine)
         }
 
         private func GetCombinedTokens(enumerator object) CancellationTokenSource? {
-            let field FieldInfo? = enumerator.GetType().GetField(
-                "<>x__combinedTokens",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-            )
+            let field FieldInfo? = enumerator
+                .GetType()
+                .GetField("<>x__combinedTokens", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             Assert.NotNull(field)
             return cast[CancellationTokenSource](field!!.GetValue(enumerator))
         }
@@ -1491,7 +1489,8 @@ public static class LifetimeOracle6575 {
             let finished = thread.Join(timeoutMs)
             Assert.True(
                 finished,
-                "Compiled entry-point did not complete within " + timeoutMs.ToString() +
+                "Compiled entry-point did not complete within " +
+                    timeoutMs.ToString() +
                     " ms — possible incomplete async-iterator promise."
             )
             if captured != nil {

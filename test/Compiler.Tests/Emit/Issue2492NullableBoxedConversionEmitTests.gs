@@ -29,7 +29,7 @@ func Convert(value object?) uint32? -> uint32?(value)`
         Assert.Null(method.Invoke(nil, []object? {nil}))
         Assert.Equal(2492u, method.Invoke(nil, []object? {2492u}))
         let exception = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return method.Invoke(nil, []object? {2492})
             }
         )

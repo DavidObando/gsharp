@@ -227,9 +227,9 @@ func main() {
 
     shared {
         private const LegacyDiagnosticId string = "GS0567"
-        private func AllParserDiagnostics(source string)[]Diagnostic -> SyntaxTree.Parse(source).Diagnostics.ToArray()
+        private func AllParserDiagnostics(source string) []Diagnostic -> SyntaxTree.Parse(source).Diagnostics.ToArray()
 
-        private func LegacyDiagnostics(source string)[]Diagnostic -> SyntaxTree
+        private func LegacyDiagnostics(source string) []Diagnostic -> SyntaxTree
             .Parse(source)
             .Diagnostics
             .Where((d Diagnostic) -> d.Id == LegacyDiagnosticId)

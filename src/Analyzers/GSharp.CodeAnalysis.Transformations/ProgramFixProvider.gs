@@ -167,9 +167,10 @@ class ProgramFixProvider : GSharpCodeFixProvider {
         var best SyntaxToken? = nil
         let text = tree.Text
         for token in tree.Root.DescendantTokens() {
-            if token.IsMissing || token.Span.Length == 0 || token.Span.End > text.Length || text.ToString(
-                token.Span
-            ) != token.Text {
+            if token.IsMissing ||
+                token.Span.Length == 0 ||
+                token.Span.End > text.Length ||
+                text.ToString(token.Span) != token.Text {
                 continue
             }
             if forward {
@@ -235,9 +236,9 @@ class ProgramFixProvider : GSharpCodeFixProvider {
                 // A call of a function value (`make()` with a parameter `make () -> C`) has no
                 // symbol either. The callee's name must name only types or type aliases in scope.
                 let callee = call.Identifier
-                return !model.LookupSymbols(call.Span.Start, callee.ValueText, ct).Any(
-                    (s Symbol) -> !(s is TypeSymbol || s is TypeAliasSymbol)
-                )
+                return !model
+                    .LookupSymbols(call.Span.Start, callee.ValueText, ct)
+                    .Any((s Symbol) -> !(s is TypeSymbol || s is TypeAliasSymbol))
             }
             case "typeIs" {
                 return TypeOf(model, node, ct)?.ToString() == rule.Value
@@ -321,10 +322,8 @@ class ProgramFixProvider : GSharpCodeFixProvider {
                 return own
             }
         }
-        let target SyntaxNode? = if node.Parent is CallExpressionSyntax call && object.ReferenceEquals(
-            call.Identifier,
-            node
-        ) {
+        let target SyntaxNode? = if node.Parent is CallExpressionSyntax call &&
+            object.ReferenceEquals(call.Identifier, node) {
             nil
         } else if node is SyntaxToken {
             node.Parent

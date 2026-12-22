@@ -87,11 +87,12 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         var formattedCount = 0
         for part in node.Parts {
             if part.IsLiteral {
-                literalLength += Invariant.Required(
-                    part.Literal,
-                    "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
-                    expression: "part.Literal"
-                )
+                literalLength += Invariant
+                    .Required(
+                        part.Literal,
+                        "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
+                        expression: "part.Literal"
+                    )
                     .Length
             } else {
                 formattedCount++
@@ -109,7 +110,8 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         }
         let handler = this.handler
         for part in node.Parts {
-            if part.IsHole && TypeSymbol.IsByRefLike(part.Value!!.Type) &&
+            if part.IsHole &&
+                TypeSymbol.IsByRefLike(part.Value!!.Type) &&
                 FindByRefLikeToString(part.Value!!.Type) == nil {
                 let location = part.HoleSyntax?.Location ??
                     part.Value!!.Syntax?.Location ??
@@ -142,11 +144,12 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         statements.Add(BoundVariableDeclaration(node.Syntax, handlerLocal, construct))
         for part in parts {
             if part.IsLiteral {
-                if Invariant.Required(
-                    part.Literal,
-                    "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
-                    expression: "part.Literal"
-                )
+                if Invariant
+                    .Required(
+                        part.Literal,
+                        "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
+                        expression: "part.Literal"
+                    )
                     .Length == 0 {
                     continue
                 }
@@ -303,8 +306,8 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             modifiers: nil
         ) ??
             throw InvalidOperationException(
-            "String.Format(string, object[]) cannot be resolved from the target reference set."
-        )
+                "String.Format(string, object[]) cannot be resolved from the target reference set."
+            )
         return this.stringFormat!!
     }
 
@@ -504,11 +507,12 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         for part in parts {
             var appendCall BoundExpression
             if part.IsLiteral {
-                if Invariant.Required(
-                    part.Literal,
-                    "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
-                    expression: "part.Literal"
-                )
+                if Invariant
+                    .Required(
+                        part.Literal,
+                        "a literal part is created by BoundInterpolatedStringPart.FromLiteral, which stores string.Empty rather than null",
+                        expression: "part.Literal"
+                    )
                     .Length == 0 {
                     continue
                 }

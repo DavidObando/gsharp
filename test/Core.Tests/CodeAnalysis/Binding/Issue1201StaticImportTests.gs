@@ -171,7 +171,7 @@ class C {
         private func Bind(sources ...string) ImmutableArray[Diagnostic] {
             let trees = sources.Select((s string) -> SyntaxTree.Parse(SourceText.From(s))).ToImmutableArray()
             let parseDiagnostics = trees.SelectMany(
-                func (t SyntaxTree) IEnumerable[Diagnostic] {
+                func(t SyntaxTree) IEnumerable[Diagnostic] {
                     return t.Diagnostics
                 }
             )

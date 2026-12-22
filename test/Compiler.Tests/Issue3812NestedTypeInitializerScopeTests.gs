@@ -44,7 +44,7 @@ open class Issue3812NestedTypeInitializerScopeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func NestedTypeInitializer_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NestedTypeInitializer_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3812_").FullName
         try {
             let srcPath = Path.Combine(tempDir, "Program.gs")

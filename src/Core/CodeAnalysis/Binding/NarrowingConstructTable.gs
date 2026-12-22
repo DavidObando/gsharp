@@ -65,7 +65,7 @@ internal shared class NarrowingConstructTable {
     func IsListed(typeName string) bool -> effects.ContainsKey(typeName)
 
     /// Gets the listed type names, sorted in ordinal order.
-    func ListedNames()[]string {
+    func ListedNames() []string {
         let names = List[string](effects.Keys)
         names.Sort(StringComparer.Ordinal)
         return names.ToArray()
@@ -74,7 +74,7 @@ internal shared class NarrowingConstructTable {
     /// Gets the effect class of a bound node.
     func Lookup(node BoundNode) NarrowingEffectClass -> Lookup(node.GetType().Name)
 
-    private func Add(table Dictionary[string, NarrowingEffectClass], effectClass NarrowingEffectClass, names[]string) {
+    private func Add(table Dictionary[string, NarrowingEffectClass], effectClass NarrowingEffectClass, names []string) {
         for name in names {
             table.Add(name, effectClass)
         }

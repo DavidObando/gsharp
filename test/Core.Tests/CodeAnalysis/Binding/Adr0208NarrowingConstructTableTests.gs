@@ -88,7 +88,7 @@ open class Adr0208NarrowingConstructTableTests {
     }
 
     shared {
-        private func ConcreteBoundNodeTypeNames()[]string {
+        private func ConcreteBoundNodeTypeNames() []string {
             let root = typeof(BoundNode)
             return root
                 .Assembly

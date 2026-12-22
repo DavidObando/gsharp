@@ -254,7 +254,7 @@ stderr:
             }
         }
 
-        private func ReadMethodIl(assemblyPath string, methodName string)[]uint8 {
+        private func ReadMethodIl(assemblyPath string, methodName string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let peReader = PEReader(stream)
             let md = peReader.GetMetadataReader()
@@ -280,7 +280,7 @@ stderr:
         // level — both `ldnull` (1 byte, no operand) and `ceq` (2 bytes,
         // 0xFE 0x01, no operand) have no operand bytes so the contiguity
         // test is straightforward.
-        private func ContainsSequence(il[]uint8, first ILOpCode, second ILOpCode) bool {
+        private func ContainsSequence(il []uint8, first ILOpCode, second ILOpCode) bool {
             let firstCode = uint16(first)
             let secondCode = uint16(second)
             var i = 0

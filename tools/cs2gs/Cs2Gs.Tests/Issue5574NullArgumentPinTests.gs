@@ -154,12 +154,12 @@ namespace Demo
     {
         public Node Stored = new Node();
         ` + (
-                    if aFirst {
-                        a + "\n        " + b
-                    } else {
-                        b + "\n        " + a
-                    }
-                ) + `
+                        if aFirst {
+                            a + "\n        " + b
+                        } else {
+                            b + "\n        " + a
+                        }
+                    ) + `
         public static void Go(Holder h, Sink s) => h.B(default(Node)!, s, 1);
     }
 }`))
@@ -499,12 +499,12 @@ public record Envelope(Entry Inner);
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
     static Entry Empty() => new Entry(` + (
-                    if literal {
-                        "null!"
-                    } else {
-                        "default(Node)!"
-                    }
-                ) + `, 0);
+                        if literal {
+                            "null!"
+                        } else {
+                            "default(Node)!"
+                        }
+                    ) + `, 0);
     public static string Run() => ` + pattern + ` ? new Sink().Take(item) : "none";
 }`))
         let printed = TranslateFile(compilation, "Patterns.cs", []CSharpCompilation{compilation})
@@ -525,12 +525,12 @@ public class Node { }
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
     static List<Node> Create() => new List<Node> { ` + (
-                    if literal {
-                        "null!"
-                    } else {
-                        "default(Node)!"
-                    }
-                ) + ` };
+                        if literal {
+                            "null!"
+                        } else {
+                            "default(Node)!"
+                        }
+                    ) + ` };
     public static string Run() {
         string result = "";
         foreach (var item in Create()) result += new Sink().Take(item);
@@ -783,12 +783,12 @@ public class Payload {
 public class Sink { public virtual string Take(Payload value) => "taken"; }
 public static class Use {
     static List<Node> Create(Payload value) => new List<Node> { ` + (
-                    if suppressed {
-                        "((value!))"
-                    } else {
-                        "value"
-                    }
-                ) + ` };
+                        if suppressed {
+                            "((value!))"
+                        } else {
+                            "value"
+                        }
+                    ) + ` };
     public static string Run() => Create(default(Payload)!).Count.ToString();
 }`))
         let repository = []CSharpCompilation{compilation}
@@ -916,22 +916,22 @@ public static class Use {
         let store = if kind is "parameter" or "virtual-parameter" {
             "public class Store { public " +
                 (
-                if kind == "virtual-parameter" {
-                    "virtual "
-                } else {
-                    ""
-                }
-            ) +
+                    if kind == "virtual-parameter" {
+                        "virtual "
+                    } else {
+                        ""
+                    }
+                ) +
                 "string Take(Node value) { int id; (value, id) = new Entry(default(Node)!, 0); return value == null ? \"nil\" : \"value\"; } }"
         } else {
             "public class Store { public string Take(Node ignored) { var holder = new Holder(); int id; (" +
                 (
-                if kind == "indexer" {
-                    "holder[0]"
-                } else {
-                    "holder.Value"
-                }
-            ) +
+                    if kind == "indexer" {
+                        "holder[0]"
+                    } else {
+                        "holder.Value"
+                    }
+                ) +
                 ", id) = new Entry(default(Node)!, 0); return holder.Value == null ? \"nil\" : \"value\"; } }"
         }
         let compilation = CompileFiles(
@@ -1013,21 +1013,21 @@ public static class B {
         let printed = compilation
             .SyntaxTrees
             .Select(
-            (tree SyntaxTree) -> {
-                let model = compilation.GetSemanticModel(tree)
-                return GSharpPrinter.Print(
-                    CSharpToGSharpTranslator().TranslateDocument(
-                        LoadedDocument(tree.FilePath, tree, model),
-                        TranslationContext(
-                            compilation,
-                            model,
-                            tree.FilePath,
-                            repositoryCompilations: []CSharpCompilation{compilation}
+                (tree SyntaxTree) -> {
+                    let model = compilation.GetSemanticModel(tree)
+                    return GSharpPrinter.Print(
+                        CSharpToGSharpTranslator().TranslateDocument(
+                            LoadedDocument(tree.FilePath, tree, model),
+                            TranslationContext(
+                                compilation,
+                                model,
+                                tree.FilePath,
+                                repositoryCompilations: []CSharpCompilation{compilation}
+                            )
                         )
                     )
-                )
-            }
-        )
+                }
+            )
             .ToArray()
         Assert.Contains("List[string?]", printed[0])
         Assert.DoesNotContain("List[string?]", printed[1])
@@ -1545,13 +1545,14 @@ namespace Demo
             reference MetadataReference?,
             sources ...(Path string, Source string)
         ) CSharpCompilation {
-            let trees = sources.Select(
-                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                    source.Source,
-                    CSharpParseOptions(LanguageVersion.Latest),
-                    path: source.Path
+            let trees = sources
+                .Select(
+                    (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                        source.Source,
+                        CSharpParseOptions(LanguageVersion.Latest),
+                        path: source.Path
+                    )
                 )
-            )
                 .ToArray()
             var references = CSharpProjectLoader.RuntimeReferences().ToList()
             if reference != nil {
@@ -1604,11 +1605,11 @@ namespace Demo
                 CSharpProjectLoader
                     .RuntimeReferences()
                     .Where(
-                    (reference MetadataReference) -> !(reference.Display ?? "").EndsWith(
-                        "Gsharp.Runtime.Values.dll",
-                        StringComparison.Ordinal
+                        (reference MetadataReference) -> !(reference.Display ?? "").EndsWith(
+                            "Gsharp.Runtime.Values.dll",
+                            StringComparison.Ordinal
+                        )
                     )
-                )
                     .Concat(references),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(nullable)
             )

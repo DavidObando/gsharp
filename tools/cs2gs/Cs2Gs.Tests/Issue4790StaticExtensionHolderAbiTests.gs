@@ -31,7 +31,7 @@ open class Issue4790StaticExtensionHolderAbiTests {
             (native string, emitted string, consumer CSharpFixture) -> {
                 Assert.Equal("14,13,44,-9,10,1,6", RunConsumer(native, consumer))
                 Assert.Equal("14,13,44,-9,10,1,6", RunConsumer(emitted, consumer))
-                let images[]Assembly = []Assembly{
+                let images []Assembly = []Assembly{
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
@@ -74,7 +74,7 @@ open class Issue4790StaticExtensionHolderAbiTests {
         WithProducts(
             (native string, emitted string, consumer CSharpFixture) -> {
                 Assert.Equal(RunConsumer(native, consumer), RunConsumer(emitted, consumer))
-                let images[]Assembly = []Assembly{
+                let images []Assembly = []Assembly{
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
@@ -164,12 +164,12 @@ public static class NativeConsumer
             (native string, emitted string, consumer CSharpFixture) -> {
                 Assert.Equal("14,v4,14,11,box,28,1", RunConsumer(native, consumer))
                 Assert.Equal("14,v4,14,11,box,28,1", RunConsumer(emitted, consumer))
-                let images[]Assembly = []Assembly{
+                let images []Assembly = []Assembly{
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
                 let methods = images.Select(
-                    func (image Assembly)[]MethodInfo {
+                    func(image Assembly) []MethodInfo {
                         return image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethods(
                             BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
                         )
@@ -184,9 +184,11 @@ public static class NativeConsumer
                 for method in methods[1] {
                     Assert.Equal("Issue4790.Contracts.Holder", method.DeclaringType!!.FullName)
                 }
-                let nativeParams = Assert.Single(methods[0], (method MethodInfo) -> method.Name == "Sum")
+                let nativeParams = Assert
+                    .Single(methods[0], (method MethodInfo) -> method.Name == "Sum")
                     .GetParameters()[1]
-                let emittedParams = Assert.Single(methods[1], (method MethodInfo) -> method.Name == "Sum")
+                let emittedParams = Assert
+                    .Single(methods[1], (method MethodInfo) -> method.Name == "Sum")
                     .GetParameters()[1]
                 Assert.True(nativeParams.IsDefined(typeof(ParamArrayAttribute)))
                 Assert.True(emittedParams.IsDefined(typeof(ParamArrayAttribute)))
@@ -246,7 +248,7 @@ public static class NativeConsumer
             (native string, emitted string, consumer CSharpFixture) -> {
                 Assert.Equal("23,27,27,1", RunConsumer(native, consumer))
                 Assert.Equal("23,27,27,1", RunConsumer(emitted, consumer))
-                let images[]Assembly = []Assembly{
+                let images []Assembly = []Assembly{
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
@@ -663,7 +665,7 @@ public static class NativeConsumer {
     func WithProducts_DeletesWorkspaceAfterAssertions(failAssertion bool) {
         var workspace string? = nil
         let expected = InvalidOperationException("cleanup witness")
-        let Run = func () {
+        let Run = func() {
             WithProducts(
                 (native string, emitted string, consumer CSharpFixture) -> {
                     workspace = Path.GetDirectoryName(Path.GetDirectoryName(native))
@@ -743,16 +745,17 @@ public static class NativeConsumer
                     "True,0,receiver,17,True,True"
                 }
                 Assert.Equal(expected, RunConsumer(native, consumer))
-                let images[]Assembly = []Assembly{
+                let images []Assembly = []Assembly{
                     consumer.LoadTogether(File.ReadAllBytes(native))[0],
                     consumer.LoadTogether(File.ReadAllBytes(emitted))[0]
                 }
-                let methods = images.Select(
-                    (image Assembly) -> image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethod(
-                        "Try",
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-                    )!!
-                )
+                let methods = images
+                    .Select(
+                        (image Assembly) -> image.GetType("Issue4790.Contracts.Holder", throwOnError: true)!!.GetMethod(
+                            "Try",
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+                        )!!
+                    )
                     .ToArray()
                 Assert.All(
                     methods,
@@ -767,20 +770,9 @@ public static class NativeConsumer
                 let emittedParameters = methods[1].GetParameters()
                 Assert.Equal(
                     2,
-                    nativeParameters[0].GetCustomAttributesData().Count(
-                        (attribute CustomAttributeData) -> (
-                            attribute
-                                .AttributeType
-                                .FullName is "System.Diagnostics.CodeAnalysis.NotNullWhenAttribute" or
-                                "Issue4790.Contracts.StampAttribute"
-                        )
-                    )
-                )
-                for var index = 0; index < nativeParameters.Length; index++ {
-                    let Attributes = func (parameter ParameterInfo)[]string {
-                        return parameter
-                            .GetCustomAttributesData()
-                            .Where(
+                    nativeParameters[0]
+                        .GetCustomAttributesData()
+                        .Count(
                             (attribute CustomAttributeData) -> (
                                 attribute
                                     .AttributeType
@@ -788,27 +780,42 @@ public static class NativeConsumer
                                     "Issue4790.Contracts.StampAttribute"
                             )
                         )
-                            .Select(
-                            (attribute CustomAttributeData) -> (
-                                attribute.AttributeType.FullName + ":" + string.Join(
-                                    ",",
-                                    attribute.ConstructorArguments.Select(
-                                        (argument CustomAttributeTypedArgument) -> FormatAttributeArgument(
-                                            argument.Value
-                                        )
-                                    )
-                                ) +
-                                    ":" +
-                                    string.Join(
-                                    ",",
-                                    attribute.NamedArguments.Select(
-                                        (argument CustomAttributeNamedArgument) -> argument.MemberName +
-                                            "=" +
-                                            FormatAttributeArgument(argument.TypedValue.Value)
-                                    )
+                )
+                for var index = 0; index < nativeParameters.Length; index++ {
+                    let Attributes = func(parameter ParameterInfo) []string {
+                        return parameter
+                            .GetCustomAttributesData()
+                            .Where(
+                                (attribute CustomAttributeData) -> (
+                                    attribute
+                                        .AttributeType
+                                        .FullName is "System.Diagnostics.CodeAnalysis.NotNullWhenAttribute" or
+                                        "Issue4790.Contracts.StampAttribute"
                                 )
                             )
-                        )
+                            .Select(
+                                (attribute CustomAttributeData) -> (
+                                    attribute.AttributeType.FullName +
+                                        ":" +
+                                        string.Join(
+                                            ",",
+                                            attribute.ConstructorArguments.Select(
+                                                (argument CustomAttributeTypedArgument) -> FormatAttributeArgument(
+                                                    argument.Value
+                                                )
+                                            )
+                                        ) +
+                                        ":" +
+                                        string.Join(
+                                            ",",
+                                            attribute.NamedArguments.Select(
+                                                (argument CustomAttributeNamedArgument) -> argument.MemberName +
+                                                    "=" +
+                                                    FormatAttributeArgument(argument.TypedValue.Value)
+                                            )
+                                        )
+                                )
+                            )
                             .OrderBy((value string) -> value, StringComparer.Ordinal)
                             .ToArray()
                     }
@@ -1128,17 +1135,19 @@ public static class NativeConsumer
             ),
             string.Join(
                 ";",
-                method!!.GetGenericArguments().Select(
-                    (parameter Type) -> string.Join(
-                        ":",
-                        parameter.Name,
-                        parameter.GenericParameterAttributes,
-                        string.Join(
-                            ",",
-                            parameter.GetGenericParameterConstraints().Select((type Type) -> type.FullName)
+                method!!
+                    .GetGenericArguments()
+                    .Select(
+                        (parameter Type) -> string.Join(
+                            ":",
+                            parameter.Name,
+                            parameter.GenericParameterAttributes,
+                            string.Join(
+                                ",",
+                                parameter.GetGenericParameterConstraints().Select((type Type) -> type.FullName)
+                            )
                         )
                     )
-                )
             )
         )
 
@@ -1308,7 +1317,8 @@ public static class NativeConsumer
             }
         }
 
-        private func Hash(path string?) string -> Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path!!)))
+        private func Hash(path string?) string -> Convert
+            .ToHexString(SHA256.HashData(File.ReadAllBytes(path!!)))
             .ToLowerInvariant()
     }
 }
@@ -1330,7 +1340,7 @@ internal data class AnonymousType11_1C913249891F4635(
     Native AnonymousType2_EF761F1D4BC46F08,
     Consumer AnonymousType2_EF761F1D4BC46F08,
     Emitted AnonymousType3_4DCEF2284799643F?,
-    GscArgv[]string,
+    GscArgv []string,
     FrameworkReferences IEnumerable[AnonymousType3_4DCEF2284799643F?],
     ExitCode int32
 ) { }

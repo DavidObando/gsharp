@@ -22,7 +22,7 @@ open class ChannelOpsContextTests {
         Assert.False(receive.IsCompleted)
         context.TryCancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return receive.WaitAsync(TimeSpan.FromSeconds(5))
             }
         )
@@ -36,7 +36,7 @@ open class ChannelOpsContextTests {
         Assert.False(send.IsCompleted)
         context.TryCancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return send.WaitAsync(TimeSpan.FromSeconds(5))
             }
         )

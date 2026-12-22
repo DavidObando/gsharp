@@ -47,23 +47,22 @@ partial class CSharpToGSharpTranslator {
                         EmittedNameAllocator.IsUserRecordDeconstruct(importedContractMethod) &&
                         this.nameAllocator.HasImportedDeconstructionContract(importedContractMethod) &&
                         (
-                        importedContractMethod.ContainingType.IsValueType ||
-                            importedContractMethod.IsStatic ||
-                            (
-                            !importedContractMethod.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
-                                this.HasConflictingImportedDeconstructSignature(importedContractMethod) &&
-                                !this.IsExplicitImportedDeconstructOnlyInterface(importedContractMethod)
-                        )
-                    ) {
+                            importedContractMethod.ContainingType.IsValueType ||
+                                importedContractMethod.IsStatic ||
+                                (
+                                    !importedContractMethod.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
+                                        this.HasConflictingImportedDeconstructSignature(importedContractMethod) &&
+                                        !this.IsExplicitImportedDeconstructOnlyInterface(importedContractMethod)
+                                )
+                        ) {
                         this.context.ReportUnsupported(
                             method,
                             "record methods implementing an imported Deconstruct contract need a dispatch-preserving bridge."
                         )
                         break
                     }
-                    let preservedOwnedExtension = ownedExtensionTarget == nil && this.context.GetDeclaredSymbol(
-                        method
-                    ) is IMethodSymbol ownedMethod &&
+                    let preservedOwnedExtension = ownedExtensionTarget == nil &&
+                        this.context.GetDeclaredSymbol(method) is IMethodSymbol ownedMethod &&
                         this.IsPreservedOwnedExtension(ownedMethod)
                     // ADR-0169 M5 / issue #3686: private plumbing of a Roslyn
                     // analyzer test harness whose body is being replaced by a
@@ -103,9 +102,9 @@ partial class CSharpToGSharpTranslator {
                             yield (interfaceAdapter, false)
                         }
                     }
-                    if ownedExtensionTarget == nil && !preservedOwnedExtension && this.context.GetDeclaredSymbol(
-                        method
-                    ) is IMethodSymbol companionSymbol &&
+                    if ownedExtensionTarget == nil &&
+                        !preservedOwnedExtension &&
+                        this.context.GetDeclaredSymbol(method) is IMethodSymbol companionSymbol &&
                         this.HasReceiverCompanion(companionSymbol) {
                         let (companion, companionIsStatic) = this.TranslateOwnerScopedCompanion(
                             method,
@@ -147,12 +146,12 @@ partial class CSharpToGSharpTranslator {
                     if !this.emitGeneratedImplementingParts &&
                         propertySymbol?.PartialDefinitionPart is IPropertySymbol regexPropertyDefinition &&
                         CSharpToGSharpTranslator.HasAttribute(
-                        regexPropertyDefinition,
-                        CSharpToGSharpTranslator.GeneratedRegexAttributeName
-                    ) &&
+                            regexPropertyDefinition,
+                            CSharpToGSharpTranslator.GeneratedRegexAttributeName
+                        ) &&
                         regexPropertyDefinition.DeclaringSyntaxReferences.Any(
-                        (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
-                    ) {
+                            (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
+                        ) {
                         break
                     }
                     if propertySymbol != nil && propertySymbol.IsPartialDefinition == true {
@@ -182,24 +181,27 @@ partial class CSharpToGSharpTranslator {
                         this.context.GetSymbolInfo(primaryValue).Symbol is IParameterSymbol primaryParameter &&
                         primaryParameter.Name == propertySymbol.Name &&
                         SymbolEqualityComparer.IncludeNullability.Equals(
-                        TranslationContext.GetRawCSharpParameterType(
-                            primaryParameter,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        ),
-                        TranslationContext.GetRawCSharpPropertyType(propertySymbol, RawRoslynTypeReason.SyntaxDispatch)
-                    ) &&
+                            TranslationContext.GetRawCSharpParameterType(
+                                primaryParameter,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
+                            TranslationContext.GetRawCSharpPropertyType(
+                                propertySymbol,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            )
+                        ) &&
                         SymbolEqualityComparer.Default.Equals(
-                        primaryParameter.ContainingSymbol.ContainingType,
-                        propertySymbol.ContainingType
-                    ) &&
+                            primaryParameter.ContainingSymbol.ContainingType,
+                            propertySymbol.ContainingType
+                        ) &&
                         property
-                        .AccessorList
-                        ?.Accessors
-                        .All(
-                        (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
-                            accessor.ExpressionBody == nil &&
-                            accessor.AttributeLists.Count == 0
-                    ) == true {
+                            .AccessorList
+                            ?.Accessors
+                            .All(
+                                (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
+                                    accessor.ExpressionBody == nil &&
+                                    accessor.AttributeLists.Count == 0
+                            ) == true {
                         this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
@@ -349,24 +351,24 @@ partial class CSharpToGSharpTranslator {
             }
             if !this.CanPreserveSuspendingExtensionSignature(symbol, method) ||
                 this.TypeContainsPointerOrFunctionPointer(
-                TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.SyntaxDispatch)
-            ) ||
+                    TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+                ) ||
                 symbol.Parameters.Any(
-                (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
-                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
-                )
-            ) {
+                    (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                    )
+                ) {
                 return false
             }
             let receiver = symbol.Parameters[0]
-            return receiver.RefKind == RefKind.None && TranslationContext.GetRawCSharpParameterType(
-                receiver,
-                RawRoslynTypeReason.SyntaxDispatch
-            ) is INamedTypeSymbol receiverType &&
+            return receiver.RefKind == RefKind.None &&
+                TranslationContext.GetRawCSharpParameterType(
+                    receiver,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is INamedTypeSymbol receiverType &&
                 (receiverType.TypeKind == TypeKind.Class || receiverType.TypeKind == TypeKind.Struct) &&
-                !CSharpToGSharpTranslator.IsGenericReceiver(receiverType) && !this.ShouldPromoteToNullableReference(
-                receiver
-            )
+                !CSharpToGSharpTranslator.IsGenericReceiver(receiverType) &&
+                !this.ShouldPromoteToNullableReference(receiver)
         }
 
         // RequiresExplicitExtensionReceiver (issue #3357) retired by
@@ -660,8 +662,8 @@ partial class CSharpToGSharpTranslator {
             if isExplicitInterfaceEventImpl &&
                 symbol!!.ExplicitInterfaceImplementations.Length > 1 &&
                 symbol!!.ExplicitInterfaceImplementations.All(
-                (e IEventSymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
-            ) {
+                    (e IEventSymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
+                ) {
                 let names = string.Join(
                     ", ",
                     symbol!!.ExplicitInterfaceImplementations.Select((e IEventSymbol) -> e.ContainingType.Name)
@@ -841,7 +843,9 @@ partial class CSharpToGSharpTranslator {
             )
             let source ITypeSymbol? = infoType
             let target ITypeSymbol? = infoConvertedType
-            if source != nil && target != nil && !SymbolEqualityComparer.Default.Equals(source, target) &&
+            if source != nil &&
+                target != nil &&
+                !SymbolEqualityComparer.Default.Equals(source, target) &&
                 IsSignedIntegerSpecialType(source.SpecialType) &&
                 IsUnsignedIntegerSpecialType(target.SpecialType) {
                 let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
@@ -871,10 +875,12 @@ partial class CSharpToGSharpTranslator {
                 // `var Name *int8` raw-pointer field instead — one gsc's
                 // `fixed` statement then rejects with GS0401 when the
                 // (already-mistranslated) field is pinned.
-                if symbol != nil && symbol.IsFixedSizeBuffer == true && TranslationContext.GetRawCSharpFieldType(
-                    symbol,
-                    RawRoslynTypeReason.SyntaxDispatch
-                ) is IPointerTypeSymbol fixedBufferPointerType {
+                if symbol != nil &&
+                    symbol.IsFixedSizeBuffer == true &&
+                    TranslationContext.GetRawCSharpFieldType(
+                        symbol,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    ) is IPointerTypeSymbol fixedBufferPointerType {
                     let fixedBufferElementType GTypeReference? = this.typeMapper.Map(
                         fixedBufferPointerType.PointedAtType,
                         this.context,
@@ -911,12 +917,13 @@ partial class CSharpToGSharpTranslator {
                 // context (Avalonia x:Name fields are the common case) retain
                 // C#'s ability to hold/test null when translated as a standalone
                 // generated partial part.
-                if this.widenObliviousReferenceFields && CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(
-                    TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch)
-                ) &&
+                if this.widenObliviousReferenceFields &&
+                    CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(
+                        TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+                    ) &&
                     NullabilityImportAdapter.IsDeclaredOblivious(
-                    TranslationContext.GetRawCSharpFieldType(symbol!!, RawRoslynTypeReason.SyntaxDispatch)
-                ) {
+                        TranslationContext.GetRawCSharpFieldType(symbol!!, RawRoslynTypeReason.SyntaxDispatch)
+                    ) {
                     type = MakeNullable(type)
                 }
                 // Issue #1072: a non-nullable reference/array field that is
@@ -949,9 +956,8 @@ partial class CSharpToGSharpTranslator {
                     // `static int X = Log(1);`), C# still runs them before the cctor
                     // overwrites the field, and silently folding to just the cctor
                     // value would drop that side effect. Report instead of folding.
-                    if declarator.Initializer != nil && this.ContainsPotentialSideEffect(
-                        declarator.Initializer!!.Value
-                    ) {
+                    if declarator.Initializer != nil &&
+                        this.ContainsPotentialSideEffect(declarator.Initializer!!.Value) {
                         let message = "field '${declarator.Identifier.Text}' has a side-effecting inline " +
                             "initializer that a static constructor overwrites; folding would " +
                             "silently drop the initializer's side effect (ADR-0115 §B.11)."
@@ -1115,8 +1121,8 @@ partial class CSharpToGSharpTranslator {
             if symbol?.PartialDefinitionPart is IMethodSymbol regexDefinition &&
                 CSharpToGSharpTranslator.IsGeneratedRegexDefinition(regexDefinition) &&
                 regexDefinition.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
-            ) {
+                    (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
+                ) {
                 if !GeneratedSourceDetection.IsGeneratedSource(node.SyntaxTree, this.projectDirectory) ||
                     !CSharpToGSharpTranslator.IsRegexGeneratorDeclaration(symbol) {
                     let message = "[GeneratedRegex] method '${regexDefinition.ContainingType?.Name}.${regexDefinition.Name}' " +
@@ -1137,10 +1143,10 @@ partial class CSharpToGSharpTranslator {
             }
             let isPartialPart = isDeclaringPart ||
                 (
-                isOrdinaryMemberPosition &&
-                    symbol?.PartialDefinitionPart is IMethodSymbol partialDefinition &&
-                    this.IsEmittablePartialMethodPair(partialDefinition, ownerKind, out _)
-            )
+                    isOrdinaryMemberPosition &&
+                        symbol?.PartialDefinitionPart is IMethodSymbol partialDefinition &&
+                        this.IsEmittablePartialMethodPair(partialDefinition, ownerKind, out _)
+                )
             // ADR-0192 follow-on 2: an implementing part whose declaring part
             // is the user's own G# (gsgen's stub), not a tree this run emits.
             // It pairs with no translated part, so it is not a tentative pair:
@@ -1207,8 +1213,8 @@ partial class CSharpToGSharpTranslator {
             if isExplicitInterfaceImpl &&
                 symbol!!.ExplicitInterfaceImplementations.Length > 1 &&
                 symbol!!.ExplicitInterfaceImplementations.All(
-                (e IMethodSymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
-            ) {
+                    (e IMethodSymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
+                ) {
                 let names = string.Join(
                     ", ",
                     symbol!!.ExplicitInterfaceImplementations.Select((e IMethodSymbol) -> e.ContainingType.Name)
@@ -1327,12 +1333,15 @@ partial class CSharpToGSharpTranslator {
                 symbol!!
                     .Parameters
                     .Select(
-                    (parameter IParameterSymbol, index int32) -> this.MapParameter(
-                        parameter,
-                        node.ParameterList,
-                        spellingLocation: symbol!!.PartialDefinitionPart!!.Parameters[index].Locations.FirstOrDefault()
+                        (parameter IParameterSymbol, index int32) -> this.MapParameter(
+                            parameter,
+                            node.ParameterList,
+                            spellingLocation: symbol!!.PartialDefinitionPart!!
+                                .Parameters[index]
+                                .Locations
+                                .FirstOrDefault()
+                        )
                     )
-                )
                     .ToList()
             } else {
                 this.MapParameters(symbol, node.ParameterList, skipFirstParameter)
@@ -1358,10 +1367,9 @@ partial class CSharpToGSharpTranslator {
             // is a G# `suspend func`; its return type is the awaited result,
             // exactly as B.23 unwraps `async Task<T>`.
             let isEmittedSuspend = symbol != nil && this.IsSuspendingCandidate(symbol, signatureFactsNode)
-            if isEmittedSuspend && this.ownedExtensions.Contains(node) && !this.CanPreserveSuspendingExtensionSignature(
-                symbol,
-                signatureFactsNode
-            ) {
+            if isEmittedSuspend &&
+                this.ownedExtensions.Contains(node) &&
+                !this.CanPreserveSuspendingExtensionSignature(symbol, signatureFactsNode) {
                 let message = "owned suspending extension '${symbol!!.ContainingType.Name}.${symbol!!.Name}' cannot retain " +
                     "its native static-holder signature: G# suspension would add a Context parameter " +
                     "absent from the original declaration (ADR-0174 D7)."
@@ -1411,16 +1419,16 @@ partial class CSharpToGSharpTranslator {
             } else if hasBody && isOwnerScopedExtensionCompanion {
                 let companionReceiver = receiver ??
                     Receiver(
-                    this.EmittedName(ownedExtensionSelf, ownedExtensionSelf!!.Name),
-                    this.typeMapper.Map(
-                        TranslationContext.GetRawCSharpParameterType(
-                            ownedExtensionSelf!!,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        ),
-                        this.context,
-                        node.GetLocation()
+                        this.EmittedName(ownedExtensionSelf, ownedExtensionSelf!!.Name),
+                        this.typeMapper.Map(
+                            TranslationContext.GetRawCSharpParameterType(
+                                ownedExtensionSelf!!,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
+                            this.context,
+                            node.GetLocation()
+                        )
                     )
-                )
                 body = this.BuildOwnerScopedExtensionCompanionBody(symbol, companionReceiver, parameters, returnType)
             } else {
                 body = if hasBody {
@@ -1445,11 +1453,12 @@ partial class CSharpToGSharpTranslator {
             // owning type is already `unsafe` — the body is wrapped in an
             // `unsafe { … }` block, which round-trips with any visibility and gives
             // the same unsafe context.
-            if body != nil && node.Modifiers.Any(SyntaxKind.UnsafeKeyword) &&
+            if body != nil &&
+                node.Modifiers.Any(SyntaxKind.UnsafeKeyword) &&
                 !node
-                .Ancestors()
-                .OfType[TypeDeclarationSyntax]()
-                .Any((t TypeDeclarationSyntax) -> t.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
+                    .Ancestors()
+                    .OfType[TypeDeclarationSyntax]()
+                    .Any((t TypeDeclarationSyntax) -> t.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
                 body = BlockStatement([]GStatement{BlockStatement(body.Statements, isUnsafe: true)})
             }
             let isAsyncVoidHandler = IsCSharpAsyncVoidHandler(symbol)
@@ -1625,11 +1634,12 @@ partial class CSharpToGSharpTranslator {
                 definition.ExplicitInterfaceImplementations.Length > 0 ||
                 implementation.ExplicitInterfaceImplementations.Length > 0 ||
                 (
-                this.entryType is {} entryType && SymbolEqualityComparer.Default.Equals(
-                    definition.ContainingType?.OriginalDefinition,
-                    entryType.OriginalDefinition
-                )
-            ) {
+                    this.entryType is {} entryType &&
+                        SymbolEqualityComparer.Default.Equals(
+                            definition.ContainingType?.OriginalDefinition,
+                            entryType.OriginalDefinition
+                        )
+                ) {
                 return false
             }
             // C# only warns (CS8826) when the parts name a parameter
@@ -1638,9 +1648,9 @@ partial class CSharpToGSharpTranslator {
             // There is no faithful G# spelling, so keep the pre-ADR-0192 shape.
             if definition.Parameters.Length != implementation.Parameters.Length ||
                 definition
-                .Parameters
-                .Zip(implementation.Parameters, (d IParameterSymbol, i IParameterSymbol) -> d.Name == i.Name)
-                .Any((sameName bool) -> !sameName) {
+                    .Parameters
+                    .Zip(implementation.Parameters, (d IParameterSymbol, i IParameterSymbol) -> d.Name == i.Name)
+                    .Any((sameName bool) -> !sameName) {
                 return false
             }
             if definition.DeclaringSyntaxReferences.Length != 1 ||
@@ -1656,9 +1666,8 @@ partial class CSharpToGSharpTranslator {
             // hook with a user-written implementation — so emitting the other
             // part as `partial func` would leave it without its partner
             // (GS0610). See IsHandAuthoredTranslatedTree for the signal.
-            if !this.IsHandAuthoredTranslatedTree(definitionNode.SyntaxTree) || !this.IsHandAuthoredTranslatedTree(
-                implNode.SyntaxTree
-            ) {
+            if !this.IsHandAuthoredTranslatedTree(definitionNode.SyntaxTree) ||
+                !this.IsHandAuthoredTranslatedTree(implNode.SyntaxTree) {
                 return false
             }
             // Not a hand-authored pair: a `[GeneratedRegex]` definition
@@ -1668,9 +1677,8 @@ partial class CSharpToGSharpTranslator {
             // ADR-0169 analyzer test harness rewrite changes the
             // implementation's signature (drops `async`) in a way the
             // declaring part would not see.
-            if CSharpToGSharpTranslator.IsGeneratedRegexDefinition(definition) || this.IsAnalyzerHarnessEntry(
-                implementation
-            ) ||
+            if CSharpToGSharpTranslator.IsGeneratedRegexDefinition(definition) ||
+                this.IsAnalyzerHarnessEntry(implementation) ||
                 this.IsAnalyzerHarnessSupportMemberInOwnTree(definitionNode) ||
                 this.IsAnalyzerHarnessSupportMemberInOwnTree(implNode) {
                 return false
@@ -1721,11 +1729,12 @@ partial class CSharpToGSharpTranslator {
                 implementation.IsExtern ||
                 implementation.ExplicitInterfaceImplementations.Length > 0 ||
                 (
-                this.entryType is {} entryType2 && SymbolEqualityComparer.Default.Equals(
-                    definition.ContainingType?.OriginalDefinition,
-                    entryType2.OriginalDefinition
-                )
-            ) {
+                    this.entryType is {} entryType2 &&
+                        SymbolEqualityComparer.Default.Equals(
+                            definition.ContainingType?.OriginalDefinition,
+                            entryType2.OriginalDefinition
+                        )
+                ) {
                 return false
             }
             if definition.DeclaringSyntaxReferences.Length != 1 {
@@ -1864,10 +1873,10 @@ partial class CSharpToGSharpTranslator {
             let typeArguments IReadOnlyList[GTypeReference] = original!!
                 .TypeParameters
                 .Select(
-                (parameter ITypeParameterSymbol) -> cast[GTypeReference](
-                    NamedTypeReference(this.EmittedName(parameter, parameter.Name))
+                    (parameter ITypeParameterSymbol) -> cast[GTypeReference](
+                        NamedTypeReference(this.EmittedName(parameter, parameter.Name))
+                    )
                 )
-            )
                 .ToList()
             let call = InvocationExpression(
                 MemberAccessExpression(
@@ -1915,13 +1924,12 @@ partial class CSharpToGSharpTranslator {
 
         private func HasReceiverCompanion(method IMethodSymbol?) bool {
             let original IMethodSymbol? = method?.ReducedFrom ?? method
-            if original != nil && original.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
-                    this.ownedExtensions.Contains(declaration) && !this.CanPreserveSuspendingExtensionSignature(
-                    original,
-                    declaration
-                )
-            ) {
+            if original != nil &&
+                original.DeclaringSyntaxReferences.Any(
+                    (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
+                        this.ownedExtensions.Contains(declaration) &&
+                        !this.CanPreserveSuspendingExtensionSignature(original, declaration)
+                ) {
                 return false
             }
             if this.IsPreservedOwnedExtension(method) &&
@@ -1967,12 +1975,14 @@ partial class CSharpToGSharpTranslator {
                     if CompilationReferencesAssembly(this.context.Compilation, candidateOriginal.ContainingAssembly) {
                         return false
                     }
-                    let candidateCompilation CSharpCompilation? = this.KnownCompilations().FirstOrDefault(
-                        (compilation CSharpCompilation) -> SameAssembly(
-                            compilation.Assembly,
-                            candidateOriginal.ContainingAssembly
+                    let candidateCompilation CSharpCompilation? = this
+                        .KnownCompilations()
+                        .FirstOrDefault(
+                            (compilation CSharpCompilation) -> SameAssembly(
+                                compilation.Assembly,
+                                candidateOriginal.ContainingAssembly
+                            )
                         )
-                    )
                     if candidateCompilation != nil &&
                         CompilationReferencesAssembly(candidateCompilation, this.context.Compilation.Assembly) {
                         continue
@@ -1988,7 +1998,8 @@ partial class CSharpToGSharpTranslator {
             let emittedName string? = this.EmittedName(extension, extension!!.Name)
             for var current INamedTypeSymbol? = receiver; current != nil; current = current!!.BaseType {
                 for method in current.GetMembers().OfType[IMethodSymbol]() {
-                    if !method.IsStatic && this.EmittedName(method, method.Name) == emittedName &&
+                    if !method.IsStatic &&
+                        this.EmittedName(method, method.Name) == emittedName &&
                         this.CanonicalReducedSignature(method, parameterOffset: 0) == extensionSignature {
                         return true
                     }
@@ -2003,7 +2014,8 @@ partial class CSharpToGSharpTranslator {
             let seen = HashSet[string](StringComparer.Ordinal)
             for type in method!!.ContainingNamespace.GetTypeMembers() {
                 for candidate in type.GetMembers().OfType[IMethodSymbol]() {
-                    if candidate.IsExtensionMethod && this.EmittedName(candidate, candidate.Name) == emittedName &&
+                    if candidate.IsExtensionMethod &&
+                        this.EmittedName(candidate, candidate.Name) == emittedName &&
                         seen.Add(ExtensionMethodIdentity(candidate)) {
                         yield candidate
                     }
@@ -2016,7 +2028,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 for type in package_.GetTypeMembers() {
                     for candidate in type.GetMembers().OfType[IMethodSymbol]() {
-                        if candidate.IsExtensionMethod && this.EmittedName(candidate, candidate.Name) == emittedName &&
+                        if candidate.IsExtensionMethod &&
+                            this.EmittedName(candidate, candidate.Name) == emittedName &&
                             seen.Add(ExtensionMethodIdentity(candidate)) {
                             yield candidate
                         }
@@ -2045,16 +2058,16 @@ partial class CSharpToGSharpTranslator {
                     parameter.RefKind.ToString() +
                         ":" +
                         (
-                        if parameter.IsParams {
-                            "params:"
-                        } else {
-                            string.Empty
-                        }
-                    ) +
+                            if parameter.IsParams {
+                                "params:"
+                            } else {
+                                string.Empty
+                            }
+                        ) +
                         this.CanonicalEmittedType(
-                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
-                        method
-                    )
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                            method
+                        )
                 )
             }
             return string.Join("|", parts)
@@ -2070,11 +2083,9 @@ partial class CSharpToGSharpTranslator {
             )
             let signatureMapper = CSharpTypeMapper(AnonymousTypeRegistry(), this.nameAllocator)
             let mapped GTypeReference? = signatureMapper.Map(type, signatureContext, Location.None)
-            var rendered = GSharpPrinter.RenderTypeReference(mapped).Replace(
-                "?",
-                string.Empty,
-                StringComparison.Ordinal
-            )
+            var rendered = GSharpPrinter
+                .RenderTypeReference(mapped)
+                .Replace("?", string.Empty, StringComparison.Ordinal)
             for parameter in method!!.TypeParameters {
                 let name = Regex.Escape(this.EmittedName(parameter, parameter.Name)!!)
                 rendered = Regex.Replace(
@@ -2088,10 +2099,8 @@ partial class CSharpToGSharpTranslator {
 
         private func IsPreservedOwnedExtension(method IMethodSymbol?) bool {
             let original IMethodSymbol? = method?.ReducedFrom ?? method
-            if original?.IsExtensionMethod == true && !SymbolEqualityComparer.Default.Equals(
-                original.ContainingAssembly,
-                this.context.Compilation.Assembly
-            ) {
+            if original?.IsExtensionMethod == true &&
+                !SymbolEqualityComparer.Default.Equals(original.ContainingAssembly, this.context.Compilation.Assembly) {
                 let owner = this.context.SourceCompilation(original)
                 let declared = original.OriginalDefinition
                 if owner != nil && declared.DeclaringSyntaxReferences.FirstOrDefault() is SyntaxReference reference {
@@ -2118,13 +2127,15 @@ partial class CSharpToGSharpTranslator {
                     return ownerVisitor.IsPreservedOwnedExtension(declared)
                 }
             }
-            return original != nil && original.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
-                    this.ownedExtensions.Contains(declaration) &&
-                    (
-                    original.DeclaredAccessibility == Accessibility.Private || this.CanLowerOwnedExtension(declaration)
+            return original != nil &&
+                original.DeclaringSyntaxReferences.Any(
+                    (reference SyntaxReference) -> reference.GetSyntax() is MethodDeclarationSyntax declaration &&
+                        this.ownedExtensions.Contains(declaration) &&
+                        (
+                            original.DeclaredAccessibility == Accessibility.Private ||
+                                this.CanLowerOwnedExtension(declaration)
+                        )
                 )
-            )
         }
 
         private func IsStaticExtensionHelper(method IMethodSymbol?) bool {
@@ -2132,15 +2143,18 @@ partial class CSharpToGSharpTranslator {
             if original != nil &&
                 original.IsExtensionMethod &&
                 (
-                this.TypeContainsPointerOrFunctionPointer(
-                    TranslationContext.GetRawCSharpReturnType(original, RawRoslynTypeReason.SyntaxDispatch)
-                ) ||
-                    original.Parameters.Any(
-                    (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
-                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
-                    )
-                )
-            ) {
+                    this.TypeContainsPointerOrFunctionPointer(
+                        TranslationContext.GetRawCSharpReturnType(original, RawRoslynTypeReason.SyntaxDispatch)
+                    ) ||
+                        original.Parameters.Any(
+                            (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    parameter,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                            )
+                        )
+                ) {
                 return true
             }
             if this.IsPreservedOwnedExtension(method) || this.ownedExtensions.IsStaticHelper(method) {
@@ -2154,13 +2168,14 @@ partial class CSharpToGSharpTranslator {
             // in this run. Third-party metadata may also contain private nested
             // implementation types, but its imported extension remains external.
             let assemblyName string? = original!!.ContainingAssembly?.Identity.GetDisplayName()
-            return assemblyName != nil && this.context.SiblingCompilations!!.Any(
-                (compilation CSharpCompilation) -> string.Equals(
-                    compilation.Assembly.Identity.GetDisplayName(),
-                    assemblyName,
-                    StringComparison.Ordinal
+            return assemblyName != nil &&
+                this.context.SiblingCompilations!!.Any(
+                    (compilation CSharpCompilation) -> string.Equals(
+                        compilation.Assembly.Identity.GetDisplayName(),
+                        assemblyName,
+                        StringComparison.Ordinal
+                    )
                 )
-            )
         }
 
         /// Translates a C# operator overload (`public static X operator +(X a, X b)`)
@@ -2362,7 +2377,7 @@ partial class CSharpToGSharpTranslator {
             out field FieldDeclaration?,
             out property PropertyDeclaration?
         ) bool {
-            let AccessorVisibility = func (accessor AccessorDeclarationSyntax) Visibility {
+            let AccessorVisibility = func(accessor AccessorDeclarationSyntax) Visibility {
                 if accessor.Modifiers.Count == 0 {
                     return Visibility.Default
                 }
@@ -2460,13 +2475,15 @@ partial class CSharpToGSharpTranslator {
             return symbol?.IsStatic != true &&
                 (node.Initializer != nil || isExplicitPositionalAutoProperty) &&
                 (
-                !IsGetOnlyAutoProperty(node) || symbol?.ContainingType?.IsRecord == true || symbol?.IsOverride == true
-            ) &&
+                    !IsGetOnlyAutoProperty(node) ||
+                        symbol?.ContainingType?.IsRecord == true ||
+                        symbol?.IsOverride == true
+                ) &&
                 (
-                isExplicitPositionalAutoProperty ||
-                    node.Initializer == nil ||
-                    !IsNullOrSuppressedNull(node.Initializer!!.Value)
-            )
+                    isExplicitPositionalAutoProperty ||
+                        node.Initializer == nil ||
+                        !IsNullOrSuppressedNull(node.Initializer!!.Value)
+                )
         }
 
         /// ADR-0208 R14 (#5617): whether the source property [`property`](paramref) is a G# auto property after
@@ -2493,9 +2510,9 @@ partial class CSharpToGSharpTranslator {
                         if declaration.ExpressionBody != nil ||
                             declaration.AccessorList == nil ||
                             declaration.AccessorList!!.Accessors.Any(
-                            (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
-                                accessor.ExpressionBody != nil
-                        ) ||
+                                (accessor AccessorDeclarationSyntax) -> accessor.Body != nil ||
+                                    accessor.ExpressionBody != nil
+                            ) ||
                             IsInitializedStaticAutoProperty(declaration) ||
                             this.LowersAutoPropertyToBackingField(declaration, property) {
                             return false
@@ -2564,8 +2581,8 @@ partial class CSharpToGSharpTranslator {
             if isExplicitInterfacePropertyImpl &&
                 symbol!!.ExplicitInterfaceImplementations.Length > 1 &&
                 symbol!!.ExplicitInterfaceImplementations.All(
-                (e IPropertySymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
-            ) {
+                    (e IPropertySymbol) -> e.ContainingType.Locations.Any((l Location) -> l.IsInSource)
+                ) {
                 let names = string.Join(
                     ", ",
                     symbol!!.ExplicitInterfaceImplementations.Select((e IPropertySymbol) -> e.ContainingType.Name)
@@ -2650,10 +2667,10 @@ partial class CSharpToGSharpTranslator {
                 type != nil &&
                 type.IsNullable &&
                 this.TryGetErasedExplicitInterfacePropertySlotType(
-                symbol!!,
-                node.GetLocation(),
-                out var explicitSlotType
-            ) {
+                    symbol!!,
+                    node.GetLocation(),
+                    out var explicitSlotType
+                ) {
                 type = explicitSlotType
             }
             // Issue #1907: register a synthesized backing field BEFORE mapping the
@@ -2740,12 +2757,12 @@ partial class CSharpToGSharpTranslator {
             if (
                 lowersToBackingField ||
                     (
-                    isOverride &&
-                        !isStatic &&
-                        node.Initializer != nil &&
-                        symbol?.SetMethod == nil &&
-                        IsGetOnlyAutoProperty(node)
-                )
+                        isOverride &&
+                            !isStatic &&
+                            node.Initializer != nil &&
+                            symbol?.SetMethod == nil &&
+                            IsGetOnlyAutoProperty(node)
+                    )
             ) &&
                 fieldKeywordBackingName != nil {
                 arrowBody = ReturnStatement(IdentifierExpression(fieldKeywordBackingName))
@@ -2809,14 +2826,12 @@ partial class CSharpToGSharpTranslator {
                 .DescendantNodes()
                 .OfType[FieldExpressionSyntax]()
                 .Select(
-                (fieldExpr FieldExpressionSyntax) -> this.context.GetSymbolInfo(fieldExpr).Symbol as IFieldSymbol
-            )
-                .FirstOrDefault(
-                (backingSymbol IFieldSymbol) -> backingSymbol != nil && SymbolEqualityComparer.Default.Equals(
-                    backingSymbol.AssociatedSymbol,
-                    symbol
+                    (fieldExpr FieldExpressionSyntax) -> this.context.GetSymbolInfo(fieldExpr).Symbol as IFieldSymbol
                 )
-            )
+                .FirstOrDefault(
+                    (backingSymbol IFieldSymbol) -> backingSymbol != nil &&
+                        SymbolEqualityComparer.Default.Equals(backingSymbol.AssociatedSymbol, symbol)
+                )
             if fieldSymbol == nil {
                 return nil
             }
@@ -2833,12 +2848,12 @@ partial class CSharpToGSharpTranslator {
             let propName = symbol!!.Name
             let baseName = "_" +
                 (
-                if propName.Length > 0 {
-                    char.ToLowerInvariant(propName[0]) + propName.Substring(1)
-                } else {
-                    propName
-                }
-            )
+                    if propName.Length > 0 {
+                        char.ToLowerInvariant(propName[0]) + propName.Substring(1)
+                    } else {
+                        propName
+                    }
+                )
             let taken = HashSet[string](
                 symbol!!.ContainingType.GetMembers().Select((member ISymbol) -> member.Name),
                 StringComparer.Ordinal
@@ -2856,10 +2871,10 @@ partial class CSharpToGSharpTranslator {
                         .ContainingType
                         .InstanceConstructors
                         .SelectMany(
-                        func (constructor IMethodSymbol) IEnumerable[IParameterSymbol] {
-                            return constructor.Parameters
-                        }
-                    )
+                            func(constructor IMethodSymbol) IEnumerable[IParameterSymbol] {
+                                return constructor.Parameters
+                            }
+                        )
                         .Select((parameter IParameterSymbol) -> parameter.Name)
                 )
             }
@@ -2869,11 +2884,11 @@ partial class CSharpToGSharpTranslator {
                     .state
                     .SynthesizedPropertyBackingFieldNames
                     .Where(
-                    (entry KeyValuePair[IPropertySymbol, string]) -> SymbolEqualityComparer.Default.Equals(
-                        entry.Key.ContainingType?.OriginalDefinition,
-                        ownerType
+                        (entry KeyValuePair[IPropertySymbol, string]) -> SymbolEqualityComparer.Default.Equals(
+                            entry.Key.ContainingType?.OriginalDefinition,
+                            ownerType
+                        )
                     )
-                )
                     .Select((entry KeyValuePair[IPropertySymbol, string]) -> entry.Value)
             )
             taken.UnionWith(
@@ -2881,11 +2896,11 @@ partial class CSharpToGSharpTranslator {
                     .state
                     .LiftedStaticLocalFunctions
                     .Where(
-                    (entry KeyValuePair[IMethodSymbol, string]) -> SymbolEqualityComparer.Default.Equals(
-                        entry.Key.ContainingType?.OriginalDefinition,
-                        ownerType
+                        (entry KeyValuePair[IMethodSymbol, string]) -> SymbolEqualityComparer.Default.Equals(
+                            entry.Key.ContainingType?.OriginalDefinition,
+                            ownerType
+                        )
                     )
-                )
                     .Select((entry KeyValuePair[IMethodSymbol, string]) -> entry.Value)
             )
             taken.UnionWith(
@@ -2893,10 +2908,10 @@ partial class CSharpToGSharpTranslator {
                     .state
                     .LiftedRecursiveLocalFunctions
                     .Where(
-                    (entry KeyValuePair[IMethodSymbol, LiftedRecursiveLocalFunction]) -> SymbolEqualityComparer
-                        .Default
-                        .Equals(entry.Key.ContainingType?.OriginalDefinition, ownerType)
-                )
+                        (entry KeyValuePair[IMethodSymbol, LiftedRecursiveLocalFunction]) -> SymbolEqualityComparer
+                            .Default
+                            .Equals(entry.Key.ContainingType?.OriginalDefinition, ownerType)
+                    )
                     .Select((entry KeyValuePair[IMethodSymbol, LiftedRecursiveLocalFunction]) -> entry.Value.Name!!)
             )
             taken.UnionWith(
@@ -2907,11 +2922,9 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingInstanceSynthHelpers?.Select((helper MethodDeclaration) -> helper.Name) ??
                     Enumerable.Empty[string]()
             )
-            let candidate = LiftedLocalFunctionNameAllocator.For(this.context.Compilation).AllocateBackingField(
-                symbol,
-                taken,
-                baseName
-            )
+            let candidate = LiftedLocalFunctionNameAllocator
+                .For(this.context.Compilation)
+                .AllocateBackingField(symbol, taken, baseName)
             this.state.SynthesizedPropertyBackingFieldNames[symbol!!] = candidate
             return candidate
         }
@@ -2958,11 +2971,11 @@ partial class CSharpToGSharpTranslator {
             ) bool -> compilation != nil &&
                 assembly != nil &&
                 compilation.References.Any(
-                (reference MetadataReference) -> compilation.GetAssemblyOrModuleSymbol(
-                    reference
-                ) is IAssemblySymbol referenced &&
-                    SameAssembly(referenced, assembly)
-            )
+                    (reference MetadataReference) -> compilation.GetAssemblyOrModuleSymbol(
+                        reference
+                    ) is IAssemblySymbol referenced &&
+                        SameAssembly(referenced, assembly)
+                )
 
             private func SameAssembly(left IAssemblySymbol?, right IAssemblySymbol?) bool -> left != nil &&
                 right != nil &&
@@ -2971,9 +2984,9 @@ partial class CSharpToGSharpTranslator {
             private func FindNamespace(root INamespaceSymbol, namespaceName string) INamespaceSymbol? {
                 var current INamespaceSymbol? = root
                 for segment in namespaceName.Split('.', StringSplitOptions.RemoveEmptyEntries) {
-                    current = current?.GetNamespaceMembers().FirstOrDefault(
-                        (candidate INamespaceSymbol) -> candidate.Name == segment
-                    )
+                    current = current
+                        ?.GetNamespaceMembers()
+                        .FirstOrDefault((candidate INamespaceSymbol) -> candidate.Name == segment)
                     if current == nil {
                         return nil
                     }
@@ -3036,20 +3049,18 @@ partial class CSharpToGSharpTranslator {
                 var bestExplicitCandidate IMethodSymbol? = nil
                 var bestExplicitPosition = int32.MaxValue
                 for member in containingType.GetMembers() {
-                    if member is not IMethodSymbol candidate || SymbolEqualityComparer.Default.Equals(
-                        candidate,
-                        explicitImplementation
-                    ) ||
+                    if member is not IMethodSymbol candidate ||
+                        SymbolEqualityComparer.Default.Equals(candidate, explicitImplementation) ||
                         EffectiveSimpleName(candidate) != simpleName ||
                         candidate.Parameters.Length != explicitImplementation!!.Parameters.Length ||
                         candidate.TypeParameters.Length != explicitImplementation!!.TypeParameters.Length ||
                         !SymbolEqualityComparer.Default.Equals(
-                        TranslationContext.GetRawCSharpReturnType(candidate, RawRoslynTypeReason.SyntaxDispatch),
-                        TranslationContext.GetRawCSharpReturnType(
-                            explicitImplementation!!,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        )
-                    ) ||
+                            TranslationContext.GetRawCSharpReturnType(candidate, RawRoslynTypeReason.SyntaxDispatch),
+                            TranslationContext.GetRawCSharpReturnType(
+                                explicitImplementation!!,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            )
+                        ) ||
                         !HasSameParameterTypes(candidate, explicitImplementation) {
                         continue
                     }
@@ -3151,10 +3162,8 @@ partial class CSharpToGSharpTranslator {
                 var bestExplicitCandidate IPropertySymbol? = nil
                 var bestExplicitPosition = int32.MaxValue
                 for member in containingType.GetMembers() {
-                    if member is not IPropertySymbol candidate || SymbolEqualityComparer.Default.Equals(
-                        candidate,
-                        explicitImplementation
-                    ) ||
+                    if member is not IPropertySymbol candidate ||
+                        SymbolEqualityComparer.Default.Equals(candidate, explicitImplementation) ||
                         EffectiveSimplePropertyName(candidate) != simpleName ||
                         candidate.Parameters.Length != explicitImplementation!!.Parameters.Length ||
                         !HasSamePropertyParameterTypes(candidate, explicitImplementation) {
@@ -3246,10 +3255,8 @@ partial class CSharpToGSharpTranslator {
                 var bestExplicitCandidate IEventSymbol? = nil
                 var bestExplicitPosition = int32.MaxValue
                 for member in containingType.GetMembers() {
-                    if member is not IEventSymbol candidate || SymbolEqualityComparer.Default.Equals(
-                        candidate,
-                        explicitImplementation
-                    ) ||
+                    if member is not IEventSymbol candidate ||
+                        SymbolEqualityComparer.Default.Equals(candidate, explicitImplementation) ||
                         EffectiveSimpleEventName(candidate) != simpleName {
                         continue
                     }
@@ -3414,14 +3421,14 @@ partial class CSharpToGSharpTranslator {
                 symbol.IsAbstract == false &&
                 symbol.ContainingType.IsRecord == true &&
                 GetPrimaryConstructorParameterList(symbol.ContainingType)?.Parameters.Any(
-                (parameter ParameterSyntax) -> parameter.Identifier.ValueText == symbol.Name
-            ) == true &&
+                    (parameter ParameterSyntax) -> parameter.Identifier.ValueText == symbol.Name
+                ) == true &&
                 node
-                .AccessorList
-                ?.Accessors
-                .All(
-                (accessor AccessorDeclarationSyntax) -> accessor.Body == nil && accessor.ExpressionBody == nil
-            ) == true
+                    .AccessorList
+                    ?.Accessors
+                    .All(
+                        (accessor AccessorDeclarationSyntax) -> accessor.Body == nil && accessor.ExpressionBody == nil
+                    ) == true
 
             private func GetPrimaryConstructorParameterList(symbol INamedTypeSymbol?) ParameterListSyntax? -> symbol
                 ?.DeclaringSyntaxReferences

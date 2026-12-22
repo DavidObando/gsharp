@@ -204,10 +204,8 @@ Console.WriteLine(Read())
             }
             yield []object{
                 "cast_operand_effect",
-                "import System\nfunc Pass(clear () -> void) object? { clear() return nil }\n" + Loop(
-                    "let converted = cast[object?](Pass(clear))",
-                    true
-                ).Replace("import System\n", ""),
+                "import System\nfunc Pass(clear () -> void) object? { clear() return nil }\n" +
+                    Loop("let converted = cast[object?](Pass(clear))", true).Replace("import System\n", ""),
                 true
             }
             for inLoop in[]bool{false, true} {
@@ -239,11 +237,9 @@ Console.WriteLine(Read())
             yield []object{
                 "user_conversion",
                 "import System\nclass Source { var Callback () -> void }\nfunc operator explicit(src Source) int64 { src.Callback() return 1 }\n" +
-                    Loop("let converted = cast[int64](src)", true).Replace(
-                    "    if text == nil",
-                    "    let src = Source{Callback: clear}\n    if text == nil"
-                )
-                    .Replace("import System\n", ""),
+                    Loop("let converted = cast[int64](src)", true)
+                        .Replace("    if text == nil", "    let src = Source{Callback: clear}\n    if text == nil")
+                        .Replace("import System\n", ""),
                 true
             }
             for arms in[]string{
@@ -278,30 +274,30 @@ func Run(x int32NOOP) int32 {
 }
 Console.WriteLine(Run(1ARGUMENT))
 `.Replace(
-                        "REGION",
-                        region
-                    ).Replace(
-                        "TAIL",
-                        if arms.Contains("text.Length") {
-                            "return 2"
-                        } else {
-                            "return text.Length"
-                        }
-                    ).Replace(
-                        "NOOP",
-                        if inFinally {
-                            ""
-                        } else {
-                            ", noop () -> void"
-                        }
-                    ).Replace(
-                        "ARGUMENT",
-                        if inFinally {
-                            ""
-                        } else {
-                            ", func() { }"
-                        }
-                    )
+                            "REGION",
+                            region
+                        ).Replace(
+                            "TAIL",
+                            if arms.Contains("text.Length") {
+                                "return 2"
+                            } else {
+                                "return text.Length"
+                            }
+                        ).Replace(
+                            "NOOP",
+                            if inFinally {
+                                ""
+                            } else {
+                                ", noop () -> void"
+                            }
+                        ).Replace(
+                            "ARGUMENT",
+                            if inFinally {
+                                ""
+                            } else {
+                                ", func() { }"
+                            }
+                        )
                     yield []object{"switch_${inFinally}_${arms}", source, true}
                     var safe = source.Replace("action = mutate", "action = noop").Replace("\"safe\"", "\"ok\"")
                     if inFinally {
@@ -326,10 +322,9 @@ Console.WriteLine(Run(1ARGUMENT))
                 rejected
             ).Replace("class C {}", "class C {}\nclass T {}")
             return if inType {
-                source.Replace("func Read(", "class Container[T] { shared { func Read(").Replace(
-                    "\nConsole.WriteLine(Read(nil",
-                    "\n} }\nConsole.WriteLine(Container[int32].Read(nil"
-                )
+                source
+                    .Replace("func Read(", "class Container[T] { shared { func Read(")
+                    .Replace("\nConsole.WriteLine(Read(nil", "\n} }\nConsole.WriteLine(Container[int32].Read(nil")
             } else {
                 source.Replace("func Read(", "func Read[T](").Replace("Read(nil", "Read[int32](nil")
             }
@@ -377,21 +372,21 @@ Console.WriteLine(Read())
                 rejected
             )
                 .Replace(
-                "class C {}",
-                "class C {}\nclass Matcher {\n    var Callback () -> void\n    override func Equals(other object?) bool { Callback() return false }\n    override func GetHashCode() int32 -> 0\n}"
-            )
+                    "class C {}",
+                    "class C {}\nclass Matcher {\n    var Callback () -> void\n    override func Equals(other object?) bool { Callback() return false }\n    override func GetHashCode() int32 -> 0\n}"
+                )
                 .Replace(
-                "    if text == nil",
-                "    let target object = Matcher{Callback: clear}\n    " +
-                    (
-                    if inLoop {
-                        "const EntryChars []?char = nil\n        "
-                    } else {
-                        declaration
-                    }
-                ) +
-                    "if text == nil"
-            )
+                    "    if text == nil",
+                    "    let target object = Matcher{Callback: clear}\n    " +
+                        (
+                            if inLoop {
+                                "const EntryChars []?char = nil\n        "
+                            } else {
+                                declaration
+                            }
+                        ) +
+                        "if text == nil"
+                )
         }
 
         private func Loop(body string, rejected bool = false) string -> `import System
@@ -409,43 +404,43 @@ func Read(value object?PARAMETER) int32 {
 }
 Console.WriteLine(Read(nilARGUMENT))
 `.Replace(
-            "READ",
-            if rejected {
-                "let length = text.Length"
-            } else {
-                ""
-            }
-        ).Replace(
-            "BODY",
-            body
-        ).Replace(
-            "PARAMETER",
-            if rejected {
-                ", replacement C"
-            } else {
-                ""
-            }
-        ).Replace(
-            "ARGUMENT",
-            if rejected {
-                ", C()"
-            } else {
-                ""
-            }
-        ).Replace(
-            "COUNT",
-            if rejected {
-                "2"
-            } else {
-                "1"
-            }
-        ).Replace(
-            "RETURN",
-            if rejected {
-                "if i == 1 { return length }"
-            } else {
-                "return text.Length"
-            }
-        )
+                "READ",
+                if rejected {
+                    "let length = text.Length"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "BODY",
+                body
+            ).Replace(
+                "PARAMETER",
+                if rejected {
+                    ", replacement C"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "ARGUMENT",
+                if rejected {
+                    ", C()"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "COUNT",
+                if rejected {
+                    "2"
+                } else {
+                    "1"
+                }
+            ).Replace(
+                "RETURN",
+                if rejected {
+                    "if i == 1 { return length }"
+                } else {
+                    "return text.Length"
+                }
+            )
     }
 }

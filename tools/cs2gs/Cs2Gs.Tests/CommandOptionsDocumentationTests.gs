@@ -17,7 +17,7 @@ import Xunit
 /// `Maintainer` audience serve the repository's own runs, and the page leaves them out.
 class CommandOptionsDocumentationTests {
     shared {
-        private let PageForms[]string = DocumentationOptionTable.FirstColumnCode(
+        private let PageForms []string = DocumentationOptionTable.FirstColumnCode(
             "tooling/cs2gs.md",
             "Useful `migrate` options:"
         )
@@ -71,7 +71,7 @@ class CommandOptionsDocumentationTests {
         try {
             for entry in CommandOptions.Migrate.Entries {
                 for flag in FlagsFor(entry) {
-                    var args[]string
+                    var args []string
                     if entry.ValueKind == OptionValueKind.None {
                         args = []string{"migrate", flag, "--help"}
                     } else {
@@ -170,7 +170,7 @@ class CommandOptionsDocumentationTests {
         }
     }
 
-    private func FlagsFor(entry OptionEntry)[]string -> []string{"--${entry.Name}"}.Concat(
+    private func FlagsFor(entry OptionEntry) []string -> []string{"--${entry.Name}"}.Concat(
         entry.Aliases.Select(
             (alias string) -> if alias.Length == 1 {
                 "-$alias"
@@ -181,7 +181,7 @@ class CommandOptionsDocumentationTests {
     )
         .ToArray()
 
-    private async func RunMainAsync(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+    private async func RunMainAsync(args []string)(ExitCode int32, Stdout string, Stderr string) {
         let originalOut = Console.Out
         let originalError = Console.Error
         using let capturedOut = StringWriter()

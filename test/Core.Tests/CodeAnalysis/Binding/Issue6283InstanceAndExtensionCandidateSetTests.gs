@@ -846,7 +846,7 @@ func Use(h Holder, s string?) {
     }
 
     shared {
-        private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
+        private func ErrorsOf(compilation Compilation) []Diagnostic -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .ToArray()

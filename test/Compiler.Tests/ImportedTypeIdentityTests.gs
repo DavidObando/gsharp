@@ -77,9 +77,9 @@ Console.WriteLine(take(value))`
         let comparerType Type? = typeof(ReferenceResolver).Assembly.GetType(
             "GSharp.Core.CodeAnalysis.Emit.TypeIdentityComparer"
         )
-        let comparer object? = comparerType?.GetField("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(
-            nil
-        )
+        let comparer object? = comparerType
+            ?.GetField("Instance", BindingFlags.Public | BindingFlags.Static)
+            ?.GetValue(nil)
         let dictionary = Dictionary[Type, string](Assert.IsAssignableFrom[IEqualityComparer[Type]](comparer)){
             [left] = "hit"
         }

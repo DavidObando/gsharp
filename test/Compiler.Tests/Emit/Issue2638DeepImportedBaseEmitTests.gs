@@ -122,7 +122,8 @@ func Probe(value Leaf) {
                     (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                         Array.Empty[string]()
                 )
-                    .Where(File.Exists).Select((file string) -> MetadataReference.CreateFromFile(file))
+                    .Where(File.Exists)
+                    .Select((file string) -> MetadataReference.CreateFromFile(file))
                 let compilation = CSharpCompilation.Create(
                     "Issue2638.Library",
                     []SyntaxTree{

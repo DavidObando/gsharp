@@ -53,10 +53,8 @@ class PathMember : IEquatable[PathMember] {
             return ClrMember == nil && otherClrMember == nil
         }
         let clrMember = ClrMember
-        return clrMember.MetadataToken == otherClrMember.MetadataToken && object.ReferenceEquals(
-            clrMember.Module,
-            otherClrMember.Module
-        )
+        return clrMember.MetadataToken == otherClrMember.MetadataToken &&
+            object.ReferenceEquals(clrMember.Module, otherClrMember.Module)
     }
 
     /// ```xmldoc

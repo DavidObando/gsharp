@@ -98,7 +98,7 @@ func Wrong() {
     }
 
     shared {
-        private let ExactFingerprintPrefixes[]string = []string{"0a1d04691fa4", "1ea76fca833c", "1e6c6a1a86da"}
+        private let ExactFingerprintPrefixes []string = []string{"0a1d04691fa4", "1ea76fca833c", "1e6c6a1a86da"}
 
         private func CompileVerifyAndRun(source string, fingerprintContext string) string {
             let directory = Directory.CreateTempSubdirectory("gs_issue2702_").FullName
@@ -115,7 +115,7 @@ func Wrong() {
                 var exitCode int32
                 try {
                     let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                    let Reference = func (name string) string {
+                    let Reference = func(name string) string {
                         return "/reference:" + Path.Combine(runtimeDirectory, name)
                     }
                     exitCode = Program.Main(

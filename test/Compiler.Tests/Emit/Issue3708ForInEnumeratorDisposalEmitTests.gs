@@ -213,7 +213,7 @@ stderr:
     }
 
     private data class MethodBody(
-        Il[]?uint8,
+        Il []?uint8,
         Regions ImmutableArray[ExceptionRegion],
         MethodNamesByToken IReadOnlyDictionary[int32, string]
     ) : IEquatable[MethodBody] { }
@@ -228,10 +228,10 @@ stderr:
                 .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))
                 .Where((type TypeDefinition) -> metadata.GetString(type.Name) == typeName)
                 .SelectMany(
-                func (type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
-                    return type.GetMethods()
-                }
-            )
+                    func(type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                        return type.GetMethods()
+                    }
+                )
                 .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                 .Single((candidate MethodDefinition) -> metadata.GetString(candidate.Name) == methodName)
             let body = pe.GetMethodBody(method.RelativeVirtualAddress)

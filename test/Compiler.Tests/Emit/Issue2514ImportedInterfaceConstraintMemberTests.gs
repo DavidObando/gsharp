@@ -85,8 +85,8 @@ func Main() {
         let readNameParameter = api.GetMethod("ReadName")!!.GetGenericArguments().Single()
         Assert.Contains(
             readNameParameter.GetGenericParameterConstraints(),
-            (constraint Type) -> constraint.IsGenericType && constraint.GetGenericTypeDefinition()
-                .FullName == "Issue2514.Contracts.IContract`1" &&
+            (constraint Type) -> constraint.IsGenericType &&
+                constraint.GetGenericTypeDefinition().FullName == "Issue2514.Contracts.IContract`1" &&
                 constraint.GetGenericArguments()[0] == typeof(string)
         )
         let makeParameter = api.GetMethod("Make")!!.GetGenericArguments().Single()
@@ -395,7 +395,7 @@ namespace Issue2514.Contracts
 }`
 
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 return TrustedPlatformAssemblies().ToArray()
             }
         )
@@ -533,15 +533,14 @@ internal static class Program
 }`
             let outputPath = Path.Combine(directory, "consumer.dll")
             let syntaxTree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest))
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .Concat(
-                []PortableExecutableReference{
-                    MetadataReference.CreateFromFile(gsharpAssembly),
-                    MetadataReference.CreateFromFile(contractsAssembly)
-                }
-            )
+                    []PortableExecutableReference{
+                        MetadataReference.CreateFromFile(gsharpAssembly),
+                        MetadataReference.CreateFromFile(contractsAssembly)
+                    }
+                )
             let compilation = CSharpCompilation.Create(
                 "Issue2514.Consumer",
                 []SyntaxTree{syntaxTree},

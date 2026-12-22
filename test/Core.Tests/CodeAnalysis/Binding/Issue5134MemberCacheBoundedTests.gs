@@ -147,17 +147,17 @@ open class Issue5134MemberCacheBoundedTests {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func PopulateReflectionCachesFromIsolatedMlcWithoutClear()[]WeakReference {
+        private func PopulateReflectionCachesFromIsolatedMlcWithoutClear() []WeakReference {
             let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> string.Equals(
-                    Path.GetDirectoryName(path),
-                    runtimeDir,
-                    StringComparison.OrdinalIgnoreCase
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtimeDir,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
                 .ToArray()
             Assert.NotEmpty(paths)
 
@@ -215,7 +215,7 @@ open class Issue5134MemberCacheBoundedTests {
             }
         }
 
-        private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {
+        private func CollectUntilDead(references []WeakReference, maxAttempts int32) {
             for var attempt = 0; attempt < maxAttempts; attempt++ {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
                 GC.WaitForPendingFinalizers()

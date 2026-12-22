@@ -7,8 +7,8 @@ import System.Linq
 
 shared class QueryExpressionNestedFixture {
     func Run() {
-        let limits[]int32 = []int32{2, 3, 4}
-        let pool[]int32 = []int32{1, 2, 3, 4, 5}
+        let limits []int32 = []int32{2, 3, 4}
+        let pool []int32 = []int32{1, 2, 3, 4, 5}
         // Nested query inside the select projection. Concatenation (not
         // interpolation) is used because the gsc emitter cannot yet emit
         // InterpolatedStringExpression inside lambda bodies (GS9998).

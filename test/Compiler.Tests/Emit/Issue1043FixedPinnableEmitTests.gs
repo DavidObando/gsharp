@@ -103,7 +103,7 @@ run()`
     }
 
     shared {
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -113,7 +113,7 @@ run()`
             "ExpectedNumericType"
         }
 
-        private func CompileAndRun(source string, ilVerifyIgnored[]string) string {
+        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1043_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

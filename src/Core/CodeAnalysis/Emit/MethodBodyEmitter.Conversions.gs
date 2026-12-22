@@ -55,9 +55,8 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(conv.Expression)
             return
         }
-        if NativeProtocolOperations.GetProtocol(conv.Expression.Type) != nil && NativeProtocolOperations.GetProtocol(
-            conv.Type
-        ) is {} targetProtocol {
+        if NativeProtocolOperations.GetProtocol(conv.Expression.Type) != nil &&
+            NativeProtocolOperations.GetProtocol(conv.Type) is {} targetProtocol {
             this.EmitExpression(conv.Expression)
             this.il.OpCode(ILOpCode.Castclass)
             this.il.Token(this.ResolveElementTypeToken(targetProtocol))
@@ -87,11 +86,11 @@ internal partial class MethodBodyEmitter {
             out var targetConstructed
         ) &&
             ChannelTypeSymbol.TryGetChannelShape(
-            conv.Expression.Type,
-            out _,
-            out var sourceDirection,
-            out var sourceConstructed
-        ) {
+                conv.Expression.Type,
+                out _,
+                out var sourceDirection,
+                out var sourceConstructed
+            ) {
             this.EmitExpression(conv.Expression)
             if sourceDirection == targetDirection {
                 if targetConstructed && !sourceConstructed {
@@ -138,15 +137,15 @@ internal partial class MethodBodyEmitter {
             )
             let keepsDelegate = canReuseHandleBacked ||
                 (
-                if targetIsHandleBacked {
-                    MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(
-                        delegateSourceType,
-                        delegateTargetType
-                    )
-                } else {
-                    Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type)
-                }
-            )
+                    if targetIsHandleBacked {
+                        MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(
+                            delegateSourceType,
+                            delegateTargetType
+                        )
+                    } else {
+                        Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type)
+                    }
+                )
             if !keepsDelegate {
                 let checkedCastValid = if targetIsHandleBacked {
                     MethodBodyHandleQueries.CanReuseHandleBackedDelegate(delegateTargetType, delegateSourceType)
@@ -166,8 +165,9 @@ internal partial class MethodBodyEmitter {
             }
             if !(conv.Expression is BoundMethodGroupExpression || conv.Expression is BoundClrMethodGroupExpression) &&
                 (
-                canReuseHandleBacked || Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType)
-            ) {
+                    canReuseHandleBacked ||
+                        Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType)
+                ) {
                 this.EmitExpression(conv.Expression)
                 return
             }
@@ -257,8 +257,8 @@ internal partial class MethodBodyEmitter {
             }
             let invoke = importedDelegateSource.GetMethod("Invoke") ??
                 throw InvalidOperationException(
-                "Delegate type '${importedDelegateSource.FullName}' has no Invoke method."
-            )
+                    "Delegate type '${importedDelegateSource.FullName}' has no Invoke method."
+                )
             let ctor = if this.FunctionTypeRequiresSymbolicDelegate(delegateTargetFn) {
                 this.ResolveFunctionDelegateCtorRef(delegateTargetFn)
             } else {
@@ -276,10 +276,8 @@ internal partial class MethodBodyEmitter {
             )
             return
         }
-        if delegateSourceType is FunctionTypeSymbol sourceFn && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            delegateTargetType,
-            out var targetDelegateClr
-        ) &&
+        if delegateSourceType is FunctionTypeSymbol sourceFn &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(delegateTargetType, out var targetDelegateClr) &&
             ClrTypeUtilities.IsDelegateType(targetDelegateClr) {
             this.EmitFunctionToDelegateConversion(conv.Expression, sourceFn, targetDelegateClr)
             return
@@ -290,10 +288,8 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(conv.Expression)
             return
         }
-        if delegateSourceType is DelegateTypeSymbol{Declaration: nil} refSource && !object.ReferenceEquals(
-            delegateSourceType,
-            delegateTargetType
-        ) &&
+        if delegateSourceType is DelegateTypeSymbol{Declaration: nil} refSource &&
+            !object.ReferenceEquals(delegateSourceType, delegateTargetType) &&
             !MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType) &&
             MethodBodyHandleQueries.IsAnyDelegateType(delegateTargetType) {
             let ctor = if delegateTargetType is DelegateTypeSymbol namedTarget {
@@ -411,34 +407,31 @@ internal partial class MethodBodyEmitter {
             )
             return
         }
-        if to.TryGetStatedNullableUnderlying(out var toValueLiftUnderlying) && NullableLifting.IsValueTypeNullable(
-            to
-        ) &&
+        if to.TryGetStatedNullableUnderlying(out var toValueLiftUnderlying) &&
+            NullableLifting.IsValueTypeNullable(to) &&
             HasNullableLiftStorageIdentity(from, toValueLiftUnderlying) {
             this.il.OpCode(ILOpCode.Newobj)
             this.il.Token(this.ResolveNullableCtorToken(to))
             return
         }
-        if from.TryGetStatedNullableUnderlying(out var fromRefUnderlying) && to.TryGetStatedNullableUnderlying(
-            out var toRefUnderlying
-        ) &&
-            !NullableLifting.IsValueTypeNullable(from) && !NullableLifting.IsValueTypeNullable(to) &&
+        if from.TryGetStatedNullableUnderlying(out var fromRefUnderlying) &&
+            to.TryGetStatedNullableUnderlying(out var toRefUnderlying) &&
+            !NullableLifting.IsValueTypeNullable(from) &&
+            !NullableLifting.IsValueTypeNullable(to) &&
             IsReferenceCompatible(fromRefUnderlying, toRefUnderlying) {
             return
         }
-        if to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) && !NullableLifting.IsValueTypeNullable(
-            to
-        ) &&
+        if to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) &&
+            !NullableLifting.IsValueTypeNullable(to) &&
             !MethodBodyHandleQueries.IsValueType(from) &&
             (
-            Conversion.ClassifyNonStructural(from, toNullableUnderlying).IsIdentity ||
-                IsReferenceCompatible(from, toNullableUnderlying)
-        ) {
+                Conversion.ClassifyNonStructural(from, toNullableUnderlying).IsIdentity ||
+                    IsReferenceCompatible(from, toNullableUnderlying)
+            ) {
             return
         }
-        if from.TryGetStatedNullableUnderlying(out var fromNullableUnderlying) && !NullableLifting.IsValueTypeNullable(
-            from
-        ) &&
+        if from.TryGetStatedNullableUnderlying(out var fromNullableUnderlying) &&
+            !NullableLifting.IsValueTypeNullable(from) &&
             IsReferenceCompatible(fromNullableUnderlying, to) {
             return
         }
@@ -454,7 +447,8 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ceq)
             return
         }
-        if !from.IsStatedNullable && to.TryGetStatedNullableUnderlying(out var toValueWidenUnderlying) &&
+        if !from.IsStatedNullable &&
+            to.TryGetStatedNullableUnderlying(out var toValueWidenUnderlying) &&
             NullableLifting.IsValueTypeNullable(to) &&
             from != toValueWidenUnderlying &&
             TryEmitNumericConversion(from, toValueWidenUnderlying, conv.IsChecked) {
@@ -462,12 +456,10 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.ResolveNullableCtorToken(to))
             return
         }
-        if from.TryGetStatedNullableUnderlying(out var fromValueLiftUnderlying) && NullableLifting.IsValueTypeNullable(
-            from
-        ) &&
-            to.TryGetStatedNullableUnderlying(out var toValueLift2Underlying) && NullableLifting.IsValueTypeNullable(
-            to
-        ) &&
+        if from.TryGetStatedNullableUnderlying(out var fromValueLiftUnderlying) &&
+            NullableLifting.IsValueTypeNullable(from) &&
+            to.TryGetStatedNullableUnderlying(out var toValueLift2Underlying) &&
+            NullableLifting.IsValueTypeNullable(to) &&
             fromValueLiftUnderlying != toValueLift2Underlying {
             this.EmitLiftedNullableConversion(conv, from, fromValueLiftUnderlying, to, toValueLift2Underlying)
             return
@@ -491,12 +483,12 @@ internal partial class MethodBodyEmitter {
         }
         let genericBoxSource TypeParameterSymbol? = from as TypeParameterSymbol ??
             (
-            if from.TryGetStatedNullableUnderlying(out var fromBoxUnderlying) {
-                fromBoxUnderlying as TypeParameterSymbol
-            } else {
-                default(TypeParameterSymbol?)
-            }
-        )
+                if from.TryGetStatedNullableUnderlying(out var fromBoxUnderlying) {
+                    fromBoxUnderlying as TypeParameterSymbol
+                } else {
+                    default(TypeParameterSymbol?)
+                }
+            )
         if genericBoxSource != nil && (MetadataTypeSymbolQueries.IsObjectType(to) || IsInterfaceTargetType(to)) {
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.ResolveElementTypeToken(from))
@@ -505,8 +497,8 @@ internal partial class MethodBodyEmitter {
             } else {
                 to
             }
-            if IsInterfaceTargetType(interfaceTarget) && !Conversion.Classify(genericBoxSource, interfaceTarget)
-                .IsImplicit {
+            if IsInterfaceTargetType(interfaceTarget) &&
+                !Conversion.Classify(genericBoxSource, interfaceTarget).IsImplicit {
                 this.il.OpCode(ILOpCode.Castclass)
                 this.il.Token(this.ResolveElementTypeToken(interfaceTarget))
             }
@@ -520,14 +512,15 @@ internal partial class MethodBodyEmitter {
         }
         if IsExplicitUnboxingSourceType(from) &&
             (
-            to is TypeParameterSymbol ||
-                (to.TryGetStatedNullableUnderlying(out var toTpUnderlying) && toTpUnderlying is TypeParameterSymbol)
-        ) {
+                to is TypeParameterSymbol ||
+                    (to.TryGetStatedNullableUnderlying(out var toTpUnderlying) && toTpUnderlying is TypeParameterSymbol)
+            ) {
             this.il.OpCode(ILOpCode.Unbox_any)
             this.il.Token(this.ResolveElementTypeToken(to))
             return
         }
-        if MetadataTypeSymbolQueries.IsObjectType(from) && !MetadataTypeSymbolQueries.IsObjectType(to) &&
+        if MetadataTypeSymbolQueries.IsObjectType(from) &&
+            !MetadataTypeSymbolQueries.IsObjectType(to) &&
             !(to is TypeParameterSymbol) &&
             !MethodBodyHandleQueries.IsValueType(to) {
             this.il.OpCode(ILOpCode.Castclass)
@@ -535,11 +528,8 @@ internal partial class MethodBodyEmitter {
             return
         }
         if MetadataTypeSymbolQueries.HasFullName(from, "System.Linq.Expressions.LambdaExpression") &&
-            MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(to, out var toGenericDefName) && string.Equals(
-            toGenericDefName,
-            "System.Linq.Expressions.Expression`1",
-            StringComparison.Ordinal
-        ) {
+            MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(to, out var toGenericDefName) &&
+            string.Equals(toGenericDefName, "System.Linq.Expressions.Expression`1", StringComparison.Ordinal) {
             this.il.OpCode(ILOpCode.Castclass)
             this.il.Token(this.ResolveElementTypeToken(to))
             return
@@ -625,39 +615,33 @@ internal partial class MethodBodyEmitter {
                 MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(to)
         ) &&
             MethodBodyHandleQueries.TryResolveHandleBackedConversionOperator(
-            from,
-            to,
-            allowExplicit: true,
-            this.outer.emitCtx.ImportContext,
-            out var mdConvMethod,
-            out var mdConvOwner
-        ) {
+                from,
+                to,
+                allowExplicit: true,
+                this.outer.emitCtx.ImportContext,
+                out var mdConvMethod,
+                out var mdConvOwner
+            ) {
             this.il.OpCode(ILOpCode.Call)
             this.il.Token(this.GetMetadataTokenResolverFor(mdConvOwner).ResolveMethodToken(mdConvMethod, mdConvOwner))
             return
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out _) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            to,
-            out var toUserConvClr
-        ) &&
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out _) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toUserConvClr) &&
             ClrOperatorResolution.TryResolveConversion(
-            NullableLifting.GetEffectiveClrType(from),
-            toUserConvClr,
-            allowExplicit: true,
-            out var userConvMethod,
-            out _
-        ) {
+                NullableLifting.GetEffectiveClrType(from),
+                toUserConvClr,
+                allowExplicit: true,
+                out var userConvMethod,
+                out _
+            ) {
             this.il.OpCode(ILOpCode.Call)
             this.il.Token(this.outer.memberRefs.GetMethodReference(userConvMethod))
             return
         }
         // Issue #1441: `string(charArray)` materialises through `System.String(char[])`.
-        if MethodBodyHandleQueries.IsStringType(to) && MethodBodyHandleQueries.TryGetArrayShape(
-            from,
-            out var fromArrayElem,
-            out _,
-            out var fromArrayIsVector
-        ) &&
+        if MethodBodyHandleQueries.IsStringType(to) &&
+            MethodBodyHandleQueries.TryGetArrayShape(from, out var fromArrayElem, out _, out var fromArrayIsVector) &&
             fromArrayIsVector &&
             MethodBodyHandleQueries.IsCharType(fromArrayElem) {
             if (
@@ -665,11 +649,11 @@ internal partial class MethodBodyEmitter {
                     MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(from)
             ) &&
                 MethodBodyHandleQueries.TryFindMetadataStringCharArrayCtor(
-                to,
-                from,
-                out var mdStringCtor,
-                out var mdStringOwner
-            ) {
+                    to,
+                    from,
+                    out var mdStringCtor,
+                    out var mdStringOwner
+                ) {
                 this.il.OpCode(ILOpCode.Newobj)
                 this.il.Token(
                     this.GetMetadataTokenResolverFor(mdStringOwner).ResolveConstructorToken(mdStringCtor, mdStringOwner)
@@ -701,11 +685,9 @@ internal partial class MethodBodyEmitter {
         // `ClrType`-keyed arm can fire. Emitting nothing keeps the value —
         // and therefore its real `.Length` — unchanged, which is what the
         // spec says the cast does.
-        if from is ArrayTypeSymbol fromFixedArrayCast && to is ArrayTypeSymbol toFixedArrayCast && Conversion.Classify(
-            fromFixedArrayCast.ElementType,
-            toFixedArrayCast.ElementType
-        )
-            .IsIdentity {
+        if from is ArrayTypeSymbol fromFixedArrayCast &&
+            to is ArrayTypeSymbol toFixedArrayCast &&
+            Conversion.Classify(fromFixedArrayCast.ElementType, toFixedArrayCast.ElementType).IsIdentity {
             return
         }
         // Issue #4011: `map[K, V]` at one of the interfaces its
@@ -772,13 +754,13 @@ internal partial class MethodBodyEmitter {
                     MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(toUnderlying)
             ) &&
                 MethodBodyHandleQueries.TryResolveHandleBackedConversionOperator(
-                fromUnderlying,
-                toUnderlying,
-                allowExplicit: false,
-                this.outer.emitCtx.ImportContext,
-                out var mdConv,
-                out var mdOwner
-            ) {
+                    fromUnderlying,
+                    toUnderlying,
+                    allowExplicit: false,
+                    this.outer.emitCtx.ImportContext,
+                    out var mdConv,
+                    out var mdOwner
+                ) {
                 this.il.OpCode(ILOpCode.Call)
                 this.il.Token(this.GetMetadataTokenResolverFor(mdOwner).ResolveMethodToken(mdConv, mdOwner))
             } else {
@@ -946,10 +928,8 @@ internal partial class MethodBodyEmitter {
         // To decimal: every numeric source has either an `op_Implicit`
         // (integrals, char) or an `op_Explicit` (float, double).
         if to.IsSameAs(typeof(decimal)) {
-            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{from}) ?? typeof(decimal).GetMethod(
-                "op_Explicit",
-                []Type{from}
-            )
+            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{from}) ??
+                typeof(decimal).GetMethod("op_Explicit", []Type{from})
             if op == nil {
                 return false
             }
@@ -967,7 +947,9 @@ internal partial class MethodBodyEmitter {
             // iterating the operator overloads ourselves.
             var op MethodInfo? = nil
             for m in typeof(decimal).GetMethods() {
-                if m.Name == "op_Explicit" && m.ReturnType.IsSameAs(to) && m.GetParameters().Length == 1 &&
+                if m.Name == "op_Explicit" &&
+                    m.ReturnType.IsSameAs(to) &&
+                    m.GetParameters().Length == 1 &&
                     m.GetParameters()[0].ParameterType.IsSameAs(typeof(decimal)) {
                     op = m
                     break
@@ -1091,7 +1073,8 @@ internal partial class MethodBodyEmitter {
         let effectiveFrom = fromUnderlying ?? from
         let effectiveTo = toUnderlying ?? to
         if MethodBodyHandleQueries.TryGetNumericSpecialType(effectiveFrom, out var fromNum) &&
-            MethodBodyHandleQueries.TryGetNumericSpecialType(effectiveTo, out var toNum) && fromNum == toNum {
+            MethodBodyHandleQueries.TryGetNumericSpecialType(effectiveTo, out var toNum) &&
+            fromNum == toNum {
             return true
         }
         return TryEmitNumericConversion(effectiveFrom, effectiveTo, isChecked)
@@ -1164,8 +1147,9 @@ internal partial class MethodBodyEmitter {
     private func EmitTypeParameterConstruction(node BoundTypeParameterConstructionExpression) {
         var openCreateInstance MethodInfo? = nil
         for method in typeof(Activator).GetMethods(BindingFlags.Public | BindingFlags.Static) {
-            if method.Name == "CreateInstance" && method.IsGenericMethodDefinition && method.GetGenericArguments()
-                .Length == 1 &&
+            if method.Name == "CreateInstance" &&
+                method.IsGenericMethodDefinition &&
+                method.GetGenericArguments().Length == 1 &&
                 method.GetParameters().Length == 0 {
                 openCreateInstance = method
                 break
@@ -1187,10 +1171,8 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitClrConversionCall(conv BoundClrConversionCallExpression) {
-        if conv.IsLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-            conv.Source.Type,
-            out var liftedSourceUnderlying
-        ) &&
+        if conv.IsLifted &&
+            ConversionMetadataHelpers.TryGetValueNullableUnderlying(conv.Source.Type, out var liftedSourceUnderlying) &&
             conv.Type.TryGetStatedNullableUnderlying(out var liftedTargetUnderlying) {
             let sourceNullable = if conv.Source.Type.IsStatedNullable {
                 conv.Source.Type
@@ -1285,11 +1267,8 @@ internal partial class MethodBodyEmitter {
             UnwrapNullable(conversion.Type)
         )
         this.il.Token(
-            if NativeSliceTypes.IsDefinition(conversionMethod.DeclaringType, out _) && NativeSliceTypes.TryGetElement(
-                nativeOwner,
-                out _,
-                out _
-            ) {
+            if NativeSliceTypes.IsDefinition(conversionMethod.DeclaringType, out _) &&
+                NativeSliceTypes.TryGetElement(nativeOwner, out _, out _) {
                 this.outer.memberRefs.GetMethodEntityHandle(conversionMethod, nativeOwner)
             } else {
                 (
@@ -1299,10 +1278,10 @@ internal partial class MethodBodyEmitter {
                             .outer
                             .memberRefs
                             .GetMethodEntityHandle(
-                            conversionMethod,
-                            default(ImmutableArray[TypeSymbol?]),
-                            symbolicOwner
-                        )
+                                conversionMethod,
+                                default(ImmutableArray[TypeSymbol?]),
+                                symbolicOwner
+                            )
                     } else {
                         this.outer.memberRefs.GetMethodReference(conversionMethod)
                     }
@@ -1324,10 +1303,9 @@ internal partial class MethodBodyEmitter {
 
     shared {
         private func HasNullableLiftStorageIdentity(from TypeSymbol, to TypeSymbol) bool -> Conversion
-            .ClassifyNonStructural(from, to).IsIdentity || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-            from,
-            to
-        ) ||
+            .ClassifyNonStructural(from, to)
+            .IsIdentity ||
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) ||
             IsRepresentationPreservingPlatformWidening(from, to)
 
         // Metadata-only widening must not remove a runtime nil check or change Nullable<V> or boxing storage.
@@ -1338,7 +1316,8 @@ internal partial class MethodBodyEmitter {
             MethodBodyHandleQueries.IsValueType(from.StripReferenceNullability(deep: false)) ==
         MethodBodyHandleQueries.IsValueType(to.StripReferenceNullability(deep: false)) &&
             from.IsValueTypeNullable == to.IsValueTypeNullable &&
-            Conversion.TryRelatePlatformContainer(from, to, out var isImplicit, out _) && isImplicit
+            Conversion.TryRelatePlatformContainer(from, to, out var isImplicit, out _) &&
+            isImplicit
 
         /// ADR-0174 D2: `chan[T]` to `in`/`out chan[T]` is a real
         /// conversion — `get_Reader` / `get_Writer` — even when the two
@@ -1419,10 +1398,8 @@ internal partial class MethodBodyEmitter {
             if declaring == nil {
                 return false
             }
-            if candidate is ImportedTypeSymbol{OpenDefinition: {} sourceOpen} imported && ClrTypeUtilities.AreSame(
-                sourceOpen,
-                declaring
-            ) {
+            if candidate is ImportedTypeSymbol{OpenDefinition: {} sourceOpen} imported &&
+                ClrTypeUtilities.AreSame(sourceOpen, declaring) {
                 ownerTypeArguments = imported.TypeArguments
                 return true
             }
@@ -1452,18 +1429,21 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             let mappedParameter = UnwrapNullable(
-                MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameters[0], openDefinition, ownerTypeArguments)
+                MemberLookup
+                    .GetClrOpenParameterPointeeTypeSymbol(parameters[0], openDefinition, ownerTypeArguments)
                     .StripToBareShape()
             )
             let mappedReturn = UnwrapNullable(
-                MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, openDefinition, ownerTypeArguments)
+                MemberLookup
+                    .GetClrOpenMethodReturnTypeSymbol(openMethod, openDefinition, ownerTypeArguments)
                     .StripToBareShape()
             )
             return ConversionClassifier.IsSameSymbolicType(mappedParameter, source) &&
                 ConversionClassifier.IsSameSymbolicType(mappedReturn, target)
         }
 
-        private func UnwrapNullable(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
+        private func UnwrapNullable(type TypeSymbol) TypeSymbol -> type
+            .UnwrapAnyNullabilityAndAnnotation()
             .StripReferenceNullability(deep: false)
 
         internal func HasMatchingSymbolicConversionOwner(method MethodInfo, source TypeSymbol, target TypeSymbol) bool {
@@ -1512,9 +1492,9 @@ internal partial class MethodBodyEmitter {
                 !MatchesOpenDeclaringType(owner, declaring, out var ownerTypeArguments) ||
                 ownerTypeArguments.IsDefaultOrEmpty ||
                 (
-                method.DeclaringType is not{IsGenericTypeDefinition: true} &&
-                    !ConversionClassifier.NeedsSymbolicConversion(owner)
-            ) {
+                    method.DeclaringType is not{IsGenericTypeDefinition: true} &&
+                        !ConversionClassifier.NeedsSymbolicConversion(owner)
+                ) {
                 return false
             }
             if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(declaring, method) is not{} openMethod {

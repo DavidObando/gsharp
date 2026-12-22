@@ -61,9 +61,9 @@ partial class CSharpToGSharpTranslator {
         /// @returns True when the expression was translated as a snippet.
         private func TryTranslateAnalyzerSnippet(expression ExpressionSyntax?, out translated GExpression?) bool {
             translated = nil
-            if !this.InAnalyzerApiMode || this.context.TranslateAnalyzerSnippet == nil || !this.IsAnalyzerSnippetSource(
-                expression
-            ) {
+            if !this.InAnalyzerApiMode ||
+                this.context.TranslateAnalyzerSnippet == nil ||
+                !this.IsAnalyzerSnippetSource(expression) {
                 return false
             }
             let constant = this.context.SemanticModel.GetConstantValue(expression!!)

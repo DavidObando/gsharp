@@ -37,16 +37,16 @@ internal shared class IlVerifyStaticInterfaceRule {
             let methods = reader
                 .MethodDefinitions
                 .Where(
-                (handle MethodDefinitionHandle) -> {
-                    let method = reader.GetMethodDefinition(handle)
-                    return IlVerifyFilterInFinallyRule.NameMatches(
-                        typeName,
-                        IlVerifyFilterInFinallyRule.GetTypeName(reader, method.GetDeclaringType())
-                    ) &&
-                        IlVerifyFilterInFinallyRule.NameMatches(methodName, reader.GetString(method.Name)) &&
-                        IlVerifyFilterInFinallyRule.GetParameterCount(reader, method) == parameterCount
-                }
-            )
+                    (handle MethodDefinitionHandle) -> {
+                        let method = reader.GetMethodDefinition(handle)
+                        return IlVerifyFilterInFinallyRule.NameMatches(
+                            typeName,
+                            IlVerifyFilterInFinallyRule.GetTypeName(reader, method.GetDeclaringType())
+                        ) &&
+                            IlVerifyFilterInFinallyRule.NameMatches(methodName, reader.GetString(method.Name)) &&
+                            IlVerifyFilterInFinallyRule.GetParameterCount(reader, method) == parameterCount
+                    }
+                )
                 .ToArray()
             // ILVerify's rendered identity cannot distinguish same-arity overloads.
 
@@ -67,12 +67,12 @@ internal shared class IlVerifyStaticInterfaceRule {
             if instructions.Length == 0 ||
                 instructions[instructions.Length - 1].OpCode != OpCodes.Ret ||
                 instructions.Take(instructions.Length - 1).Any(
-                (i IlInstruction) -> {
-                    let flow = i.OpCode.FlowControl
-                    return i.OpCode == OpCodes.Jmp ||
-                        (flow != FlowControl.Next && flow != FlowControl.Call && flow != FlowControl.Meta)
-                }
-            ) {
+                    (i IlInstruction) -> {
+                        let flow = i.OpCode.FlowControl
+                        return i.OpCode == OpCodes.Jmp ||
+                            (flow != FlowControl.Next && flow != FlowControl.Call && flow != FlowControl.Meta)
+                    }
+                ) {
                 return false
             }
             let callIndex = Array.FindIndex(instructions, (i IlInstruction) -> i.Offset == offset)
@@ -96,7 +96,8 @@ internal shared class IlVerifyStaticInterfaceRule {
             var signature = reader.GetBlobReader(slot.Signature)
             let flags = MethodAttributes.Static | MethodAttributes.Virtual
             // Default static, nongeneric signatures have an all-zero header.
-            if slot.GetGenericParameters().Count != 0 || slotType.GetGenericParameters().Count != 0 ||
+            if slot.GetGenericParameters().Count != 0 ||
+                slotType.GetGenericParameters().Count != 0 ||
                 signature.ReadSignatureHeader().RawValue != uint8(0) ||
                 (slot.Attributes & flags) != flags ||
                 (code == "CallAbstract" && (slot.Attributes & MethodAttributes.Abstract) == 0) ||

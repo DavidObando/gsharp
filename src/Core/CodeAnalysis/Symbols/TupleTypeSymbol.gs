@@ -234,9 +234,9 @@ class TupleTypeSymbol : TypeSymbol {
         /// or `object?` otherwise, before storage or a runtime receiver is materialized.
         internal func ResolveNilElements(type TypeSymbol, targetType TypeSymbol? = nil) TypeSymbol {
             if type == TypeSymbol.Null {
-                return if targetType != nil && targetType != TypeSymbol.Error && !TypeSymbol.ContainsNullLiteralType(
-                    targetType
-                ) &&
+                return if targetType != nil &&
+                    targetType != TypeSymbol.Error &&
+                    !TypeSymbol.ContainsNullLiteralType(targetType) &&
                     Conversion.Classify(TypeSymbol.Null, targetType).IsImplicit {
                     targetType
                 } else {
@@ -246,9 +246,8 @@ class TupleTypeSymbol : TypeSymbol {
             if type.TryGetStatedNullableUnderlying(out var innerType) &&
                 innerType is TupleTypeSymbol innerTuple &&
                 innerTuple.HasNilElement {
-                let innerTarget = if targetType != nil && targetType.TryGetStatedNullableUnderlying(
-                    out var targetUnderlying
-                ) {
+                let innerTarget = if targetType != nil &&
+                    targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
                     targetUnderlying
                 } else {
                     targetType
@@ -367,7 +366,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// keeps the previous host construction exactly.
         /// @param elementTypes The element CLR types, in order.
         /// @returns The closed CLR type.
-        internal func BuildClrType(elementTypes[]Type) Type? -> BuildClrType(elementTypes, [elementTypes.Length]bool)
+        internal func BuildClrType(elementTypes []Type) Type? -> BuildClrType(elementTypes, [elementTypes.Length]bool)
 
         /// Issue #4591: (cref:BuildClrType(Type[])) with nullable value-type
         /// elements passed as their UNDERLYING type plus a flag. A pre-built
@@ -378,7 +377,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// @param elementTypes The element CLR types, nullable value types unwrapped.
         /// @param liftToNullable Per element, whether to wrap it in `Nullable<>`.
         /// @returns The closed CLR type.
-        internal func BuildClrType(elementTypes[]Type, liftToNullable[]bool) Type? {
+        internal func BuildClrType(elementTypes []Type, liftToNullable []bool) Type? {
             let hostObject = typeof(object)
             let contextObject = ResolveLoadContextObject(elementTypes)
             if !object.ReferenceEquals(contextObject, hostObject) &&
@@ -406,7 +405,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// @param liftToNullable Per element, whether to wrap it in `Nullable<>`.
         /// @param contextObject The context's `System.Object`.
         /// @returns The closed CLR type, or `null` when the context cannot build it.
-        private func TryBuildClrTypeInContext(elementTypes[]Type, liftToNullable[]bool, contextObject Type) Type? {
+        private func TryBuildClrTypeInContext(elementTypes []Type, liftToNullable []bool, contextObject Type) Type? {
             try {
                 let arguments = [elementTypes.Length]Type
                 for var i = 0; i < elementTypes.Length; i++ {
@@ -490,7 +489,7 @@ class TupleTypeSymbol : TypeSymbol {
             return BuildClrType(clrTypes, liftToNullable)
         }
 
-        private func BuildClrType(elementTypes[]Type, start int32, count int32, contextObject Type) Type? {
+        private func BuildClrType(elementTypes []Type, start int32, count int32, contextObject Type) Type? {
             if count <= 7 {
                 return GetOpenClrType(count, contextObject)?.MakeGenericType(elementTypes[start .. (start + count)])
             }
@@ -519,7 +518,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// in the context.
         /// @param elementTypes The element CLR types.
         /// @returns The proven context's `System.Object`, otherwise the host `typeof(object)`.
-        private func ResolveLoadContextObject(elementTypes[]Type) Type {
+        private func ResolveLoadContextObject(elementTypes []Type) Type {
             let hostObject = typeof(object)
             let contextObjects = List[Type]()
             for element in elementTypes {

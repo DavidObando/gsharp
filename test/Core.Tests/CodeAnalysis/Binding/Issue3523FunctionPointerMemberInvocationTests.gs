@@ -176,21 +176,23 @@ unsafe func invokeStatic() int32 {
         let invocations = CollectInvocations(BindWithoutErrors(source))
         Assert.Equal(2, invocations.Count)
         let property = Assert.IsType[BoundPropertyAccessExpression](
-            invocations.Single(
-                (
-                    invocation BoundFunctionPointerInvocationExpression
-                ) -> invocation.Pointer is BoundPropertyAccessExpression
-            )
+            invocations
+                .Single(
+                    (
+                        invocation BoundFunctionPointerInvocationExpression
+                    ) -> invocation.Pointer is BoundPropertyAccessExpression
+                )
                 .Pointer
         )
         Assert.Null(property.StructType)
         Assert.IsType[InterfaceSymbol](property.Receiver?.Type)
         let field = Assert.IsType[BoundFieldAccessExpression](
-            invocations.Single(
-                (
-                    invocation BoundFunctionPointerInvocationExpression
-                ) -> invocation.Pointer is BoundFieldAccessExpression
-            )
+            invocations
+                .Single(
+                    (
+                        invocation BoundFunctionPointerInvocationExpression
+                    ) -> invocation.Pointer is BoundFieldAccessExpression
+                )
                 .Pointer
         )
         Assert.Equal("IStaticDispatch", field.InterfaceType?.Name)
@@ -413,9 +415,9 @@ func read(box IDerivedBox[int32], smart SmartBox) {
         let genericProperties = collector
             .Properties
             .Where(
-            (access BoundPropertyAccessExpression) -> access.Property.Name == "Value" &&
-                access.Receiver?.Type is InterfaceSymbol
-        )
+                (access BoundPropertyAccessExpression) -> access.Property.Name == "Value" &&
+                    access.Receiver?.Type is InterfaceSymbol
+            )
             .ToArray()
         Assert.Equal(2, genericProperties.Length)
         Assert.All(
@@ -899,7 +901,7 @@ class Derived : Base {
             return program
         }
 
-        private func GetErrors(source string)[]Diagnostic {
+        private func GetErrors(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
             let program = compilation.BoundProgram
@@ -909,12 +911,12 @@ class Derived : Base {
                 .Concat(program.Diagnostics)
                 .Where((diagnostic Diagnostic) -> diagnostic.IsError)
                 .GroupBy(
-                (diagnostic Diagnostic) -> AnonymousType3_14238997B8C7C6A2(
-                    diagnostic.Id,
-                    diagnostic.Location.Span.Start,
-                    diagnostic.Location.Span.Length
+                    (diagnostic Diagnostic) -> AnonymousType3_14238997B8C7C6A2(
+                        diagnostic.Id,
+                        diagnostic.Location.Span.Start,
+                        diagnostic.Location.Span.Length
+                    )
                 )
-            )
                 .Select((group IGrouping[AnonymousType3_14238997B8C7C6A2, Diagnostic]) -> group.First())
                 .OrderBy((diagnostic Diagnostic) -> diagnostic.Location.Span.Start)
                 .ToArray()

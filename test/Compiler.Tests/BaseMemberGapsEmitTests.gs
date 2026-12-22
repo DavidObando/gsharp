@@ -36,7 +36,7 @@ open class BaseMemberGapsEmitTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func BaseMemberShape_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func BaseMemberShape_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_basegaps_").FullName
         try {
             let (exit, stdout, stderr) = Compile(tempDir, name, source)

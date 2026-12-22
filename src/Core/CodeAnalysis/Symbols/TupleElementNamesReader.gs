@@ -116,9 +116,8 @@ shared class TupleElementNamesReader {
                 PlatformTypeSymbol.Get(applied)
             }
         }
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
-            out var annotatedFlags
-        ) {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            type.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
             let applied = Apply(annotatedBase, names, &position, layoutType)
             return if object.ReferenceEquals(applied, annotatedBase) {
                 type
@@ -256,10 +255,8 @@ shared class TupleElementNamesReader {
                     }
                     let key = Apply(map_.KeyType, names, &position, keyLayout)
                     let value = Apply(map_.ValueType, names, &position, valueLayout)
-                    return if object.ReferenceEquals(key, map_.KeyType) && object.ReferenceEquals(
-                        value,
-                        map_.ValueType
-                    ) {
+                    return if object.ReferenceEquals(key, map_.KeyType) &&
+                        object.ReferenceEquals(value, map_.ValueType) {
                         type
                     } else {
                         cast[TypeSymbol](MapTypeSymbol.Get(key, value))
@@ -578,13 +575,13 @@ shared class TupleElementNamesReader {
         }
         return clrArguments.Length != 8 ||
             TryCollectValueTupleElements(
-            TypeSymbol.FromClrTypeWithoutNullability(clrArguments[7], NullabilityFreeReason.TypeStructure),
-            elementTypes,
-            allowSingleElementRest: true
-        )
+                TypeSymbol.FromClrTypeWithoutNullability(clrArguments[7], NullabilityFreeReason.TypeStructure),
+                elementTypes,
+                allowSingleElementRest: true
+            )
     }
 
-    private func TryGetGenericArguments(type Type?)[]?Type {
+    private func TryGetGenericArguments(type Type?) []?Type {
         if type == nil || !type.IsGenericType {
             return nil
         }
@@ -598,7 +595,7 @@ shared class TupleElementNamesReader {
         }
     }
 
-    private func TryGetTupleElementLayouts(layoutType Type?, arity int32)[]?Type {
+    private func TryGetTupleElementLayouts(layoutType Type?, arity int32) []?Type {
         if layoutType == nil || !layoutType.IsGenericType || arity <= 0 {
             return nil
         }

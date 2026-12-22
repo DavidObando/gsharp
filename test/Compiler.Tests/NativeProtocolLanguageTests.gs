@@ -665,12 +665,12 @@ Console.WriteLine(holder != nil)
         let property = "public prop Value P? { get; set; }"
         let source = "public protocol P {}\npublic class Holder { " +
             (
-            if staticStorage {
-                "shared { " + property + " }"
-            } else {
-                property
-            }
-        ) +
+                if staticStorage {
+                    "shared { " + property + " }"
+                } else {
+                    property
+                }
+            ) +
             " }"
         let (code, output) = fixture.TryCompile(source, "AutoStorage", executable: false)
         Assert.NotEqual(0, code)
@@ -999,9 +999,8 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
         let constructor = reader.MemberReferences.Single(
             (handle MemberReferenceHandle) -> {
                 let member = reader.GetMemberReference(handle)
-                return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                    reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
-                ) ==
+                return member.Parent.Kind == HandleKind.TypeReference &&
+                    reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
                 "ObsoleteAttribute" && reader.GetString(member.Name) == ".ctor"
             }
         )
@@ -1010,13 +1009,13 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
             .PEHeaders
             .SectionHeaders
             .Single(
-            (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-        )
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
         let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
         Assert.Equal(6, rowSize)
-        let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-            TableIndex.MemberRef
-        ) +
+        let offset = section.PointerToRawData +
+            rva - section.VirtualAddress +
+            reader.GetTableMetadataOffset(TableIndex.MemberRef) +
             (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
         let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1
         bytes[offset] = uint8(parent & 255)
@@ -1313,20 +1312,20 @@ func Main() {
                 executable: true,
                 "/r:" +
                     (
-                    if reference {
-                        contractRef
-                    } else {
-                        contract
-                    }
-                ),
+                        if reference {
+                            contractRef
+                        } else {
+                            contract
+                        }
+                    ),
                 "/r:" +
                     (
-                    if reference {
-                        producerRef
-                    } else {
-                        producer
-                    }
-                )
+                        if reference {
+                            producerRef
+                        } else {
+                            producer
+                        }
+                    )
             )
             IlVerifier.Verify(caller, []string{contract, producer})
             Assert.Equal("17\nFalse\nABC\nabc\n", fixture.Run(caller))
@@ -2165,9 +2164,8 @@ True
                 continue
             }
             let type = reader.GetTypeReference(cast[TypeReferenceHandle](constructor.Parent))
-            if reader.GetString(type.Namespace) != "System.Reflection" || reader.GetString(
-                type.Name
-            ) != "AssemblyMetadataAttribute" {
+            if reader.GetString(type.Namespace) != "System.Reflection" ||
+                reader.GetString(type.Name) != "AssemblyMetadataAttribute" {
                 continue
             }
             var blob = reader.GetBlobReader(attribute.Value)

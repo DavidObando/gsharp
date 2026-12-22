@@ -17,12 +17,8 @@ import System.Reflection
 
 internal partial class ExpressionBinder {
     private func BindBufferAwareCallExpression(syntax CallExpressionSyntax) BoundExpression {
-        if syntax.Identifier.Text == "managed" && binderCtx.CanUseIntrinsicAlias(
-            $scope,
-            syntax.Identifier,
-            getCurrentFunction(),
-            expression: true
-        ) {
+        if syntax.Identifier.Text == "managed" &&
+            binderCtx.CanUseIntrinsicAlias($scope, syntax.Identifier, getCurrentFunction(), expression: true) {
             return BindManagedReference(syntax)
         }
         if syntax.ReadOnlyManagedModifier != nil {
@@ -115,13 +111,9 @@ internal partial class ExpressionBinder {
             Identifier: {} identifier
         } type &&
             (
-            (identifier.Text is "slice" or "array") && !binderCtx.CanUseNativeBufferAlias(
-                $scope,
-                identifier,
-                getCurrentFunction(),
-                expression: true
-            )
-        ) {
+                (identifier.Text is "slice" or "array") &&
+                    !binderCtx.CanUseNativeBufferAlias($scope, identifier, getCurrentFunction(), expression: true)
+            ) {
             let ordinary = CallExpressionSyntax(
                 syntax.SyntaxTree,
                 identifier,
@@ -220,27 +212,24 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         syntax SyntaxNode
     ) bool {
-        if container == nil || !((name == "FromArray" || name == "TryFromMemory")) || !NativeSliceTypes.TryGetElement(
-            container.SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
-                container.ClassType,
-                NullabilityFreeReason.TypeStructure
-            ),
-            out var targetElement,
-            out _
-        ) {
+        if container == nil ||
+            !((name == "FromArray" || name == "TryFromMemory")) ||
+            !NativeSliceTypes.TryGetElement(
+                container.SymbolicReceiver ??
+                    TypeSymbol.FromClrTypeWithoutNullability(container.ClassType, NullabilityFreeReason.TypeStructure),
+                out var targetElement,
+                out _
+            ) {
             return true
         }
         for argument in arguments {
             var sourceElement TypeSymbol? = GetArraySliceElementType(argument.Type)
-            if name == "TryFromMemory" && BindingAuxHandleQueries.TryGetCoreMemoryElementType(
-                argument.Type,
-                out var memoryElement
-            ) {
+            if name == "TryFromMemory" &&
+                BindingAuxHandleQueries.TryGetCoreMemoryElementType(argument.Type, out var memoryElement) {
                 sourceElement = memoryElement
             }
-            if sourceElement != nil && !NullableFlagsBuilder.Build(sourceElement).SequenceEqual(
-                NullableFlagsBuilder.Build(targetElement)
-            ) {
+            if sourceElement != nil &&
+                !NullableFlagsBuilder.Build(sourceElement).SequenceEqual(NullableFlagsBuilder.Build(targetElement)) {
                 Diagnostics.ReportNativeSliceType(
                     argument.Syntax?.Location ?? syntax.Location,
                     "sharing storage cannot change element nullability"
@@ -316,9 +305,9 @@ internal partial class ExpressionBinder {
             var index = originalIndex
             if MemberLookupHandleQueries.IsWellKnownSystemRange(index.Type) {
                 ApplySubExpressionNarrowingEffects(syntax, index)
-                let method = clrType.GetMethods().Single(
-                    (m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 1
-                )
+                let method = clrType
+                    .GetMethods()
+                    .Single((m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 1)
                 return BoundBlockExpression(
                     syntax,
                     statements.ToImmutable(),
@@ -338,14 +327,15 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(syntax, index)
             arguments = ImmutableArray.Create(index)
             indexer = clrType.GetProperties().Single(
-                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters && ClrTypeUtilities.AreSame(
-                    parameters[0].ParameterType,
-                    if isIndex {
-                        typeof(Index)
-                    } else {
-                        typeof(int32)
-                    }
-                )
+                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} parameters &&
+                    ClrTypeUtilities.AreSame(
+                        parameters[0].ParameterType,
+                        if isIndex {
+                            typeof(Index)
+                        } else {
+                            typeof(int32)
+                        }
+                    )
             )
             let pointerWithIndex = BoundClrIndexExpression(
                 syntax,
@@ -571,9 +561,9 @@ internal partial class ExpressionBinder {
             // ADR-0187: a saved `System.Index` bound (`s[i..j]`, `s[(^2)..]`)
             // resolves through the runtime's Range overload, exactly like a
             // saved `System.Range` index.
-            let rangeMethod = clrType.GetMethods().Single(
-                (m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 1
-            )
+            let rangeMethod = clrType
+                .GetMethods()
+                .Single((m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 1)
             call = BoundImportedInstanceCallExpression(
                 $range,
                 receiver,
@@ -585,9 +575,9 @@ internal partial class ExpressionBinder {
         }
         let lower = lowerBound?.Value ?? BoundLiteralExpression(nil, 0)
         let upper = upperBound?.Value ?? length
-        let method = clrType.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 4
-        )
+        let method = clrType
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 4)
         call = BoundImportedInstanceCallExpression(
             $range,
             receiver,

@@ -252,19 +252,19 @@ public class LocalFunctionHoistTranslationTests
                                 originalType.Members.Where(
                                     (member MemberDeclarationSyntax) -> member is MethodDeclarationSyntax method &&
                                         (
-                                        method.Identifier.ValueText is "FindRepoRoot" or
-                                            "FindRepoRootAbove" or
-                                            "ResolveConfiguredSourceRoot"
-                                    ) ||
+                                            method.Identifier.ValueText is "FindRepoRoot" or
+                                                "FindRepoRootAbove" or
+                                                "ResolveConfiguredSourceRoot"
+                                        ) ||
                                         member is FieldDeclarationSyntax field &&
                                         field
-                                        .Declaration
-                                        .Variables
-                                        .Any(
-                                        (variable VariableDeclaratorSyntax) -> variable
-                                            .Identifier
-                                            .ValueText == "SourceRootEnvironmentVariable"
-                                    )
+                                            .Declaration
+                                            .Variables
+                                            .Any(
+                                                (variable VariableDeclaratorSyntax) -> variable
+                                                    .Identifier
+                                                    .ValueText == "SourceRootEnvironmentVariable"
+                                            )
                                 )
                             )
                         )

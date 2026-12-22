@@ -87,10 +87,8 @@ public static class Repro
         Assert.Contains(".Distinct().Min()", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected default --via-sdk compile to preserve source enum identity through Min. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected default --via-sdk compile to preserve source enum identity through Min. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

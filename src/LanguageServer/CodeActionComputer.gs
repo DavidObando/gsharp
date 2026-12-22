@@ -197,10 +197,8 @@ shared class CodeActionComputer {
         let projectCompilationRef WeakReference[Compilation]? = entry.ProjectCompilation
         if projectCompilationRef != nil {
             using let lease = content.Project?.AcquireCompilation()
-            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) || !object.ReferenceEquals(
-                expectedCompilation,
-                lease?.Compilation
-            ) {
+            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) ||
+                !object.ReferenceEquals(expectedCompilation, lease?.Compilation) {
                 return action
             }
         }
@@ -438,9 +436,8 @@ shared class CodeActionComputer {
         }
         let target = fix.Diagnostics[0]
         return all.Count(
-            (other CodeFix) -> other.Applicability == Applicability.MachineApplicable && other.Diagnostics.Contains(
-                target
-            )
+            (other CodeFix) -> other.Applicability == Applicability.MachineApplicable &&
+                other.Diagnostics.Contains(target)
         ) == 1
     }
 
@@ -513,11 +510,11 @@ shared class CodeActionComputer {
     private func PlainEdits(document DocumentChanges) List[GSharp.LanguageServer.Protocol.TextEdit] -> document
         .Changes
         .Select(
-        (c TextChange) -> GSharp
-            .LanguageServer
-            .Protocol
-            .TextEdit{Range: SemanticLookup.ToRange(document.Tree.Text, c.Span), NewText: c.NewText}
-    )
+            (c TextChange) -> GSharp
+                .LanguageServer
+                .Protocol
+                .TextEdit{Range: SemanticLookup.ToRange(document.Tree.Text, c.Span), NewText: c.NewText}
+        )
         .ToList()
 
     // ADR-0227 D5: each placeholder becomes a tab stop `${n:text}`, numbered in document order. A
@@ -603,9 +600,11 @@ shared class CodeActionComputer {
 
     // A target-typed default, with the placeholder's text in a comment when it fits in one.
     internal func PlaceholderDefault(text string) string {
-        if text.Length == 0 || text.Contains("*/") || text.Contains("/*") || text.Contains('\n') || text.Contains(
-            '\r'
-        ) {
+        if text.Length == 0 ||
+            text.Contains("*/") ||
+            text.Contains("/*") ||
+            text.Contains('\n') ||
+            text.Contains('\r') {
             return "default /* TODO */"
         }
         return "default /* TODO: ${text} */"
@@ -751,9 +750,9 @@ shared class CodeActionComputer {
     // part of its diagnostics, so the comparison would not cover them.
     private func PassesFullGate(baseline DeltaBaseline, delta DiagnosticDelta) bool -> DeltaPolicy
         .NoNewDiagnostics
-        .Accepts(delta) && !baseline.Diagnostics.Any(IsIncompleteAnalyzerRun) && !delta.Persisting.Any(
-        IsIncompleteAnalyzerRun
-    )
+        .Accepts(delta) &&
+        !baseline.Diagnostics.Any(IsIncompleteAnalyzerRun) &&
+        !delta.Persisting.Any(IsIncompleteAnalyzerRun)
 
     private func IsIncompleteAnalyzerRun(d CoreDiagnostic) bool -> d.Id == "GS9300" || d.Id == "GS9302"
 
@@ -839,8 +838,8 @@ shared class CodeActionComputer {
             result
                 .Documents
                 .Select(
-                (d FixAllDocument) -> DocumentChanges(d.Original, d.GetChanges(), ImmutableArray[TextSpan].Empty)
-            )
+                    (d FixAllDocument) -> DocumentChanges(d.Original, d.GetChanges(), ImmutableArray[TextSpan].Empty)
+                )
                 .ToImmutableArray()
         )
         // ADR-0227 Q4: the batch passes the syntax stage of the gate as a whole.
@@ -884,7 +883,8 @@ shared class CodeActionComputer {
             return nil
         }
         let source = content.SyntaxTree.Text.ToString()
-        let importTexts = imports.Select((i ImportSyntax) -> source.Substring(i.Span.Start, i.Span.Length).TrimEnd())
+        let importTexts = imports
+            .Select((i ImportSyntax) -> source.Substring(i.Span.Start, i.Span.Length).TrimEnd())
             .ToList()
         let sorted = importTexts.OrderBy((t string) -> t, StringComparer.Ordinal).ToList()
         if importTexts.SequenceEqual(sorted) {

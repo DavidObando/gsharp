@@ -24,7 +24,7 @@ class GenericsTests {
     @Theory
     @InlineData([]int32{3, 1, 4, 1, 5}, int32(5))
     @InlineData([]int32{-2, -7, -1}, int32(-1))
-    func Algorithms_Max(values[]int32, expected int32) {
+    func Algorithms_Max(values []int32, expected int32) {
         Assert.Equal(expected, Algorithms.Max(values))
     }
 
@@ -44,7 +44,7 @@ class GenericsTests {
     @Fact
     func Algorithms_Max_Empty_Throws() {
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return Algorithms.Max(Array.Empty[int32]())
             }
         )

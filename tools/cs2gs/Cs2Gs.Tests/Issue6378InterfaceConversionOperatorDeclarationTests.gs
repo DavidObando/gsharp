@@ -57,9 +57,8 @@ open class Issue6378InterfaceConversionOperatorDeclarationTests {
                 Assert.Equal(9, d.Location!!.GetLineSpan().StartLinePosition.Character + 1)
             }
         )
-        let lines = unsupported.Select(
-            (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
-        )
+        let lines = unsupported
+            .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1)
             .ToArray()
         Assert.Equal([]int32{5, 12}, lines)
         Assert.Contains("interface 'explicit operator'", unsupported[0].Message!!, StringComparison.Ordinal)
@@ -124,9 +123,8 @@ open class Issue6378InterfaceConversionOperatorDeclarationTests {
                 Assert.Equal(9, d.Location!!.GetLineSpan().StartLinePosition.Character + 1)
             }
         )
-        let lines = unsupported.Select(
-            (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
-        )
+        let lines = unsupported
+            .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1)
             .ToArray()
         Assert.Equal([]int32{5, 6, 7, 16, 24, 28}, lines)
         Assert.Contains("interface 'implicit operator'", unsupported[0].Message!!, StringComparison.Ordinal)
@@ -322,7 +320,7 @@ namespace Demo
             Path.Combine(AppContext.BaseDirectory, "..", project, file)
         )
 
-        private func Run(executable string, arguments[]string, directory string) {
+        private func Run(executable string, arguments []string, directory string) {
             let result = ProcessRunner.Run(executable, arguments, directory)
             Assert.False(result.TimedOut, result.Output)
             Assert.True(result.ExitCode == 0, result.Output)

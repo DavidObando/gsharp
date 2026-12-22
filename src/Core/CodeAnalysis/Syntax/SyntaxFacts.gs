@@ -31,12 +31,12 @@ shared class SyntaxFacts {
         // newline, and a leading star starts a dereference statement.
         if left.Kind == SyntaxKind.DotDotToken ||
             (
-            right.Kind is SyntaxKind.StarToken or
-                SyntaxKind.OpenParenthesisToken or
-                SyntaxKind.OpenBraceToken or
-                SyntaxKind.PlusPlusToken or
-                SyntaxKind.MinusMinusToken
-        ) {
+                right.Kind is SyntaxKind.StarToken or
+                    SyntaxKind.OpenParenthesisToken or
+                    SyntaxKind.OpenBraceToken or
+                    SyntaxKind.PlusPlusToken or
+                    SyntaxKind.MinusMinusToken
+            ) {
             return false
         }
         // These statements carry an optional same-line operand/target. A
@@ -341,13 +341,13 @@ shared class SyntaxFacts {
         }
         if (context & IdentifierNameContext.Invocation) != 0 &&
             (
-            text == "typeof" ||
-                text == "sizeof" ||
-                text == "checked" ||
-                text == "unchecked" ||
-                text == "nameof" ||
-                text == "init"
-        ) {
+                text == "typeof" ||
+                    text == "sizeof" ||
+                    text == "checked" ||
+                    text == "unchecked" ||
+                    text == "nameof" ||
+                    text == "init"
+            ) {
             return true
         }
         if (context & IdentifierNameContext.Pattern) != 0 &&
@@ -359,14 +359,14 @@ shared class SyntaxFacts {
         }
         return (context & IdentifierNameContext.Type) != 0 &&
             (
-            text == "event" ||
-                text == "prop" ||
-                text == "init" ||
-                text == "convenience" ||
-                text == "shared" ||
-                text == "delegate" ||
-                text == "unmanaged"
-        )
+                text == "event" ||
+                    text == "prop" ||
+                    text == "init" ||
+                    text == "convenience" ||
+                    text == "shared" ||
+                    text == "delegate" ||
+                    text == "unmanaged"
+            )
     }
 
     /// Produces a grammar-safe emitted spelling while preserving every legal

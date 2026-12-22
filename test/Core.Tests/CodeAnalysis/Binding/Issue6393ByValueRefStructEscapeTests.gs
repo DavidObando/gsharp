@@ -1392,10 +1392,8 @@ func Bad(arr []int32, safe readonly span[byte], scoped other readonly span[byte]
         let diagnostics = Bind(source)
         Assert.True(
             diagnostics.Length > 0 && diagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for case '${caseName}', got: " + string.Join(
-                ", ",
-                diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for case '${caseName}', got: " +
+                string.Join(", ", diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -1955,10 +1953,8 @@ func Good(arr []int32, safe readonly span[byte], scoped other readonly span[byte
         let diagnostics = Bind(source)
         Assert.True(
             diagnostics.IsEmpty,
-            "Expected no diagnostics for case '${caseName}', got: " + string.Join(
-                ", ",
-                diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for case '${caseName}', got: " +
+                string.Join(", ", diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -1987,10 +1983,8 @@ func Bad(ref h ClrHolder, scoped other readonly span[byte]) {
 }`, fixture.AssemblyPath)
         Assert.True(
             badRefDiagnostics.Length > 0 && badRefDiagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for ref ClrHolder[other] = 0, got: " + string.Join(
-                ", ",
-                badRefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for ref ClrHolder[other] = 0, got: " +
+                string.Join(", ", badRefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let badLocalDiagnostics = BindWithReferences(`package P
 import Issue6393IndexerContracts
@@ -2001,10 +1995,8 @@ func BadLocal(safe readonly span[byte], scoped other readonly span[byte]) readon
 }`, fixture.AssemblyPath)
         Assert.True(
             badLocalDiagnostics.Length > 0 && badLocalDiagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for local ClrHolder[other] = 0 return, got: " + string.Join(
-                ", ",
-                badLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for local ClrHolder[other] = 0 return, got: " +
+                string.Join(", ", badLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodScopedDiagnostics = BindWithReferences(`package P
 import Issue6393IndexerContracts
@@ -2013,10 +2005,8 @@ func Good(ref h ClrHolder, scoped other readonly span[byte]) {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodScopedDiagnostics.IsEmpty,
-            "Expected no diagnostics for scoped index parameter, got: " + string.Join(
-                ", ",
-                goodScopedDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for scoped index parameter, got: " +
+                string.Join(", ", goodScopedDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodSafeLocalDiagnostics = BindWithReferences(`package P
 import Issue6393IndexerContracts
@@ -2027,10 +2017,8 @@ func GoodLocal(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodSafeLocalDiagnostics.IsEmpty,
-            "Expected no diagnostics for caller-safe local ClrHolder[safe] = 0 return, got: " + string.Join(
-                ", ",
-                goodSafeLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for caller-safe local ClrHolder[safe] = 0 return, got: " +
+                string.Join(", ", goodSafeLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let badClrFieldDerefDiagnostics = BindWithReferences(`package P
 import Issue6393IndexerContracts
@@ -2045,13 +2033,10 @@ func BadClrFieldDeref(safe readonly span[byte], scoped other readonly span[byte]
     return a.Data
 }`, fixture.AssemblyPath)
         Assert.True(
-            badClrFieldDerefDiagnostics.Length > 0 && badClrFieldDerefDiagnostics.All(
-                (d Diagnostic) -> d.Id == "GS0219"
-            ),
-            "Expected only GS0219 for imported-field deref receiver capture, got: " + string.Join(
-                ", ",
-                badClrFieldDerefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            badClrFieldDerefDiagnostics.Length > 0 &&
+                badClrFieldDerefDiagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for imported-field deref receiver capture, got: " +
+                string.Join(", ", badClrFieldDerefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2079,10 +2064,8 @@ func Bad(scoped s readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             badCall.Length > 0 && badCall.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for RefApi.ForwardSpan(in scoped s), got: " + string.Join(
-                ", ",
-                badCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for RefApi.ForwardSpan(in scoped s), got: " +
+                string.Join(", ", badCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let badProp = BindWithReferences(`package P
 import Issue6393RefReturnContracts
@@ -2091,10 +2074,8 @@ func BadProp(scoped h RefPropHolder) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             badProp.Length > 0 && badProp.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for scoped h.SpanRef, got: " + string.Join(
-                ", ",
-                badProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for scoped h.SpanRef, got: " +
+                string.Join(", ", badProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodCall = BindWithReferences(`package P
 import Issue6393RefReturnContracts
@@ -2103,10 +2084,8 @@ func Good(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodCall.IsEmpty,
-            "Expected no diagnostics for RefApi.ForwardSpan(in safe), got: " + string.Join(
-                ", ",
-                goodCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for RefApi.ForwardSpan(in safe), got: " +
+                string.Join(", ", goodCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodProp = BindWithReferences(`package P
 import Issue6393RefReturnContracts
@@ -2116,10 +2095,8 @@ func GoodProp(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodProp.IsEmpty,
-            "Expected no diagnostics for caller-safe h.SpanRef, got: " + string.Join(
-                ", ",
-                goodProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for caller-safe h.SpanRef, got: " +
+                string.Join(", ", goodProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let badMutableProp = BindWithReferences(`package P
 import Issue6393RefReturnContracts
@@ -2129,10 +2106,8 @@ func BadMutableProp(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             badMutableProp.Length > 0 && badMutableProp.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for mutable [UnscopedRef] h.MutableSpanRef, got: " + string.Join(
-                ", ",
-                badMutableProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for mutable [UnscopedRef] h.MutableSpanRef, got: " +
+                string.Join(", ", badMutableProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2180,10 +2155,8 @@ func Bad(scoped other readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             badCapture.Length > 0 && badCapture.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for capturing ref-struct interpolated string handler, got: " + string.Join(
-                ", ",
-                badCapture.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for capturing ref-struct interpolated string handler, got: " +
+                string.Join(", ", badCapture.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let badGated = BindWithReferences(`package P
 import Issue6393InterpContracts
@@ -2208,10 +2181,8 @@ func GoodScoped(safe readonly span[byte], scoped other readonly span[byte]) read
 }`, fixture.AssemblyPath)
         Assert.True(
             goodScoped.IsEmpty,
-            "Expected no diagnostics for scoped AppendFormatted handler, got: " + string.Join(
-                ", ",
-                goodScoped.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for scoped AppendFormatted handler, got: " +
+                string.Join(", ", goodScoped.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodPlainString = BindWithReferences(`package P
 func Clear(out dst readonly span[byte], src readonly span[byte]) int32 {
@@ -2225,10 +2196,8 @@ func GoodPlain(safe readonly span[byte], scoped other readonly span[byte]) reado
 }`, fixture.AssemblyPath)
         Assert.True(
             goodPlainString.IsEmpty,
-            "Expected no diagnostics for plain string interpolation definite safe overwrite, got: " + string.Join(
-                ", ",
-                goodPlainString.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for plain string interpolation definite safe overwrite, got: " +
+                string.Join(", ", goodPlainString.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2263,10 +2232,8 @@ func Bad(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             badMutable.Length > 0 && badMutable.All((d Diagnostic) -> d.Id == "GS0219"),
-            "Expected only GS0219 for mutable [UnscopedRef] ToString() in plain interpolation, got: " + string.Join(
-                ", ",
-                badMutable.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected only GS0219 for mutable [UnscopedRef] ToString() in plain interpolation, got: " +
+                string.Join(", ", badMutable.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
         let goodReadOnly = BindWithReferences(`package P
 import Issue6393ToStringContracts
@@ -2277,10 +2244,8 @@ func Good(safe readonly span[byte]) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodReadOnly.IsEmpty,
-            "Expected no diagnostics for readonly ToString() in plain interpolation, got: " + string.Join(
-                ", ",
-                goodReadOnly.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for readonly ToString() in plain interpolation, got: " +
+                string.Join(", ", goodReadOnly.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2354,10 +2319,8 @@ func Good(view SafeIndexableView) readonly span[byte] {
 }`, fixture.AssemblyPath)
         Assert.True(
             goodSafe.IsEmpty,
-            "Expected no diagnostics for safe indexable list pattern, got: " + string.Join(
-                ", ",
-                goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for safe indexable list pattern, got: " +
+                string.Join(", ", goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2375,7 +2338,7 @@ func Good(view SafeIndexableView) readonly span[byte] {
             moduleBuilder.SetCustomAttribute(CustomAttributeBuilder(refSafetyCtor, []object? {11}))
             let byRefLikeCtor = typeof(IsByRefLikeAttribute).GetConstructor(Type.EmptyTypes)!!
             let unscopedCtor = typeof(UnscopedRefAttribute).GetConstructor(Type.EmptyTypes)!!
-            let defineEventStruct = func (typeName string, markUnscoped bool) {
+            let defineEventStruct = func(typeName string, markUnscoped bool) {
                 let tb = moduleBuilder.DefineType(
                     "Issue6393EventContracts." + typeName,
                     TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
@@ -2446,10 +2409,8 @@ func Good(safe readonly span[byte], handler Action) readonly span[byte] {
 }`, dllPath)
             Assert.True(
                 goodSafe.IsEmpty,
-                "Expected no diagnostics for non-[UnscopedRef] event accessors, got: " + string.Join(
-                    ", ",
-                    goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-                )
+                "Expected no diagnostics for non-[UnscopedRef] event accessors, got: " +
+                    string.Join(", ", goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
             )
         } finally {
             try {
@@ -2500,10 +2461,8 @@ func Good(safe readonly span[byte]) readonly span[byte] {
         let goodDiagnostics = Bind(goodSource)
         Assert.True(
             goodDiagnostics.IsEmpty,
-            "Expected no diagnostics for unmutated scoped-in call, got: " + string.Join(
-                ", ",
-                goodDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for unmutated scoped-in call, got: " +
+                string.Join(", ", goodDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 
@@ -2627,10 +2586,8 @@ struct StructBaseInterfaceCaller : IBaseSpanHelper {
         let safeDiagnostics = Bind(safeBaseInterfaceSource)
         Assert.True(
             safeDiagnostics.IsEmpty,
-            "Expected no diagnostics for boxed ordinary-struct base[I] call, got: " + string.Join(
-                ", ",
-                safeDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-            )
+            "Expected no diagnostics for boxed ordinary-struct base[I] call, got: " +
+                string.Join(", ", safeDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
         )
     }
 

@@ -82,13 +82,13 @@ Console.Write(read().ToString())`
                         }
                     )
                         .Replace(
-                        "AWAIT",
-                        if asyncDispose {
-                            "await "
-                        } else {
-                            ""
-                        }
-                    ),
+                            "AWAIT",
+                            if asyncDispose {
+                                "await "
+                            } else {
+                                ""
+                            }
+                        ),
                     helper
                 )
             )
@@ -157,12 +157,12 @@ for enabled in []bool{true, false} {
         try {
             File.WriteAllText(file, "fixture")
             let expectedCleanup = Assert.ThrowsAny[IOException](
-                func () {
+                func() {
                     Directory.Delete(file, recursive: true)
                 }
             )
             let cleanup = Assert.ThrowsAny[IOException](
-                func () {
+                func() {
                     DeleteTemporaryDirectory(file, preserveFailure: false)
                 }
             )
@@ -173,7 +173,7 @@ for enabled in []bool{true, false} {
             let primary = XunitException(primaryMessage)
             Console.SetError(cleanupOutput)
             let observed = Assert.Throws[XunitException](
-                func () {
+                func() {
                     try {
                         throw primary
                     } finally {
@@ -228,7 +228,7 @@ Console.Write("timeout-stdoutPAYLOAD_NEWLINE")
 Console.Error.Write("timeout-stderrPAYLOAD_NEWLINE")
 Thread.Sleep(Timeout.Infinite)`.Replace("PAYLOAD_NEWLINE", outputNewLine.Replace("\r", "\\r").Replace("\n", "\\n"))
         let exception = Assert.ThrowsAny[XunitException](
-            func () object? {
+            func() object? {
                 return CompileAndRunBytes(source, timeoutMilliseconds: 2_000)
             }
         )
@@ -588,7 +588,7 @@ test()`
             .GetString(CompileAndRunBytes(source))
             .ReplaceLineEndings(Environment.NewLine)
 
-        private func CompileAndRunBytes(source string, timeoutMilliseconds int32 = 30_000)[]uint8 {
+        private func CompileAndRunBytes(source string, timeoutMilliseconds int32 = 30_000) []uint8 {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue605_").FullName
             var completed = false
             try {
@@ -611,7 +611,7 @@ test()`
             }
         }
 
-        private func CompileAndRunBytesInDirectory(tempDir string, source string, timeoutMilliseconds int32)[]uint8 {
+        private func CompileAndRunBytesInDirectory(tempDir string, source string, timeoutMilliseconds int32) []uint8 {
             let srcPath = Path.Combine(tempDir, "test.gs")
             let outPath = Path.Combine(tempDir, "test.dll")
             File.WriteAllText(srcPath, source)

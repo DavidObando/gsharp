@@ -128,20 +128,20 @@ class Outer[T] {
             }
             return "package AliasTargets\nimport System\n" +
                 (
-                if aliasFirst {
-                    alias + declarations
-                } else {
-                    declarations + alias
-                }
-            ) +
+                    if aliasFirst {
+                        alias + declarations
+                    } else {
+                        declarations + alias
+                    }
+                ) +
                 "class Derived : " +
                 (
-                if useAlias {
-                    "Parent"
-                } else {
-                    target
-                }
-            ) +
+                    if useAlias {
+                        "Parent"
+                    } else {
+                        target
+                    }
+                ) +
                 " {}\n" +
                 `func Main() {
     let value = Derived()
@@ -149,12 +149,12 @@ class Outer[T] {
     Console.WriteLine(value.Item)
 ` +
                 (
-                if genericInner {
-                    "    value.Other = \"inner\"\n    Console.WriteLine(value.Other)\n"
-                } else {
-                    string.Empty
-                }
-            ) +
+                    if genericInner {
+                        "    value.Other = \"inner\"\n    Console.WriteLine(value.Other)\n"
+                    } else {
+                        string.Empty
+                    }
+                ) +
                 "}\n"
         }
 
@@ -170,7 +170,7 @@ class Outer[T] {
             Assert.DoesNotContain("[approved", report, StringComparison.Ordinal)
         }
 
-        private func BaseSignature(path string)[]uint8 {
+        private func BaseSignature(path string) []uint8 {
             using let stream = File.OpenRead(path)
             using let pe = PEReader(stream)
             let reader = pe.GetMetadataReader()

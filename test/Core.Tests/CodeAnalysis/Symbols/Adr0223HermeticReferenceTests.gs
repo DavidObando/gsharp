@@ -43,11 +43,9 @@ open class Adr0223HermeticReferenceTests {
         let packAssemblies = resolver
             .Assemblies
             .Where(
-            (a Assembly) -> ReferenceResolver.TryGetAssemblyPath(a, out var path) && path.StartsWith(
-                packPrefix,
-                StringComparison.Ordinal
+                (a Assembly) -> ReferenceResolver.TryGetAssemblyPath(a, out var path) &&
+                    path.StartsWith(packPrefix, StringComparison.Ordinal)
             )
-        )
             .ToList()
         Assert.NotEmpty(packAssemblies)
         Assert.Contains(packAssemblies, (a Assembly) -> a.GetName().Name == "System.Runtime")
@@ -62,7 +60,7 @@ open class Adr0223HermeticReferenceTests {
         Assert.Equal(discovered, ReferenceResolver.FindReferencePackDirectory(CurrentTargetFramework, packRoot))
         using let fromDiscovery = ReferenceResolver.ForReferencePack(CurrentTargetFramework)
         using let fromRoot = ReferenceResolver.ForReferencePack(CurrentTargetFramework, packRoot)
-        let Names = func (resolver ReferenceResolver) List[string] {
+        let Names = func(resolver ReferenceResolver) List[string] {
             return resolver
                 .Assemblies
                 .Select((a Assembly) -> a.GetName().FullName)

@@ -31,7 +31,7 @@ open class ReferenceResolverTests {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let runtimeVersion = DirectoryInfo(runtime).Name
             let dotnetRoot = DirectoryInfo(runtime).Parent!!.Parent!!.Parent!!.FullName
-            let CopyTree = func (source string, destination string) {
+            let CopyTree = func(source string, destination string) {
                 for file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) {
                     let target = Path.Combine(destination, Path.GetRelativePath(source, file))
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!!)
@@ -189,7 +189,7 @@ public static class Probe {
     func PackRootEnumerationFault_PreservesDiscoveredRuntimeImagesAndCache(access bool) {
         let supported = HashSet[string](StringComparer.Ordinal){typeof(Console).Assembly.GetName().Name!!}
         let directories = List[string]{Path.GetDirectoryName(typeof(Console).Assembly.Location)!!}
-        let enumerate = func (path string) sequence[string] {
+        let enumerate = func(path string) sequence[string] {
             yield path
             if access {
                 throw UnauthorizedAccessException("root listing denied")
@@ -402,12 +402,12 @@ public static class Probe {
             let paths = Directory
                 .EnumerateFiles(referenceDirectory!!, "*.dll")
                 .Select(
-                (path string) -> if Path.GetFileName(path) == "netstandard.dll" {
-                    reference
-                } else {
-                    path
-                }
-            )
+                    (path string) -> if Path.GetFileName(path) == "netstandard.dll" {
+                        reference
+                    } else {
+                        path
+                    }
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             using let resolver = ReferenceResolver.WithReferences(paths)
@@ -536,9 +536,9 @@ public static class Probe {
         let path = asm.Location
         Assert.False(string.IsNullOrEmpty(path))
         // Any top-level internal type the assembly actually declares.
-        let internalType Type? = asm.GetTypes().FirstOrDefault(
-            (t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil
-        )
+        let internalType Type? = asm
+            .GetTypes()
+            .FirstOrDefault((t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil)
         Assert.NotNull(internalType)
         let resolver = ReferenceResolver.WithReferences([]string{path})
         // CurrentAssemblyName is unset, so no InternalsVisibleTo friendship is
@@ -561,9 +561,9 @@ public static class Probe {
         let asm = typeof(DiagnosticSource).Assembly
         let path = asm.Location
         Assert.False(string.IsNullOrEmpty(path))
-        let internalType Type? = asm.GetTypes().FirstOrDefault(
-            (t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil
-        )
+        let internalType Type? = asm
+            .GetTypes()
+            .FirstOrDefault((t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil)
         Assert.NotNull(internalType)
         let resolver = ReferenceResolver.WithReferences([]string{path})
         // Gated (user-facing) path: internal type is unreachable by name.
@@ -647,7 +647,7 @@ public static class Probe {
         Assert.True(resolver.TryResolveType("System.Threading.Tasks.Task`1", out var openTask))
         // Sanity check: the bug. A host-runtime type argument is rejected.
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return openTask.MakeGenericType(elementType)
             }
         )
@@ -677,9 +677,8 @@ public static class Probe {
     func MapClrTypeToReferences_Projects_NonPublicNestedInfrastructureType() {
         let section Type? = typeof(PEBuilder).GetNestedType("Section", BindingFlags.Public | BindingFlags.NonPublic)
         Assert.NotNull(section)
-        let paths = []string{typeof(object).Assembly.Location, typeof(PEBuilder).Assembly.Location}.Where(
-            (path string) -> !string.IsNullOrEmpty(path)
-        )
+        let paths = []string{typeof(object).Assembly.Location, typeof(PEBuilder).Assembly.Location}
+            .Where((path string) -> !string.IsNullOrEmpty(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)
         let resolver = ReferenceResolver.WithReferences(paths)
         Assert.False(resolver.TryResolveType(section!!.FullName!!, out _))
@@ -741,7 +740,7 @@ public static class Probe {
         // type, which would fail opaquely later inside MakeGenericType.
         let resolver = BuildMetadataLoadContextResolver()
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return resolver.MapClrTypeToReferences(typeof(ReferenceResolverTests))
             }
         )
@@ -1007,7 +1006,7 @@ public static class Probe {
             coldPayload[i] = uint8(i & 0xff)
         }
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     coldPath,
                     (p string) -> cast[Stream](TruncatingStream(coldPayload, reportedLength: 4096))
@@ -1036,7 +1035,7 @@ public static class Probe {
         Assert.True(ReferenceResolver.ContainsSharedReferenceImageEntry(verifyPath))
         let matchingPrefix = fullBytes.AsSpan(0, 1024).ToArray()
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     verifyPath,
                     (p string) -> cast[Stream](
@@ -1072,7 +1071,7 @@ public static class Probe {
         let mismatchPrefix = [1024]uint8
         mismatchPrefix[0] = uint8(largeFull[0] ^ 0xff)
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     mismatchPath,
                     (p string) -> cast[Stream](
@@ -1103,7 +1102,7 @@ public static class Probe {
         }
         // First Length query reports 4096; any subsequent Length query drops to 1024.
         Assert.Throws[EndOfStreamException](
-            func () object? {
+            func() object? {
                 return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
                     dropPath,
                     (p string) -> cast[Stream](
@@ -1120,13 +1119,13 @@ public static class Probe {
     }
 
     private class TruncatingStream : Stream {
-        private let payload[]uint8
+        private let payload []uint8
         private let initialLength int64
         private let subsequentLength int64
         private var lengthQueries int32
         private var position int64
 
-        init(payload[]uint8, reportedLength int64, subsequentLength int64 = -1) {
+        init(payload []uint8, reportedLength int64, subsequentLength int64 = -1) {
             this.payload = payload
             this.initialLength = reportedLength
             this.subsequentLength = if subsequentLength >= 0 {
@@ -1160,7 +1159,7 @@ public static class Probe {
 
         override func Flush() { }
 
-        override func Read(buffer[]uint8, offset int32, count int32) int32 {
+        override func Read(buffer []uint8, offset int32, count int32) int32 {
             let remaining = int64(payload.Length) - position
             if remaining <= 0 {
                 return 0
@@ -1175,7 +1174,7 @@ public static class Probe {
 
         override func SetLength(value int64) -> throw NotSupportedException()
 
-        override func Write(buffer[]uint8, offset int32, count int32) -> throw NotSupportedException()
+        override func Write(buffer []uint8, offset int32, count int32) -> throw NotSupportedException()
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)
@@ -1217,7 +1216,7 @@ public static class Probe {
             return path
         }
 
-        private func CreateNativePeImage()[]uint8 {
+        private func CreateNativePeImage() []uint8 {
             let image = [512]uint8
             image[0] = uint8('M')
             image[1] = uint8('Z')

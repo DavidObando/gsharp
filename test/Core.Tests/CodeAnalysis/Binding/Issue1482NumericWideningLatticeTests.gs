@@ -33,7 +33,8 @@ open class Issue1482NumericWideningLatticeTests {
             (n string) -> n,
             StringComparer.Ordinal
         )
-        let fromFixture = NumericPrimitives.Select((p(ClrName string, ClrType Type, Symbol TypeSymbol)) -> p.ClrName)
+        let fromFixture = NumericPrimitives
+            .Select((p(ClrName string, ClrType Type, Symbol TypeSymbol)) -> p.ClrName)
             .OrderBy((n string) -> n, StringComparer.Ordinal)
         Assert.Equal(fromLattice, fromFixture)
         // The TypeSymbol mapped to each CLR name agrees with its ClrType, so the
@@ -113,13 +114,11 @@ open class Issue1482NumericWideningLatticeTests {
         Assert.False(Conversion.Classify(TypeSymbol.Float64, TypeSymbol.Int64).IsImplicit)
         // int64 is the better conversion target than double for a nint source.
         Assert.True(ClrOverloadResolution.CompareNumericTargets(typeof(int64), typeof(float64), typeof(nint)) < 0)
-        let int64Overload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture"
-        )
+        let int64Overload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture")
             .GetMethod("TakeInt64", BindingFlags.Public | BindingFlags.Static)
-        let doubleOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture"
-        )
+        let doubleOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture")
             .GetMethod("TakeDouble", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{int64Overload!!, doubleOverload!!},
@@ -135,13 +134,11 @@ open class Issue1482NumericWideningLatticeTests {
         Assert.True(Conversion.Classify(TypeSymbol.NUInt, TypeSymbol.UInt64).IsImplicit)
         Assert.True(Conversion.Classify(TypeSymbol.NUInt, TypeSymbol.Float64).IsImplicit)
         Assert.True(ClrOverloadResolution.CompareNumericTargets(typeof(uint64), typeof(float64), typeof(nuint)) < 0)
-        let uint64Overload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture"
-        )
+        let uint64Overload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture")
             .GetMethod("TakeUInt64", BindingFlags.Public | BindingFlags.Static)
-        let doubleOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture"
-        )
+        let doubleOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue1482NumericWideningLatticeTests+NIntFixture")
             .GetMethod("TakeDouble", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{uint64Overload!!, doubleOverload!!},
@@ -155,7 +152,7 @@ open class Issue1482NumericWideningLatticeTests {
         // CLR full name → (System.Type, TypeSymbol) for every numeric primitive in
         // the lattice. typeof(nint)/typeof(nuint) have FullName System.IntPtr /
         // System.UIntPtr, matching the lattice keys.
-        private let NumericPrimitives[](ClrName string, ClrType Type, Symbol TypeSymbol) = [](
+        private let NumericPrimitives [](ClrName string, ClrType Type, Symbol TypeSymbol) = [](
             ClrName string,
             ClrType Type,
             Symbol TypeSymbol

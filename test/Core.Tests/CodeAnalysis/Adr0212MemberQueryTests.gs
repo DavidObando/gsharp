@@ -371,7 +371,8 @@ class UnfinishedDog : Animal {
                 Assert.True(imported.Method.IsGenericMethodDefinition)
             }
         )
-        let selectTokens = selectGroup.Select((s Symbol) -> cast[ImportedFunctionSymbol](s).Method.MetadataToken)
+        let selectTokens = selectGroup
+            .Select((s Symbol) -> cast[ImportedFunctionSymbol](s).Method.MetadataToken)
             .ToList()
         Assert.Equal(selectTokens.OrderBy((t int32) -> t).ToList(), selectTokens)
         let toListCall = CallAt("PImportedExtSingle")
@@ -418,7 +419,8 @@ class UnfinishedDog : Animal {
         )
         Assert.Equal(
             []int32{1, 2},
-            reprojectInferred.Select((s Symbol) -> cast[ImportedFunctionSymbol](s).Method.GetParameters().Length)
+            reprojectInferred
+                .Select((s Symbol) -> cast[ImportedFunctionSymbol](s).Method.GetParameters().Length)
                 .ToArray()
         )
         Assert.All(
@@ -727,10 +729,9 @@ class UnfinishedDog : Animal {
 
     shared {
         private func Describe(function FunctionSymbol) string {
-            return function.Name + "(" + string.Join(
-                ", ",
-                function.Parameters.Select((p ParameterSymbol) -> p.Type.Name)
-            ) +
+            return function.Name +
+                "(" +
+                string.Join(", ", function.Parameters.Select((p ParameterSymbol) -> p.Type.Name)) +
                 ")"
         }
 
@@ -943,7 +944,7 @@ partial class Parts {
 
         private let ReferenceFileA string = FileA.Replace("Repeat[T]", "Repeat[T class?]")
 
-        private let Trees[]SyntaxTree = []SyntaxTree{
+        private let Trees []SyntaxTree = []SyntaxTree{
             SyntaxTree.Parse(SourceText.From(ReferenceFileA, "a.gs")),
             SyntaxTree.Parse(SourceText.From(FileB, "b.gs"))
         }

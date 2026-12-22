@@ -416,9 +416,9 @@ func Run(x int32) {
             .DescendantNodes()
             .OfType[CallExpressionSyntax]()
             .Where(
-            (c CallExpressionSyntax) -> c.Arguments.Count == 2 &&
-                (c.Identifier.ValueText == "H" || c.Identifier.ValueText == "M")
-        )
+                (c CallExpressionSyntax) -> c.Arguments.Count == 2 &&
+                    (c.Identifier.ValueText == "H" || c.Identifier.ValueText == "M")
+            )
             .ToArray()
         Assert.Equal(3, calls.Length)
         for call in calls {
@@ -475,7 +475,9 @@ func F(f (int32) -> int32, c C, sb StringBuilder) {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Describe(d Diagnostic) string -> d.Id + " " + d.Severity.ToString() +
+        private func Describe(d Diagnostic) string -> d.Id +
+            " " +
+            d.Severity.ToString() +
             " " +
             d.Location.Span.ToString() +
             " " +
@@ -487,7 +489,7 @@ func F(f (int32) -> int32, c C, sb StringBuilder) {
             .OfType[CallExpressionSyntax]()
             .Last()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

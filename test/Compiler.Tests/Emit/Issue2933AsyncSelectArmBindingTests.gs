@@ -373,7 +373,7 @@ async func Run() int32 {
 Console.WriteLine(Run().GetAwaiter().GetResult())`)
         }
 
-        private func Case(name string, expectedOutput string, source string)[]object -> []object{
+        private func Case(name string, expectedOutput string, source string) []object -> []object{
             name,
             expectedOutput,
             source

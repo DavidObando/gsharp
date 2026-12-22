@@ -11,7 +11,7 @@ import System
 
 shared class RefExpressionFixture {
     func Run() {
-        let xs[]int32 = []int32{1, 2, 3}
+        let xs []int32 = []int32{1, 2, 3}
         // Ref local aliasing an array element.
         var ref r int32 = xs[1]
         r = 20

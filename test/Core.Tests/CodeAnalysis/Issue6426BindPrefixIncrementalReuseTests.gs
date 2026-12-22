@@ -478,11 +478,9 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         )
         let binderDiags = baseDiags
             .Where(
-            (d Diagnostic) -> d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                "Binder.gs",
-                StringComparison.OrdinalIgnoreCase
+                (d Diagnostic) -> d.Location.FileName != nil &&
+                    d.Location.FileName!!.EndsWith("Binder.gs", StringComparison.OrdinalIgnoreCase)
             )
-        )
             .Take(5)
             .ToList()
         for bd in binderDiags {
@@ -1234,13 +1232,9 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         let initT1 = SyntaxTree.Parse(SourceText.From(initSrc, "init.gs"))
         let initR1 = initComp.Fork(initBase, initT1).BindPrefix(initT1, initCut1, options)
         let initT2 = SyntaxTree.Parse(SourceText.From(initSrc, "init.gs"))
-        let initR2 = initComp.Fork(initBase, initT2).BindPrefix(
-            initT2,
-            initCut2,
-            options,
-            initR1,
-            CancellationToken.None
-        )
+        let initR2 = initComp
+            .Fork(initBase, initT2)
+            .BindPrefix(initT2, initCut2, options, initR1, CancellationToken.None)
         let initModel = initR2.Compilation.GetSemanticModel(initR2.SyntaxTree)
         let seedDecl = initR2
             .SyntaxTree
@@ -1785,12 +1779,12 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(2, reusedFields.Count)
         Assert.Equal(2, freshFields.Count)
         for var i = 0; i < reusedFields.Count; i++ {
-            let reusedTok = reusedFields[i].Type!!.DescendantTokens().First(
-                (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType"
-            )
-            let freshTok = freshFields[i].Type!!.DescendantTokens().First(
-                (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType"
-            )
+            let reusedTok = reusedFields[i].Type!!
+                .DescendantTokens()
+                .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType")
+            let freshTok = freshFields[i].Type!!
+                .DescendantTokens()
+                .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType")
             let reusedSym = reusedModel.GetSymbolInfo(reusedTok).Symbol
             let freshSym = freshModel.GetSymbolInfo(freshTok).Symbol
             Assert.NotNull(freshSym)
@@ -2100,12 +2094,16 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
         let reusedStruct = lastReused!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
         let freshStruct = lastFresh!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
-        let reusedParamTok = reusedStruct.PrimaryConstructorParameters!!.First().Type!!.DescendantTokens().First(
-            (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType"
-        )
-        let freshParamTok = freshStruct.PrimaryConstructorParameters!!.First().Type!!.DescendantTokens().First(
-            (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType"
-        )
+        let reusedParamTok = reusedStruct.PrimaryConstructorParameters!!
+            .First()
+            .Type!!
+            .DescendantTokens()
+            .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType")
+        let freshParamTok = freshStruct.PrimaryConstructorParameters!!
+            .First()
+            .Type!!
+            .DescendantTokens()
+            .First((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType")
         let reusedSym = reusedModel.GetSymbolInfo(reusedParamTok).Symbol
         let freshSym = freshModel.GetSymbolInfo(freshParamTok).Symbol
         Assert.NotNull(freshSym)

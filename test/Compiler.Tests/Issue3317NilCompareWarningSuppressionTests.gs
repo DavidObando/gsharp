@@ -43,7 +43,7 @@ func Dead(m map[string, int32]) bool {
     return m == nil
 }`
 
-        private func CompileLibrary(source string, extraArgs[]string)(ExitCode int32, Output string) {
+        private func CompileLibrary(source string, extraArgs []string)(ExitCode int32, Output string) {
             let sample = Path.Combine(Path.GetTempPath(), "gs_test_${Guid.NewGuid():N}.gs")
             File.WriteAllText(sample, source)
             let tempDir = Directory.CreateTempSubdirectory("gsc_gs0521_").FullName

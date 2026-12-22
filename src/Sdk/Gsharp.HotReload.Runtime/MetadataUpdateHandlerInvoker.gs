@@ -61,7 +61,7 @@ internal class MetadataUpdateHandlerInvoker {
     /// Invokes every `ClearCache` handler, then every `UpdateApplication`
     /// handler, with the types the applied delta changed.
     /// @param updatedTypes Changed types in update order.
-    func MetadataUpdated(updatedTypes[]Type) {
+    func MetadataUpdated(updatedTypes []Type) {
         try {
             this.GetActions().MetadataUpdated(updatedTypes)
         } catch (ex Exception) {
@@ -73,7 +73,7 @@ internal class MetadataUpdateHandlerInvoker {
     /// handlers of each dependency before those of its dependents.
     /// @param assemblies Assemblies to search.
     /// @returns Handler types in invocation order.
-    func GetHandlerTypes(assemblies[]Assembly) List[Type] {
+    func GetHandlerTypes(assemblies []Assembly) List[Type] {
         let handlerTypes = List[Type]()
         for assembly in TopologicalSort(assemblies) {
             for attribute in this.TryGetCustomAttributesData(assembly) {
@@ -173,7 +173,7 @@ internal class MetadataUpdateHandlerInvoker {
         return discovered
     }
 
-    private func GetHandlerMethod(handlerType Type, name string, signature[]Type) MethodInfo? {
+    private func GetHandlerMethod(handlerType Type, name string, signature []Type) MethodInfo? {
         // Only non-generic methods can be handlers; asking for generic arity
         // zero also keeps a generic overload from making the lookup ambiguous.
         let method MethodInfo? = handlerType.GetMethod(
@@ -206,7 +206,7 @@ internal class MetadataUpdateHandlerInvoker {
         let displayName = "${handlerType.FullName}.${method.Name}"
         return UpdateHandler(
             displayName,
-            (updatedTypes[]Type) -> {
+            (updatedTypes []Type) -> {
                 try {
                     action(updatedTypes)
                 } catch (ex Exception) {
@@ -265,7 +265,7 @@ internal class MetadataUpdateHandlerInvoker {
         /// Runs every `ClearCache` handler, then every `UpdateApplication`
         /// handler.
         /// @param updatedTypes Changed types in update order.
-        func MetadataUpdated(updatedTypes[]Type) {
+        func MetadataUpdated(updatedTypes []Type) {
             for handler in this.ClearCacheHandlers {
                 handler.Invoke(updatedTypes)
             }
@@ -281,14 +281,19 @@ internal class MetadataUpdateHandlerInvoker {
         private const UpdateApplicationHandlerName string = "UpdateApplication"
         private const UpdateContentHandlerName string = "UpdateContent"
         private const HandlerMethodBindingFlags BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-        private let MetadataUpdateSignature[]Type = []Type{typeof([]Type)}
-        private let ContentUpdateSignature[]Type = []Type{typeof(string), typeof(bool), typeof(string), typeof([]uint8)}
+        private let MetadataUpdateSignature []Type = []Type{typeof([]Type)}
+        private let ContentUpdateSignature []Type = []Type{
+            typeof(string),
+            typeof(bool),
+            typeof(string),
+            typeof([]uint8)
+        }
 
         /// Orders `assemblies` so each one follows the assemblies it
         /// references, matching assemblies by simple name.
         /// @param assemblies Assemblies to order.
         /// @returns The assemblies, dependencies first.
-        func TopologicalSort(assemblies[]Assembly) List[Assembly] {
+        func TopologicalSort(assemblies []Assembly) List[Assembly] {
             let sorted = List[Assembly](assemblies.Length)
             let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
             for assembly in assemblies {
@@ -297,12 +302,12 @@ internal class MetadataUpdateHandlerInvoker {
             return sorted
         }
 
-        private func Visit(assemblies[]Assembly, assembly Assembly, sorted List[Assembly], visited HashSet[string]) {
+        private func Visit(assemblies []Assembly, assembly Assembly, sorted List[Assembly], visited HashSet[string]) {
             let name string? = TryGetName(assembly)
             if name == nil || !visited.Add(name) {
                 return
             }
-            var references[]AssemblyName = Array.Empty[AssemblyName]()
+            var references []AssemblyName = Array.Empty[AssemblyName]()
             try {
                 references = assembly.GetReferencedAssemblies()
             } catch {

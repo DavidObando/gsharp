@@ -164,7 +164,7 @@ let value = ScalarBox{...Source{Other: 7}}
         Assert.False(File.Exists(pdb))
     }
 
-    private func ConsoleBytes(value string)[]uint8 {
+    private func ConsoleBytes(value string) []uint8 {
         return Encoding.UTF8.GetBytes(value.Replace("\n", Environment.NewLine, StringComparison.Ordinal))
     }
 }

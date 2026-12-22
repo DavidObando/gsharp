@@ -205,9 +205,9 @@ internal shared class PrefixRetarget {
         // With the cut in the top-level statements of KeepDeclarations, a later top-level global can hide a
         // simple-name call in a member or function body unless it resolved to a variable or package function
         // (#6229).
-        if !cut.LaterOverloadsPossible && kind == PrefixCallKind.Name && PrefixBindingContext.LaterGlobalCanHide(
-            syntax
-        ) &&
+        if !cut.LaterOverloadsPossible &&
+            kind == PrefixCallKind.Name &&
+            PrefixBindingContext.LaterGlobalCanHide(syntax) &&
             CanBeShadowedByLaterGlobal(syntax, node) {
             return true
         }
@@ -218,13 +218,14 @@ internal shared class PrefixRetarget {
         // conversion call inside a member or function body (#6229).
         if kind == PrefixCallKind.Name &&
             (
-            node is BoundImportedCallExpression ||
-                node is BoundClrStaticCallExpression ||
-                (
-                cut.LaterDeclarationsPossible && PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
-                    IsSimpleNameConversionCall(syntax, node)
-            )
-        ) {
+                node is BoundImportedCallExpression ||
+                    node is BoundClrStaticCallExpression ||
+                    (
+                        cut.LaterDeclarationsPossible &&
+                            PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
+                            IsSimpleNameConversionCall(syntax, node)
+                    )
+            ) {
             return true
         }
         // A function value has a declared signature, and a constructor call has the type that it names,
@@ -304,10 +305,10 @@ internal shared class PrefixRetarget {
     private func CanBeShadowedByLaterGlobal(syntax SyntaxNode, node BoundExpression) bool {
         if syntax is CallExpressionSyntax callSyntax &&
             (
-            callSyntax.ConversionTypeClause != nil ||
-                callSyntax.Callee != nil ||
-                callSyntax.Identifier.ValueText == "cast"
-        ) {
+                callSyntax.ConversionTypeClause != nil ||
+                    callSyntax.Callee != nil ||
+                    callSyntax.Identifier.ValueText == "cast"
+            ) {
             return false
         }
         if node is BoundIndirectCallExpression ||
@@ -315,11 +316,8 @@ internal shared class PrefixRetarget {
             node is BoundTypeParameterConstructionExpression {
             return false
         }
-        if node is BoundImportedInstanceCallExpression invoke && string.Equals(
-            invoke.Method.Name,
-            "Invoke",
-            StringComparison.Ordinal
-        ) &&
+        if node is BoundImportedInstanceCallExpression invoke &&
+            string.Equals(invoke.Method.Name, "Invoke", StringComparison.Ordinal) &&
             MemberLookupHandleQueries.IsImportedDelegateType(invoke.Receiver.Type) &&
             IsNonShadowableDelegateReceiver(invoke.Receiver) {
             return false
@@ -391,12 +389,12 @@ internal shared class PrefixRetarget {
                 let declaredHere = function.ContainingType is StructSymbol owner &&
                     owner.Declaration is {} ownerDeclaration &&
                     (
-                    object.ReferenceEquals(ownerDeclaration, declaration) ||
-                        (
-                        declaration.IsPartial &&
-                            ownerDeclaration.Identifier.ValueText == declaration.Identifier.ValueText
+                        object.ReferenceEquals(ownerDeclaration, declaration) ||
+                            (
+                                declaration.IsPartial &&
+                                    ownerDeclaration.Identifier.ValueText == declaration.Identifier.ValueText
+                            )
                     )
-                )
                 if !declaredHere {
                     return true
                 }
@@ -478,9 +476,8 @@ internal shared class PrefixRetarget {
         }
         for var i = 0; i < parameters.Length; i++ {
             let argumentSyntax = call.Arguments[i]
-            if argumentSyntax is NamedArgumentExpressionSyntax || PrefixBindingContext.IsTypedByCandidate(
-                argumentSyntax
-            ) ||
+            if argumentSyntax is NamedArgumentExpressionSyntax ||
+                PrefixBindingContext.IsTypedByCandidate(argumentSyntax) ||
                 parameters[i].IsVariadic {
                 return false
             }

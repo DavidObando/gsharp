@@ -136,7 +136,7 @@ open class Adr0212ScopeQueryTests {
         let compilation = Compilation(tree)
         Assert.Empty(compilation.GetDiagnostics())
         let model = compilation.GetSemanticModel(tree)
-        let NamesAt = func (marker string) List[string] {
+        let NamesAt = func(marker string) List[string] {
             let at = source.IndexOf("// " + marker + "\n", StringComparison.Ordinal)
             Assert.True(at >= 0, marker)
             return model.LookupSymbols(at).Select((s Symbol) -> s.Name).ToList()
@@ -169,7 +169,7 @@ func SubsequentFunction() int32 {
         let topCompilation = Compilation(topTree)
         Assert.Empty(topCompilation.GetDiagnostics())
         let topModel = topCompilation.GetSemanticModel(topTree)
-        let TopNamesAt = func (marker string) List[string] {
+        let TopNamesAt = func(marker string) List[string] {
             let at = topLevelSource.IndexOf("// " + marker + "\n", StringComparison.Ordinal)
             Assert.True(at >= 0, marker)
             return topModel.LookupSymbols(at).Select((s Symbol) -> s.Name).ToList()
@@ -194,7 +194,7 @@ func SubsequentFunction() int32 {
         let compilation = Compilation(tree)
         Assert.Empty(compilation.GetDiagnostics())
         let model = compilation.GetSemanticModel(tree)
-        let NamesAt = func (snippet string) List[string] {
+        let NamesAt = func(snippet string) List[string] {
             let at = source.IndexOf(snippet, StringComparison.Ordinal)
             Assert.True(at >= 0, snippet)
             return model.LookupSymbols(at).Select((s Symbol) -> s.Name).ToList()
@@ -254,7 +254,7 @@ func Branches(x object, maybe object?) int32 {
         let compilation = Compilation(tree)
         Assert.Empty(compilation.GetDiagnostics())
         let model = compilation.GetSemanticModel(tree)
-        let NamesAt = func (snippet string) List[string] {
+        let NamesAt = func(snippet string) List[string] {
             let at = source.IndexOf(snippet, StringComparison.Ordinal)
             Assert.True(at >= 0, snippet)
             return model.LookupSymbols(at).Select((s Symbol) -> s.Name).ToList()
@@ -738,9 +738,9 @@ func Branches(x object, maybe object?) int32 {
         )
         let beforeComp = Compilation(beforeTree)
         let beforeAlias = Assert.IsType[TypeAliasSymbol](
-            beforeComp.GetSemanticModel(beforeTree).GetDeclaredSymbol(
-                beforeTree.Root.Members.OfType[TypeAliasDeclarationSyntax]().Single()
-            )
+            beforeComp
+                .GetSemanticModel(beforeTree)
+                .GetDeclaredSymbol(beforeTree.Root.Members.OfType[TypeAliasDeclarationSyntax]().Single())
         )
         let afterTree = SyntaxTree.Parse(
             SourceText.From("package P\ntype Meters = int32\nfunc F() int32 { return 2 }\n", "repoint.gs")

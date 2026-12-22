@@ -384,15 +384,14 @@ Console.WriteLine("done")
                 .GetNestedTypes()
                 .Select(reader.GetTypeDefinition)
                 .Single(
-                (t TypeDefinition) -> reader.GetString(t.Name).StartsWith(
-                    "<" + methodName + ">d__",
-                    StringComparison.Ordinal
+                    (t TypeDefinition) -> reader
+                        .GetString(t.Name)
+                        .StartsWith("<" + methodName + ">d__", StringComparison.Ordinal)
                 )
-            )
             return stateMachine.GetGenericParameters().Count
         }
 
-        private func CompileVerifyAndRun(source string, out assemblyPath string)[]string {
+        private func CompileVerifyAndRun(source string, out assemblyPath string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3939_").FullName
             let srcPath = Path.Combine(tempDir, "Program.gs")
             File.WriteAllText(srcPath, source)
@@ -437,10 +436,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                Environment.NewLine,
-                StringSplitOptions.RemoveEmptyEntries
-            )
+            return stdout
+                .ReplaceLineEndings(Environment.NewLine)
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         }
     }
 }

@@ -95,17 +95,18 @@ internal class LiftedLocalFunctionNameAllocator {
             } else {
                 default(HashSet[string]?)
             }
-            let claimedLocals HashSet[string]? = if owner != nil && this.claimedLocalNamesByType.TryGetValue(
-                owner,
-                out var claimed
-            ) {
+            let claimedLocals HashSet[string]? = if owner != nil &&
+                this.claimedLocalNamesByType.TryGetValue(owner, out var claimed) {
                 claimed
             } else {
                 default(HashSet[string]?)
             }
             var designator = stem
-            for var suffix = 2; reserved(designator) || helpers?.Contains(designator) == true ||
-                claimedLocals?.Contains(designator) == true; suffix++ {
+            for var suffix = 2;
+                reserved(designator) ||
+                    helpers?.Contains(designator) == true ||
+                    claimedLocals?.Contains(designator) == true;
+                suffix++ {
                 designator = "${stem}_$suffix"
             }
             if owner != nil {
@@ -150,10 +151,8 @@ internal class LiftedLocalFunctionNameAllocator {
                     1
                 }
             }
-            if this.nextLocalSuffixByType.TryGetValue(owner, out var byStem) && byStem.TryGetValue(
-                stem,
-                out var suffix
-            ) {
+            if this.nextLocalSuffixByType.TryGetValue(owner, out var byStem) &&
+                byStem.TryGetValue(stem, out var suffix) {
                 return suffix
             }
             return 1
@@ -238,7 +237,8 @@ internal class LiftedLocalFunctionNameAllocator {
                 }
             }
             var alias = baseAlias
-            for var suffix = 2; reserved(alias) || this.helperNames.Contains(alias) || this.aliasNames.Contains(alias);
+            for var suffix = 2;
+                reserved(alias) || this.helperNames.Contains(alias) || this.aliasNames.Contains(alias);
                 suffix++ {
                 alias = "${baseAlias}_$suffix"
             }
@@ -255,7 +255,8 @@ internal class LiftedLocalFunctionNameAllocator {
     func ClaimAlias(baseAlias string, reserved(string) -> bool) string {
         lock this.gate {
             var alias = baseAlias
-            for var suffix = 2; reserved(alias) || this.helperNames.Contains(alias) || this.aliasNames.Contains(alias);
+            for var suffix = 2;
+                reserved(alias) || this.helperNames.Contains(alias) || this.aliasNames.Contains(alias);
                 suffix++ {
                 alias = "${baseAlias}_$suffix"
             }
@@ -306,10 +307,14 @@ internal class LiftedLocalFunctionNameAllocator {
             }
             this.localNamesByType.TryGetValue(owner!!, out var localNames)
             var candidate string? = localName
-            for var suffix = 2; occupied.Contains(candidate!!) || used.Contains(candidate!!) ||
-                this.RelatedAssignedNameExists(owner!!, candidate!!, recordAdaptersOnly: true) ||
-                this.aliasNames.Contains(candidate!!) || localNames?.Contains(candidate!!) == true ||
-                unavailable(candidate!!); suffix++ {
+            for var suffix = 2;
+                occupied.Contains(candidate!!) ||
+                    used.Contains(candidate!!) ||
+                    this.RelatedAssignedNameExists(owner!!, candidate!!, recordAdaptersOnly: true) ||
+                    this.aliasNames.Contains(candidate!!) ||
+                    localNames?.Contains(candidate!!) == true ||
+                    unavailable(candidate!!);
+                suffix++ {
                 candidate = "${localName}_$suffix"
             }
             used.Add(candidate!!)
@@ -367,11 +372,8 @@ internal class LiftedLocalFunctionNameAllocator {
                     used = HashSet[string](StringComparer.Ordinal)
                     this.usedByType.Add(owner, used)
                 }
-                if used.Contains(candidateName) || this.RelatedAssignedNameExists(
-                    owner,
-                    candidateName,
-                    recordAdaptersOnly: false
-                ) ||
+                if used.Contains(candidateName) ||
+                    this.RelatedAssignedNameExists(owner, candidateName, recordAdaptersOnly: false) ||
                     this.aliasNames.Contains(candidateName) ||
                     (this.localNamesByType.TryGetValue(owner, out var locals) && locals.Contains(candidateName)) {
                     return false
@@ -396,9 +398,8 @@ internal class LiftedLocalFunctionNameAllocator {
         }
         if !recordAdaptersOnly {
             for pair in this.assigned {
-                if pair.Key is not INamedTypeSymbol other || !cast[ICollection[string]](pair.Value.Values).Contains(
-                    name
-                ) {
+                if pair.Key is not INamedTypeSymbol other ||
+                    !cast[ICollection[string]](pair.Value.Values).Contains(name) {
                     continue
                 }
                 if this.IsTypeOrBase(type, other) || this.IsTypeOrBase(other, type) {

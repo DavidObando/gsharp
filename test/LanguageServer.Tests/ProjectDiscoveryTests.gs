@@ -342,8 +342,8 @@ open class ProjectDiscoveryTests {
             var dir string? = Directory.GetCurrentDirectory()
             while dir != nil {
                 let samples = Path.Combine(dir, "samples")
-                if Directory.Exists(samples) && Directory.GetFiles(samples, "*.gsproj", SearchOption.AllDirectories)
-                    .Any() {
+                if Directory.Exists(samples) &&
+                    Directory.GetFiles(samples, "*.gsproj", SearchOption.AllDirectories).Any() {
                     return samples
                 }
                 dir = Path.GetDirectoryName(dir)

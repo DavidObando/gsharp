@@ -121,10 +121,9 @@ m[1]`)
         Assert.True(missing.HasError)
         Assert.Contains(
             missing.Diagnostics,
-            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString().Contains(
-                "'nope' doesn't exist",
-                StringComparison.Ordinal
-            )
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d
+                .ToString()
+                .Contains("'nope' doesn't exist", StringComparison.Ordinal)
         )
     }
 

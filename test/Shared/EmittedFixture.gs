@@ -71,7 +71,7 @@ shared class EmittedFixture {
     /// @param rawAssembly The emitted PE image.
     /// @param probeDirectory Directory to probe for dependencies the host cannot supply; may be `null`.
     /// @returns The loaded assembly.
-    func Load(rawAssembly[]?uint8, probeDirectory string? = nil) Assembly {
+    func Load(rawAssembly []?uint8, probeDirectory string? = nil) Assembly {
         if rawAssembly == nil {
             throw ArgumentNullException("rawAssembly")
         }
@@ -85,7 +85,7 @@ shared class EmittedFixture {
     /// were loaded into the same context.
     /// @param assemblyPaths Paths to the emitted assemblies, in load order.
     /// @returns The loaded assemblies, in the same order.
-    func LoadTogether(assemblyPaths ...string)[]Assembly {
+    func LoadTogether(assemblyPaths ...string) []Assembly {
         if false {
             throw ArgumentNullException("assemblyPaths")
         }
@@ -110,7 +110,7 @@ shared class EmittedFixture {
     /// @param probeDirectory Directory to probe for dependencies the host cannot supply; may be `null`.
     /// @param rawAssemblies The emitted PE images, in load order.
     /// @returns The loaded assemblies, in the same order.
-    func LoadTogether(probeDirectory string?, rawAssemblies ...[][]uint8)[]Assembly {
+    func LoadTogether(probeDirectory string?, rawAssemblies ...[][]uint8) []Assembly {
         if false {
             throw ArgumentNullException("rawAssemblies")
         }
