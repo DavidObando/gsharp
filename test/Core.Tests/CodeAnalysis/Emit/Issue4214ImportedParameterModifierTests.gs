@@ -35,12 +35,12 @@ open class Issue4214ImportedParameterModifierTests {
             let field = type.DefineField("Value", typeof(int32), FieldAttributes.Public)
             let parameterTypes = []Type{typeof(int32)}
             let modifiers = [][]Type{[]Type{typeof(IsConst)}}
-            let requiredModifiers[]?[]Type = if required {
+            let requiredModifiers []?[]Type = if required {
                 modifiers
             } else {
                 default([]?[]Type)
             }
-            let optionalModifiers[]?[]Type = if required {
+            let optionalModifiers []?[]Type = if required {
                 default([]?[]Type)
             } else {
                 modifiers

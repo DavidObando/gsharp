@@ -164,7 +164,8 @@ internal shared class NumericWideningLattice {
     /// @returns `true` when the source widens to the target.
     func IsWidening(fromClrFullName string?, toClrFullName string?) bool -> fromClrFullName != nil &&
         toClrFullName != nil &&
-        WideningTargetsBySource.TryGetValue(fromClrFullName, out var targets) && targets.Contains(toClrFullName)
+        WideningTargetsBySource.TryGetValue(fromClrFullName, out var targets) &&
+        targets.Contains(toClrFullName)
 
     /// Determines whether the CLR type [`from`](paramref) implicitly,
     /// losslessly widens to the CLR type [`to`](paramref). Compared by

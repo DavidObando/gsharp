@@ -66,10 +66,8 @@ namespace Corpus.Issue1911
         Assert.Contains("private func (IGreeter) Greet() string {", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }

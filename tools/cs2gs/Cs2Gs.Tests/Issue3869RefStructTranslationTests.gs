@@ -111,8 +111,8 @@ Translated G#:
                 .TypeDefinitions
                 .Select(metadata.GetTypeDefinition)
                 .Single(
-                (candidate TypeDefinition) -> metadata.GetString(candidate.Name) == "Issue2852ImportedRefStruct"
-            )
+                    (candidate TypeDefinition) -> metadata.GetString(candidate.Name) == "Issue2852ImportedRefStruct"
+                )
             Assert.Contains(
                 definition
                     .GetCustomAttributes()

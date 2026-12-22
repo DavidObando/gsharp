@@ -278,11 +278,12 @@ open class GsharpTestProjectRunner {
             if IsConfiguredSourceRoot(repoRoot) {
                 let canonicalRepoRoot string? = CanonicalRootPath.Resolve(Path.GetFullPath(repoRoot))
                 let assemblyRoot string? = FindAssemblyRepoRoot()
-                if !string.IsNullOrEmpty(assemblyRoot) && !string.Equals(
-                    CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
-                    canonicalRepoRoot,
-                    StringComparison.Ordinal
-                ) {
+                if !string.IsNullOrEmpty(assemblyRoot) &&
+                    !string.Equals(
+                        CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
+                        canonicalRepoRoot,
+                        StringComparison.Ordinal
+                    ) {
                     yield assemblyRoot
                 }
             }
@@ -366,17 +367,18 @@ open class GsharpTestProjectRunner {
                 if best == nil ||
                     writtenUtc > best.WrittenUtc ||
                     (
-                    writtenUtc == best.WrittenUtc &&
-                        (
-                        versionComparison > 0 ||
+                        writtenUtc == best.WrittenUtc &&
                             (
-                            versionComparison == 0 && string.CompareOrdinal(
-                                Path.GetFileName(file),
-                                Path.GetFileName(best.Path)
-                            ) > 0
-                        )
-                    )
-                ) {
+                                versionComparison > 0 ||
+                                    (
+                                        versionComparison == 0 &&
+                                            string.CompareOrdinal(
+                                                Path.GetFileName(file),
+                                                Path.GetFileName(best.Path)
+                                            ) > 0
+                                    )
+                            )
+                    ) {
                     // Exact write-time ties contain no portable recency signal.
                     // Prefer SemVer, then package name for equivalent versions.
                     best = (file, version, writtenUtc)
@@ -478,10 +480,8 @@ open class GsharpTestProjectRunner {
         internal func ParseVersion(fileName string) string? -> ParseVersion(fileName, SdkPackagePrefix)
 
         internal func ParseVersion(fileName string, packagePrefix string) string? {
-            if !fileName.StartsWith(packagePrefix, StringComparison.Ordinal) || !fileName.EndsWith(
-                ".nupkg",
-                StringComparison.Ordinal
-            ) {
+            if !fileName.StartsWith(packagePrefix, StringComparison.Ordinal) ||
+                !fileName.EndsWith(".nupkg", StringComparison.Ordinal) {
                 return nil
             }
             let version = fileName.Substring(
@@ -547,10 +547,10 @@ open class GsharpTestProjectRunner {
             let location = typeof(GsharpTestProjectRunner).Assembly.Location
             return FindRepoRootAbove(Path.GetDirectoryName(location)) ??
                 throw DirectoryNotFoundException(
-                "Could not locate the repository source root above " +
-                    "$location. Set " +
-                    "$SourceRootEnvironmentVariable to the original source tree."
-            )
+                    "Could not locate the repository source root above " +
+                        "$location. Set " +
+                        "$SourceRootEnvironmentVariable to the original source tree."
+                )
         }
 
         // The repository root is the nearest ancestor holding nuget.config and the
@@ -649,7 +649,7 @@ open class GsharpTestProjectRunner {
             return ComputeHash(left).SequenceEqual(ComputeHash(right))
         }
 
-        private func ComputeHash(path string)[]uint8 {
+        private func ComputeHash(path string) []uint8 {
             using let stream = File.OpenRead(path)
             using let sha256 = SHA256.Create()
             return sha256.ComputeHash(stream)
@@ -662,17 +662,18 @@ open class GsharpTestProjectRunner {
                 `
   <ItemGroup>
 ` + string.Concat(
-                    project.LibraryFriendAssemblies.Select(
-                        (name string) -> "    <InternalsVisibleTo Include=\"" + SecurityElement.Escape(name) + "\" />\n"
-                    )
-                ) +
-                    "  </ItemGroup>\n"
+                        project.LibraryFriendAssemblies.Select(
+                            (name string) -> "    <InternalsVisibleTo Include=\"" +
+                                SecurityElement.Escape(name) +
+                                "\" />\n"
+                        )
+                    ) + "  </ItemGroup>\n"
             }
             return (`<Project Sdk="` + "$SdkPackageId" + `/` + "$sdkVersion" + `">
 `) + "\n" + "  <PropertyGroup>\n" + "    <OutputType>Library</OutputType>\n" + "    <TargetFramework>net10.0</TargetFramework>\n" + (
-                `    <RootNamespace>` + "${project.LibraryRootNamespace}" + `</RootNamespace>
+                    `    <RootNamespace>` + "${project.LibraryRootNamespace}" + `</RootNamespace>
 `
-            ) + "  </PropertyGroup>\n" + friendAssemblies + "\n" + "</Project>\n"
+                ) + "  </PropertyGroup>\n" + friendAssemblies + "\n" + "</Project>\n"
         }
 
         private func TestsProject(project GsharpTestProject, sdkVersion string) string -> (

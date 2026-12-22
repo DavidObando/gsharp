@@ -63,10 +63,8 @@ open class RefactoringBaselineTests {
         }
         Assert.True(
             failures.Count == 0,
-            "Samples expected to compile failed before the IL baseline could be compared:\n" + string.Join(
-                "\n",
-                failures
-            )
+            "Samples expected to compile failed before the IL baseline could be compared:\n" +
+                string.Join("\n", failures)
         )
         let baselinePath = Path.Combine(repoRoot, "test", "Core.Tests", "Baselines", BaselineFileName)
         let tablesPath = Path.Combine(
@@ -129,7 +127,7 @@ open class RefactoringBaselineTests {
     @Fact
     func MetadataTableDigest_DistinguishesAssembliesDifferingOnlyInCustomAttributeValueBlobs() {
         using let resolver = SampleReferences.CreateResolver()
-        let EmitWithAttributeMessage = func (message string)[]uint8 {
+        let EmitWithAttributeMessage = func(message string) []uint8 {
             let source = "package AttrTest\nimport System\n@Obsolete(\"$message\")\npublic class Widget {}\n"
             let tree = SyntaxTree.Parse(SourceText.From(source, "AttrTest.gs"))
             let compilation = Compilation(resolver, tree){
@@ -181,7 +179,7 @@ open class RefactoringBaselineTests {
     @InlineData("Param", "func Probe(value int32) {}", "func Probe(other int32) {}")
     func MetadataTableDigest_TracksInteropRows(table string, first string, second string) {
         using let references = SampleReferences.CreateResolver()
-        let Emit = func (declaration string)[]uint8 {
+        let Emit = func(declaration string) []uint8 {
             let tree = SyntaxTree.Parse(
                 SourceText.From("import System.Runtime.InteropServices\n" + declaration, "InteropDigest.gs")
             )
@@ -269,8 +267,9 @@ open class RefactoringBaselineTests {
             for (rel, hash) in entries {
                 if hash == nil ||
                     (
-                    expectedHashes.TryGetValue(rel, out var old) && string.Equals(old, hash, StringComparison.Ordinal)
-                ) {
+                        expectedHashes.TryGetValue(rel, out var old) &&
+                            string.Equals(old, hash, StringComparison.Ordinal)
+                    ) {
                     continue
                 }
                 if !expectedTables.TryGetValue(rel, out var oldTables) {
@@ -335,7 +334,7 @@ open class RefactoringBaselineTests {
         /// those are determined by deterministic content hashes of the IL +
         /// metadata themselves and any drift in them is downstream of, not a
         /// substitute for, "did the emitted code change?"
-        private func HashEmittedContent(bytes[]uint8) string {
+        private func HashEmittedContent(bytes []uint8) string {
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let mdReader = pe.GetMetadataReader()
             using let sha = SHA256.Create()
@@ -385,7 +384,7 @@ open class RefactoringBaselineTests {
             return Convert.ToHexString(sha.Hash!!)
         }
 
-        private func IndexOf(haystack[]uint8, needle[]uint8, start int32) int32 {
+        private func IndexOf(haystack []uint8, needle []uint8, start int32) int32 {
             let last = haystack.Length - needle.Length
             for var i = start; i <= last; i++ {
                 var match = true
@@ -405,19 +404,17 @@ open class RefactoringBaselineTests {
         private func EnumerateSampleRelativePaths(repoRoot string) sequence[string] {
             let topLevel = Path.Combine(repoRoot, "samples")
             if Directory.Exists(topLevel) {
-                for file in Directory.EnumerateFiles(topLevel, "*.gs", SearchOption.TopDirectoryOnly).OrderBy(
-                    (p string) -> p,
-                    StringComparer.Ordinal
-                ) {
+                for file in Directory
+                    .EnumerateFiles(topLevel, "*.gs", SearchOption.TopDirectoryOnly)
+                    .OrderBy((p string) -> p, StringComparer.Ordinal) {
                     yield ToForwardSlashRelative(repoRoot, file)
                 }
             }
             let curated = Path.Combine(repoRoot, "samples", "refactoring-baseline")
             if Directory.Exists(curated) {
-                for file in Directory.EnumerateFiles(curated, "*.gs", SearchOption.TopDirectoryOnly).OrderBy(
-                    (p string) -> p,
-                    StringComparer.Ordinal
-                ) {
+                for file in Directory
+                    .EnumerateFiles(curated, "*.gs", SearchOption.TopDirectoryOnly)
+                    .OrderBy((p string) -> p, StringComparer.Ordinal) {
                     yield ToForwardSlashRelative(repoRoot, file)
                 }
             }

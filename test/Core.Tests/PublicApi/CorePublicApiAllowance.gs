@@ -146,9 +146,8 @@ internal shared class CorePublicApiAllowance {
                 continue
             }
             let type = reader.GetTypeReference(TypeReferenceHandle(parent))
-            if reader.GetString(type.Name) != "AssemblyMetadataAttribute" || reader.GetString(
-                type.Namespace
-            ) != "System.Reflection" {
+            if reader.GetString(type.Name) != "AssemblyMetadataAttribute" ||
+                reader.GetString(type.Namespace) != "System.Reflection" {
                 continue
             }
             // Fixed arguments: the key is the first serialized string after the prolog.

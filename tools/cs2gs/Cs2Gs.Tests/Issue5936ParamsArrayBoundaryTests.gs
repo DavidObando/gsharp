@@ -97,7 +97,7 @@ public static class Gate
     }
 
     shared {
-        private func RunCSharpConsumer(library[]byte)[]byte {
+        private func RunCSharpConsumer(library []byte) []byte {
             const consumer = `#nullable enable
 using System;
 using Boundary;

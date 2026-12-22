@@ -61,7 +61,8 @@ internal class IlVerifyFilterInFinallyRule {
             return false
         }
         for candidate in this.candidates {
-            if candidate.ParameterCount == parameterCount && candidate.FilterOffsets.Contains(offset) &&
+            if candidate.ParameterCount == parameterCount &&
+                candidate.FilterOffsets.Contains(offset) &&
                 NameMatches(typePart, candidate.TypeName) &&
                 NameMatches(methodPart, candidate.MethodName) {
                 return true
@@ -227,12 +228,12 @@ internal class IlVerifyFilterInFinallyRule {
                                     IsFilterStartInsideFinallyOrFault(regions, region.FilterOffset) &&
                                     PopsExactlyOne(il, region.FilterOffset) &&
                                     CanPatchAndVerifyFilterRegion(
-                                    reader,
-                                    il,
-                                    region.FilterOffset,
-                                    region.HandlerOffset,
-                                    body.MaxStack
-                                ) {
+                                        reader,
+                                        il,
+                                        region.FilterOffset,
+                                        region.HandlerOffset,
+                                        body.MaxStack
+                                    ) {
                                     offsets.Add(region.FilterOffset)
                                 }
                             }
@@ -291,7 +292,7 @@ internal class IlVerifyFilterInFinallyRule {
             }
         }
 
-        internal func TryPatchAssemblyBytes(bytes[]uint8, out patched[]uint8) bool {
+        internal func TryPatchAssemblyBytes(bytes []uint8, out patched []uint8) bool {
             patched = cast[[]uint8](bytes.Clone())
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             if !pe.HasMetadata {
@@ -383,7 +384,7 @@ internal class IlVerifyFilterInFinallyRule {
             return patchedAny
         }
 
-        private func GetMethodCodeOffset(pe PEReader, bytes[]uint8, rva int32) int32 {
+        private func GetMethodCodeOffset(pe PEReader, bytes []uint8, rva int32) int32 {
             for section in pe.PEHeaders.SectionHeaders {
                 if rva >= section.VirtualAddress && rva < section.VirtualAddress + section.SizeOfRawData {
                     let headerOffset = rva - section.VirtualAddress + section.PointerToRawData
@@ -417,7 +418,7 @@ internal class IlVerifyFilterInFinallyRule {
         /// CLR's 1-item exception stack.
         private func CanPatchAndVerifyFilterRegion(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             maxStack int32
@@ -427,7 +428,7 @@ internal class IlVerifyFilterInFinallyRule {
 
         private func GetFilterPreludePatchLength(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             maxStack int32
@@ -536,7 +537,7 @@ internal class IlVerifyFilterInFinallyRule {
 
         private func MatchFilterEntryPrelude(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             allBranchTargets HashSet[int32]
@@ -553,9 +554,10 @@ internal class IlVerifyFilterInFinallyRule {
                 !IsValidTypeToken(reader, BitConverter.ToInt32(il, filterOffset + 1)) {
                 return 0
             }
-            if filterOffset + 6 <= handlerOffset && il[filterOffset + 5] == uint8(0x00) && !allBranchTargets.Contains(
-                filterOffset + 5
-            ) {
+            if filterOffset +
+                6 <= handlerOffset &&
+                il[filterOffset + 5] == uint8(0x00) &&
+                !allBranchTargets.Contains(filterOffset + 5) {
                 return 6
             }
             var cursor = filterOffset + 5
@@ -622,7 +624,7 @@ internal class IlVerifyFilterInFinallyRule {
             }
         }
 
-        internal func DecodeInstruction(il[]uint8, offset int32, limit int32)(
+        internal func DecodeInstruction(il []uint8, offset int32, limit int32)(
             Decoded bool,
             OpCode OpCode,
             NextOffset int32,
@@ -821,12 +823,12 @@ internal class IlVerifyFilterInFinallyRule {
                 let popThis = !isNewobj && header.IsInstance && !header.HasExplicitThis
                 pops = paramCount +
                     (
-                    if popThis {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if popThis {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 // Skip custom modifiers on return type (`ELEMENT_TYPE_CMOD_REQD` 0x1F, `ELEMENT_TYPE_CMOD_OPT` 0x20).
                 while blob.RemainingBytes > 0 {
                     let b = blob.ReadByte()
@@ -860,7 +862,7 @@ internal class IlVerifyFilterInFinallyRule {
         /// @param il The method body's IL bytes.
         /// @param offset The instruction offset.
         /// @returns `true` for a known one-pop opcode.
-        func PopsExactlyOne(il[]uint8, offset int32) bool {
+        func PopsExactlyOne(il []uint8, offset int32) bool {
             if offset < 0 || offset >= il.Length {
                 return false
             }
@@ -904,9 +906,9 @@ internal class IlVerifyFilterInFinallyRule {
             return isFilterStart &&
                 innermostHandler != nil &&
                 (
-                innermostHandler.Kind == ExceptionRegionKind.Finally ||
-                    innermostHandler.Kind == ExceptionRegionKind.Fault
-            )
+                    innermostHandler.Kind == ExceptionRegionKind.Finally ||
+                        innermostHandler.Kind == ExceptionRegionKind.Fault
+                )
         }
 
         /// Splits an ilverify error line into its declaring type,
@@ -931,12 +933,14 @@ internal class IlVerifyFilterInFinallyRule {
             parameterCount = 0
             offset = 0
             let match = ErrorLine.Match((errorLine ?? string.Empty).Trim())
-            if !match.Success || match.Groups["code"].Value != expectedCode || !int32.TryParse(
-                match.Groups["offset"].Value,
-                NumberStyles.HexNumber,
-                CultureInfo.InvariantCulture,
-                out offset
-            ) {
+            if !match.Success ||
+                match.Groups["code"].Value != expectedCode ||
+                !int32.TryParse(
+                    match.Groups["offset"].Value,
+                    NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture,
+                    out offset
+                ) {
                 return false
             }
             // location is `<assembly path> : <Type>::<Method>(<sig>)`; take the part
@@ -1004,19 +1008,19 @@ internal class IlVerifyFilterInFinallyRule {
             StringComparison.Ordinal
         ) ||
             (
-            rendered.StartsWith(metadataName, StringComparison.Ordinal) &&
-                rendered.Length > metadataName.Length &&
-                rendered[metadataName.Length] == '<'
-        )
+                rendered.StartsWith(metadataName, StringComparison.Ordinal) &&
+                    rendered.Length > metadataName.Length &&
+                    rendered[metadataName.Length] == '<'
+            )
 
         private func IdentityKey(reader MetadataReader, method MethodDefinition) string -> GetTypeName(
             reader,
             method.GetDeclaringType()
         ) +
             "::" +
-            reader.GetString(method.Name) + "/" + GetParameterCount(reader, method).ToString(
-            CultureInfo.InvariantCulture
-        )
+            reader.GetString(method.Name) +
+            "/" +
+            GetParameterCount(reader, method).ToString(CultureInfo.InvariantCulture)
 
         // The Param table can omit parameters or carry a return-value row, so read
         // the count from the method signature blob instead.

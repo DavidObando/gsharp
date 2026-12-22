@@ -140,10 +140,7 @@ run()`
     }
 
     shared {
-        private func Indent(source string) string -> "    " + source.Replace(
-            Environment.NewLine,
-            Environment.NewLine + "    ",
-            StringComparison.Ordinal
-        )
+        private func Indent(source string) string -> "    " +
+            source.Replace(Environment.NewLine, Environment.NewLine + "    ", StringComparison.Ordinal)
     }
 }

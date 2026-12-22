@@ -74,11 +74,12 @@ bounds
         for mode in[]string{"inline", "local", "method"} {
             var consumer = create
             if mode == "local" {
-                consumer = create.Replace(
-                    "return SoundStreamSource(8000, 2, ",
-                    "let read Func[[]float32, int32, int32] = ",
-                    StringComparison.Ordinal
-                )
+                consumer = create
+                    .Replace(
+                        "return SoundStreamSource(8000, 2, ",
+                        "let read Func[[]float32, int32, int32] = ",
+                        StringComparison.Ordinal
+                    )
                     .Replace(" })", " }\n return SoundStreamSource(8000, 2, read)", StringComparison.Ordinal)
             } else if mode == "method" {
                 consumer = create.Replace("SoundStreamSource(8000, 2, ", "Make(", StringComparison.Ordinal) +

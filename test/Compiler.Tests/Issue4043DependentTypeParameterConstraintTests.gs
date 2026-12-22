@@ -83,7 +83,7 @@ open class Issue4043DependentTypeParameterConstraintTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("SatisfyingShapes")
-    func ADependentlyBoundedDeclaration_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ADependentlyBoundedDeclaration_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4043_ok_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -841,7 +841,7 @@ Console.WriteLine("x")`}
             Assert.Equal(expectedOnMethod, constraint.DeclaringMethod != nil)
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

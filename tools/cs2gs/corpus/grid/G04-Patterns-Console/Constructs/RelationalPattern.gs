@@ -6,7 +6,7 @@ import System
 
 shared class RelationalPatternFixture {
     func Run() {
-        let temps[]int32 = []int32{-10, 0, 15, 22, 30, 41}
+        let temps []int32 = []int32{-10, 0, 15, 22, 30, 41}
         for t in temps {
             // The final arm is a discard rather than `>= 30`: gsc requires
             // switch expressions to carry a `default` arm (GS0176).

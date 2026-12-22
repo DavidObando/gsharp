@@ -171,14 +171,16 @@ public static class Consumer
             let result = compilation.Emit(consumerPath)
             Assert.True(
                 result.Success,
-                "C# consumer must compile against the G# signatures:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "C# consumer must compile against the G# signatures:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             let runtimeConfig = "{\"runtimeOptions\":{\"tfm\":\"net10.0\",\"framework\":" +
                 "{\"name\":\"Microsoft.NETCore.App\",\"version\":\"" +
-                Environment.Version.ToString(3) + "\"}}}"
+                Environment.Version.ToString(3) +
+                "\"}}}"
             File.WriteAllText(Path.Combine(tempDir, "Consumer.runtimeconfig.json"), runtimeConfig)
             let (exit, output) = RunDotnet(consumerPath)
             Assert.Equal(0, exit)
@@ -588,10 +590,13 @@ public class Reader {
             let result = compilation.Emit(outputPath)
             Assert.True(
                 result.Success,
-                "C# library compile failed:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
-                )
+                "C# library compile failed:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where(
+                            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+                        )
+                    )
             )
         }
 

@@ -526,10 +526,8 @@ namespace Microsoft.EntityFrameworkCore
                 .ToArray()
             Assert.True(
                 errors.Length == 0,
-                "Test C# fixture must compile cleanly:\n" + string.Join(
-                    "\n",
-                    errors.Select((d Diagnostic) -> d.ToString())
-                )
+                "Test C# fixture must compile cleanly:\n" +
+                    string.Join("\n", errors.Select((d Diagnostic) -> d.ToString()))
             )
             let document = LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree))
             return LoadedCSharpProject(compilation, ImmutableArray.Create(document), ImmutableArray[Diagnostic].Empty)

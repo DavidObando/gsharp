@@ -284,9 +284,11 @@ import System.Linq
 func Run(items List[int32]) int32 -> items.Sum()
 `)
             let rspLines = List[string]{"/target:library", "/assemblyname:SepSample"}
-            for dll in HostRuntime.Assemblies().Where(
-                (path string) -> Path.GetFileName(path).StartsWith("System", StringComparison.OrdinalIgnoreCase)
-            ) {
+            for dll in HostRuntime
+                .Assemblies()
+                .Where(
+                    (path string) -> Path.GetFileName(path).StartsWith("System", StringComparison.OrdinalIgnoreCase)
+                ) {
                 rspLines.Add("/r:" + dll)
             }
             rspLines.Add(source)

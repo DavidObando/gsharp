@@ -82,11 +82,8 @@ class Adr0193SymbolicProjectionGapCallersTests {
                         continue
                     }
                     for id in DiagnosticSuppressionMap.GetSuppressedIds(annotation) {
-                        if string.Equals(id, "GSA0007", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                            id,
-                            "GSA0008",
-                            StringComparison.OrdinalIgnoreCase
-                        ) {
+                        if string.Equals(id, "GSA0007", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(id, "GSA0008", StringComparison.OrdinalIgnoreCase) {
                             yield id.ToUpperInvariant()
                         }
                     }

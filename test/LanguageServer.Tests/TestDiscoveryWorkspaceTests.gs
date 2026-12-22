@@ -136,9 +136,9 @@ func TopLevelBeta() {
         Assert.NotNull(group.Children)
         Assert.Contains(
             group.Children!!,
-            (c TestDiscoveryItem) -> c.Label == "AlphaTests" && c.Children != nil && c.Children!!.Any(
-                (m TestDiscoveryItem) -> m.Label == "PassesA"
-            )
+            (c TestDiscoveryItem) -> c.Label == "AlphaTests" &&
+                c.Children != nil &&
+                c.Children!!.Any((m TestDiscoveryItem) -> m.Label == "PassesA")
         )
         Assert.Contains(group.Children!!, (c TestDiscoveryItem) -> c.Label == "TopLevelBeta")
     }

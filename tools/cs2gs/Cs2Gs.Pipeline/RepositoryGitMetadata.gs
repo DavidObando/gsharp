@@ -8,7 +8,7 @@ import System.Linq
 
 /// Keeps mirror version calculations separate from the destination's parent repository.
 internal shared class RepositoryGitMetadata {
-    private let RepositoryEnvironmentVariables[]string = ReadRepositoryEnvironmentVariables()
+    private let RepositoryEnvironmentVariables []string = ReadRepositoryEnvironmentVariables()
 
     internal func Prepare(source string, destination string) {
         let prefix = Git([]string{"-C", source, "rev-parse", "--show-prefix"}, source)
@@ -70,11 +70,8 @@ internal shared class RepositoryGitMetadata {
                 let fields = rewrites.Stdout.Split('\0')
                 for var i = 0; i + 1 < fields.Length; i += 2 {
                     let configScope = fields[i]
-                    if !string.Equals(configScope, "local", StringComparison.Ordinal) && !string.Equals(
-                        configScope,
-                        "worktree",
-                        StringComparison.Ordinal
-                    ) {
+                    if !string.Equals(configScope, "local", StringComparison.Ordinal) &&
+                        !string.Equals(configScope, "worktree", StringComparison.Ordinal) {
                         continue
                     }
                     let entry = fields[i + 1]
@@ -85,11 +82,9 @@ internal shared class RepositoryGitMetadata {
                     let key = entry.Substring(0, separator)
                     if !key.StartsWith("url.", StringComparison.Ordinal) ||
                         (
-                        !key.EndsWith(".insteadof", StringComparison.Ordinal) && !key.EndsWith(
-                            ".pushinsteadof",
-                            StringComparison.Ordinal
-                        )
-                    ) {
+                            !key.EndsWith(".insteadof", StringComparison.Ordinal) &&
+                                !key.EndsWith(".pushinsteadof", StringComparison.Ordinal)
+                        ) {
                         continue
                     }
                     let value = entry.Substring(separator + 1)
@@ -111,9 +106,9 @@ internal shared class RepositoryGitMetadata {
                     "A source subdirectory cannot preserve repository-relative version history."
             )
         }
-        if prefix.TimedOut || Directory.Exists(Path.Combine(source, ".git")) || File.Exists(
-            Path.Combine(source, ".git")
-        ) {
+        if prefix.TimedOut ||
+            Directory.Exists(Path.Combine(source, ".git")) ||
+            File.Exists(Path.Combine(source, ".git")) {
             throw InvalidOperationException("Cannot read source Git metadata: " + prefix.Output)
         }
         // An archive has no source history. Do not use the destination's parent history.
@@ -121,7 +116,7 @@ internal shared class RepositoryGitMetadata {
         Run([]string{"init", "--quiet", "--", destination}, destination)
     }
 
-    private func Run(arguments[]string, workingDirectory string) string {
+    private func Run(arguments []string, workingDirectory string) string {
         let result = Git(arguments, workingDirectory)
         if result.ExitCode != 0 {
             throw InvalidOperationException("Cannot prepare mirror Git metadata: " + result.Output)
@@ -129,16 +124,16 @@ internal shared class RepositoryGitMetadata {
         return result.Stdout
     }
 
-    private func Git(arguments[]string, workingDirectory string) ProcessRunResult -> ProcessRunner
+    private func Git(arguments []string, workingDirectory string) ProcessRunResult -> ProcessRunner
         .RunWithRemovedEnvironment(
-        "git",
-        arguments,
-        RepositoryEnvironmentVariables,
-        workingDirectory,
-        TimeSpan.FromMinutes(5)
-    )
+            "git",
+            arguments,
+            RepositoryEnvironmentVariables,
+            workingDirectory,
+            TimeSpan.FromMinutes(5)
+        )
 
-    private func ReadRepositoryEnvironmentVariables()[]string {
+    private func ReadRepositoryEnvironmentVariables() []string {
         let result = ProcessRunner.Run("git", []string{"rev-parse", "--local-env-vars"})
         if result.TimedOut || result.ExitCode != 0 {
             throw InvalidOperationException("Cannot read repository-local Git environment names: " + result.Output)

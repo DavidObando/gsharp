@@ -481,7 +481,8 @@ shared class GSharpFormatter {
         private func LinkChain(token LayoutToken) MemberChainInfo? {
             if token.Token.Kind != SyntaxKind.OpenParenthesisToken ||
                 !(token.Parent is CallExpressionSyntax{Parent: AccessorExpressionSyntax accessor} call) ||
-                object.ReferenceEquals(accessor.LeftPart, call) && !(accessor.Parent is AccessorExpressionSyntax) {
+                object.ReferenceEquals(accessor.LeftPart, call) &&
+                !(accessor.Parent is AccessorExpressionSyntax) {
                 return nil
             }
             return if memberChains.TryGetValue(accessor.DotToken.Position, out var chain) {
@@ -1013,7 +1014,11 @@ shared class GSharpFormatter {
             // GroupMemberCallPrefix puts the member-call prefix in its own group. In an operand after a
             // separator, the group stays in the segment, so that the argument list belongs to the same
             // nested operand as its callee. It returns the prefix group.
-            private func GroupMemberCallPrefix(completed List[Doc], segment List[Doc], operandSeparators List[int32]) Doc {
+            private func GroupMemberCallPrefix(
+                completed List[Doc],
+                segment List[Doc],
+                operandSeparators List[int32]
+            ) Doc {
                 if operandSeparators.Count == 0 {
                     FlushSegment(completed, segment, operandSeparators, group: true)
                     return completed[completed.Count - 1]

@@ -25,7 +25,7 @@ import System
 
 throw InvalidOperationException("known bad control")`
         let failure = Assert.ThrowsAny[XunitException](
-            func () object? {
+            func() object? {
                 return CompileLoadAndRunChild("known_bad", source)
             }
         )
@@ -194,11 +194,13 @@ Console.WriteLine(mixed[0])`
                     )
                     Assert.NotNull(ordinaryGetter)
                     Assert.False(ordinaryGetter!!.IsVirtual)
-                    let explicitGetter = type!!.GetMethods(BindingFlags.NonPublic | BindingFlags.Instance).Single(
-                        (method MethodInfo) -> method.Name.EndsWith(".get_Item", StringComparison.Ordinal) &&
-                            method.GetParameters() is [{ParameterType: var parameterType}] &&
-                            parameterType == typeof(string)
-                    )
+                    let explicitGetter = type!!
+                        .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
+                        .Single(
+                            (method MethodInfo) -> method.Name.EndsWith(".get_Item", StringComparison.Ordinal) &&
+                                method.GetParameters() is [{ParameterType: var parameterType}] &&
+                                parameterType == typeof(string)
+                        )
                     Assert.True(explicitGetter.IsVirtual)
                 }
             )

@@ -135,7 +135,7 @@ partial class Binder {
         internal func FormatQualifiedTag(prefix string, ownerPart string, typePart string) string ->
         prefix + ownerPart.Length.ToString() + ":" + ownerPart + ":" + typePart
 
-        internal func Intern(tag string, childIds[]int32, nodeSize int32, nodeHeight int32) int32 {
+        internal func Intern(tag string, childIds []int32, nodeSize int32, nodeHeight int32) int32 {
             if nodeHeight > MaxFixedArraySignatureDepth {
                 throw BadImageFormatException("fixed-array generic inheritance exceeds the metadata complexity limit")
             }
@@ -169,7 +169,7 @@ partial class Binder {
 
         internal func Instantiate(
             template GenericArgTemplate,
-            env[]int32,
+            env []int32,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
             resolvedClosureTargets Dictionary[
                 (OriginKey string, Target AssemblyIdentity),
@@ -320,11 +320,8 @@ partial class Binder {
                 primitiveDefiningKey = references.GetPrimitiveDefiningAssemblyIdentityKey(fullName)
                 primitiveDefiningKeys[fullName] = primitiveDefiningKey
             }
-            if primitiveDefiningKey == nil || !string.Equals(
-                resolvedKey,
-                primitiveDefiningKey,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if primitiveDefiningKey == nil ||
+                !string.Equals(resolvedKey, primitiveDefiningKey, StringComparison.OrdinalIgnoreCase) {
                 return nil
             }
             return primitiveTag
@@ -507,10 +504,10 @@ partial class Binder {
                 let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
                 if !mr.Parent.IsNil &&
                     (
-                    mr.Parent.Kind == HandleKind.TypeDefinition ||
-                        mr.Parent.Kind == HandleKind.TypeReference ||
-                        mr.Parent.Kind == HandleKind.TypeSpecification
-                ) {
+                        mr.Parent.Kind == HandleKind.TypeDefinition ||
+                            mr.Parent.Kind == HandleKind.TypeReference ||
+                            mr.Parent.Kind == HandleKind.TypeSpecification
+                    ) {
                     ValidateEntityHandle(mr.Parent, 0)
                 }
                 var blob = reader.GetBlobReader(mr.Signature)
@@ -936,12 +933,12 @@ partial class Binder {
                     if (
                         attrNs == "System.Runtime.CompilerServices" &&
                             (
-                            attrName == "NullableAttribute" ||
-                                attrName == "NullableContextAttribute" ||
-                                attrName == "TupleElementNamesAttribute" ||
-                                attrName == "DecimalConstantAttribute" ||
-                                attrName == "DateTimeConstantAttribute"
-                        )
+                                attrName == "NullableAttribute" ||
+                                    attrName == "NullableContextAttribute" ||
+                                    attrName == "TupleElementNamesAttribute" ||
+                                    attrName == "DecimalConstantAttribute" ||
+                                    attrName == "DateTimeConstantAttribute"
+                            )
                     ) ||
                         (attrNs == "System.Reflection" && attrName == "AssemblyMetadataAttribute") {
                         continue
@@ -1179,7 +1176,8 @@ partial class Binder {
                 )
                 if resolvedKey == nil {
                     let coreKey = references.GetPrimitiveDefiningAssemblyIdentityKey("System.Enum")
-                    if coreKey != nil && parsedTargets.TryGetValue(coreKey, out var coreMeta) &&
+                    if coreKey != nil &&
+                        parsedTargets.TryGetValue(coreKey, out var coreMeta) &&
                         coreMeta.DefinedFullNames.Contains(typeName) {
                         resolvedKey = coreKey
                     }
@@ -1449,11 +1447,11 @@ partial class Binder {
                         }
                     } else if namedElem == 0x1D ||
                         (
-                        TryGetPrimitiveByteWidth(namedElem) < 0 &&
-                            namedElem != 0x0E &&
-                            namedElem != 0x50 &&
-                            namedElem != 0x51
-                    ) {
+                            TryGetPrimitiveByteWidth(namedElem) < 0 &&
+                                namedElem != 0x0E &&
+                                namedElem != 0x50 &&
+                                namedElem != 0x51
+                        ) {
                         throw BadImageFormatException("invalid custom attribute named array element type")
                     }
                 } else if fieldType == 0x55 {
@@ -1519,11 +1517,11 @@ partial class Binder {
                         }
                     } else if boxedElem == 0x1D ||
                         (
-                        TryGetPrimitiveByteWidth(boxedElem) < 0 &&
-                            boxedElem != 0x0E &&
-                            boxedElem != 0x50 &&
-                            boxedElem != 0x51
-                    ) {
+                            TryGetPrimitiveByteWidth(boxedElem) < 0 &&
+                                boxedElem != 0x0E &&
+                                boxedElem != 0x50 &&
+                                boxedElem != 0x51
+                        ) {
                         throw BadImageFormatException("invalid custom attribute boxed array element type")
                     }
                     return ValidateValue(ref valBlob, 0x1D, boxedElem, depth + 1)
@@ -1719,11 +1717,8 @@ partial class Binder {
             if asmInfo.Version is {} expectedVersion && identity.Version < expectedVersion {
                 return false
             }
-            if asmInfo.CultureName is {} expectedCulture && !string.Equals(
-                identity.CultureName,
-                expectedCulture,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if asmInfo.CultureName is {} expectedCulture &&
+                !string.Equals(identity.CultureName, expectedCulture, StringComparison.OrdinalIgnoreCase) {
                 return false
             }
             if !asmInfo.PublicKeyOrToken.IsDefault {
@@ -1771,10 +1766,10 @@ partial class Binder {
                 )
             }
             var frozenMatch ReferenceResolver.ResolvedForwarderTarget? = nil
-            if foundTarget && found != nil && resolvedFullIdentity != nil && resolvedCache.TryGetValue(
-                (originKey, resolvedFullIdentity),
-                out var exactExisting
-            ) {
+            if foundTarget &&
+                found != nil &&
+                resolvedFullIdentity != nil &&
+                resolvedCache.TryGetValue((originKey, resolvedFullIdentity), out var exactExisting) {
                 if exactExisting == nil || !SameFrozenTargetBinding(exactExisting, found) {
                     throw InvalidDataException("fixed-array target assembly changed after preflight")
                 }
@@ -1787,10 +1782,10 @@ partial class Binder {
                 let matchesAlias = SerializedNameMatchesIdentity(asmInfo, entry.Key.Target) ||
                     (entry.Value is {} val && SerializedNameMatchesIdentity(asmInfo, val.ManifestIdentity)) ||
                     (
-                    foundTarget &&
-                        found != nil &&
-                        TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
-                )
+                        foundTarget &&
+                            found != nil &&
+                            TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
+                    )
                 if !matchesAlias {
                     continue
                 }
@@ -1857,10 +1852,10 @@ partial class Binder {
                 let matchesAlias = TargetIdentityMatchesAssembly(targetIdentity, entry.Key.Target) ||
                     (entry.Value is {} val && TargetIdentityMatchesAssembly(targetIdentity, val.ManifestIdentity)) ||
                     (
-                    foundTarget &&
-                        found != nil &&
-                        TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
-                )
+                        foundTarget &&
+                            found != nil &&
+                            TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
+                    )
                 if !matchesAlias {
                     continue
                 }
@@ -1926,7 +1921,8 @@ partial class Binder {
                             references,
                             resolvedClosureTargets
                         )
-                        if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
+                        if resolvedRef != nil &&
+                            !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
                             !inFlightKeys.Contains(resolvedRef.IdentityKey) {
                             pending.Enqueue(
                                 (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
@@ -1960,9 +1956,8 @@ partial class Binder {
                             if !visited.Add(nextResolved.IdentityKey) {
                                 throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
                             }
-                            if !validatedClosureKeys.Contains(nextResolved.IdentityKey) && !inFlightKeys.Contains(
-                                nextResolved.IdentityKey
-                            ) {
+                            if !validatedClosureKeys.Contains(nextResolved.IdentityKey) &&
+                                !inFlightKeys.Contains(nextResolved.IdentityKey) {
                                 pending.Enqueue(
                                     (
                                         nextResolved.LoadedAssembly ?? curOrigin,
@@ -2083,10 +2078,8 @@ partial class Binder {
                     var remainingRootSteps = 65536
                     while queue.Count > 0 {
                         let (curKey, curName, curEnv) = queue.Dequeue()
-                        if !parsedTargets.TryGetValue(curKey, out var curMeta) || !curMeta.InheritanceEdges.TryGetValue(
-                            curName,
-                            out var edges
-                        ) {
+                        if !parsedTargets.TryGetValue(curKey, out var curMeta) ||
+                            !curMeta.InheritanceEdges.TryGetValue(curName, out var edges) {
                             continue
                         }
                         for (targetAsm, targetFullName, targetTopLevelName, genericArgs) in edges {
@@ -2187,10 +2180,8 @@ partial class Binder {
             }
             var maxChildHeight = 0
             try {
-                if parsedTargets.TryGetValue(assemblyKey, out var meta) && meta.InheritanceEdges.TryGetValue(
-                    fullName,
-                    out var edges
-                ) {
+                if parsedTargets.TryGetValue(assemblyKey, out var meta) &&
+                    meta.InheritanceEdges.TryGetValue(fullName, out var edges) {
                     for (targetAsm, targetFullName, targetTopLevelName, _) in edges {
                         let nextKey = ResolveInheritanceTargetAssembly(
                             assemblyKey,
@@ -2350,8 +2341,12 @@ partial class Binder {
                 }
                 return "D:" + originKey.Length.ToString() + ":" + originKey + ":" + target.TargetFullName
             }
-            return "H:" + originKey.Length.ToString() + ":" + originKey + ":" + MetadataTokens.GetToken(handle)
-                .ToString()
+            return "H:" +
+                originKey.Length.ToString() +
+                ":" +
+                originKey +
+                ":" +
+                MetadataTokens.GetToken(handle).ToString()
         }
 
         private func ReadGenericArgTemplate(
@@ -2708,7 +2703,7 @@ partial class Binder {
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
             ]
-        )[]Type {
+        ) []Type {
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
                 throw InvalidDataException("fixed-array contract metadata image is unavailable")
             }
@@ -3340,7 +3335,7 @@ partial class Binder {
             return fixedBearing
         }
 
-        private func ValidateFixedArrayConstraints(receiver TypeSymbol, parameters[]Type, abi FixedArrayAbi) bool {
+        private func ValidateFixedArrayConstraints(receiver TypeSymbol, parameters []Type, abi FixedArrayAbi) bool {
             var fixedBearing = false
             for parameter in parameters {
                 if !parameter.IsGenericParameter || parameter.GetGenericParameterConstraints().Length == 0 {

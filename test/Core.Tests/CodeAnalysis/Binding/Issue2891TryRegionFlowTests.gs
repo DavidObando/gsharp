@@ -706,7 +706,7 @@ done:
 }`)
         }
 
-        private func Case(name string, body string)[]object -> []object{
+        private func Case(name string, body string) []object -> []object{
             name,
             "package Issue2891.$name${Environment.NewLine}$body"
         }

@@ -154,12 +154,12 @@ open class Issue4792ProjectReferencedStaticHolderTests {
             }
                 .Concat(framework.Select((path string) -> ("/reference:" + path)))
                 .Concat(
-                if referenceKind == "current" {
-                    []string{Path.Combine(workspace, "Producer.gs"), Path.Combine(workspace, "Consumer.gs")}
-                } else {
-                    []string{Path.Combine(workspace, "Producer.gs")}
-                }
-            )
+                    if referenceKind == "current" {
+                        []string{Path.Combine(workspace, "Producer.gs"), Path.Combine(workspace, "Consumer.gs")}
+                    } else {
+                        []string{Path.Combine(workspace, "Producer.gs")}
+                    }
+                )
                 .ToArray()
             Run(workspace, "gsc-producer", "dotnet", arguments)
             if referenceKind != "current" {
@@ -319,7 +319,7 @@ public static class Caller
             return rendered
         }
 
-        private func Run(workspace string, label string, executable string, arguments[]string) {
+        private func Run(workspace string, label string, executable string, arguments []string) {
             let result = ProcessRunner.Run(executable, arguments)
             File.WriteAllText(
                 Path.Combine(workspace, label + ".json"),
@@ -358,9 +358,8 @@ public static class Caller
                 )
             }
             let callerType Type? = images.Last().GetType("Issue4792.Consumer.Caller", throwOnError: true)
-            let targets = []string{"Explicit", "Qualified", "Generic", "Async", "Envelope", "Instance"}.Select(
-                (name string) -> (Caller: name, Target: Assert.Single(Calls(callerType!!.GetMethod(name))))
-            )
+            let targets = []string{"Explicit", "Qualified", "Generic", "Async", "Envelope", "Instance"}
+                .Select((name string) -> (Caller: name, Target: Assert.Single(Calls(callerType!!.GetMethod(name)))))
                 .ToList()
             let constructor ConstructorInfo? = images[0].GetType("Issue4792.Contracts.DerivedNode")!!.GetConstructor(
                 Type.EmptyTypes
@@ -384,12 +383,12 @@ public static class Caller
                                 .Item2
                                 .GetParameters()
                                 .Select(
-                                (parameter ParameterInfo) -> AnonymousType3_0A6ED820ECE6A41A(
-                                    parameter.Name,
-                                    parameter.ParameterType.ToString(),
-                                    parameter.Attributes.ToString()
+                                    (parameter ParameterInfo) -> AnonymousType3_0A6ED820ECE6A41A(
+                                        parameter.Name,
+                                        parameter.ParameterType.ToString(),
+                                        parameter.Attributes.ToString()
+                                    )
                                 )
-                            )
                         )
                     ),
                     JsonSerializerOptions{WriteIndented: true}
@@ -409,7 +408,7 @@ public static class Caller
         }
 
         private func Calls(method MethodBase?) sequence[MethodBase?] {
-            let bytes[]?uint8 = method!!.GetMethodBody()!!.GetILAsByteArray()
+            let bytes []?uint8 = method!!.GetMethodBody()!!.GetILAsByteArray()
             let opcodes = typeof(OpCodes)
                 .GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Where((field FieldInfo) -> field.FieldType == typeof(OpCode))
@@ -437,7 +436,8 @@ public static class Caller
             }
         }
 
-        private func Hash(path string?) string -> Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path!!)))
+        private func Hash(path string?) string -> Convert
+            .ToHexString(SHA256.HashData(File.ReadAllBytes(path!!)))
             .ToLowerInvariant()
     }
 }
@@ -460,7 +460,7 @@ internal data class AnonymousType8_11AF4E7CD5CA693D(
     FrameworkReferences IEnumerable[AnonymousType2_EF761F1D4BC46F08?]
 ) { }
 
-internal data class AnonymousType3_BB16DC1909CBBC88(Executable string, Argv[]string, ExitCode int32) { }
+internal data class AnonymousType3_BB16DC1909CBBC88(Executable string, Argv []string, ExitCode int32) { }
 
 internal data class AnonymousType3_0A6ED820ECE6A41A(Name string?, Type string, Attributes string) { }
 

@@ -1046,7 +1046,7 @@ class Driver {
             source string,
             outputPath string,
             assemblyName string,
-            references[]string,
+            references []string,
             fileName string = "",
             isLibrary bool = true
         ) {
@@ -1128,9 +1128,8 @@ class Driver {
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             if reference != nil {
                 references = references.Append(MetadataReference.CreateFromFile(reference))
             }
@@ -1148,7 +1147,7 @@ class Driver {
             return outputPath
         }
 
-        private func Invoke(dependencies[]string, entry string, typeName string) string {
+        private func Invoke(dependencies []string, entry string, typeName string) string {
             let loadContext = AssemblyLoadContext("Issue6478", isCollectible: true)
             let culture = CultureInfo.CurrentCulture
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture
@@ -1168,7 +1167,7 @@ class Driver {
             }
         }
 
-        private func InvokeTopLevel(dependencies[]string, entry string) string {
+        private func InvokeTopLevel(dependencies []string, entry string) string {
             let loadContext = AssemblyLoadContext("Issue6478Tls", isCollectible: true)
             let previousOut = Console.Out
             let writer = StringWriter(CultureInfo.InvariantCulture)
@@ -1181,7 +1180,7 @@ class Driver {
                 using let entryStream = MemoryStream(File.ReadAllBytes(entry))
                 let assembly = loadContext.LoadFromStream(entryStream)
                 let entryPoint = assembly.EntryPoint!!
-                let args[]object? = if entryPoint.GetParameters().Length == 1 {
+                let args []object? = if entryPoint.GetParameters().Length == 1 {
                     []object? {Array.Empty[string]()}
                 } else {
                     Array.Empty[object?]()

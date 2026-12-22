@@ -60,8 +60,8 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 let concurrent = Create(probe, "Values", []object? {6})
                 let owner = concurrent.GetEnumerator()
                 Assert.True(owner.MoveNext())
-                var left[]int32 = []int32{}
-                var right[]int32 = []int32{}
+                var left []int32 = []int32{}
+                var right []int32 = []int32{}
                 let firstThread = Thread(
                     ThreadStart(
                         () -> {
@@ -265,10 +265,10 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
             return allocated
         }
 
-        private func Create(probe Type, name string, args[]object?) IEnumerable[int32] ->
+        private func Create(probe Type, name string, args []object?) IEnumerable[int32] ->
         cast[IEnumerable[int32]](probe.GetMethod(name)!!.Invoke(nil, args)!!)
 
-        private func Drain(iterator IEnumerator[int32])[]int32 {
+        private func Drain(iterator IEnumerator[int32]) []int32 {
             using let owned = iterator
             let result = List[int32]()
             for owned.MoveNext() {

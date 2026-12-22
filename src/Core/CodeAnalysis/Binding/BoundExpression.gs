@@ -27,12 +27,11 @@ abstract class BoundExpression : BoundNode {
     }
 
     internal func CopyImplicitConversionTo(copy BoundConversionExpression) {
-        if this is not BoundConversionExpression conversion || !object.ReferenceEquals(
-            ImplicitConversionOperand,
-            conversion.Expression
-        ) ||
+        if this is not BoundConversionExpression conversion ||
+            !object.ReferenceEquals(ImplicitConversionOperand, conversion.Expression) ||
             copy.ImplicitConversionOperand != nil ||
-            !object.ReferenceEquals(Syntax, copy.Syntax) || !object.ReferenceEquals(Type, copy.Type) ||
+            !object.ReferenceEquals(Syntax, copy.Syntax) ||
+            !object.ReferenceEquals(Type, copy.Type) ||
             conversion.IsChecked != copy.IsChecked ||
             !object.ReferenceEquals(conversion.Expression.Type, copy.Expression.Type) ||
             !conversion.Expression.IsSameSelectedOperationCopy(copy.Expression) {
@@ -61,20 +60,17 @@ abstract class BoundExpression : BoundNode {
         if LogicalCompletionOperand == nil || !object.ReferenceEquals(Type, copy.Type) {
             return
         }
-        if this is BoundAwaitExpression awaited && copy is BoundAwaitExpression completed && object.ReferenceEquals(
-            LogicalCompletionOperand,
-            awaited.Expression
-        ) &&
+        if this is BoundAwaitExpression awaited &&
+            copy is BoundAwaitExpression completed &&
+            object.ReferenceEquals(LogicalCompletionOperand, awaited.Expression) &&
             awaited.Expression.IsSameSelectedOperationCopy(completed.Expression) {
             completed.RecordLogicalCompletion(completed.Expression)
         } else if this is BoundImportedCallExpression call &&
             copy is BoundImportedCallExpression completedCall &&
             call.Arguments.Length == 1 &&
             completedCall.Arguments.Length == 1 &&
-            object.ReferenceEquals(LogicalCompletionOperand, call.Arguments[0]) && object.ReferenceEquals(
-            Syntax,
-            copy.Syntax
-        ) &&
+            object.ReferenceEquals(LogicalCompletionOperand, call.Arguments[0]) &&
+            object.ReferenceEquals(Syntax, copy.Syntax) &&
             SameSelectedCall(copy) &&
             call.ArgumentRefKinds.Equals(completedCall.ArgumentRefKinds) &&
             call.Arguments[0].IsSameSelectedOperationCopy(completedCall.Arguments[0]) {
@@ -93,35 +89,28 @@ abstract class BoundExpression : BoundNode {
             return false
         }
         if this is BoundPropertyAccessExpression property && copy is BoundFieldAccessExpression storage {
-            return object.ReferenceEquals(property.Type, storage.Type) && object.ReferenceEquals(
-                property.StructType,
-                storage.StructType
-            ) &&
-                object.ReferenceEquals(property.InterfaceType, storage.InterfaceType) && object.ReferenceEquals(
-                property.Receiver,
-                storage.Receiver
-            ) &&
+            return object.ReferenceEquals(property.Type, storage.Type) &&
+                object.ReferenceEquals(property.StructType, storage.StructType) &&
+                object.ReferenceEquals(property.InterfaceType, storage.InterfaceType) &&
+                object.ReferenceEquals(property.Receiver, storage.Receiver) &&
                 object.ReferenceEquals(
-                property.Property,
-                TypeMemberModel.PropertyForBackingField(storage.StructType, storage.Field)
-            )
+                    property.Property,
+                    TypeMemberModel.PropertyForBackingField(storage.StructType, storage.Field)
+                )
         }
         return SameSelectedCall(copy)
     }
 
     private func IsSameLogicalCompletionCopy(copy BoundExpression) bool {
-        if LogicalCompletionOperand == nil || copy.LogicalCompletionOperand == nil || !object.ReferenceEquals(
-            Syntax,
-            copy.Syntax
-        ) ||
+        if LogicalCompletionOperand == nil ||
+            copy.LogicalCompletionOperand == nil ||
+            !object.ReferenceEquals(Syntax, copy.Syntax) ||
             !object.ReferenceEquals(Type, copy.Type) {
             return false
         }
         if this is BoundAwaitExpression awaited && copy is BoundAwaitExpression completed {
-            return object.ReferenceEquals(LogicalCompletionOperand, awaited.Expression) && object.ReferenceEquals(
-                copy.LogicalCompletionOperand,
-                completed.Expression
-            ) &&
+            return object.ReferenceEquals(LogicalCompletionOperand, awaited.Expression) &&
+                object.ReferenceEquals(copy.LogicalCompletionOperand, completed.Expression) &&
                 object.ReferenceEquals(awaited.AwaiterTypeSymbol, completed.AwaiterTypeSymbol) &&
                 awaited.Expression.IsSameSelectedOperationCopy(completed.Expression)
         }
@@ -129,10 +118,8 @@ abstract class BoundExpression : BoundNode {
             copy is BoundImportedCallExpression completedCall &&
             call.Arguments.Length == 1 &&
             completedCall.Arguments.Length == 1 {
-            return object.ReferenceEquals(LogicalCompletionOperand, call.Arguments[0]) && object.ReferenceEquals(
-                copy.LogicalCompletionOperand,
-                completedCall.Arguments[0]
-            ) &&
+            return object.ReferenceEquals(LogicalCompletionOperand, call.Arguments[0]) &&
+                object.ReferenceEquals(copy.LogicalCompletionOperand, completedCall.Arguments[0]) &&
                 SameSelectedCall(copy) &&
                 call.ArgumentRefKinds.Equals(completedCall.ArgumentRefKinds) &&
                 call.Arguments[0].IsSameSelectedOperationCopy(completedCall.Arguments[0])
@@ -206,10 +193,8 @@ abstract class BoundExpression : BoundNode {
             while true {
                 if current.Parent is IndexExpressionSyntax index && object.ReferenceEquals(index.Target, current) {
                     current = index
-                } else if current.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-                    accessor.LeftPart,
-                    current
-                ) {
+                } else if current.Parent is AccessorExpressionSyntax accessor &&
+                    object.ReferenceEquals(accessor.LeftPart, current) {
                     current = accessor
                 } else {
                     break
@@ -239,15 +224,16 @@ abstract class BoundExpression : BoundNode {
         selected EnumMemberSymbol,
         qualifierSyntax ExpressionSyntax? = nil
     ) {
-        if this is not BoundLiteralExpression literal || !object.ReferenceEquals(literal.Type, type) ||
-            !object.ReferenceEquals(selected.EnumType, type) || !object.Equals(literal.Value, selected.Value) {
+        if this is not BoundLiteralExpression literal ||
+            !object.ReferenceEquals(literal.Type, type) ||
+            !object.ReferenceEquals(selected.EnumType, type) ||
+            !object.Equals(literal.Value, selected.Value) {
             return
         }
         RecordStaticQualifier(type, member, qualifierSyntax)
-        if StaticEnumMember == nil && object.ReferenceEquals(StaticQualifierType, type) && object.ReferenceEquals(
-            StaticMemberSyntax,
-            member
-        ) {
+        if StaticEnumMember == nil &&
+            object.ReferenceEquals(StaticQualifierType, type) &&
+            object.ReferenceEquals(StaticMemberSyntax, member) {
             StaticEnumMember = selected
         }
     }
@@ -265,7 +251,8 @@ abstract class BoundExpression : BoundNode {
             copy is BoundBaseClassCallExpression{Method: {} targetMethod} targetBase &&
             targetBase.MemberGroup.IsDefault &&
             !sourceBase.MemberGroup.IsDefault &&
-            object.ReferenceEquals(sourceBase.Syntax, targetBase.Syntax) && sourceMethod.Name == targetMethod.Name {
+            object.ReferenceEquals(sourceBase.Syntax, targetBase.Syntax) &&
+            sourceMethod.Name == targetMethod.Name {
             targetBase.MemberGroup = sourceBase.MemberGroup
         }
     }
@@ -281,10 +268,8 @@ abstract class BoundExpression : BoundNode {
             sourceField.Field.IsConst &&
             object.ReferenceEquals(StaticConstantFieldRead, sourceField) &&
             copy is BoundLiteralExpression literal &&
-            object.ReferenceEquals(sourceField.Field.Type, literal.Type) && object.Equals(
-            sourceField.Field.ConstantValue,
-            literal.Value
-        )
+            object.ReferenceEquals(sourceField.Field.Type, literal.Type) &&
+            object.Equals(sourceField.Field.ConstantValue, literal.Value)
         let sameRead = foldingConstant || SameSelectedCall(copy)
         if !sameRead || (!foldingConstant && !object.ReferenceEquals(Syntax, copy.Syntax)) {
             return
@@ -299,80 +284,60 @@ abstract class BoundExpression : BoundNode {
 
     private func SameSelectedCall(copy BoundExpression) bool -> switch this {
         case call is BoundCallExpression when copy is BoundCallExpression replacement:
-        object.ReferenceEquals(call.Function, replacement.Function) && object.ReferenceEquals(
-            call.StaticGenericOwnerType,
-            replacement.StaticGenericOwnerType
-        ) &&
+        object.ReferenceEquals(call.Function, replacement.Function) &&
+            object.ReferenceEquals(call.StaticGenericOwnerType, replacement.StaticGenericOwnerType) &&
             object.ReferenceEquals(call.StaticGenericInterfaceOwnerType, replacement.StaticGenericInterfaceOwnerType) &&
             call.MethodTypeArguments.Equals(replacement.MethodTypeArguments)
         case call is BoundImportedCallExpression when copy is BoundImportedCallExpression replacement:
-        object.ReferenceEquals(call.Function, replacement.Function) && object.ReferenceEquals(
-            call.StaticContainerType,
-            replacement.StaticContainerType
-        ) &&
+        object.ReferenceEquals(call.Function, replacement.Function) &&
+            object.ReferenceEquals(call.StaticContainerType, replacement.StaticContainerType) &&
             call.TypeArgumentSymbols.Equals(replacement.TypeArgumentSymbols)
         case call is BoundConstrainedStaticCallExpression when copy is BoundConstrainedStaticCallExpression replacement:
-        object.ReferenceEquals(call.TypeParameter, replacement.TypeParameter) && object.ReferenceEquals(
-            call.InterfaceMethod,
-            replacement.InterfaceMethod
-        ) &&
-            object.ReferenceEquals(call.ClrMethod, replacement.ClrMethod) && object.ReferenceEquals(
-            call.ConstrainedInterfaceType,
-            replacement.ConstrainedInterfaceType
-        ) &&
+        object.ReferenceEquals(call.TypeParameter, replacement.TypeParameter) &&
+            object.ReferenceEquals(call.InterfaceMethod, replacement.InterfaceMethod) &&
+            object.ReferenceEquals(call.ClrMethod, replacement.ClrMethod) &&
+            object.ReferenceEquals(call.ConstrainedInterfaceType, replacement.ConstrainedInterfaceType) &&
             call.TypeArgumentSymbols.Equals(replacement.TypeArgumentSymbols)
         case call is BoundImportedInstanceCallExpression when copy is BoundImportedInstanceCallExpression replacement:
-        object.ReferenceEquals(call.Method, replacement.Method) && object.ReferenceEquals(
-            call.Receiver.Type,
-            replacement.Receiver.Type
-        ) &&
+        object.ReferenceEquals(call.Method, replacement.Method) &&
+            object.ReferenceEquals(call.Receiver.Type, replacement.Receiver.Type) &&
             object.ReferenceEquals(
-            call.ConstrainedReceiverTypeParameter,
-            replacement.ConstrainedReceiverTypeParameter
-        ) &&
+                call.ConstrainedReceiverTypeParameter,
+                replacement.ConstrainedReceiverTypeParameter
+            ) &&
             object.ReferenceEquals(call.ConstrainedInterfaceType, replacement.ConstrainedInterfaceType) &&
             object.ReferenceEquals(call.NonVirtualBaseTargetType, replacement.NonVirtualBaseTargetType) &&
             object.ReferenceEquals(call.AssociatedProperty, replacement.AssociatedProperty) &&
             call.IsNonVirtualBaseCall == replacement.IsNonVirtualBaseCall &&
-            call.TypeArgumentSymbols.Equals(replacement.TypeArgumentSymbols) && call.ArgumentRefKinds.Equals(
-            replacement.ArgumentRefKinds
-        )
+            call.TypeArgumentSymbols.Equals(replacement.TypeArgumentSymbols) &&
+            call.ArgumentRefKinds.Equals(replacement.ArgumentRefKinds)
         case call is BoundUserInstanceCallExpression when copy is BoundUserInstanceCallExpression replacement:
-        object.ReferenceEquals(call.Method, replacement.Method) && object.ReferenceEquals(
-            call.Receiver.Type,
-            replacement.Receiver.Type
-        ) &&
+        object.ReferenceEquals(call.Method, replacement.Method) &&
+            object.ReferenceEquals(call.Receiver.Type, replacement.Receiver.Type) &&
             object.ReferenceEquals(
-            call.ConstrainedReceiverTypeParameter,
-            replacement.ConstrainedReceiverTypeParameter
-        ) &&
+                call.ConstrainedReceiverTypeParameter,
+                replacement.ConstrainedReceiverTypeParameter
+            ) &&
             object.ReferenceEquals(call.ConstrainedInterfaceType, replacement.ConstrainedInterfaceType) &&
             call.MethodTypeArguments.Equals(replacement.MethodTypeArguments)
         case call is BoundBaseClassCallExpression when copy is BoundBaseClassCallExpression replacement:
-        object.ReferenceEquals(call.BaseClass, replacement.BaseClass) && object.ReferenceEquals(
-            call.Method,
-            replacement.Method
-        ) &&
+        object.ReferenceEquals(call.BaseClass, replacement.BaseClass) &&
+            object.ReferenceEquals(call.Method, replacement.Method) &&
             object.ReferenceEquals(call.Property, replacement.Property) &&
             call.IsSetterAccessor == replacement.IsSetterAccessor &&
             call.MethodTypeArguments.Equals(replacement.MethodTypeArguments)
         case call is BoundBaseInterfaceCallExpression when copy is BoundBaseInterfaceCallExpression replacement:
-        object.ReferenceEquals(call.Interface, replacement.Interface) && object.ReferenceEquals(
-            call.Method,
-            replacement.Method
-        ) &&
+        object.ReferenceEquals(call.Interface, replacement.Interface) &&
+            object.ReferenceEquals(call.Method, replacement.Method) &&
             object.ReferenceEquals(call.Property, replacement.Property) &&
             call.IsSetterAccessor == replacement.IsSetterAccessor &&
             call.MethodTypeArguments.Equals(replacement.MethodTypeArguments)
         case call is BoundClrStaticCallExpression when copy is BoundClrStaticCallExpression replacement:
-        object.ReferenceEquals(call.Method, replacement.Method) && call.ArgumentRefKinds.Equals(
-            replacement.ArgumentRefKinds
-        )
+        object.ReferenceEquals(call.Method, replacement.Method) &&
+            call.ArgumentRefKinds.Equals(replacement.ArgumentRefKinds)
         case call is BoundIndirectCallExpression when copy is BoundIndirectCallExpression replacement:
-        object.ReferenceEquals(call.FunctionType, replacement.FunctionType) && object.ReferenceEquals(
-            call.Target,
-            replacement.Target
-        ) &&
+        object.ReferenceEquals(call.FunctionType, replacement.FunctionType) &&
+            object.ReferenceEquals(call.Target, replacement.Target) &&
             call.ArgumentRefKinds.Equals(replacement.ArgumentRefKinds)
         default: false
     }

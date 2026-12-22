@@ -67,7 +67,7 @@ class C : IData[C] {
             return outPath
         }
 
-        private func RunCompiler(args[]string) {
+        private func RunCompiler(args []string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

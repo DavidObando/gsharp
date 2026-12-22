@@ -102,11 +102,13 @@ internal shared class ManagedReferenceTypes {
         return false
     }
 
-    internal func IsCompatible(@NotNullWhen(true) type Type?) bool -> IsDefinition(type, out _) && Contracts.GetValue(
-        type.GetGenericTypeDefinition().Assembly,
-        (assembly Assembly) -> StrongBox[bool](ValidateContract(assembly))
-    )
-        .Value
+    internal func IsCompatible(@NotNullWhen(true) type Type?) bool -> IsDefinition(type, out _) &&
+        Contracts
+            .GetValue(
+                type.GetGenericTypeDefinition().Assembly,
+                (assembly Assembly) -> StrongBox[bool](ValidateContract(assembly))
+            )
+            .Value
 
     internal func Construct(definition Type, element TypeSymbol, references ReferenceResolver) TypeSymbol {
         let elementClr = if MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(element) {
@@ -149,16 +151,13 @@ internal shared class ManagedReferenceTypes {
         ) is ConstructedMetadataTypeSymbol con &&
             IsDefinition(con.Definition, out _) &&
             MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-            con.Definition,
-            references,
-            out var openDef
-        ) &&
+                con.Definition,
+                references,
+                out var openDef
+            ) &&
             openDef.IsGenericTypeDefinition {
-            let placeholder = if references != nil && references.TryResolveType(
-                "System.Object",
-                requireExternalVisibility: false,
-                out var refObj
-            ) {
+            let placeholder = if references != nil &&
+                references.TryResolveType("System.Object", requireExternalVisibility: false, out var refObj) {
                 refObj
             } else {
                 typeof(object)
@@ -192,9 +191,9 @@ internal shared class ManagedReferenceTypes {
         return TryGetElement(unwrappedFrom, out var left, out _) &&
             TryGetElement(unwrappedTo, out var right, out _) &&
             (
-            !Conversion.ClassifyNonStructural(left, right).IsIdentity || !NullableFlagsBuilder.Build(left)
-                .SequenceEqual(NullableFlagsBuilder.Build(right))
-        )
+                !Conversion.ClassifyNonStructural(left, right).IsIdentity ||
+                    !NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))
+            )
     }
 
     private func ValidateContract(assembly Assembly) bool {
@@ -226,17 +225,17 @@ internal shared class ManagedReferenceTypes {
                 ValidateHandle(writable, readOnly, location, key, readOnlyBorrow: false) &&
                 ValidateHandle(readOnly, readOnly, location, key, readOnlyBorrow: true) &&
                 ValidateSliceFactories(
-                assembly.GetType("Gsharp.Values.Slice`1"),
-                writable,
-                readOnly,
-                readOnlySlice: false
-            ) &&
+                    assembly.GetType("Gsharp.Values.Slice`1"),
+                    writable,
+                    readOnly,
+                    readOnlySlice: false
+                ) &&
                 ValidateSliceFactories(
-                assembly.GetType("Gsharp.Values.ReadOnlySlice`1"),
-                writable,
-                readOnly,
-                readOnlySlice: true
-            )
+                    assembly.GetType("Gsharp.Values.ReadOnlySlice`1"),
+                    writable,
+                    readOnly,
+                    readOnlySlice: true
+                )
         } catch (FileNotFoundException) {
             return false // A required signature's referenced assembly is missing.
 
@@ -317,19 +316,19 @@ internal shared class ManagedReferenceTypes {
             .ReturnParameter
             .GetCustomAttributesData()
             .Any(
-            (attribute CustomAttributeData) -> ClrTypeUtilities.AreSame(
-                attribute.AttributeType,
-                typeof(IsReadOnlyAttribute)
+                (attribute CustomAttributeData) -> ClrTypeUtilities.AreSame(
+                    attribute.AttributeType,
+                    typeof(IsReadOnlyAttribute)
+                )
             )
-        )
         if readonlyAttribute != readOnlyBorrow ||
             (
-            if readOnlyBorrow {
-                modifiers.Length != 1 || !ClrTypeUtilities.AreSame(modifiers[0], typeof(InAttribute))
-            } else {
-                modifiers.Length != 0
-            }
-        ) {
+                if readOnlyBorrow {
+                    modifiers.Length != 1 || !ClrTypeUtilities.AreSame(modifiers[0], typeof(InAttribute))
+                } else {
+                    modifiers.Length != 0
+                }
+            ) {
             return false
         }
         for name in[]string{"op_Equality", "op_Inequality"} {
@@ -342,20 +341,20 @@ internal shared class ManagedReferenceTypes {
         let view MethodInfo? = UniqueMethod(type, "AsReadOnly")
         return readOnlyBorrow ||
             (
-            view != nil &&
-                !view.IsStatic &&
-                !view.IsAbstract &&
-                IsOrdinaryMethod(view) &&
-                HasUnmodifiedReturn(view) &&
-                ParametersMatch(view) &&
-                IsConstruction(view.ReturnType, readOnly, element)
-        )
+                view != nil &&
+                    !view.IsStatic &&
+                    !view.IsAbstract &&
+                    IsOrdinaryMethod(view) &&
+                    HasUnmodifiedReturn(view) &&
+                    ParametersMatch(view) &&
+                    IsConstruction(view.ReturnType, readOnly, element)
+            )
     }
 
     private func IsConstruction(type Type?, definition Type, argument Type) bool -> type != nil &&
         type.IsGenericType == true &&
-        ClrTypeUtilities.AreSame(type.GetGenericTypeDefinition(), definition) && type.GetGenericArguments()
-        .Length == 1 &&
+        ClrTypeUtilities.AreSame(type.GetGenericTypeDefinition(), definition) &&
+        type.GetGenericArguments().Length == 1 &&
         ClrTypeUtilities.AreSame(type.GetGenericArguments()[0], argument)
 
     private func ValidateSliceFactories(slice Type?, writable Type, readOnly Type, readOnlySlice bool) bool {
@@ -406,7 +405,8 @@ internal shared class ManagedReferenceTypes {
         method.IsStatic == isStatic &&
         IsOrdinaryMethod(method) &&
         HasUnmodifiedReturn(method) &&
-        ClrTypeUtilities.AreSame(method.ReturnType, result) && ParametersMatch(method, parameters)
+        ClrTypeUtilities.AreSame(method.ReturnType, result) &&
+        ParametersMatch(method, parameters)
 
     private func IsOrdinaryMethod(method MethodInfo) bool -> !method.IsGenericMethod &&
         (method.CallingConvention & CallingConventions.VarArgs) == 0
@@ -419,11 +419,14 @@ internal shared class ManagedReferenceTypes {
 
     private func ParametersMatch(method MethodInfo, types ...Type) bool {
         let parameters = method.GetParameters()
-        return parameters.Length == types.Length && parameters.Select(
-            (parameter ParameterInfo, i int32) -> ClrTypeUtilities.AreSame(parameter.ParameterType, types[i]) &&
-                (!types[i].IsArray || parameter.ParameterType.IsSZArray == types[i].IsSZArray) &&
-                parameter.GetRequiredCustomModifiers().Length == 0 && parameter.GetOptionalCustomModifiers().Length == 0
-        )
-            .All((match bool) -> match)
+        return parameters.Length == types.Length &&
+            parameters
+                .Select(
+                    (parameter ParameterInfo, i int32) -> ClrTypeUtilities.AreSame(parameter.ParameterType, types[i]) &&
+                        (!types[i].IsArray || parameter.ParameterType.IsSZArray == types[i].IsSZArray) &&
+                        parameter.GetRequiredCustomModifiers().Length == 0 &&
+                        parameter.GetOptionalCustomModifiers().Length == 0
+                )
+                .All((match bool) -> match)
     }
 }

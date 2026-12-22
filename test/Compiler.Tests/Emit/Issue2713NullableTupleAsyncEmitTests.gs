@@ -43,10 +43,8 @@ async func RunAsync() int32 {
         let errors = compilation.BoundProgram.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError).ToArray()
         Assert.True(
             errors.Length == 0,
-            "The exact Oahu.Core regression must drop from 7 diagnostics to 0:${Environment.NewLine}" + string.Join(
-                Environment.NewLine,
-                errors.Select((diagnostic Diagnostic) -> diagnostic.ToString())
-            )
+            "The exact Oahu.Core regression must drop from 7 diagnostics to 0:${Environment.NewLine}" +
+                string.Join(Environment.NewLine, errors.Select((diagnostic Diagnostic) -> diagnostic.ToString()))
         )
     }
 

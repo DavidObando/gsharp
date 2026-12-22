@@ -73,20 +73,20 @@ partial class MainWindow {
                 .AdditionalTextsProvider
                 .Combine(context.AnalyzerConfigOptionsProvider)
                 .Where(
-                (pair(Left AdditionalText, Right AnalyzerConfigOptionsProvider)) -> {
-                    return pair
-                        .Right
-                        .GetOptions(pair.Left)
-                        .TryGetValue("build_metadata.AdditionalFiles.SourceItemGroup", out var group) &&
-                        group == "AvaloniaXaml"
-                }
-            )
+                    (pair(Left AdditionalText, Right AnalyzerConfigOptionsProvider)) -> {
+                        return pair
+                            .Right
+                            .GetOptions(pair.Left)
+                            .TryGetValue("build_metadata.AdditionalFiles.SourceItemGroup", out var group) &&
+                            group == "AvaloniaXaml"
+                    }
+                )
                 .Select(
-                (
-                    pair(Left AdditionalText, Right AnalyzerConfigOptionsProvider),
-                    _ CancellationToken
-                ) -> Path.GetFileNameWithoutExtension(pair.Left.Path)
-            )
+                    (
+                        pair(Left AdditionalText, Right AnalyzerConfigOptionsProvider),
+                        _ CancellationToken
+                    ) -> Path.GetFileNameWithoutExtension(pair.Left.Path)
+                )
             context.RegisterSourceOutput(
                 xamlFiles,
                 (spc SourceProductionContext, className string) -> {

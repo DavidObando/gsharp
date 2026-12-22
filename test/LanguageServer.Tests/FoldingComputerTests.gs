@@ -167,7 +167,7 @@ open class FoldingComputerTests {
     }
 
     shared {
-        private func Fold(source string)[](StartLine int32, EndLine int32) {
+        private func Fold(source string) [](StartLine int32, EndLine int32) {
             let tree = SyntaxTree.Parse(source)
             Assert.Empty(tree.Diagnostics)
             let content = LanguageServerTestHelpers.Content(source)

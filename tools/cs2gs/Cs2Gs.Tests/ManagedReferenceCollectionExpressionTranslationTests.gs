@@ -266,9 +266,9 @@ public class Probe {
             context.Diagnostics,
             (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
                 diagnostic.Message!!.Contains(
-                "collection expression managed-reference projection",
-                StringComparison.Ordinal
-            )
+                    "collection expression managed-reference projection",
+                    StringComparison.Ordinal
+                )
         )
     }
 

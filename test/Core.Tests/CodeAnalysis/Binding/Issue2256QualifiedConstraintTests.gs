@@ -174,7 +174,7 @@ func Flag() GSharp.Core.CodeAnalysis.Syntax.SyntaxKind -> GSharp.Core.CodeAnalys
 
         private func FindFirstTypeParameter(tree SyntaxTree) TypeParameterSyntax? {
             var found TypeParameterSyntax? = nil
-            let Walk = func (node SyntaxNode) {
+            let Walk = func(node SyntaxNode) {
                 if found != nil {
                     return
                 }

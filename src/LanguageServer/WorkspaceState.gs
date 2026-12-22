@@ -136,10 +136,8 @@ open class WorkspaceState {
     /// @returns The owning (cref:ProjectState), or null if not found.
     func GetProjectForFile(filePath string) ProjectState? {
         let normalized = Path.GetFullPath(filePath)
-        if fileToProject.TryGetValue(normalized, out var projectPath) && projects.TryGetValue(
-            projectPath,
-            out var project
-        ) {
+        if fileToProject.TryGetValue(normalized, out var projectPath) &&
+            projects.TryGetValue(projectPath, out var project) {
             return project
         }
         // Fallback: prefer the nearest containing project when nested projects both
@@ -200,7 +198,8 @@ open class WorkspaceState {
     func UnregisterFile(filePath string) {
         let normalized = Path.GetFullPath(filePath)
         lock trimLock {
-            if openBuffers.ContainsKey(normalized) && fileToProject.TryGetValue(normalized, out var existingPath) &&
+            if openBuffers.ContainsKey(normalized) &&
+                fileToProject.TryGetValue(normalized, out var existingPath) &&
                 projects.TryGetValue(existingPath, out var existingProject) {
                 existingProject.MarkAccessed()
             }
@@ -504,10 +503,8 @@ open class WorkspaceState {
                 return -1
             }
             let relative = Path.GetRelativePath(projectDirectory, filePath)
-            return if relative == ".." || relative.StartsWith(
-                ".." + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal
-            ) ||
+            return if relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
                 Path.IsPathRooted(relative) {
                 -1
             } else {

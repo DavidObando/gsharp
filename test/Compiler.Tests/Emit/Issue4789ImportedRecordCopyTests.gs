@@ -129,9 +129,9 @@ public static class Caller
             })
         IlVerifier.Verify(caller.AssemblyPath, []string{contract.AssemblyPath, leafPath})
         let assemblies = EmittedFixture.LoadTogether(contract.AssemblyPath, leafPath, caller.AssemblyPath)
-        var leaf = assemblies[1].GetTypes().Single(
-            (type Type) -> type.Name.StartsWith("Leaf`", StringComparison.Ordinal)
-        )
+        var leaf = assemblies[1]
+            .GetTypes()
+            .Single((type Type) -> type.Name.StartsWith("Leaf`", StringComparison.Ordinal))
         leaf = leaf.MakeGenericType(
             if leaf.GetGenericArguments().Length == 1 {
                 []Type{typeof(string)}
@@ -155,7 +155,8 @@ public static class Caller
         Assert.Equal(leaf.BaseType, target?.DeclaringType)
         Assert.Equal(
             leaf.BaseType,
-            Assert.Single(target?.GetParameters() ?? throw InvalidOperationException("Missing base copy target."))
+            Assert
+                .Single(target?.GetParameters() ?? throw InvalidOperationException("Missing base copy target."))
                 .ParameterType
         )
         Assert.Equal(assemblies[0].ManifestModule, target?.Module)
@@ -266,9 +267,9 @@ public record Root<T> {
         )
         IlVerifier.Verify(path, []string{contract.AssemblyPath, foreign.AssemblyPath})
         let leaf = (
-            EmittedFixture.LoadTogether(foreign.AssemblyPath, contract.AssemblyPath, path)[2].GetType(
-                "ImportedEq.Leaf`1"
-            ) ??
+            EmittedFixture
+                .LoadTogether(foreign.AssemblyPath, contract.AssemblyPath, path)[2]
+                .GetType("ImportedEq.Leaf`1") ??
                 throw InvalidOperationException("Missing module-identity leaf.")
         ).MakeGenericType(typeof(string))
         let original object? = Activator.CreateInstance(leaf, []object? {7})

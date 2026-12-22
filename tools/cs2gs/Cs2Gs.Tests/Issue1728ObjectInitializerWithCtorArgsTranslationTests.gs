@@ -182,10 +182,8 @@ namespace Demo
         )
         Assert.Contains("Foo(x)", printed)
         Assert.True(
-            printed.Contains("Sub = {", StringComparison.Ordinal) && printed.Contains(
-                "X = 1",
-                StringComparison.Ordinal
-            ) &&
+            printed.Contains("Sub = {", StringComparison.Ordinal) &&
+                printed.Contains("X = 1", StringComparison.Ordinal) &&
                 printed.Contains("Y = 2", StringComparison.Ordinal),
             printed
         )

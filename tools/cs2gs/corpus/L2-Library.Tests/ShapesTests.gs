@@ -41,9 +41,9 @@ class ShapesTests {
     @Fact
     func Record_Has_Structural_Equality_And_With() {
         let red = NamedColor("red", 0xFF0000)
-        let alsoRed = red with{}
+        let alsoRed = red with { }
         Assert.Equal(red, alsoRed)
-        let green = red with{Name = "green", Rgb = 0x00FF00}
+        let green = red with { Name = "green", Rgb = 0x00FF00 }
         Assert.NotEqual(red, green)
         Assert.Equal("green", green.Name)
     }

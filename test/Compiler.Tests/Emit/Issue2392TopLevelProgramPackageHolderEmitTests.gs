@@ -121,11 +121,11 @@ stderr:
                     .Select(reader.GetTypeDefinition)
                     .Where((td TypeDefinition) -> reader.GetString(td.Name) == "<Program>")
                     .ToDictionary(
-                    func (td TypeDefinition) string {
-                        return reader.GetString(td.Namespace)
-                    },
-                    (td TypeDefinition) -> td
-                )
+                        func(td TypeDefinition) string {
+                            return reader.GetString(td.Namespace)
+                        },
+                        (td TypeDefinition) -> td
+                    )
                 Assert.True(programsByNamespace.ContainsKey("Default"), "expected a Default <Program>")
                 Assert.True(programsByNamespace.ContainsKey("PackageA"), "expected a PackageA <Program>")
                 let defaultMethods = programsByNamespace["Default"]
@@ -239,11 +239,11 @@ stderr:
                     .Select(reader.GetTypeDefinition)
                     .Where((td TypeDefinition) -> reader.GetString(td.Name) == "<Program>")
                     .ToDictionary(
-                    func (td TypeDefinition) string {
-                        return reader.GetString(td.Namespace)
-                    },
-                    (td TypeDefinition) -> td
-                )
+                        func(td TypeDefinition) string {
+                            return reader.GetString(td.Namespace)
+                        },
+                        (td TypeDefinition) -> td
+                    )
                 Assert.Equal(3, programsByNamespace.Count)
                 let defaultMethods = programsByNamespace["Default"]
                     .GetMethods()

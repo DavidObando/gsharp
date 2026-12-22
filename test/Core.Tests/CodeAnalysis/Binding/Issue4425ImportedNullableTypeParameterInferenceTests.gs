@@ -189,7 +189,7 @@ func Run(maybe int32?) int32 -> Inv.Val(maybe)`)
         )
     }
 
-    private data struct CompileResult(Success bool, Diagnostics[]string) : IEquatable[
+    private data struct CompileResult(Success bool, Diagnostics []string) : IEquatable[
         Issue4425ImportedNullableTypeParameterInferenceTests.CompileResult
     ] { }
 
@@ -332,9 +332,8 @@ import Issue4425.Library
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

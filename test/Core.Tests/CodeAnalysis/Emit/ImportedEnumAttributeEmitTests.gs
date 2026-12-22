@@ -63,16 +63,17 @@ class Tagged {
             .GetCustomAttributes()
             .Select(md.GetCustomAttribute)
             .Single(
-            (a CustomAttribute) -> {
-                if a.Constructor.Kind != HandleKind.MemberReference {
-                    return false
+                (a CustomAttribute) -> {
+                    if a.Constructor.Kind != HandleKind.MemberReference {
+                        return false
+                    }
+                    let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
+                    return cr.Parent.Kind == HandleKind.TypeReference &&
+                        md.GetString(
+                            md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
+                        ) == "ImportedEnumArgAttribute"
                 }
-                let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                    md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
-                ) == "ImportedEnumArgAttribute"
-            }
-        )
+            )
         // The constructor reference must point at ImportedEnumArgAttribute..ctor.
         let ctorRef = md.GetMemberReference(MemberReferenceHandle(attr.Constructor))
         let attrTypeName = md.GetString(md.GetTypeReference(TypeReferenceHandle(ctorRef.Parent)).Name)
@@ -114,9 +115,9 @@ class Tagged {
             }
             let asm = loadContext.LoadFromStream(peStream)
             let tagged = asm.GetTypes().Single((t Type) -> t.Name == "Tagged")
-            let cad = CustomAttributeData.GetCustomAttributes(tagged).Single(
-                (c CustomAttributeData) -> c.AttributeType == typeof(ImportedEnumArgAttribute)
-            )
+            let cad = CustomAttributeData
+                .GetCustomAttributes(tagged)
+                .Single((c CustomAttributeData) -> c.AttributeType == typeof(ImportedEnumArgAttribute))
             Assert.Empty(cad.ConstructorArguments)
             let named = Assert.Single(cad.NamedArguments)
             Assert.Equal("Mode", named.MemberName)

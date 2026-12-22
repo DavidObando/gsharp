@@ -148,7 +148,7 @@ take().Result`)
     }
 
     shared {
-        private func ReferencedMethodNames(assembly Assembly)[]string {
+        private func ReferencedMethodNames(assembly Assembly) []string {
             // Every MemberRef the emitted module carries, by name; the facade's
             // methods are distinct enough that names suffice.
             let names = List[string]()
@@ -160,7 +160,7 @@ take().Result`)
                     if body == nil {
                         continue
                     }
-                    let il[]?uint8 = body.GetILAsByteArray()
+                    let il []?uint8 = body.GetILAsByteArray()
                     if il == nil {
                         continue
                     }

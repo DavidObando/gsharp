@@ -149,22 +149,22 @@ public static class Repro
                 }
             )
                 .Replace(
-                "TYPE",
-                if nullable {
-                    "string?"
-                } else {
-                    "string"
-                }
-            ))
+                    "TYPE",
+                    if nullable {
+                        "string?"
+                    } else {
+                        "string"
+                    }
+                ))
         Assert.Contains(
             "HasIndex((item Item) -> item.Name" +
                 (
-                if nullable {
-                    "!!"
-                } else {
-                    ""
-                }
-            ) +
+                    if nullable {
+                        "!!"
+                    } else {
+                        ""
+                    }
+                ) +
                 ")",
             printed,
             StringComparison.Ordinal

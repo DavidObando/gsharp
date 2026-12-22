@@ -73,8 +73,9 @@ class BoundIndexExpression : BoundExpression {
         Target.Type is ArrayTypeSymbol or SliceTypeSymbol or RectangularArrayTypeSymbol
     ) ||
         (
-        !(Target.Type is MapTypeSymbol) &&
-            Target.Type != TypeSymbol.String &&
-            ConversionMetadataHelpers.TryGetArrayShape(Target.Type, out var arrayRank, out _, out _) && arrayRank == 1
-    )
+            !(Target.Type is MapTypeSymbol) &&
+                Target.Type != TypeSymbol.String &&
+                ConversionMetadataHelpers.TryGetArrayShape(Target.Type, out var arrayRank, out _, out _) &&
+                arrayRank == 1
+        )
 }

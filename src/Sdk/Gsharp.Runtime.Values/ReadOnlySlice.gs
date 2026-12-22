@@ -88,12 +88,8 @@ struct ReadOnlySlice[T] : IEquatable[ReadOnlySlice[T]], IEnumerable[T] {
     /// @param lowerFromEnd Whether the lower bound is relative to Length.
     /// @param upperFromEnd Whether the upper bound is relative to Length.
     /// @returns The readonly view.
-    func Subslice(lo int32, hi int32, lowerFromEnd bool, upperFromEnd bool) ReadOnlySlice[T] -> slice.Subslice(
-        lo,
-        hi,
-        lowerFromEnd,
-        upperFromEnd
-    )
+    func Subslice(lo int32, hi int32, lowerFromEnd bool, upperFromEnd bool) ReadOnlySlice[T] -> slice
+        .Subslice(lo, hi, lowerFromEnd, upperFromEnd)
         .AsReadOnly()
 
     /// Copies the shorter logical length using overlap-safe copying.
@@ -111,7 +107,7 @@ struct ReadOnlySlice[T] : IEquatable[ReadOnlySlice[T]], IEnumerable[T] {
 
     /// Copies the logical range to an independent array.
     /// @returns The copied array.
-    func ToArray()[]T -> slice.ToArray()
+    func ToArray() []T -> slice.ToArray()
 
     /// Borrows readonly access to exactly the logical range.
     /// @returns The shared readonly span.
@@ -148,7 +144,7 @@ struct ReadOnlySlice[T] : IEquatable[ReadOnlySlice[T]], IEnumerable[T] {
         /// Shares a non-null exact array after rejecting covariance.
         /// @param array The exact array.
         /// @returns The readonly whole-array descriptor.
-        func FromArray(array[]T) ReadOnlySlice[T] -> Slice[T].FromArray(array).AsReadOnly()
+        func FromArray(array []T) ReadOnlySlice[T] -> Slice[T].FromArray(array).AsReadOnly()
 
         /// Recovers only exact-array-backed readonly memory without copying.
         /// @param memory The logical range.

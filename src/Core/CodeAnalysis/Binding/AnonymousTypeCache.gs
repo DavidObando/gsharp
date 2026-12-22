@@ -86,7 +86,7 @@ internal class AnonymousTypeCache {
                 subst[origTPs[i]] = clones[i]
             }
         }
-        let SubstituteMemberType = func (type TypeSymbol) TypeSymbol {
+        let SubstituteMemberType = func(type TypeSymbol) TypeSymbol {
             if subst == nil {
                 return type
             }

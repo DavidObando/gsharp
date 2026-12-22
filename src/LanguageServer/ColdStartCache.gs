@@ -64,7 +64,7 @@ internal shared class ColdStartCache {
 
     private const DescriptorSuffix string = ".gsproj.lscache"
     private const DisableEnvVar string = "GSHARP_DISABLE_COLD_START_CACHE"
-    private let CommentBlock[]string = []string{
+    private let CommentBlock []string = []string{
         "# GSharp language-service cold-start cache (ADR-0107).",
         "# Caches the resolved reference set and reference-metadata type-name index",
         "# so the G# language server can resume a project — and resolve imported types",
@@ -90,14 +90,10 @@ internal shared class ColdStartCache {
             if string.IsNullOrEmpty(value) {
                 return false
             }
-            return value.Equals("1", StringComparison.OrdinalIgnoreCase) || value.Equals(
-                "true",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                value.Equals("on", StringComparison.OrdinalIgnoreCase) || value.Equals(
-                "yes",
-                StringComparison.OrdinalIgnoreCase
-            )
+            return value.Equals("1", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("yes", StringComparison.OrdinalIgnoreCase)
         }
     }
 
@@ -138,17 +134,13 @@ internal shared class ColdStartCache {
             }
             let lines = File.ReadAllLines(descriptorPath)
             let fields = ParseHeaderFields(lines)
-            if !fields.TryGetValue("version", out var versionText) || versionText != DescriptorVersion.ToString(
-                CultureInfo.InvariantCulture
-            ) {
+            if !fields.TryGetValue("version", out var versionText) ||
+                versionText != DescriptorVersion.ToString(CultureInfo.InvariantCulture) {
                 return nil
             }
             let expectedFingerprint = ComputeFingerprint(references, targetingPacks, sourceFingerprint, targetFramework)
-            if !fields.TryGetValue("fingerprint", out var storedFingerprint) || !string.Equals(
-                storedFingerprint,
-                expectedFingerprint,
-                StringComparison.Ordinal
-            ) {
+            if !fields.TryGetValue("fingerprint", out var storedFingerprint) ||
+                !string.Equals(storedFingerprint, expectedFingerprint, StringComparison.Ordinal) {
                 return nil
             }
             if !ReferenceMetadataIndex.TryReadTextSection(lines, out var index) || index == nil {
@@ -157,11 +149,8 @@ internal shared class ColdStartCache {
             // Integrity: re-hash the canonical serialization of the parsed index
             // and compare to the recorded hash. This rejects in-place corruption
             // (e.g. a flipped type name) that still parses structurally.
-            if !fields.TryGetValue("indexSha256", out var storedIndexHash) || !string.Equals(
-                storedIndexHash,
-                ComputeIndexHash(index),
-                StringComparison.Ordinal
-            ) {
+            if !fields.TryGetValue("indexSha256", out var storedIndexHash) ||
+                !string.Equals(storedIndexHash, ComputeIndexHash(index), StringComparison.Ordinal) {
                 return nil
             }
             return index
@@ -202,32 +191,32 @@ internal shared class ColdStartCache {
             }
             let lines = File.ReadAllLines(descriptorPath)
             let fields = ParseHeaderFields(lines)
-            if !fields.TryGetValue("version", out var versionText) || versionText != DescriptorVersion.ToString(
-                CultureInfo.InvariantCulture
-            ) {
+            if !fields.TryGetValue("version", out var versionText) ||
+                versionText != DescriptorVersion.ToString(CultureInfo.InvariantCulture) {
                 return nil
             }
-            if !fields.TryGetValue("referenceCount", out var refCountText) || !int32.TryParse(
-                refCountText,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out var expectedRefCount
-            ) ||
+            if !fields.TryGetValue("referenceCount", out var refCountText) ||
+                !int32.TryParse(
+                    refCountText,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var expectedRefCount
+                ) ||
                 expectedRefCount <= 0 {
                 return nil
             }
-            if !fields.TryGetValue("targetingPackCount", out var packCountText) || !int32.TryParse(
-                packCountText,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out var expectedPackCount
-            ) ||
+            if !fields.TryGetValue("targetingPackCount", out var packCountText) ||
+                !int32.TryParse(
+                    packCountText,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var expectedPackCount
+                ) ||
                 expectedPackCount < 0 {
                 return nil
             }
-            if !fields.TryGetValue("fingerprint", out var storedFingerprint) || string.IsNullOrEmpty(
-                storedFingerprint
-            ) {
+            if !fields.TryGetValue("fingerprint", out var storedFingerprint) ||
+                string.IsNullOrEmpty(storedFingerprint) {
                 return nil
             }
             let (refsFound, recorded, refsMalformed) = ParsePairedSection(lines, "[references]")
@@ -236,11 +225,9 @@ internal shared class ColdStartCache {
             }
             let validated = List[string](recorded.Count)
             for (path, stamp) in recorded {
-                if string.IsNullOrEmpty(path) || !File.Exists(path) || !string.Equals(
-                    FileStamp(path),
-                    stamp,
-                    StringComparison.Ordinal
-                ) {
+                if string.IsNullOrEmpty(path) ||
+                    !File.Exists(path) ||
+                    !string.Equals(FileStamp(path), stamp, StringComparison.Ordinal) {
                     // A missing or changed reference: never resolve against a
                     // stale reference set. Fall back to today's behavior.
                     return nil
@@ -524,11 +511,8 @@ internal shared class ColdStartCache {
                 continue
             }
             if line[0] == '[' {
-                if string.Equals(line, "[references]", StringComparison.Ordinal) || string.Equals(
-                    line,
-                    "[targetingPacks]",
-                    StringComparison.Ordinal
-                ) ||
+                if string.Equals(line, "[references]", StringComparison.Ordinal) ||
+                    string.Equals(line, "[targetingPacks]", StringComparison.Ordinal) ||
                     string.Equals(line, ReferenceMetadataIndex.SectionHeader, StringComparison.Ordinal) {
                     break
                 }
@@ -590,7 +574,7 @@ internal shared class ColdStartCache {
         return (found, result, malformed)
     }
 
-    private func Sha256Hex(bytes[]uint8) string {
+    private func Sha256Hex(bytes []uint8) string {
         let hash = SHA256.HashData(bytes)
         let sb = StringBuilder(hash.Length * 2)
         for b in hash {

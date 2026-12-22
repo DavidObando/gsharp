@@ -89,7 +89,7 @@ internal sealed class BackwardJumpSpan {
     }
 
     /// Gets the statements of the span.
-    func Statements()[]SyntaxNode {
+    func Statements() []SyntaxNode {
         let result = List[SyntaxNode]()
         for var i = FirstIndex; i <= LastIndex; i++ {
             result.Add(NodeAt(i))
@@ -164,7 +164,7 @@ internal sealed class BackwardJumpSpans {
     }
 
     private sealed class LabelSite {
-        init(name string, position int32, path[]Step) {
+        init(name string, position int32, path []Step) {
             Name = name
             Position = position
             Path = path
@@ -178,13 +178,13 @@ internal sealed class BackwardJumpSpans {
             get;
         }
 
-        prop Path[]Step {
+        prop Path []Step {
             get;
         }
     }
 
     private sealed class GotoSite {
-        init(name string, position int32, path[]Step, participates bool) {
+        init(name string, position int32, path []Step, participates bool) {
             Name = name
             Position = position
             Path = path
@@ -199,7 +199,7 @@ internal sealed class BackwardJumpSpans {
             get;
         }
 
-        prop Path[]Step {
+        prop Path []Step {
             get;
         }
 
@@ -300,10 +300,8 @@ internal sealed class BackwardJumpSpans {
         while true {
             var common = true
             for candidate in participants {
-                if candidate.Length <= depth || !object.ReferenceEquals(
-                    candidate[depth].Owner,
-                    participants[0][depth].Owner
-                ) {
+                if candidate.Length <= depth ||
+                    !object.ReferenceEquals(candidate[depth].Owner, participants[0][depth].Owner) {
                     common = false
                     break
                 }
@@ -330,7 +328,8 @@ internal sealed class BackwardJumpSpans {
         // An index equal to the statement count is the trailing expression of a block expression.
         let spanLabels = List[string]()
         for label in labels {
-            if label.Path.Length > level && object.ReferenceEquals(label.Path[level].Owner, owner) &&
+            if label.Path.Length > level &&
+                object.ReferenceEquals(label.Path[level].Owner, owner) &&
                 label.Path[level].Index >= first &&
                 label.Path[level].Index <= last {
                 spanLabels.Add(label.Name)
@@ -481,7 +480,8 @@ internal sealed class BackwardJumpSpans {
             nextLabels = copy
         }
         for child in node.GetChildren() {
-            let childNested = inNestedLoopOrSwitch || StatementBinder.IsLabelableLoop(child) ||
+            let childNested = inNestedLoopOrSwitch ||
+                StatementBinder.IsLabelableLoop(child) ||
                 child is SwitchStatementSyntax
             if ContainsBreakForSwitch(child, childNested, nextLabels) {
                 return true
@@ -521,9 +521,8 @@ internal sealed class BackwardJumpSpans {
             if activeCode?.IsActive(statement) == false {
                 continue
             }
-            if statement is LabeledStatementSyntax labeledStatement && !StatementBinder.IsLabelableLoop(
-                labeledStatement.Statement
-            ) {
+            if statement is LabeledStatementSyntax labeledStatement &&
+                !StatementBinder.IsLabelableLoop(labeledStatement.Statement) {
                 deadHere = false
             }
             let labelsBefore = labels.Count

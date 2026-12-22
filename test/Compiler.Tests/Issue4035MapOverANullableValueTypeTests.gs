@@ -93,7 +93,7 @@ open class Issue4035MapOverANullableValueTypeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func AMapOverANullableValueType_EmitsVerifiableIl(name string, source string, expectedLines[]string) {
+    func AMapOverANullableValueType_EmitsVerifiableIl(name string, source string, expectedLines []string) {
         RunCase("gs_4035_", name, source, expectedLines)
     }
 
@@ -103,7 +103,7 @@ open class Issue4035MapOverANullableValueTypeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("ControlCases")
-    func AShapeThatWasAlreadyCorrect_StaysCorrect(name string, source string, expectedLines[]string) {
+    func AShapeThatWasAlreadyCorrect_StaysCorrect(name string, source string, expectedLines []string) {
         RunCase("gs_4035_control_", name, source, expectedLines)
     }
 
@@ -443,7 +443,7 @@ func main2() {
 main2()`, []string{"2"}}
         }
 
-        private func RunCase(prefix string, name string, source string, expectedLines[]string) {
+        private func RunCase(prefix string, name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory(prefix).FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -461,16 +461,15 @@ main2()`, []string{"2"}}
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib",
@@ -484,10 +483,11 @@ main2()`, []string{"2"}}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

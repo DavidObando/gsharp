@@ -114,7 +114,7 @@ func Up(d D) object { return d }`
             let method = reader.GetMethodDefinition(upMethod!!)
             Assert.True(method.RelativeVirtualAddress != 0, "Up must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // The upcast lowers to `ldarg.0; ret` (a no-op reference widening),
             // so the body is tiny and contains no `box` (0x8C) opcode.

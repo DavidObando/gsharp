@@ -75,7 +75,7 @@ open class Issue4027NilAtReferenceConstrainedTypeParameterTests {
     func ANilAtAnOpenReferenceConstrainedSlot_VerifiesAndArrives(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// Every neighbour that was already green stays green.
@@ -85,7 +85,7 @@ open class Issue4027NilAtReferenceConstrainedTypeParameterTests {
     /// case must NOT compile.
     @Theory
     @MemberData("GreenNeighbours")
-    func AGreenNeighbour_IsUnchanged(name string, source string, expectedLines[]string) {
+    func AGreenNeighbour_IsUnchanged(name string, source string, expectedLines []string) {
         if expectedLines.Length == 0 {
             let rejectDir = Directory.CreateTempSubdirectory("gs_4027_neg_").FullName
             try {
@@ -334,7 +334,7 @@ func fwdBareT[T]() int32 { return takesBareT[T](nil) }
 Console.WriteLine("x")`, Array.Empty[string]()}
         }
 
-        private func CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+        private func CompileVerifyAndRun(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4027_").FullName
             try {
                 let appPath = Path.Combine(tempDir, name + ".dll")
@@ -357,7 +357,7 @@ Console.WriteLine("x")`, Array.Empty[string]()}
             }
         }
 
-        private func ReadMethodIl(assemblyPath string, methodName string)[]uint8 {
+        private func ReadMethodIl(assemblyPath string, methodName string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let md = pe.GetMetadataReader()
@@ -381,7 +381,7 @@ Console.WriteLine("x")`, Array.Empty[string]()}
         /// rather than as a silent pass.
         /// @param il The raw method body bytes.
         /// @returns The decoded opcode mnemonics, in order.
-        private func DecodeOpcodes(il[]uint8)[]string {
+        private func DecodeOpcodes(il []uint8) []string {
             // (mnemonic, operand bytes) for the single-byte opcodes reachable here.
             let oneByte = Dictionary[uint8, (Name string, Operand int32)]{
                 [0x00] = ("nop", 0),
@@ -433,7 +433,7 @@ Console.WriteLine("x")`, Array.Empty[string]()}
             return decoded.ToArray()
         }
 
-        private func Describe(il[]uint8) string -> string.Join(
+        private func Describe(il []uint8) string -> string.Join(
             " ",
             il.Select((b uint8) -> b.ToString("X2", CultureInfo.InvariantCulture))
         )

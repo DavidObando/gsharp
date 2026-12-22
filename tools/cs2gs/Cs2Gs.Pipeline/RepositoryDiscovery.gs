@@ -20,31 +20,31 @@ shared class RepositoryDiscovery {
             .Enumerate(root)
             .Where((path string) -> Path.GetExtension(path).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
             .Select(
-            (path string) -> {
-                let projectPath = Path.Combine(root, path)
-                let projectDirectory string? = Path.GetDirectoryName(projectPath)
-                let unsafeMarker = Path.Combine(projectDirectory!!, CorpusDiscovery.AllowUnsafeIlMarkerFileName)
-                let stdoutGoldenPath = Path.Combine(projectDirectory!!, "baseline.stdout.golden")
-                let allowUnsafeIlTypes = if File.Exists(unsafeMarker) {
-                    CorpusDiscovery.ReadAllowUnsafeIlTypes(unsafeMarker)
-                } else {
-                    cast[IReadOnlyList[string]](Array.Empty[string]())
-                }
-                return CorpusApp(
-                    path.Replace('\\', '/'),
-                    projectPath,
-                    CorpusDiscovery.ReadTargetKind(projectPath),
-                    stdoutGolden: if File.Exists(stdoutGoldenPath) {
-                        stdoutGoldenPath
+                (path string) -> {
+                    let projectPath = Path.Combine(root, path)
+                    let projectDirectory string? = Path.GetDirectoryName(projectPath)
+                    let unsafeMarker = Path.Combine(projectDirectory!!, CorpusDiscovery.AllowUnsafeIlMarkerFileName)
+                    let stdoutGoldenPath = Path.Combine(projectDirectory!!, "baseline.stdout.golden")
+                    let allowUnsafeIlTypes = if File.Exists(unsafeMarker) {
+                        CorpusDiscovery.ReadAllowUnsafeIlTypes(unsafeMarker)
                     } else {
-                        default(string?)
-                    },
-                    allowUnsafeIl: File.Exists(unsafeMarker),
-                    allowUnsafeIlTypes: allowUnsafeIlTypes,
-                    relativeProjectPath: path
-                )
-            }
-        )
+                        cast[IReadOnlyList[string]](Array.Empty[string]())
+                    }
+                    return CorpusApp(
+                        path.Replace('\\', '/'),
+                        projectPath,
+                        CorpusDiscovery.ReadTargetKind(projectPath),
+                        stdoutGolden: if File.Exists(stdoutGoldenPath) {
+                            stdoutGoldenPath
+                        } else {
+                            default(string?)
+                        },
+                        allowUnsafeIl: File.Exists(unsafeMarker),
+                        allowUnsafeIlTypes: allowUnsafeIlTypes,
+                        relativeProjectPath: path
+                    )
+                }
+            )
             .OrderBy((app CorpusApp) -> app.Id, StringComparer.Ordinal)
             .ToList()
     }

@@ -312,7 +312,8 @@ open class LspJsonFormatter : SystemTextJsonFormatter, IJsonRpcMessageTextFormat
         private func WithoutNullParams(content ReadOnlySequence[uint8], encoding Encoding) ReadOnlySequence[uint8]? {
             try {
                 let text = encoding.GetString(content.ToArray())
-                if JsonNode.Parse(text) is JsonObject obj && obj.TryGetPropertyValue("params", out var paramsNode) &&
+                if JsonNode.Parse(text) is JsonObject obj &&
+                    obj.TryGetPropertyValue("params", out var paramsNode) &&
                     paramsNode == nil {
                     obj.Remove("params")
                     return ReadOnlySequence[uint8](encoding.GetBytes(obj.ToJsonString()))

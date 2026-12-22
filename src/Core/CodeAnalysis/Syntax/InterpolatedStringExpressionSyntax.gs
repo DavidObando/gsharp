@@ -51,6 +51,7 @@ partial class InterpolatedStringExpressionSyntax : ExpressionSyntax {
     /// hole, so token enumeration, `FindTokenAt`, and the IDE features
     /// built on them (hover, go-to-definition, completion, signature help)
     /// treat a hole as the real, correctly-positioned sub-tree it is.
-    prop HoleExpressions IEnumerable[SyntaxNode] -> Segments.Where((s InterpolatedStringSegment) -> s.IsExpression)
+    prop HoleExpressions IEnumerable[SyntaxNode] -> Segments
+        .Where((s InterpolatedStringSegment) -> s.IsExpression)
         .Select((s InterpolatedStringSegment) -> cast[SyntaxNode](s.Expression!!))
 }

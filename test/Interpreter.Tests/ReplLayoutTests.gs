@@ -296,9 +296,8 @@ open class ReplLayoutTests {
     }
 
     shared {
-        private func LineCount(renderable IRenderable, width int32) int32 -> RenderToAnsi(renderable, width).Split(
-            Environment.NewLine
-        )
+        private func LineCount(renderable IRenderable, width int32) int32 -> RenderToAnsi(renderable, width)
+            .Split(Environment.NewLine)
             .Length
 
         private func Plain(ansi string) string -> Regex.Replace(ansi, "\u001B\\[[0-9;]*m", string.Empty)

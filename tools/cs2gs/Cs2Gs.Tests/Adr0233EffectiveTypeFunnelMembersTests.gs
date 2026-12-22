@@ -38,10 +38,10 @@ class Adr0233EffectiveTypeFunnelMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MemberInfo] {
-                return type.GetMembers(All)
-            }
-        )
+                func(type Type) IEnumerable[MemberInfo] {
+                    return type.GetMembers(All)
+                }
+            )
             .Where((member MemberInfo) -> member.IsDefined(typeof(EffectiveTypeFunnelAttribute), inherit: false))
             .ToArray()
         Assert.NotEmpty(members)
@@ -121,7 +121,7 @@ class Adr0233EffectiveTypeFunnelMembersTests {
     }
 
     shared {
-        private let Expected[]string = []string{
+        private let Expected []string = []string{
             "DeclarationVisitor.ComputeArgumentType(ExpressionSyntax, EffectiveTypeResolver)",
             "DeclarationVisitor.ComputeConvertedType(ExpressionSyntax, EffectiveTypeResolver)",
             "DeclarationVisitor.ComputeDeclarationStorageGSharpType(ISymbol, Location, Boolean)",

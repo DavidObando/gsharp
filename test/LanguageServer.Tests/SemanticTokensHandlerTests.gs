@@ -212,9 +212,9 @@ var x = 1
         let content = LanguageServerTestHelpers.Content(source)
         let tokens = GetTokens(content)
         // Comment token on line 0 — find any token at (0, 0)
-        let commentToken = tokens.Cast[DecodedToken?]().FirstOrDefault(
-            (t DecodedToken?) -> t!!.Line == 0 && t!!.Character == 0
-        )
+        let commentToken = tokens
+            .Cast[DecodedToken?]()
+            .FirstOrDefault((t DecodedToken?) -> t!!.Line == 0 && t!!.Character == 0)
         Assert.NotNull(commentToken)
         Assert.Equal(TokenTypeIndex("Comment"), commentToken!!.TokenType)
     }
@@ -399,9 +399,11 @@ var s = "a: ${a.GetType()}"
             character int32,
             length int32
         ) DecodedToken? {
-            return tokens.Cast[DecodedToken?]().FirstOrDefault(
-                (t DecodedToken?) -> t!!.Line == line && t!!.Character == character && t!!.Length == length
-            )
+            return tokens
+                .Cast[DecodedToken?]()
+                .FirstOrDefault(
+                    (t DecodedToken?) -> t!!.Line == line && t!!.Character == character && t!!.Length == length
+                )
         }
     }
 }

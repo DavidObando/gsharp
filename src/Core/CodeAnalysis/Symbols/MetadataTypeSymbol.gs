@@ -291,11 +291,8 @@ internal class MetadataTypeSymbol : TypeSymbol {
                 complete = false
                 break
             }
-            if set.IsWellKnown(current.Module, current.Handle, SpecialType.Delegate) || set.IsWellKnown(
-                current.Module,
-                current.Handle,
-                SpecialType.MulticastDelegate
-            ) {
+            if set.IsWellKnown(current.Module, current.Handle, SpecialType.Delegate) ||
+                set.IsWellKnown(current.Module, current.Handle, SpecialType.MulticastDelegate) {
                 reachesDelegate = true
             }
             let next = current.BaseDefinition

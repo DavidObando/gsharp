@@ -59,7 +59,7 @@ class ByteStringRuntimeTests {
         let source = ReadOnlySlice[int32].FromArray([]int32{-1, 128512, invalid, -1, 0, -1}).Subslice(1, 5)
         var result = ByteString.FromLiteral("FF")
         let error = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 result = ByteString.FromCodePoints(source, CodePointEncoding.Strict)
             }
         )
@@ -71,7 +71,7 @@ class ByteStringRuntimeTests {
             ByteString.FromCodePoints(source, CodePointEncoding.ReplaceInvalidCodePoint).ToArray()
         )
         let atZero = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 ByteString.FromCodePoints(source.Subslice(1, 2), CodePointEncoding.Strict)
             }
         )
@@ -88,7 +88,7 @@ class ByteStringRuntimeTests {
         let value = ByteString.FromLiteral("FF41C2A2" + hex + "FF").Subslice(1, 4 + hex.Length / 2)
         var result = Slice[int32].FromArray([]int32{42})
         let error = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 result = value.DecodeCodePoints(Utf8Decoding.Strict)
             }
         )
@@ -99,7 +99,7 @@ class ByteStringRuntimeTests {
         let bounded = ByteString.FromLiteral("FF41E282ACFF").Subslice(1, 3)
         Assert.Equal([]int32{65, 65533}, bounded.DecodeCodePoints(Utf8Decoding.ReplaceInvalidByte).ToArray())
         let boundedError = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 bounded.DecodeCodePoints(Utf8Decoding.Strict)
             }
         )
@@ -136,7 +136,7 @@ class ByteStringRuntimeTests {
             Assert.Equal(ByteString.Empty, ByteString.FromCodePoints(source, CodePointEncoding.ReplaceInvalidCodePoint))
             for policy in[]int32{-1, 2, int32.MaxValue} {
                 let error = Assert.Throws[ArgumentOutOfRangeException](
-                    func () {
+                    func() {
                         ByteString.FromCodePoints(source, cast[CodePointEncoding](policy))
                     }
                 )
@@ -153,7 +153,7 @@ class ByteStringRuntimeTests {
         for value in[]ByteString{default(ByteString), ByteString.Empty, ByteString.FromLiteral("FF41")} {
             for policy in[]int32{-1, 2, int32.MaxValue} {
                 let error = Assert.Throws[ArgumentOutOfRangeException](
-                    func () {
+                    func() {
                         value.DecodeCodePoints(cast[Utf8Decoding](policy))
                     }
                 )
@@ -161,7 +161,7 @@ class ByteStringRuntimeTests {
             }
         }
         let nonempty = Assert.Throws[ArgumentOutOfRangeException](
-            func () {
+            func() {
                 ByteString.FromCodePoints(ReadOnlySlice[int32].FromArray([]int32{-1}), cast[CodePointEncoding](2))
             }
         )
@@ -217,7 +217,7 @@ class ByteStringRuntimeTests {
         Assert.Equal("1:162:2", ScalarItem(iterator.Current))
         for var retry = 0; retry < 3; retry++ {
             let error = Assert.Throws[ByteStringEncodingException](
-                func () {
+                func() {
                     iterator.MoveNext()
                 }
             )
@@ -237,7 +237,7 @@ class ByteStringRuntimeTests {
         Assert.Equal("0:65:1", ScalarItem(iterator.Current))
         for var retry = 0; retry < 2; retry++ {
             let error = Assert.Throws[ByteStringEncodingException](
-                func () {
+                func() {
                     iterator.MoveNext()
                 }
             )
@@ -275,7 +275,7 @@ class ByteStringRuntimeTests {
         for policy in[]int32{-1, 2, int32.MaxValue} {
             for value in[]ByteString{default(ByteString), ByteString.Empty, ByteString.FromLiteral("41FF")} {
                 let error = Assert.Throws[ArgumentOutOfRangeException](
-                    func () {
+                    func() {
                         value.DecodeUtf8Scalars(cast[Utf8Decoding](policy))
                     }
                 )
@@ -360,7 +360,7 @@ class ByteStringRuntimeTests {
         let value = ByteString.FromLiteral("FF" + prefix + hex + "FF").Subslice(1, 4 + hex.Length / 2)
         var result = "not published"
         let error = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 result = value.DecodeUtf8(Utf8Decoding.Strict)
             }
         )
@@ -370,7 +370,7 @@ class ByteStringRuntimeTests {
         Assert.Equal("A¢" + replacement, value.DecodeUtf8(Utf8Decoding.ReplaceInvalidByte))
         let atZero = ByteString.FromLiteral(hex)
         let zeroError = Assert.Throws[ByteStringEncodingException](
-            func () object? {
+            func() object? {
                 return atZero.DecodeUtf8(Utf8Decoding.Strict)
             }
         )
@@ -394,7 +394,7 @@ class ByteStringRuntimeTests {
         let text = String(chars)
         var result = ByteString.FromLiteral("FF")
         let error = Assert.Throws[ByteStringEncodingException](
-            func () {
+            func() {
                 result = ByteString.EncodeUtf8(text, Utf16Encoding.Strict)
             }
         )
@@ -418,7 +418,7 @@ class ByteStringRuntimeTests {
         for policy in[]int32{-1, 2, int32.MaxValue} {
             for value in[]ByteString{default(ByteString), ByteString.FromLiteral("41")} {
                 let error = Assert.Throws[ArgumentOutOfRangeException](
-                    func () object? {
+                    func() object? {
                         return value.DecodeUtf8(cast[Utf8Decoding](policy))
                     }
                 )
@@ -426,7 +426,7 @@ class ByteStringRuntimeTests {
             }
             for text in[]string{"", "A"} {
                 let error = Assert.Throws[ArgumentOutOfRangeException](
-                    func () object? {
+                    func() object? {
                         return ByteString.EncodeUtf8(text, cast[Utf16Encoding](policy))
                     }
                 )
@@ -502,7 +502,7 @@ class ByteStringRuntimeTests {
         let destination = []uint8{7, 7, 7, 7, 7, 7}
         let writable = Slice[uint8].FromArray(destination)
         Assert.Throws[ArgumentException](
-            func () {
+            func() {
                 value.CopyTo(writable.Subslice(0, 3))
             }
         )
@@ -512,22 +512,22 @@ class ByteStringRuntimeTests {
         Assert.Equal(uint8(0), value[Index(1, true)])
         Assert.Equal([]uint8{255, 65}, value[Range(Index(1), Index(1, true))].ToArray())
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return value[-1]
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return value[Index(0, true)]
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return value.Subslice(3, 2)
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return value.Subslice(0, 5)
             }
         )

@@ -355,7 +355,7 @@ func Main() {
     }
 
     shared {
-        private func CompileAndRun(sources[]string) string {
+        private func CompileAndRun(sources []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6283_").FullName
             try {
                 let paths = [sources.Length]string
@@ -411,7 +411,7 @@ func Main() {
             }
         }
 
-        private func RunCompiler(args[]string) {
+        private func RunCompiler(args []string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

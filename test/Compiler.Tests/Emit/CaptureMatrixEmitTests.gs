@@ -355,7 +355,7 @@ func Main() {
 }`, "42\n")
         }
 
-        private func Row(name string, source string, expected string)[]object -> []object{name, source, expected}
+        private func Row(name string, source string, expected string) []object -> []object{name, source, expected}
 
         private func CompileAndRun(name string, source string) string {
             let safeName = string.Concat(name.Split(Path.GetInvalidFileNameChars()))

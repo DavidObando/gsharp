@@ -86,7 +86,7 @@ open class Issue5498And5502NarrowingTests {
 
     @Fact
     func Rows_AreNonEmptyAndDistinct() {
-        let names = Rows().Select((row[]object) -> cast[string](row[0])).ToArray()
+        let names = Rows().Select((row []object) -> cast[string](row[0])).ToArray()
         Assert.NotEmpty(names)
         Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count())
     }

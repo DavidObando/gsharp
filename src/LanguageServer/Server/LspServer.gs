@@ -592,11 +592,8 @@ class LspServer : IDisposable {
         }
         cancellationToken.ThrowIfCancellationRequested()
         let resultId = ComputeResultId(result.Diagnostics)
-        if request.PreviousResultId != nil && string.Equals(
-            request.PreviousResultId,
-            resultId,
-            StringComparison.Ordinal
-        ) {
+        if request.PreviousResultId != nil &&
+            string.Equals(request.PreviousResultId, resultId, StringComparison.Ordinal) {
             return UnchangedDocumentDiagnosticReport{ResultId: resultId}
         }
         return FullDocumentDiagnosticReport{ResultId: resultId, Items: result.Diagnostics.ToList()}
@@ -641,12 +638,16 @@ class LspServer : IDisposable {
         Hover?
     ] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> HoverComputer.ComputeHover(content, request.Position, ct),
-        nil,
-        cancellationToken,
-        caller: "HoverAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> HoverComputer.ComputeHover(
+                content,
+                request.Position,
+                ct
+            ),
+            nil,
+            cancellationToken,
+            caller: "HoverAsync"
+        )
 
     @JsonRpcMethod("textDocument/definition", UseSingleObjectParameterDeserialization = true)
     func DefinitionAsync(
@@ -654,15 +655,16 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]Location {
-            return DefinitionComputer.ComputeDefinitions(request.TextDocument.Uri, content, request.Position, ct)
-                .ToArray()
-        },
-        Array.Empty[Location](),
-        cancellationToken,
-        caller: "DefinitionAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []Location {
+                return DefinitionComputer
+                    .ComputeDefinitions(request.TextDocument.Uri, content, request.Position, ct)
+                    .ToArray()
+            },
+            Array.Empty[Location](),
+            cancellationToken,
+            caller: "DefinitionAsync"
+        )
 
     @JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)
     func ReferencesAsync(
@@ -670,21 +672,22 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]Location {
-            return ReferencesComputer.ComputeReferences(
-                request.TextDocument.Uri,
-                content,
-                request.Position,
-                request.Context?.IncludeDeclaration ?? false,
-                ct
-            )
-                .ToArray()
-        },
-        Array.Empty[Location](),
-        cancellationToken,
-        caller: "ReferencesAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []Location {
+                return ReferencesComputer
+                    .ComputeReferences(
+                        request.TextDocument.Uri,
+                        content,
+                        request.Position,
+                        request.Context?.IncludeDeclaration ?? false,
+                        ct
+                    )
+                    .ToArray()
+            },
+            Array.Empty[Location](),
+            cancellationToken,
+            caller: "ReferencesAsync"
+        )
 
     @JsonRpcMethod("textDocument/documentHighlight", UseSingleObjectParameterDeserialization = true)
     func DocumentHighlightAsync(
@@ -692,23 +695,27 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]DocumentHighlight] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]DocumentHighlight {
-            let tokens = ReferencesComputer.ComputeReferenceTokens(
-                content,
-                request.Position,
-                includeDeclaration: true,
-                ct
-            )
-            return tokens.Select(
-                (t SyntaxToken) -> DocumentHighlight{Range: SemanticLookup.ToRange(t), Kind: DocumentHighlightKind.Text}
-            )
-                .ToArray()
-        },
-        Array.Empty[DocumentHighlight](),
-        cancellationToken,
-        caller: "DocumentHighlightAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []DocumentHighlight {
+                let tokens = ReferencesComputer.ComputeReferenceTokens(
+                    content,
+                    request.Position,
+                    includeDeclaration: true,
+                    ct
+                )
+                return tokens
+                    .Select(
+                        (t SyntaxToken) -> DocumentHighlight{
+                            Range: SemanticLookup.ToRange(t),
+                            Kind: DocumentHighlightKind.Text
+                        }
+                    )
+                    .ToArray()
+            },
+            Array.Empty[DocumentHighlight](),
+            cancellationToken,
+            caller: "DocumentHighlightAsync"
+        )
 
     @JsonRpcMethod("textDocument/documentSymbol", UseSingleObjectParameterDeserialization = true)
     func DocumentSymbolAsync(
@@ -716,15 +723,15 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]SymbolInformationOrDocumentSymbol] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]SymbolInformationOrDocumentSymbol {
-            return DocumentSymbolComputer.ComputeDocumentSymbols(content, ct).ToArray()
-        },
-        Array.Empty[SymbolInformationOrDocumentSymbol](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "DocumentSymbolAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []SymbolInformationOrDocumentSymbol {
+                return DocumentSymbolComputer.ComputeDocumentSymbols(content, ct).ToArray()
+            },
+            Array.Empty[SymbolInformationOrDocumentSymbol](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "DocumentSymbolAsync"
+        )
 
     @JsonRpcMethod("workspace/symbol", UseSingleObjectParameterDeserialization = true)
     func WorkspaceSymbolAsync(
@@ -732,19 +739,19 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]WorkspaceSymbol] -> this
         .ReadWorkspaceAsync(
-        (docs IReadOnlyList[KeyValuePair[string, DocumentContent]], ct CancellationToken) -> {
-            let query = request.Query ?? string.Empty
-            let results = List[WorkspaceSymbol]()
-            for pair in docs {
-                ct.ThrowIfCancellationRequested()
-                WorkspaceSymbolHandler.CollectSymbols(results, pair.Key, pair.Value, query)
-            }
-            return results.ToArray()
-        },
-        Array.Empty[WorkspaceSymbol](),
-        cancellationToken,
-        caller: "WorkspaceSymbolAsync"
-    )
+            (docs IReadOnlyList[KeyValuePair[string, DocumentContent]], ct CancellationToken) -> {
+                let query = request.Query ?? string.Empty
+                let results = List[WorkspaceSymbol]()
+                for pair in docs {
+                    ct.ThrowIfCancellationRequested()
+                    WorkspaceSymbolHandler.CollectSymbols(results, pair.Key, pair.Value, query)
+                }
+                return results.ToArray()
+            },
+            Array.Empty[WorkspaceSymbol](),
+            cancellationToken,
+            caller: "WorkspaceSymbolAsync"
+        )
 
     @JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)
     func CompletionAsync(
@@ -752,14 +759,14 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[CompletionList] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> CompletionList(
-            CompletionComputer.ComputeCompletions(content, request.Position, ct)
-        ),
-        CompletionList(),
-        cancellationToken,
-        caller: "CompletionAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> CompletionList(
+                CompletionComputer.ComputeCompletions(content, request.Position, ct)
+            ),
+            CompletionList(),
+            cancellationToken,
+            caller: "CompletionAsync"
+        )
 
     @JsonRpcMethod("textDocument/signatureHelp", UseSingleObjectParameterDeserialization = true)
     func SignatureHelpAsync(
@@ -767,34 +774,34 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[SignatureHelp?] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> SignatureHelpComputer.ComputeSignatureHelp(
-            content,
-            request.Position,
-            ct
-        ),
-        nil,
-        cancellationToken,
-        caller: "SignatureHelpAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> SignatureHelpComputer.ComputeSignatureHelp(
+                content,
+                request.Position,
+                ct
+            ),
+            nil,
+            cancellationToken,
+            caller: "SignatureHelpAsync"
+        )
 
     @JsonRpcMethod("textDocument/rename", UseSingleObjectParameterDeserialization = true)
     func RenameAsync(request RenameParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
         WorkspaceEdit?
     ] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> RenameComputer.ComputeRename(
-            request.TextDocument.Uri,
-            content,
-            request.Position,
-            request.NewName,
-            ct
-        ),
-        nil,
-        cancellationToken,
-        caller: "RenameAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> RenameComputer.ComputeRename(
+                request.TextDocument.Uri,
+                content,
+                request.Position,
+                request.NewName,
+                ct
+            ),
+            nil,
+            cancellationToken,
+            caller: "RenameAsync"
+        )
 
     @JsonRpcMethod("textDocument/prepareRename", UseSingleObjectParameterDeserialization = true)
     func PrepareRenameAsync(
@@ -802,14 +809,14 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[Range?] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
-            return this.ComputePrepareRename(content, request, ct)
-        },
-        nil,
-        cancellationToken,
-        caller: "PrepareRenameAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
+                return this.ComputePrepareRename(content, request, ct)
+            },
+            nil,
+            cancellationToken,
+            caller: "PrepareRenameAsync"
+        )
 
     @JsonRpcMethod("textDocument/codeAction", UseSingleObjectParameterDeserialization = true)
     func CodeActionAsync(
@@ -817,19 +824,19 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[CommandOrCodeActionContainer] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> CodeActionComputer.ComputeCodeActions(
-            request.TextDocument.Uri,
-            content,
-            request.Range,
-            request.Context,
-            this.codeActionClientOptions,
-            ct
-        ),
-        CommandOrCodeActionContainer(),
-        cancellationToken,
-        caller: "CodeActionAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> CodeActionComputer.ComputeCodeActions(
+                request.TextDocument.Uri,
+                content,
+                request.Range,
+                request.Context,
+                this.codeActionClientOptions,
+                ct
+            ),
+            CommandOrCodeActionContainer(),
+            cancellationToken,
+            caller: "CodeActionAsync"
+        )
 
     // ADR-0227 D7: computes the edit of an action that the list request returned without one.
     @JsonRpcMethod("codeAction/resolve", UseSingleObjectParameterDeserialization = true)
@@ -921,10 +928,9 @@ class LspServer : IDisposable {
         }
         try {
             // The reply only tells whether the client showed the document, so the server does not wait.
-            let _ = connection.InvokeWithParameterObjectAsync[JsonElement]("window/showDocument", request).ContinueWith(
-                (t Task[JsonElement]) -> t.Exception,
-                TaskContinuationOptions.OnlyOnFaulted
-            )
+            let _ = connection
+                .InvokeWithParameterObjectAsync[JsonElement]("window/showDocument", request)
+                .ContinueWith((t Task[JsonElement]) -> t.Exception, TaskContinuationOptions.OnlyOnFaulted)
         } catch {
             // The client may have disconnected.
 
@@ -941,7 +947,7 @@ class LspServer : IDisposable {
     } else {
         this.ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken)[]CodeLens {
+            func(content DocumentContent, ct CancellationToken) []CodeLens {
                 return CodeLensComputer.ComputeLenses(content, request.TextDocument.Uri?.ToString(), ct).ToArray()
             },
             Array.Empty[CodeLens](),
@@ -961,8 +967,9 @@ class LspServer : IDisposable {
     } else {
         this.ReadDocumentAsync(
             request.TextDocument,
-            func (content DocumentContent, ct CancellationToken)[]ReferenceCodeLens {
-                return CodeLensComputer.ComputeReferenceLenses(content, request.TextDocument.Uri?.ToString(), ct)
+            func(content DocumentContent, ct CancellationToken) []ReferenceCodeLens {
+                return CodeLensComputer
+                    .ComputeReferenceLenses(content, request.TextDocument.Uri?.ToString(), ct)
                     .ToArray()
             },
             Array.Empty[ReferenceCodeLens](),
@@ -976,31 +983,32 @@ class LspServer : IDisposable {
         []TestDiscoveryItem
     ] -> this
         .ReadTestSnapshotAsync(
-        (sources IReadOnlyList[TestSource], ct CancellationToken) -> GroupDiscoveredTests(sources, ct),
-        Array.Empty[TestDiscoveryItem](),
-        cancellationToken,
-        caller: "DiscoverTestsAsync"
-    )
+            (sources IReadOnlyList[TestSource], ct CancellationToken) -> GroupDiscoveredTests(sources, ct),
+            Array.Empty[TestDiscoveryItem](),
+            cancellationToken,
+            caller: "DiscoverTestsAsync"
+        )
 
     @JsonRpcMethod("textDocument/inlayHint", UseSingleObjectParameterDeserialization = true)
     func InlayHintAsync(request InlayHintParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
         []InlayHint
     ] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]InlayHint {
-            return InlayHintComputer.ComputeHints(
-                content,
-                this.initializationOptions.ParameterNameInlayHints,
-                this.initializationOptions.TypeInlayHints,
-                ct
-            )
-                .ToArray()
-        },
-        Array.Empty[InlayHint](),
-        cancellationToken,
-        caller: "InlayHintAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []InlayHint {
+                return InlayHintComputer
+                    .ComputeHints(
+                        content,
+                        this.initializationOptions.ParameterNameInlayHints,
+                        this.initializationOptions.TypeInlayHints,
+                        ct
+                    )
+                    .ToArray()
+            },
+            Array.Empty[InlayHint](),
+            cancellationToken,
+            caller: "InlayHintAsync"
+        )
 
     @JsonRpcMethod("textDocument/foldingRange", UseSingleObjectParameterDeserialization = true)
     func FoldingRangeAsync(
@@ -1008,15 +1016,15 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]FoldingRange] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken)[]FoldingRange {
-            return FoldingComputer.ComputeFoldings(content, ct).ToArray()
-        },
-        Array.Empty[FoldingRange](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "FoldingRangeAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) []FoldingRange {
+                return FoldingComputer.ComputeFoldings(content, ct).ToArray()
+            },
+            Array.Empty[FoldingRange](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "FoldingRangeAsync"
+        )
 
     @JsonRpcMethod("textDocument/selectionRange", UseSingleObjectParameterDeserialization = true)
     func SelectionRangeAsync(
@@ -1024,27 +1032,27 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]SelectionRange] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> if request.Positions == nil {
-            Array.Empty[SelectionRange]()
-        } else {
-            request
-                .Positions
-                .Select(
-                (p Position) -> {
-                    // One position per requested caret/selection; check between them so a
-                    // multi-cursor request doesn't run every position after cancellation.
-                    ct.ThrowIfCancellationRequested()
-                    return SelectionRangeComputer.ComputeSelectionRange(content, p)
-                }
-            )
-                .ToArray()
-        },
-        Array.Empty[SelectionRange](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "SelectionRangeAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> if request.Positions == nil {
+                Array.Empty[SelectionRange]()
+            } else {
+                request
+                    .Positions
+                    .Select(
+                        (p Position) -> {
+                            // One position per requested caret/selection; check between them so a
+                            // multi-cursor request doesn't run every position after cancellation.
+                            ct.ThrowIfCancellationRequested()
+                            return SelectionRangeComputer.ComputeSelectionRange(content, p)
+                        }
+                    )
+                    .ToArray()
+            },
+            Array.Empty[SelectionRange](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "SelectionRangeAsync"
+        )
 
     @JsonRpcMethod("textDocument/semanticTokens/full", UseSingleObjectParameterDeserialization = true)
     func SemanticTokensFullAsync(
@@ -1052,12 +1060,12 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[SemanticTokens] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> this.ComputeSemanticTokens(content, ct),
-        EmptySemanticTokens(),
-        cancellationToken,
-        caller: "SemanticTokensFullAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> this.ComputeSemanticTokens(content, ct),
+            EmptySemanticTokens(),
+            cancellationToken,
+            caller: "SemanticTokensFullAsync"
+        )
 
     @JsonRpcMethod("textDocument/semanticTokens/range", UseSingleObjectParameterDeserialization = true)
     func SemanticTokensRangeAsync(
@@ -1065,12 +1073,12 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[SemanticTokens] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> this.ComputeSemanticTokens(content, ct),
-        EmptySemanticTokens(),
-        cancellationToken,
-        caller: "SemanticTokensRangeAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> this.ComputeSemanticTokens(content, ct),
+            EmptySemanticTokens(),
+            cancellationToken,
+            caller: "SemanticTokensRangeAsync"
+        )
 
     @JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)
     func FormattingAsync(
@@ -1078,13 +1086,13 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]GSharp.LanguageServer.Protocol.TextEdit] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> this.FormatDocument(content),
-        Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "FormattingAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> this.FormatDocument(content),
+            Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "FormattingAsync"
+        )
 
     @JsonRpcMethod("textDocument/rangeFormatting", UseSingleObjectParameterDeserialization = true)
     func RangeFormattingAsync(
@@ -1092,17 +1100,17 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]GSharp.LanguageServer.Protocol.TextEdit] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> {
-            let start = SemanticLookup.ToOffset(content, request.Range.Start)
-            let end = SemanticLookup.ToOffset(content, request.Range.End)
-            return this.FormatDocument(content, TextSpan.FromBounds(Math.Min(start, end), Math.Max(start, end)))
-        },
-        Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "RangeFormattingAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> {
+                let start = SemanticLookup.ToOffset(content, request.Range.Start)
+                let end = SemanticLookup.ToOffset(content, request.Range.End)
+                return this.FormatDocument(content, TextSpan.FromBounds(Math.Min(start, end), Math.Max(start, end)))
+            },
+            Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "RangeFormattingAsync"
+        )
 
     @JsonRpcMethod("textDocument/onTypeFormatting", UseSingleObjectParameterDeserialization = true)
     func OnTypeFormattingAsync(
@@ -1110,16 +1118,16 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]GSharp.LanguageServer.Protocol.TextEdit] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> {
-            let position = SemanticLookup.ToOffset(content, request.Position)
-            return this.FormatDocument(content, TextSpan(position, 0))
-        },
-        Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
-        cancellationToken,
-        waitForWorkspaceDiscovery: false,
-        caller: "OnTypeFormattingAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> {
+                let position = SemanticLookup.ToOffset(content, request.Position)
+                return this.FormatDocument(content, TextSpan(position, 0))
+            },
+            Array.Empty[GSharp.LanguageServer.Protocol.TextEdit](),
+            cancellationToken,
+            waitForWorkspaceDiscovery: false,
+            caller: "OnTypeFormattingAsync"
+        )
 
     @JsonRpcMethod("textDocument/implementation", UseSingleObjectParameterDeserialization = true)
     func ImplementationAsync(
@@ -1127,12 +1135,12 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> this.ComputeImplementation(content, request, ct),
-        Array.Empty[Location](),
-        cancellationToken,
-        caller: "ImplementationAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> this.ComputeImplementation(content, request, ct),
+            Array.Empty[Location](),
+            cancellationToken,
+            caller: "ImplementationAsync"
+        )
 
     @JsonRpcMethod("textDocument/typeDefinition", UseSingleObjectParameterDeserialization = true)
     func TypeDefinitionAsync(
@@ -1140,12 +1148,12 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[[]Location] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        (content DocumentContent, ct CancellationToken) -> this.ComputeTypeDefinition(content, request, ct),
-        Array.Empty[Location](),
-        cancellationToken,
-        caller: "TypeDefinitionAsync"
-    )
+            request.TextDocument,
+            (content DocumentContent, ct CancellationToken) -> this.ComputeTypeDefinition(content, request, ct),
+            Array.Empty[Location](),
+            cancellationToken,
+            caller: "TypeDefinitionAsync"
+        )
 
     @JsonRpcMethod("textDocument/linkedEditingRange", UseSingleObjectParameterDeserialization = true)
     func LinkedEditingRangeAsync(
@@ -1153,14 +1161,14 @@ class LspServer : IDisposable {
         cancellationToken CancellationToken = default(CancellationToken)
     ) Task[LinkedEditingRanges?] -> this
         .ReadDocumentAsync(
-        request.TextDocument,
-        func (content DocumentContent, ct CancellationToken) LinkedEditingRanges? {
-            return this.ComputeLinkedEditingRanges(content, request, ct)
-        },
-        nil,
-        cancellationToken,
-        caller: "LinkedEditingRangeAsync"
-    )
+            request.TextDocument,
+            func(content DocumentContent, ct CancellationToken) LinkedEditingRanges? {
+                return this.ComputeLinkedEditingRanges(content, request, ct)
+            },
+            nil,
+            cancellationToken,
+            caller: "LinkedEditingRangeAsync"
+        )
 
     // Mutating ("write") path. Mirrors Roslyn's RequestExecutionQueue handling of
     // MutatesSolutionState=true requests: the gate is held for the whole (brief,
@@ -1359,7 +1367,8 @@ class LspServer : IDisposable {
             let projectLabel = ProjectLabel(project)
             for file in project.SourceFiles {
                 if object.ReferenceEquals(this.workspaceState.GetProjectForFile(file), project) &&
-                    project.TryGetSyntaxTree(file, out var tree) && tree != nil {
+                    project.TryGetSyntaxTree(file, out var tree) &&
+                    tree != nil {
                     let path = PathKeyFor(tree, file)
                     byPath[path] = TestSource(
                         DocumentUri.FromFileSystemPath(file)!!.ToString(),
@@ -1526,7 +1535,7 @@ class LspServer : IDisposable {
         this.pushBindCts.AddOrUpdate(
             key,
             cts,
-            func (_ string, previous CancellationTokenSource) CancellationTokenSource {
+            func(_ string, previous CancellationTokenSource) CancellationTokenSource {
                 previous.Cancel()
                 previous.Dispose()
                 return cts
@@ -1578,7 +1587,8 @@ class LspServer : IDisposable {
                     try {
                         // Mutations cancel/replace push binds while holding this same gate. Keep
                         // the final freshness check and notification enqueue atomic with them.
-                        if token.IsCancellationRequested || !this.pushBindCts.TryGetValue(key, out var current) ||
+                        if token.IsCancellationRequested ||
+                            !this.pushBindCts.TryGetValue(key, out var current) ||
                             !object.ReferenceEquals(current, cts) {
                             return
                         }
@@ -1689,10 +1699,9 @@ class LspServer : IDisposable {
             }
             // Issue #5024: adopt a matching project tree without changing project source during watcher refreshes.
             // A regenerated file can differ from the buffer until the client synchronizes it.
-            let syntaxTree = if project != nil && !string.IsNullOrEmpty(filePath) && project.TryGetSyntaxTree(
-                filePath,
-                out var projectTree
-            ) &&
+            let syntaxTree = if project != nil &&
+                !string.IsNullOrEmpty(filePath) &&
+                project.TryGetSyntaxTree(filePath, out var projectTree) &&
                 projectTree != nil &&
                 projectTree.Text.ToString() == document.Value.SyntaxTree.Text.ToString() {
                 projectTree
@@ -1764,10 +1773,9 @@ class LspServer : IDisposable {
             }
             let uri DocumentUri? = DocumentUri.From(document.Key)
             let filePath = uri?.GetFileSystemPath()
-            if uri == nil || string.IsNullOrEmpty(filePath) || !object.ReferenceEquals(
-                this.workspaceState.GetProjectForFile(filePath),
-                changedProject
-            ) {
+            if uri == nil ||
+                string.IsNullOrEmpty(filePath) ||
+                !object.ReferenceEquals(this.workspaceState.GetProjectForFile(filePath), changedProject) {
                 continue
             }
             this.SchedulePushDiagnosticsBind(
@@ -1813,7 +1821,7 @@ class LspServer : IDisposable {
         return document.GetSemanticTokens()
     }
 
-    private func FormatDocument(content DocumentContent, span TextSpan? = nil)[]GSharp
+    private func FormatDocument(content DocumentContent, span TextSpan? = nil) []GSharp
         .LanguageServer
         .Protocol
         .TextEdit {
@@ -1829,11 +1837,11 @@ class LspServer : IDisposable {
         return result
             .Edits
             .Select(
-            (edit GSharp.Formatting.TextEdit) -> GSharp
-                .LanguageServer
-                .Protocol
-                .TextEdit{Range: SemanticLookup.ToRange(sourceText, edit.Span), NewText: edit.NewText}
-        )
+                (edit GSharp.Formatting.TextEdit) -> GSharp
+                    .LanguageServer
+                    .Protocol
+                    .TextEdit{Range: SemanticLookup.ToRange(sourceText, edit.Span), NewText: edit.NewText}
+            )
             .ToArray()
     }
 
@@ -1864,7 +1872,7 @@ class LspServer : IDisposable {
         content DocumentContent,
         request ImplementationParams,
         ct CancellationToken = default(CancellationToken)
-    )[]Location {
+    ) []Location {
         let offset = SemanticLookup.ToOffset(content, request.Position)
         let token SyntaxToken? = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
@@ -1891,9 +1899,8 @@ class LspServer : IDisposable {
                 ct.ThrowIfCancellationRequested()
                 // Every part of a partial type answers the same symbol, which is reported once at its
                 // declaration's identifier.
-                if model.GetDeclaredSymbol(declaration, ct) is StructSymbol structSym && structSym.Interfaces.Contains(
-                    iface
-                ) &&
+                if model.GetDeclaredSymbol(declaration, ct) is StructSymbol structSym &&
+                    structSym.Interfaces.Contains(iface) &&
                     structSym.Declaration is {} structDeclaration &&
                     reported.Add(structSym) {
                     // The location belongs to the tree that declares the struct, not to the request's document.
@@ -1901,9 +1908,8 @@ class LspServer : IDisposable {
                     // than the part visited here, so the URI comes from that declaration's own tree.
                     let declaringTree = structDeclaration.SyntaxTree
                     let declaringFile = declaringTree.Text?.FileName
-                    let uri = if object.ReferenceEquals(declaringTree, content.SyntaxTree) || string.IsNullOrEmpty(
-                        declaringFile
-                    ) {
+                    let uri = if object.ReferenceEquals(declaringTree, content.SyntaxTree) ||
+                        string.IsNullOrEmpty(declaringFile) {
                         request.TextDocument.Uri
                     } else {
                         DocumentUri.FromFileSystemPath(declaringFile) ?? request.TextDocument.Uri
@@ -1919,7 +1925,7 @@ class LspServer : IDisposable {
         content DocumentContent,
         request TypeDefinitionParams,
         ct CancellationToken = default(CancellationToken)
-    )[]Location {
+    ) []Location {
         let offset = SemanticLookup.ToOffset(content, request.Position)
         let token SyntaxToken? = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
@@ -2029,9 +2035,8 @@ class LspServer : IDisposable {
     private func HandleSourceFileChange(filePath string, changeType FileChangeType) {
         switch changeType {
             case FileChangeType.Created, FileChangeType.Changed {
-                let project ProjectState? = this.workspaceState.GetProjectForFile(filePath) ?? this.FindOwningProject(
-                    filePath
-                )
+                let project ProjectState? = this.workspaceState.GetProjectForFile(filePath) ??
+                    this.FindOwningProject(filePath)
                 if project != nil {
                     if this.workspaceState.TryGetOpenBuffer(filePath, out var text) {
                         project.UpdateFile(filePath, text!!)
@@ -2163,7 +2168,7 @@ class LspServer : IDisposable {
         // the class/function items discovered in that project's sources. Loose files that
         // belong to no project are emitted at the top level, ungrouped, preserving prior
         // behavior for single-file scenarios.
-        private func GroupDiscoveredTests(sources IReadOnlyList[TestSource], ct CancellationToken)[]TestDiscoveryItem {
+        private func GroupDiscoveredTests(sources IReadOnlyList[TestSource], ct CancellationToken) []TestDiscoveryItem {
             let results = List[TestDiscoveryItem]()
             let grouped = Dictionary[string, (Label string?, ProjectFile string?, Children List[TestDiscoveryItem])](
                 StringComparer.OrdinalIgnoreCase

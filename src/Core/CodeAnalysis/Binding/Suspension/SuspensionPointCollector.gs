@@ -77,7 +77,8 @@ internal class SuspensionPointCollector : BoundTreeWalker {
     /// ```
     protected override func VisitImportedCallExpression(node BoundImportedCallExpression) {
         let isFacadeOperation = (
-            ChannelRuntimeBinder.IsFacadeCall(node, "Receive") || ChannelRuntimeBinder.IsFacadeCall(node, "Receive2") ||
+            ChannelRuntimeBinder.IsFacadeCall(node, "Receive") ||
+                ChannelRuntimeBinder.IsFacadeCall(node, "Receive2") ||
                 ChannelRuntimeBinder.IsFacadeCall(node, "Send")
         ) &&
             !ChannelRuntimeBinder.HasAuthorWrittenCancellation(node)
@@ -119,9 +120,10 @@ internal class SuspensionPointCollector : BoundTreeWalker {
         if goDepth == 0 &&
             lockDepth == 0 &&
             (
-            ChannelRuntimeBinder.IsScopeExit(node) || ChannelRuntimeBinder.IsSelectWait(node) ||
-                ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(node)
-        ) {
+                ChannelRuntimeBinder.IsScopeExit(node) ||
+                    ChannelRuntimeBinder.IsSelectWait(node) ||
+                    ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(node)
+            ) {
             this.facts.HasDirectPoint = true
         }
         base.VisitImportedInstanceCallExpression(node)

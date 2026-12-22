@@ -243,15 +243,15 @@ namespace Sig5125 {
 
         override func GetCustomAttributesData() IList[CustomAttributeData] -> method.GetCustomAttributesData()
 
-        override func GetParameters()[]ParameterInfo -> method.GetParameters()
+        override func GetParameters() []ParameterInfo -> method.GetParameters()
 
         override func GetBaseDefinition() MethodInfo -> method.GetBaseDefinition()
 
         override func GetMethodImplementationFlags() MethodImplAttributes -> method.GetMethodImplementationFlags()
 
-        override func GetCustomAttributes(inherit bool)[]object -> method.GetCustomAttributes(inherit)
+        override func GetCustomAttributes(inherit bool) []object -> method.GetCustomAttributes(inherit)
 
-        override func GetCustomAttributes(attributeType Type, inherit bool)[]object -> method.GetCustomAttributes(
+        override func GetCustomAttributes(attributeType Type, inherit bool) []object -> method.GetCustomAttributes(
             attributeType,
             inherit
         )
@@ -262,7 +262,7 @@ namespace Sig5125 {
             obj object?,
             invokeAttr BindingFlags,
             binder System.Reflection.Binder?,
-            parameters[]?object?,
+            parameters []?object?,
             culture CultureInfo?
         ) object? -> method.Invoke(obj, invokeAttr, binder, parameters, culture)
     }
@@ -293,19 +293,19 @@ namespace Sig5125 {
         override prop MetadataToken int32 -> property.MetadataToken
         override prop Module Module -> property.Module
 
-        override func GetAccessors(nonPublic bool)[]MethodInfo -> property.GetAccessors(nonPublic)
+        override func GetAccessors(nonPublic bool) []MethodInfo -> property.GetAccessors(nonPublic)
 
         override func GetGetMethod(nonPublic bool) MethodInfo? -> property.GetGetMethod(nonPublic)
 
         override func GetSetMethod(nonPublic bool) MethodInfo? -> property.GetSetMethod(nonPublic)
 
-        override func GetIndexParameters()[]ParameterInfo -> property.GetIndexParameters()
+        override func GetIndexParameters() []ParameterInfo -> property.GetIndexParameters()
 
         override func GetValue(
             obj object?,
             invokeAttr BindingFlags,
             binder System.Reflection.Binder?,
-            index[]?object?,
+            index []?object?,
             culture CultureInfo?
         ) object? -> property.GetValue(obj, invokeAttr, binder, index, culture)
 
@@ -314,15 +314,15 @@ namespace Sig5125 {
             value object?,
             invokeAttr BindingFlags,
             binder System.Reflection.Binder?,
-            index[]?object?,
+            index []?object?,
             culture CultureInfo?
         ) {
             property.SetValue(obj, value, invokeAttr, binder, index, culture)
         }
 
-        override func GetCustomAttributes(inherit bool)[]object -> property.GetCustomAttributes(inherit)
+        override func GetCustomAttributes(inherit bool) []object -> property.GetCustomAttributes(inherit)
 
-        override func GetCustomAttributes(attributeType Type, inherit bool)[]object -> property.GetCustomAttributes(
+        override func GetCustomAttributes(attributeType Type, inherit bool) []object -> property.GetCustomAttributes(
             attributeType,
             inherit
         )
@@ -367,9 +367,9 @@ namespace Sig5125 {
             field.SetValue(obj, value, invokeAttr, binder, culture)
         }
 
-        override func GetCustomAttributes(inherit bool)[]object -> field.GetCustomAttributes(inherit)
+        override func GetCustomAttributes(inherit bool) []object -> field.GetCustomAttributes(inherit)
 
-        override func GetCustomAttributes(attributeType Type, inherit bool)[]object -> field.GetCustomAttributes(
+        override func GetCustomAttributes(attributeType Type, inherit bool) []object -> field.GetCustomAttributes(
             attributeType,
             inherit
         )

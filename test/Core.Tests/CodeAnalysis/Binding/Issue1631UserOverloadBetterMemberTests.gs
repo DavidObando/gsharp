@@ -273,12 +273,12 @@ func Issue1631IdUse(n int32) int32 -> Issue1631IdF(n)
 
     @Fact
     func ImportedOmittedInArgument_PrefersByValueCandidateWhenConversionsCrossTie() {
-        let b1In = typeof(Issue1631ImportedInProbe).GetMethods().Single(
-            (m System.Reflection.MethodInfo) -> m.Name == "B1" && m.GetParameters()[0].IsIn
-        )
-        let b1Val = typeof(Issue1631ImportedInProbe).GetMethods().Single(
-            (m System.Reflection.MethodInfo) -> m.Name == "B1" && !m.GetParameters()[0].IsIn
-        )
+        let b1In = typeof(Issue1631ImportedInProbe)
+            .GetMethods()
+            .Single((m System.Reflection.MethodInfo) -> m.Name == "B1" && m.GetParameters()[0].IsIn)
+        let b1Val = typeof(Issue1631ImportedInProbe)
+            .GetMethods()
+            .Single((m System.Reflection.MethodInfo) -> m.Name == "B1" && !m.GetParameters()[0].IsIn)
         let b1Res = GSharp
             .Core
             .CodeAnalysis
@@ -292,12 +292,12 @@ func Issue1631IdUse(n int32) int32 -> Issue1631IdF(n)
         )
         Assert.Same(b1Val, b1Res.Best)
 
-        let split1 = typeof(Issue1631ImportedInProbe).GetMethods().Single(
-            (m System.Reflection.MethodInfo) -> m.Name == "Split" && m.GetParameters()[0].IsIn
-        )
-        let split2 = typeof(Issue1631ImportedInProbe).GetMethods().Single(
-            (m System.Reflection.MethodInfo) -> m.Name == "Split" && !m.GetParameters()[0].IsIn
-        )
+        let split1 = typeof(Issue1631ImportedInProbe)
+            .GetMethods()
+            .Single((m System.Reflection.MethodInfo) -> m.Name == "Split" && m.GetParameters()[0].IsIn)
+        let split2 = typeof(Issue1631ImportedInProbe)
+            .GetMethods()
+            .Single((m System.Reflection.MethodInfo) -> m.Name == "Split" && !m.GetParameters()[0].IsIn)
         let splitRes = GSharp
             .Core
             .CodeAnalysis

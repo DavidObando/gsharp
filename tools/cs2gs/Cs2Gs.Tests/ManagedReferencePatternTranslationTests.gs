@@ -1272,7 +1272,7 @@ public class Probe {
         let references = List[MetadataReference](
             CSharpProjectLoader.RuntimeReferences()
         ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
-        let Translate = func (input string) string {
+        let Translate = func(input string) string {
             let project = CSharpProjectLoader.LoadInMemory(
                 [](string, source string){("ManagedArraySwitchPositionalRecordAndDeconstruct.cs", input)},
                 references

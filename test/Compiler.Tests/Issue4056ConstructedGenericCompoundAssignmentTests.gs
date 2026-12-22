@@ -80,7 +80,7 @@ open class Issue4056ConstructedGenericCompoundAssignmentTests {
     func AConstructedGenericStaticCompoundAssignment_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4056_").FullName
         try {
@@ -174,11 +174,13 @@ Console.WriteLine(Handler[MyOptions].Field)`
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
 
@@ -355,7 +357,7 @@ Registry[string].Note += "?"
 Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
@@ -369,7 +371,7 @@ Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
         /// @param assemblyPath The emitted assembly.
         /// @param definitionNameFragment The generic definition name to select on.
         /// @returns The decoded constructed-generic shapes.
-        private func DescribeConstructedGenerics(assemblyPath string, definitionNameFragment string)[]string {
+        private func DescribeConstructedGenerics(assemblyPath string, definitionNameFragment string) []string {
             using let stream = File.OpenRead(assemblyPath)
             using let peReader = PEReader(stream)
             let reader = peReader.GetMetadataReader()
@@ -377,10 +379,9 @@ Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
             let shapes = List[string]()
             for var row = 1; row <= reader.GetTableRowCount(TableIndex.TypeSpec); row++ {
                 let handle = MetadataTokens.TypeSpecificationHandle(row)
-                let decoded = reader.GetTypeSpecification(handle).DecodeSignature(
-                    provider,
-                    genericContext: SystemObject()
-                )
+                let decoded = reader
+                    .GetTypeSpecification(handle)
+                    .DecodeSignature(provider, genericContext: SystemObject())
                 if decoded.Contains(definitionNameFragment, StringComparison.Ordinal) {
                     shapes.Add(decoded)
                 }
@@ -396,10 +397,9 @@ Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
             return libPath
         }
 
-        private func BuildLibraryBytes()[]uint8 {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+        private func BuildLibraryBytes() []uint8 {
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4056",
@@ -413,10 +413,11 @@ Console.WriteLine(Registry[string].Note)`, []string{"n?"}}
             let result = compilation.Emit(stream)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return stream.ToArray()
         }

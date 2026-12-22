@@ -50,28 +50,28 @@ internal shared class NormalizedIlDump {
         func GetFunctionPointerType(signature MethodSignature[string]) string -> "method " +
             signature.ReturnType +
             " *(" +
-            string.Join(", ", signature.ParameterTypes) + ")"
+            string.Join(", ", signature.ParameterTypes) +
+            ")"
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(", ", typeArguments) + ">"
+            string.Join(", ", typeArguments) +
+            ">"
 
-        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString(
-            CultureInfo.InvariantCulture
-        )
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" +
+            index.ToString(CultureInfo.InvariantCulture)
 
-        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString(
-            CultureInfo.InvariantCulture
-        )
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" +
+            index.ToString(CultureInfo.InvariantCulture)
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
             (
-            if isRequired {
-                " modreq("
-            } else {
-                " modopt("
-            }
-        ) +
+                if isRequired {
+                    " modreq("
+                } else {
+                    " modopt("
+                }
+            ) +
             modifier +
             ")"
 
@@ -101,7 +101,8 @@ internal shared class NormalizedIlDump {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> metadataReader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
     }
 
     private let OpCodesByValue Dictionary[int16, OpCode] = typeof(OpCodes)
@@ -123,9 +124,9 @@ internal shared class NormalizedIlDump {
         for handle in reader.MethodDefinitions {
             let method = reader.GetMethodDefinition(handle)
             let signature = SafeDecode(() -> Describe(method.DecodeSignature(provider, nil)), "<bad-signature>")
-            let key = NormalizedIlDump.TypeName(reader, method.GetDeclaringType(), provider) + "::" + reader.GetString(
-                method.Name
-            ) +
+            let key = NormalizedIlDump.TypeName(reader, method.GetDeclaringType(), provider) +
+                "::" +
+                reader.GetString(method.Name) +
                 signature
             let builder = StringBuilder()
             builder
@@ -212,7 +213,7 @@ internal shared class NormalizedIlDump {
         }
     }
 
-    private func ReadInstructions(il[]?uint8, reader MetadataReader, provider NameTypeProvider) IEnumerable[string] {
+    private func ReadInstructions(il []?uint8, reader MetadataReader, provider NameTypeProvider) IEnumerable[string] {
         let lines = List[string]()
         var offset = 0
         while offset < il!!.Length {
@@ -308,10 +309,10 @@ internal shared class NormalizedIlDump {
             let literal = SafeDecode(() -> reader.GetUserString(MetadataTokens.UserStringHandle(token)), "<bad-string>")
             return "\"" +
                 literal
-                .Replace("\\", "\\\\", StringComparison.Ordinal)
-                .Replace("\"", "\\\"", StringComparison.Ordinal)
-                .Replace("\n", "\\n", StringComparison.Ordinal)
-                .Replace("\r", "\\r", StringComparison.Ordinal) +
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("\"", "\\\"", StringComparison.Ordinal)
+                    .Replace("\n", "\\n", StringComparison.Ordinal)
+                    .Replace("\r", "\\r", StringComparison.Ordinal) +
                 "\""
         }
         return RenderHandle(reader, provider, MetadataTokens.EntityHandle(token))
@@ -334,7 +335,8 @@ internal shared class NormalizedIlDump {
                     let method = reader.GetMethodDefinition(MethodDefinitionHandle(handle))
                     return NormalizedIlDump.TypeName(reader, method.GetDeclaringType(), provider) +
                         "::" +
-                        reader.GetString(method.Name) + Describe(method.DecodeSignature(provider, nil))
+                        reader.GetString(method.Name) +
+                        Describe(method.DecodeSignature(provider, nil))
                 }
             }
             case HandleKind.FieldDefinition {
@@ -342,7 +344,9 @@ internal shared class NormalizedIlDump {
                     let field = reader.GetFieldDefinition(FieldDefinitionHandle(handle))
                     return NormalizedIlDump.TypeName(reader, field.GetDeclaringType(), provider) +
                         "::" +
-                        reader.GetString(field.Name) + " : " + field.DecodeSignature(provider, nil)
+                        reader.GetString(field.Name) +
+                        " : " +
+                        field.DecodeSignature(provider, nil)
                 }
             }
             case HandleKind.MemberReference {

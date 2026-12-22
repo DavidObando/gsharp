@@ -23,7 +23,8 @@ func F() {}
 `
         let content = LanguageServerTestHelpers.Content(source)
         let uri = DocumentUri.From("file:///actions.gs")!!
-        let actions = CodeActionComputer.ComputeCodeActions(uri, content, Range(Position(0, 0), Position(0, 0)))
+        let actions = CodeActionComputer
+            .ComputeCodeActions(uri, content, Range(Position(0, 0), Position(0, 0)))
             .ToList()
         let sort = Assert.Single(actions, (a CommandOrCodeAction) -> a.CodeAction.Title == "Sort imports")
         Assert.Equal(CodeActionKind.RefactorRewrite, sort.CodeAction.Kind)
@@ -264,7 +265,8 @@ func Main() {
         let edits = quickFix.CodeAction.Edit!!.Changes!![uri].ToList()
         Assert.NotEmpty(edits)
         var rewritten = source
-        for edit in edits.OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
+        for edit in edits
+            .OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
             .ThenByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Character) {
             rewritten = ApplyEdit(rewritten, edit)
         }
@@ -274,9 +276,9 @@ func Main() {
                 .BoundProgram
                 .Diagnostics
                 .Where(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
-                GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
-            )
+                    (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
+                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
+                )
         )
     }
 
@@ -310,7 +312,8 @@ func Run() int32 {
         let edits = quickFix.CodeAction.Edit!!.Changes!![uri].ToList()
         Assert.NotEmpty(edits)
         var rewritten = source
-        for edit in edits.OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
+        for edit in edits
+            .OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
             .ThenByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Character) {
             rewritten = ApplyEdit(rewritten, edit)
         }

@@ -18,10 +18,9 @@ class Issue3412IteratorPipelineTests {
     async func IteratorHelpers_TranslateCompileVerifyAndPreservePartialOwnership() {
         let compiler string? = FindCompiler()
         let repoRoot string? = GsharpTestProjectRunner.FindRepoRoot()
-        if compiler == nil || repoRoot == nil || GsharpTestProjectRunner.ResolveLocalSdkPackage(
-            repoRoot,
-            "Release"
-        ) == nil ||
+        if compiler == nil ||
+            repoRoot == nil ||
+            GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot, "Release") == nil ||
             !IlVerifyToolAvailable() {
             return
         }

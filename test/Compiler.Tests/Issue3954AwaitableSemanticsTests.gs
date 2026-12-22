@@ -52,7 +52,7 @@ open class Issue3954AwaitableSemanticsTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func AwaitableSemantics_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AwaitableSemantics_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3954_").FullName
         try {
             let outPath = Path.Combine(tempDir, name + ".dll")

@@ -145,7 +145,7 @@ func MakeDerived() Derived -> Derived()`
     func Issue4364_PlatformCoalesceFallback_Throws_AtNonNullBoundary(body string, site string) {
         using let world = World()
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes)
             }
         )

@@ -290,7 +290,8 @@ Done:
 
         private func Program(body string, member string) string -> Prelude +
             "func Run(k int32) string {\n" +
-            body.Replace("MEMBER", member) + "\n}\n"
+            body.Replace("MEMBER", member) +
+            "\n}\n"
 
         /// Binds [`source`](paramref) and returns the bound receiver type of
         /// the last `receiver.member()` call in it.
@@ -298,9 +299,11 @@ Done:
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue4989.gs"))
             let compilation = Compilation(tree)
             Assert.Empty(compilation.BoundProgram.Diagnostics.Where((d Diagnostic) -> d.IsError))
-            let call = Descendants(tree.Root).OfType[AccessorExpressionSyntax]().Last(
-                (a AccessorExpressionSyntax) -> a.RightPart is CallExpressionSyntax c && c.Identifier.Text == member
-            )
+            let call = Descendants(tree.Root)
+                .OfType[AccessorExpressionSyntax]()
+                .Last(
+                    (a AccessorExpressionSyntax) -> a.RightPart is CallExpressionSyntax c && c.Identifier.Text == member
+                )
             let bound = compilation.GetSemanticModel(tree).GetBoundNode(call)
             let instanceCall = Assert.IsType[BoundUserInstanceCallExpression](bound)
             var receiver = instanceCall.Receiver

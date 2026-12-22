@@ -95,16 +95,16 @@ class BoundConstrainedStaticCallExpression : BoundCallOperationExpression {
     /// (cref:ClrMethod) is set, so this is always answerable.
     override prop CalledFunction Symbol -> InterfaceMethod ??
         cast[Symbol](
-        (
             (
-                if calledFunction == nil {
-                    (calledFunction = BoundCallOperationExpression.ImportedCallee(ClrMethod!!, Type))
-                } else {
-                    calledFunction
-                }
-            )!!
+                (
+                    if calledFunction == nil {
+                        (calledFunction = BoundCallOperationExpression.ImportedCallee(ClrMethod!!, Type))
+                    } else {
+                        calledFunction
+                    }
+                )!!
+            )
         )
-    )
 
     // ReturnType is always supplied by both constructors (see call sites), so this
     // fallback chain is dead in practice; ClrMethod! is safe because the only way

@@ -55,8 +55,7 @@ internal shared class TestSource {
         }
         for var directory DirectoryInfo? = DirectoryInfo(startDirectory);
             directory != nil;
-            directory = directory!!
-            .Parent {
+            directory = directory!!.Parent {
             if HasSolution(directory.FullName) {
                 if HasParserInOneLanguage(directory.FullName) {
                     return directory.FullName
@@ -178,10 +177,9 @@ internal shared class TestSource {
     /// @param fileName The fixture file name.
     /// @returns The fixture's C# source.
     internal func CSharpFixtureSource(root string, fileName string) string {
-        if string.IsNullOrEmpty(fileName) || fileName != Path.GetFileName(fileName) || !fileName.EndsWith(
-            CSharpExtension,
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if string.IsNullOrEmpty(fileName) ||
+            fileName != Path.GetFileName(fileName) ||
+            !fileName.EndsWith(CSharpExtension, StringComparison.OrdinalIgnoreCase) {
             throw ArgumentException("'$fileName' must be a bare C# fixture file name.", "fileName")
         }
         let snapshotPath = Path.Combine(
@@ -209,10 +207,8 @@ internal shared class TestSource {
         }
         // The snapshot must be THIS fixture: its header names the file, and it
         // declares the fixtures namespace.
-        if !snapshot.Contains("file=\"$fileName\"", StringComparison.Ordinal) || !snapshot.Contains(
-            "namespace GSharp.Core.Tests.Fixtures",
-            StringComparison.Ordinal
-        ) {
+        if !snapshot.Contains("file=\"$fileName\"", StringComparison.Ordinal) ||
+            !snapshot.Contains("namespace GSharp.Core.Tests.Fixtures", StringComparison.Ordinal) {
             throw InvalidOperationException("$snapshotPath does not hold the C# fixture $fileName.")
         }
         return snapshot
@@ -229,11 +225,8 @@ internal shared class TestSource {
         }
         for child in Directory.EnumerateDirectories(directory) {
             let name = Path.GetFileName(child)
-            if string.Equals(name, "obj", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                name,
-                "bin",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if string.Equals(name, "obj", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) {
                 continue
             }
             for file in EnumerateSkippingBuildOutput(child, pattern, option) {
@@ -246,10 +239,8 @@ internal shared class TestSource {
     // would otherwise build `X.cs.cs` and fail confusingly.
     private func RequireNoExtension(pathOrPattern string) {
         let extension = Path.GetExtension(pathOrPattern)
-        if extension.Equals(CSharpExtension, StringComparison.OrdinalIgnoreCase) || extension.Equals(
-            GSharpExtension,
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if extension.Equals(CSharpExtension, StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(GSharpExtension, StringComparison.OrdinalIgnoreCase) {
             throw ArgumentException(
                 "'$pathOrPattern' must not carry a source extension; the tree's own is added.",
                 "pathOrPattern"
@@ -258,10 +249,9 @@ internal shared class TestSource {
     }
 
     // Repository-relative paths may be written with either separator.
-    private func NormalizeRelative(relative string) string -> relative.Replace('\\', '/').Replace(
-        '/',
-        Path.DirectorySeparatorChar
-    )
+    private func NormalizeRelative(relative string) string -> relative
+        .Replace('\\', '/')
+        .Replace('/', Path.DirectorySeparatorChar)
 
     private func HasSolution(directory string) bool -> RepositoryRootMarker.IsRoot(directory)
 

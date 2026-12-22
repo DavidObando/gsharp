@@ -106,10 +106,8 @@ Console.WriteLine(first ?? "<none>")`
             let errors = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError).ToList()
             Assert.True(
                 errors.Count == 0,
-                "evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "evaluation failed:\n" +
+                    string.Join("\n", errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString()))
             )
             return result.Output.ReplaceLineEndings(Environment.NewLine)
         }

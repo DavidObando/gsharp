@@ -24,10 +24,10 @@ class Adr0193NullabilityFunnelMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MemberInfo] {
-                return type.GetMembers(All)
-            }
-        )
+                func(type Type) IEnumerable[MemberInfo] {
+                    return type.GetMembers(All)
+                }
+            )
             .Where((member MemberInfo) -> member.IsDefined(typeof(NullabilityFunnelAttribute), inherit: false))
             .Select(Describe)
             .OrderBy((name string) -> name, StringComparer.Ordinal)
@@ -41,7 +41,7 @@ class Adr0193NullabilityFunnelMembersTests {
     }
 
     shared {
-        private let Expected[]string = []string{
+        private let Expected []string = []string{
             "ClrNullability.ApplyReferenceNullabilityFull(TypeSymbol, Type, ICustomAttributeProvider, MemberInfo, Type)",
             "ClrNullability.ClassifyFlag(Byte)",
             "ClrNullability.ClassifyPosition(ImmutableArray`1, Int32)",

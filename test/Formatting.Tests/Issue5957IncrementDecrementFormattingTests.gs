@@ -234,37 +234,46 @@ class Issue5957IncrementDecrementFormattingTests {
     }
 
     shared {
-        private func SignificantTokens(source string)[]string -> SyntaxTree
+        private func SignificantTokens(source string) []string -> SyntaxTree
             .ParseTokens(source)
             .Where(
-            (token SyntaxToken) -> !(
-                token.Kind is SyntaxKind.WhitespaceToken or
-                    SyntaxKind.CommentToken or
-                    SyntaxKind.DocumentationCommentToken
+                (token SyntaxToken) -> !(
+                    token.Kind is SyntaxKind.WhitespaceToken or
+                        SyntaxKind.CommentToken or
+                        SyntaxKind.DocumentationCommentToken
+                )
             )
-        )
             .Select((token SyntaxToken) -> token.Kind.ToString() + ":" + token.Text)
             .ToArray()
 
-        private func IncrementDecrementSummary(root SyntaxNode)[]string -> root
+        private func IncrementDecrementSummary(root SyntaxNode) []string -> root
             .DescendantNodesAndSelf()
             .Select(
-            (node SyntaxNode) -> switch node {
-                case ev is EventSubscriptionExpressionSyntax when ev.IsIncrementDecrement:
-                "Event:" + ev.OperatorToken.Text + ":" + ev.ReturnsPreviousValue.ToString() +
-                    ":" +
-                    ev.LeftHandSide.Kind.ToString()
-                case idx is CompoundIndexAssignmentExpressionSyntax when idx.IsIncrementDecrement:
-                "Index:" + idx.OperatorToken.Text + ":" + idx.ReturnsPreviousValue.ToString() +
-                    ":" +
-                    idx.Target.Kind.ToString()
-                case ind is IndirectCompoundAssignmentExpressionSyntax when ind.IsIncrementDecrement:
-                "Indirect:" + ind.OperatorToken.Text + ":" + ind.ReturnsPreviousValue.ToString() +
-                    ":" +
-                    ind.Target.Kind.ToString()
-                default: ""
-            }
-        )
+                (node SyntaxNode) -> switch node {
+                    case ev is EventSubscriptionExpressionSyntax when ev.IsIncrementDecrement:
+                    "Event:" +
+                        ev.OperatorToken.Text +
+                        ":" +
+                        ev.ReturnsPreviousValue.ToString() +
+                        ":" +
+                        ev.LeftHandSide.Kind.ToString()
+                    case idx is CompoundIndexAssignmentExpressionSyntax when idx.IsIncrementDecrement:
+                    "Index:" +
+                        idx.OperatorToken.Text +
+                        ":" +
+                        idx.ReturnsPreviousValue.ToString() +
+                        ":" +
+                        idx.Target.Kind.ToString()
+                    case ind is IndirectCompoundAssignmentExpressionSyntax when ind.IsIncrementDecrement:
+                    "Indirect:" +
+                        ind.OperatorToken.Text +
+                        ":" +
+                        ind.ReturnsPreviousValue.ToString() +
+                        ":" +
+                        ind.Target.Kind.ToString()
+                    default: ""
+                }
+            )
             .Where((entry string) -> entry.Length > 0)
             .ToArray()
     }

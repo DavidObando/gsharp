@@ -94,7 +94,7 @@ open class ChanTests {
     @Fact
     func Constructor_RejectsNegativeCapacity() {
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Chan[int32](-1)
             }
         )
@@ -125,7 +125,7 @@ open class ChanTests {
         ch.Dispose()
         Assert.True(ch.IsClosed)
         Assert.Throws[ChannelClosedException](
-            func () object? {
+            func() object? {
                 return ch.TrySend(6)
             }
         )
@@ -140,7 +140,7 @@ open class ChanTests {
         let ch = Chan[int32](1)
         ch.Close()
         Assert.Throws[ChannelClosedException](
-            func () object? {
+            func() object? {
                 return ch.TrySend(1)
             }
         )
@@ -224,7 +224,7 @@ open class ChanTests {
         Assert.Equal(0, result.Value)
         full.Close()
         await Assert.ThrowsAsync[ChannelClosedException](
-            func () Task {
+            func() Task {
                 return send.WaitAsync(ChanTests.Timeout)
             }
         )
@@ -238,7 +238,7 @@ open class ChanTests {
         Assert.Equal(1, ch.RegisteredWaiterCount)
         cts.Cancel()
         await Assert.ThrowsAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return receive.WaitAsync(ChanTests.Timeout)
             }
         )
@@ -251,7 +251,7 @@ open class ChanTests {
         let receive = ch.ReceiveAsync(CancellationToken(canceled: true))
         Assert.True(receive.IsCanceled)
         await Assert.ThrowsAsync[TaskCanceledException](
-            func () Task {
+            func() Task {
                 return receive.AsTask()
             }
         )

@@ -298,7 +298,7 @@ class Diagnostic {
             descriptor DiagnosticDescriptor,
             location TextLocation,
             severity DiagnosticSeverity,
-            messageArguments[]object?,
+            messageArguments []object?,
             suggestions ImmutableArray[DiagnosticSuggestion] = default(ImmutableArray[DiagnosticSuggestion]),
             properties ImmutableDictionary[string, string?]? = nil
         ) Diagnostic -> Diagnostic(
@@ -317,7 +317,7 @@ class Diagnostic {
         )
 
         // Each argument formatted as string.Format formats it in the message.
-        private func FormatArguments(messageArguments[]object?) ImmutableArray[string] {
+        private func FormatArguments(messageArguments []object?) ImmutableArray[string] {
             if messageArguments.Length == 0 {
                 return ImmutableArray[string].Empty
             }

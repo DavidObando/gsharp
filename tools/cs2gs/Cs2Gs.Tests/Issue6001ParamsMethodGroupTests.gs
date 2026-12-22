@@ -231,11 +231,11 @@ public static class P
                 let diagnostics = Regex
                     .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                     .Select(
-                    (match_ Match) -> string.Join(
-                        ",",
-                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        (match_ Match) -> string.Join(
+                            ",",
+                            Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        )
                     )
-                )
                     .ToArray()
                 Assert.NotEmpty(
                     diagnostics

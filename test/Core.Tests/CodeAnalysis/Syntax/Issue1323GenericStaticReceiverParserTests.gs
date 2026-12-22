@@ -87,9 +87,9 @@ func Reify[T]() {
 }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
-        let channel = Descendants(tree.Root).OfType[TypeClauseSyntax]().Single(
-            (type TypeClauseSyntax) -> type.IsChannel
-        )
+        let channel = Descendants(tree.Root)
+            .OfType[TypeClauseSyntax]()
+            .Single((type TypeClauseSyntax) -> type.IsChannel)
         Assert.Equal(4, channel.Location.StartLine)
         Assert.Equal(26, channel.Location.StartCharacter)
         Assert.Equal(4, channel.Location.EndLine)
@@ -104,9 +104,9 @@ class C { func F() int32 { return Box[chan[int32]].Make(5) } }`
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics)
         Assert.IsType[GenericNameExpressionSyntax](GetReturnedAccessorReceiver(tree))
-        let channel = Descendants(tree.Root).OfType[TypeClauseSyntax]().Single(
-            (type TypeClauseSyntax) -> type.IsChannel
-        )
+        let channel = Descendants(tree.Root)
+            .OfType[TypeClauseSyntax]()
+            .Single((type TypeClauseSyntax) -> type.IsChannel)
         Assert.Equal(2, channel.Location.StartLine)
         Assert.Equal(38, channel.Location.StartCharacter)
         Assert.Equal(2, channel.Location.EndLine)

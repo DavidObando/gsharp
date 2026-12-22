@@ -1454,7 +1454,7 @@ func F() {
         declaration string,
         expectedId string,
         expectedSpan string,
-        missingNames[]string
+        missingNames []string
     ) {
         let source = Declarations + "\n" + declaration + "\n"
         let errors = ErrorsOf(source)
@@ -1500,9 +1500,13 @@ func F() {
             declaration,
             "GS0148",
             name,
-            "Generic function '" + name + "' requires " + expectedArity.ToString() +
+            "Generic function '" +
+                name +
+                "' requires " +
+                expectedArity.ToString() +
                 " type arguments but was given " +
-                actualArity.ToString() + "."
+                actualArity.ToString() +
+                "."
         )
     }
 
@@ -1606,9 +1610,9 @@ func F() {
         let libTree = SyntaxTree.Parse(SourceText.From(PackageQLibrary, "q.gs"))
         let appTree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
         let error = Assert.Single(
-            Compilation(libTree, appTree).GetDiagnostics().Where(
-                (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error
-            )
+            Compilation(libTree, appTree)
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
         )
         Assert.Equal(id, error.Id)
         Assert.Equal(span, source.Substring(error.Location.Span.Start, error.Location.Span.Length))
@@ -1742,7 +1746,7 @@ func F() {
     }
 
     shared {
-        private func ErrorsOf(source string)[]Diagnostic {
+        private func ErrorsOf(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6289.gs"))
             return Compilation(tree)
                 .GetDiagnostics()
@@ -1754,7 +1758,7 @@ func F() {
             source string,
             resolver ReferenceResolver,
             assemblyName string? = nil
-        )[]Diagnostic {
+        ) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6289_ref.gs"))
             let compilation = if assemblyName != nil {
                 Compilation(resolver, tree){AssemblyName = assemblyName}
@@ -1800,9 +1804,9 @@ func F() {
             let libTree = SyntaxTree.Parse(SourceText.From(library, "q.gs"))
             let appTree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
             let error = Assert.Single(
-                Compilation(libTree, appTree).GetDiagnostics().Where(
-                    (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error
-                )
+                Compilation(libTree, appTree)
+                    .GetDiagnostics()
+                    .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             )
             Assert.Equal(id, error.Id)
             Assert.Equal("r.gs", error.Location.FileName)

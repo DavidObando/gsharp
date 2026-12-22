@@ -41,7 +41,8 @@ internal class LogicalWordCodeFixProvider : GSharpCodeFixProvider {
                 // `a or b` reports GS0125; `a or (b)` parses as a call and reports GS0130.
                 // A binary operator needs an operand on each side, on the line.
                 let previous SyntaxToken? = FixSyntax.PreviousRealToken(tree, token)
-                if previous == nil || !FixSyntax.SameLine(tree.Text, previous.Span.Start, token.Span.Start) ||
+                if previous == nil ||
+                    !FixSyntax.SameLine(tree.Text, previous.Span.Start, token.Span.Start) ||
                     !EndsOperand(previous) ||
                     !StartsOperand(next) {
                     return
@@ -63,9 +64,10 @@ internal class LogicalWordCodeFixProvider : GSharpCodeFixProvider {
                 let before SyntaxToken? = FixSyntax.PreviousRealToken(tree, token)
                 if !StartsOperand(next) ||
                     (
-                    before != nil && FixSyntax.SameLine(tree.Text, before.Span.Start, token.Span.Start) &&
-                        EndsOperand(before)
-                ) {
+                        before != nil &&
+                            FixSyntax.SameLine(tree.Text, before.Span.Start, token.Span.Start) &&
+                            EndsOperand(before)
+                    ) {
                     return
                 }
                 let following = next

@@ -258,7 +258,8 @@ internal shared class MetadataConstraintChecker {
             argument is MetadataFunctionPointerTypeSymbol ||
             argument is FunctionPointerTypeSymbol ||
             argument is MissingTypeSymbol ||
-            object.ReferenceEquals(argument, TypeSymbol.Error) || object.ReferenceEquals(argument, TypeSymbol.Null) ||
+            object.ReferenceEquals(argument, TypeSymbol.Error) ||
+            object.ReferenceEquals(argument, TypeSymbol.Null) ||
             object.ReferenceEquals(argument, TypeSymbol.Never) {
             return true
         }
@@ -268,11 +269,8 @@ internal shared class MetadataConstraintChecker {
         if argument is MetadataTypeSymbol def && def.Module.IsCoreLibrary {
             // CoreCLR forbids System.TypedReference, System.ArgIterator, and System.RuntimeArgumentHandle as generic
             // type arguments even when `allows ref struct` is declared.
-            if string.Equals(def.FullName, "System.TypedReference", StringComparison.Ordinal) || string.Equals(
-                def.FullName,
-                "System.ArgIterator",
-                StringComparison.Ordinal
-            ) ||
+            if string.Equals(def.FullName, "System.TypedReference", StringComparison.Ordinal) ||
+                string.Equals(def.FullName, "System.ArgIterator", StringComparison.Ordinal) ||
                 string.Equals(def.FullName, "System.RuntimeArgumentHandle", StringComparison.Ordinal) {
                 return true
             }

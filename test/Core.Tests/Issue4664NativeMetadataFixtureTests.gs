@@ -252,13 +252,14 @@ open class Issue4664NativeMetadataFixtureTests {
     }
 
     shared {
-        private func NullableBytes(parameter ParameterInfo)[]uint8 {
-            let argument = Assert.Single(
-                parameter.GetCustomAttributesData(),
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.NullableAttribute"
-            )
+        private func NullableBytes(parameter ParameterInfo) []uint8 {
+            let argument = Assert
+                .Single(
+                    parameter.GetCustomAttributesData(),
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.NullableAttribute"
+                )
                 .ConstructorArguments[0]
             return if argument.Value is uint8 single {
                 []uint8{single}

@@ -34,15 +34,15 @@ open class Adr0199RecordAbiTests {
 
     @Fact
     func PrintMembers_ShapeFollowsTheFourClassCases() {
-        let Slot = func (name string) MethodInfo {
+        let Slot = func(name string) MethodInfo {
             return GSharp
                 .Value
                 .GetTypes()
                 .Single((t Type) -> t.Name == name)
                 .GetMethod(
-                "PrintMembers",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-            )!!
+                    "PrintMembers",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                )!!
         }
         let sealedRoot = Slot("SealedRoot")
         Assert.True(sealedRoot.IsPrivate)
@@ -76,9 +76,9 @@ open class Adr0199RecordAbiTests {
     @InlineData("EmptyS", []object{})
     @InlineData("Order", []object{})
     @InlineData("Prices", []object? {1.5, nil, nil})
-    func ToString_MatchesRoslynRecordFormat_UnderTheCurrentCulture(name string, arguments[]object?) {
+    func ToString_MatchesRoslynRecordFormat_UnderTheCurrentCulture(name string, arguments []object?) {
         Roslyn.Value.GetTypes().Single((t Type) -> t.Name == name)
-        let Render = func (assembly Assembly) string {
+        let Render = func(assembly Assembly) string {
             let type = assembly.GetTypes().Single((t Type) -> t.Name == name)
             let instance = if type.IsValueType && arguments.Length == 0 {
                 Activator.CreateInstance(type)!!
@@ -171,10 +171,10 @@ func Build() string {
             for typeHandle in reader.TypeDefinitions {
                 let type = reader.GetTypeDefinition(typeHandle)
                 let name = reader.GetString(type.Name)
-                if name == "Declared" || name == "DeclaredStruct" || name == "Plain" || name.StartsWith(
-                    "<>AnonymousType",
-                    StringComparison.Ordinal
-                ) {
+                if name == "Declared" ||
+                    name == "DeclaredStruct" ||
+                    name == "Plain" ||
+                    name.StartsWith("<>AnonymousType", StringComparison.Ordinal) {
                     // Each of these lists exactly one interface: IEquatable<Self>, once.
                     Assert.True(
                         type.GetInterfaceImplementations().Count == 1,
@@ -382,7 +382,7 @@ data class Item {
     let Value Counter
     var Open Counter
 }`
-        let Twice = func (assembly Assembly) string {
+        let Twice = func(assembly Assembly) string {
             let item object? = Activator.CreateInstance(assembly.GetTypes().Single((t Type) -> t.Name == "Item"))
             return item!!.ToString() + "|" + item!!.ToString()
         }
@@ -519,7 +519,7 @@ data class Item {
     private var c Counter
     prop R ref readonly Counter { get { return ref c } }
 }`
-        let Twice = func (assembly Assembly) string {
+        let Twice = func(assembly Assembly) string {
             let item object? = Activator.CreateInstance(assembly.GetTypes().Single((t Type) -> t.Name == "Item"))
             return item!!.ToString() + "|" + item!!.ToString()
         }
@@ -1053,24 +1053,24 @@ public record ClrObliviousBase(string Name);
         let tempDir = Directory.CreateTempSubdirectory("gs_adr0199_clrbase_").FullName
         try {
             let extPath = Path.Combine(tempDir, "ExtLib.dll")
-            let references = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
-            )
+            let references = ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path))
             let csharpCompilation = Microsoft
                 .CodeAnalysis
                 .CSharp
                 .CSharpCompilation
                 .Create(
-                "ExtLib",
-                []Microsoft
-                    .CodeAnalysis
-                    .SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(csharpLib)},
-                references,
-                Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
-            )
+                    "ExtLib",
+                    []Microsoft
+                        .CodeAnalysis
+                        .SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(csharpLib)},
+                    references,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
+                )
             using let extStream = MemoryStream()
             Assert.True(csharpCompilation.Emit(extStream).Success)
             let extBytes = extStream.ToArray()
@@ -1093,16 +1093,16 @@ public record FriendProtInternalSetBase
                 .CSharp
                 .CSharpCompilation
                 .Create(
-                "FriendLib",
-                []Microsoft
-                    .CodeAnalysis
-                    .SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(friendCSharpLib)},
-                references,
-                Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
-            )
+                    "FriendLib",
+                    []Microsoft
+                        .CodeAnalysis
+                        .SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(friendCSharpLib)},
+                    references,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
+                )
             using let friendStream = MemoryStream()
             Assert.True(friendCompilation.Emit(friendStream).Success)
             let friendBytes = friendStream.ToArray()
@@ -1364,7 +1364,7 @@ public func Invoke() string {
             using let pdbProvider = MetadataReaderProvider.FromPortablePdbStream(pdbStream)
             let pdb = pdbProvider.GetMetadataReader()
 
-            let GetMethodSummary = func (typeName string, methodName string, paramCount int32)(
+            let GetMethodSummary = func(typeName string, methodName string, paramCount int32)(
                 Attributes[]string,
                 SequencePoints int32
             ) {
@@ -1380,20 +1380,21 @@ public func Invoke() string {
                     let attrs = method
                         .GetCustomAttributes()
                         .Select(
-                        func (attrHandle CustomAttributeHandle) string {
-                            let attr = metadata.GetCustomAttribute(attrHandle)
-                            if attr.Constructor.Kind != HandleKind.MemberReference {
-                                return attr.Constructor.Kind.ToString()
+                            func(attrHandle CustomAttributeHandle) string {
+                                let attr = metadata.GetCustomAttribute(attrHandle)
+                                if attr.Constructor.Kind != HandleKind.MemberReference {
+                                    return attr.Constructor.Kind.ToString()
+                                }
+                                let parent = metadata
+                                    .GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                                    .Parent
+                                if parent.Kind != HandleKind.TypeReference {
+                                    return parent.Kind.ToString()
+                                }
+                                let attrType = metadata.GetTypeReference(cast[TypeReferenceHandle](parent))
+                                return metadata.GetString(attrType.Namespace) + "." + metadata.GetString(attrType.Name)
                             }
-                            let parent = metadata.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
-                                .Parent
-                            if parent.Kind != HandleKind.TypeReference {
-                                return parent.Kind.ToString()
-                            }
-                            let attrType = metadata.GetTypeReference(cast[TypeReferenceHandle](parent))
-                            return metadata.GetString(attrType.Namespace) + "." + metadata.GetString(attrType.Name)
-                        }
-                    )
+                        )
                         .ToArray()
                     let debugHandle = System
                         .Reflection
@@ -1401,8 +1402,8 @@ public func Invoke() string {
                         .Ecma335
                         .MetadataTokens
                         .MethodDebugInformationHandle(
-                        System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(methodHandle)
-                    )
+                            System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(methodHandle)
+                        )
                     let points = pdb.GetMethodDebugInformation(debugHandle).GetSequencePoints().Count()
                     return (attrs, points)
                 }

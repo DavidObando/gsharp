@@ -346,7 +346,8 @@ open partial class Parser {
                 let runStart = ahead
                 ahead = SkipPartialBearingModifierRun(ahead)
                 let partialRunFollows = ahead != runStart
-                if partialRunFollows || Peek(ahead).Kind == SyntaxKind.FuncKeyword ||
+                if partialRunFollows ||
+                    Peek(ahead).Kind == SyntaxKind.FuncKeyword ||
                     (Peek(ahead).Kind == SyntaxKind.IdentifierToken && Peek(ahead).Text == "prop") ||
                     (Peek(ahead).Kind == SyntaxKind.IdentifierToken && Peek(ahead).Text == "event") {
                     memberAccessibility = NextToken()
@@ -379,9 +380,9 @@ open partial class Parser {
                     Current.Text == "unsafe" &&
                     (Peek(1).Kind == SyntaxKind.FuncKeyword || IsFunctionColorModifier(Peek(1).Kind)) {
                     sharedMemberUnsafeModifier = NextToken()
-                    if sharedMemberAsyncModifier == nil && IsFunctionColorModifier(Current.Kind) && Peek(
-                        1
-                    ).Kind == SyntaxKind.FuncKeyword {
+                    if sharedMemberAsyncModifier == nil &&
+                        IsFunctionColorModifier(Current.Kind) &&
+                        Peek(1).Kind == SyntaxKind.FuncKeyword {
                         sharedMemberAsyncModifier = NextToken()
                     }
                 }
@@ -389,8 +390,9 @@ open partial class Parser {
             // ADR-0192: `partial` on a shared-block member that is not a `func`
             // (`partial prop`, `partial var`, `partial init { }`) is GS0607.
             TryRejectMisplacedPartialModifier()
-            if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "init" && Peek(1).Kind == SyntaxKind
-                .OpenBraceToken {
+            if Current.Kind == SyntaxKind.IdentifierToken &&
+                Current.Text == "init" &&
+                Peek(1).Kind == SyntaxKind.OpenBraceToken {
                 // ADR-0140 / issue #2131: an `init { … }` static-initializer
                 // block inside a `shared` block. `init` is contextual — it is
                 // only special as the first token of a shared-block member,
@@ -539,9 +541,9 @@ open partial class Parser {
             } else {
                 TryRejectMisplacedPartialModifier()
             }
-            if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "shared" && Peek(
-                1
-            ).Kind == SyntaxKind.OpenBraceToken {
+            if Current.Kind == SyntaxKind.IdentifierToken &&
+                Current.Text == "shared" &&
+                Peek(1).Kind == SyntaxKind.OpenBraceToken {
                 ParseInterfaceSharedBlock(methods, properties, staticFields, &seenSharedBlock, identifier.Text)
             } else if interfaceMemberAccessibility != nil {
                 methods.Add(
@@ -770,18 +772,18 @@ open partial class Parser {
                 Current.Kind == SyntaxKind.LetKeyword ||
                 Current.Kind == SyntaxKind.ConstKeyword ||
                 (
-                (
-                    Current.Kind == SyntaxKind.PublicKeyword ||
-                        Current.Kind == SyntaxKind.InternalKeyword ||
-                        Current.Kind == SyntaxKind.PrivateKeyword ||
-                        Current.Kind == SyntaxKind.ProtectedKeyword
-                ) &&
                     (
-                    Peek(1).Kind == SyntaxKind.VarKeyword || Peek(1).Kind == SyntaxKind.LetKeyword || Peek(
-                        1
-                    ).Kind == SyntaxKind.ConstKeyword
-                )
-            ) {
+                        Current.Kind == SyntaxKind.PublicKeyword ||
+                            Current.Kind == SyntaxKind.InternalKeyword ||
+                            Current.Kind == SyntaxKind.PrivateKeyword ||
+                            Current.Kind == SyntaxKind.ProtectedKeyword
+                    ) &&
+                        (
+                            Peek(1).Kind == SyntaxKind.VarKeyword ||
+                                Peek(1).Kind == SyntaxKind.LetKeyword ||
+                                Peek(1).Kind == SyntaxKind.ConstKeyword
+                        )
+                ) {
                 // ADR-0089 / issue #1030: interface static *state*. A `var` /
                 // `let` / `const` member inside an interface `shared { … }`
                 // block declares a CLR static field on the interface TypeDef.
@@ -851,8 +853,9 @@ open partial class Parser {
         // ADR-0118: indexer member — `prop this[<params>] T { get; set }`.
         // The property name is replaced by the contextual `this` keyword
         // followed by a bracketed index-parameter list.
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "this" && Peek(1).Kind == SyntaxKind
-            .OpenSquareBracketToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "this" &&
+            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
             return ParseIndexerDeclaration(
                 accessibilityModifier,
                 openModifier,
@@ -880,11 +883,8 @@ open partial class Parser {
                 accessors,
                 closeBrace
             )
-                .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier).WithExplicitInterfaceClause(
-                explicitIfaceOpenParen,
-                explicitIfaceType,
-                explicitIfaceCloseParen
-            )
+                .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier)
+                .WithExplicitInterfaceClause(explicitIfaceOpenParen, explicitIfaceType, explicitIfaceCloseParen)
         }
         if Current.Kind == SyntaxKind.RightArrowToken {
             // Issue #1278 / ADR-0131: an expression-bodied read-only property
@@ -909,11 +909,8 @@ open partial class Parser {
                 ImmutableArray.Create(getAccessor),
                 synthCloseBrace
             )
-                .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier).WithExplicitInterfaceClause(
-                explicitIfaceOpenParen,
-                explicitIfaceType,
-                explicitIfaceCloseParen
-            )
+                .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier)
+                .WithExplicitInterfaceClause(explicitIfaceOpenParen, explicitIfaceType, explicitIfaceCloseParen)
         }
         // Bare auto-property: prop Name Type
         return PropertyDeclarationSyntax(
@@ -928,11 +925,8 @@ open partial class Parser {
             accessors: ImmutableArray[PropertyAccessorSyntax].Empty,
             closeBraceToken: nil
         )
-            .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier).WithExplicitInterfaceClause(
-            explicitIfaceOpenParen,
-            explicitIfaceType,
-            explicitIfaceCloseParen
-        )
+            .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier)
+            .WithExplicitInterfaceClause(explicitIfaceOpenParen, explicitIfaceType, explicitIfaceCloseParen)
     }
 
     // Issue #3879 (ADR-0060 amendment): the optional `ref` contextual modifier
@@ -1004,12 +998,8 @@ open partial class Parser {
             accessors,
             closeBrace
         )
-            .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier).WithIndexer(
-            thisKeyword,
-            openBracket,
-            parameters,
-            closeBracket
-        )
+            .WithReturnRefModifier(returnRefModifier, returnReadOnlyModifier)
+            .WithIndexer(thisKeyword, openBracket, parameters, closeBracket)
     }
 
     // ADR-0118: parse the bracketed index-parameter list of an indexer member.
@@ -1209,9 +1199,9 @@ open partial class Parser {
     private func IsAccessorListTerminator() bool -> Current.Kind == SyntaxKind.CloseBraceToken ||
         Current.Kind == SyntaxKind.EndOfFileToken ||
         (
-        Current.Kind == SyntaxKind.IdentifierToken &&
-            (Current.Text == "get" || Current.Text == "set" || Current.Text == "init")
-    )
+            Current.Kind == SyntaxKind.IdentifierToken &&
+                (Current.Text == "get" || Current.Text == "set" || Current.Text == "init")
+        )
 
     // Issue #1273: recover from a malformed accessor body by skipping tokens
     // until we reach the next accessor keyword, the closing brace, or `;`. This
@@ -1340,11 +1330,11 @@ open partial class Parser {
         var fieldAccessibility SyntaxToken? = consumedAccessibility
         if fieldAccessibility == nil &&
             (
-            Current.Kind == SyntaxKind.PublicKeyword ||
-                Current.Kind == SyntaxKind.InternalKeyword ||
-                Current.Kind == SyntaxKind.PrivateKeyword ||
-                Current.Kind == SyntaxKind.ProtectedKeyword
-        ) {
+                Current.Kind == SyntaxKind.PublicKeyword ||
+                    Current.Kind == SyntaxKind.InternalKeyword ||
+                    Current.Kind == SyntaxKind.PrivateKeyword ||
+                    Current.Kind == SyntaxKind.ProtectedKeyword
+            ) {
             fieldAccessibility = NextToken()
         }
         // ADR-0122 §10 / issue #1035: a fixed-size buffer field
@@ -1353,8 +1343,9 @@ open partial class Parser {
         // function body — disambiguated by the field position inside a struct
         // body). The element type and count are captured as the `[N]T` array
         // type clause; the field decays to a `*T` to the first element.
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "fixed" && Peek(1).Kind == SyntaxKind
-            .IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "fixed" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             let fixedKeyword = NextToken()
             let fbIdentifier = MatchToken(SyntaxKind.IdentifierToken)
             let fbType = ParseTypeClause()
@@ -1636,17 +1627,17 @@ open partial class Parser {
         return firstBodyToken.Kind != SyntaxKind.CloseBraceToken &&
             !(firstBodyToken.Kind == SyntaxKind.IdentifierToken && (firstBodyToken.Text is "get" or "set" or "init")) &&
             !(
-            (
                 (
-                    firstBodyToken.Kind is SyntaxKind.PublicKeyword or
-                        SyntaxKind.InternalKeyword or
-                        SyntaxKind.PrivateKeyword or
-                        SyntaxKind.ProtectedKeyword
-                )
-            ) &&
-                Peek(functionTypeEnd + 2).Kind == SyntaxKind.IdentifierToken &&
-                (Peek(functionTypeEnd + 2).Text is "get" or "set" or "init")
-        )
+                    (
+                        firstBodyToken.Kind is SyntaxKind.PublicKeyword or
+                            SyntaxKind.InternalKeyword or
+                            SyntaxKind.PrivateKeyword or
+                            SyntaxKind.ProtectedKeyword
+                    )
+                ) &&
+                    Peek(functionTypeEnd + 2).Kind == SyntaxKind.IdentifierToken &&
+                    (Peek(functionTypeEnd + 2).Text is "get" or "set" or "init")
+            )
     }
 
     private func IsFunctionTypedPropertyFollower(offset int32) bool {
@@ -1701,28 +1692,26 @@ open partial class Parser {
         }
         if token.Text == "convenience" {
             return (
-                Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(offset + 1).Text == "init" && Peek(
-                    offset + 2
-                ).Kind == SyntaxKind.OpenParenthesisToken
+                Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+                    Peek(offset + 1).Text == "init" &&
+                    Peek(offset + 2).Kind == SyntaxKind.OpenParenthesisToken
             ) ||
                 (
-                Peek(offset + 1).Kind == SyntaxKind.FuncKeyword && Peek(
-                    offset + 2
-                ).Kind == SyntaxKind.IdentifierToken &&
-                    Peek(offset + 2).Text == "init" && Peek(offset + 3).Kind == SyntaxKind.OpenParenthesisToken
-            )
+                    Peek(offset + 1).Kind == SyntaxKind.FuncKeyword &&
+                        Peek(offset + 2).Kind == SyntaxKind.IdentifierToken &&
+                        Peek(offset + 2).Text == "init" &&
+                        Peek(offset + 3).Kind == SyntaxKind.OpenParenthesisToken
+                )
         }
         return token.Text == "deinit" &&
             (
-            Peek(offset + 1).Kind == SyntaxKind.OpenBraceToken || Peek(
-                offset + 1
-            ).Kind == SyntaxKind.OpenParenthesisToken ||
-                (
-                Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(
-                    offset + 2
-                ).Kind == SyntaxKind.OpenBraceToken
+                Peek(offset + 1).Kind == SyntaxKind.OpenBraceToken ||
+                    Peek(offset + 1).Kind == SyntaxKind.OpenParenthesisToken ||
+                    (
+                        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+                            Peek(offset + 2).Kind == SyntaxKind.OpenBraceToken
+                    )
             )
-        )
     }
 
     // Stream D: `func (a Point) operator +(b Point) Point { … }`. After the
@@ -1748,7 +1737,9 @@ open partial class Parser {
         // after `operator`; elsewhere they remain ordinary identifiers. A
         // conversion operator has no receiver clause — the single parameter is
         // the source operand and the return type is the conversion target.
-        if !hasReceiver && Current.Kind == SyntaxKind.OperatorKeyword && Peek(1).Kind == SyntaxKind.IdentifierToken &&
+        if !hasReceiver &&
+            Current.Kind == SyntaxKind.OperatorKeyword &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
             (Peek(1).Text == "implicit" || Peek(1).Text == "explicit") {
             let conversionOperatorKeyword = NextToken()
             let conversionKindToken = NextToken()
@@ -1784,9 +1775,9 @@ open partial class Parser {
         // receiver clause, the parameter list contains only the *extra*
         // operands — empty list ⇒ unary, otherwise binary. (Free-function
         // form without a receiver is not yet wired through this path.)
-        let isUnary = hasReceiver && Current.Kind == SyntaxKind.OpenParenthesisToken && Peek(
-            1
-        ).Kind == SyntaxKind.CloseParenthesisToken
+        let isUnary = hasReceiver &&
+            Current.Kind == SyntaxKind.OpenParenthesisToken &&
+            Peek(1).Kind == SyntaxKind.CloseParenthesisToken
         let name string? = if isUnary {
             OperatorNames.TryGetUnaryName(operatorToken.Kind)
         } else {
@@ -1863,9 +1854,9 @@ open partial class Parser {
                 k == SyntaxKind.DotToken {
                 // `init` is lexed as an identifier; consume an optional `()` pair
                 // when this identifier is the contextual `init` constraint keyword.
-                if k == SyntaxKind.IdentifierToken && Peek(ahead).Text == "init" && Peek(
-                    ahead + 1
-                ).Kind == SyntaxKind.OpenParenthesisToken &&
+                if k == SyntaxKind.IdentifierToken &&
+                    Peek(ahead).Text == "init" &&
+                    Peek(ahead + 1).Kind == SyntaxKind.OpenParenthesisToken &&
                     Peek(ahead + 2).Kind == SyntaxKind.CloseParenthesisToken {
                     ahead += 3
                     continue
@@ -1933,9 +1924,9 @@ open partial class Parser {
 
     private func ParseTypeParameter() TypeParameterSyntax {
         var variance SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken && (Current.Text == "in" || Current.Text == "out") && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            (Current.Text == "in" || Current.Text == "out") &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             variance = NextToken()
         }
         let identifier = MatchToken(SyntaxKind.IdentifierToken)
@@ -1963,9 +1954,8 @@ open partial class Parser {
                 if Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
                     let _ = TryScanOptionalTypeArgumentList(&afterFirstSegment, out _)
                 }
-                if Peek(afterFirstSegment).Kind == SyntaxKind.DotToken || Peek(
-                    afterFirstSegment
-                ).Kind == SyntaxKind.QuestionToken {
+                if Peek(afterFirstSegment).Kind == SyntaxKind.DotToken ||
+                    Peek(afterFirstSegment).Kind == SyntaxKind.QuestionToken {
                     constraintTypeClause = ParseTypeClause()
                     constraint = constraintTypeClause.Identifier
                 } else {
@@ -2058,9 +2048,9 @@ open partial class Parser {
                 } else {
                     break
                 }
-            } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "init" && Peek(
-                1
-            ).Kind == SyntaxKind.OpenParenthesisToken &&
+            } else if Current.Kind == SyntaxKind.IdentifierToken &&
+                Current.Text == "init" &&
+                Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
                 Peek(2).Kind == SyntaxKind.CloseParenthesisToken {
                 if initKw == nil {
                     initKw = NextToken()
@@ -2115,9 +2105,9 @@ open partial class Parser {
         if token.Kind == SyntaxKind.IdentifierToken && (token.Text == "unmanaged" || token.Text == "notnull") {
             return true
         }
-        if token.Kind == SyntaxKind.IdentifierToken && token.Text == "init" && Peek(
-            1
-        ).Kind == SyntaxKind.OpenParenthesisToken {
+        if token.Kind == SyntaxKind.IdentifierToken &&
+            token.Text == "init" &&
+            Peek(1).Kind == SyntaxKind.OpenParenthesisToken {
             return true
         }
         return false
@@ -2195,9 +2185,9 @@ open partial class Parser {
             return false
         }
         ahead++
-        if !TryScanTypeClause(&ahead) || Peek(ahead).Kind != SyntaxKind.CloseParenthesisToken || Peek(
-            ahead + 1
-        ).Kind != SyntaxKind.IdentifierToken {
+        if !TryScanTypeClause(&ahead) ||
+            Peek(ahead).Kind != SyntaxKind.CloseParenthesisToken ||
+            Peek(ahead + 1).Kind != SyntaxKind.IdentifierToken {
             return false
         }
         let afterNameAhead = ahead + 2
@@ -2296,9 +2286,8 @@ open partial class Parser {
         // overloads. Accept any non-EOF token after `operator` here — the
         // operator-token validation happens in MatchOperatorOrIdentifier.
         if afterCloseKind == SyntaxKind.OperatorKeyword {
-            return Peek(ahead + 1).Kind != SyntaxKind.EndOfFileToken && Peek(
-                ahead + 2
-            ).Kind == SyntaxKind.OpenParenthesisToken
+            return Peek(ahead + 1).Kind != SyntaxKind.EndOfFileToken &&
+                Peek(ahead + 2).Kind == SyntaxKind.OpenParenthesisToken
         }
         // The parameter list opens with `(`, or — for a generic extension
         // function — a type-parameter list `[T]` precedes it (Phase 4.1).
@@ -2385,9 +2374,9 @@ open partial class Parser {
         // parameter name). If the current token IS the parameter name (no following identifier),
         // treat it as the identifier, not as a modifier.
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "scoped" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             scopedModifier = NextToken()
         }
         // ADR-0060: optional `ref`/`out`/`in` contextual modifier immediately precedes the
@@ -2408,9 +2397,9 @@ open partial class Parser {
         // skipping the keyword and continuing to parse the rest as a regular
         // parameter. This stops the user from hitting a cryptic "expected
         // identifier" error and points them at the canonical spelling.
-        if Current.Kind == SyntaxKind.IdentifierToken && SyntaxFacts.IsParamsKeyword(Current.Text) && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            SyntaxFacts.IsParamsKeyword(Current.Text) &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             let paramsToken = NextToken()
             Diagnostics.ReportParamsKeywordNotSupported(paramsToken.Location)
         }

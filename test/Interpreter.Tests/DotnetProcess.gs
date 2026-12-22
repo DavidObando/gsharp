@@ -16,7 +16,8 @@ internal shared class DotnetProcess {
     private let DefaultTimeout TimeSpan = TimeSpan.FromSeconds(30)
     private let CleanupTimeout TimeSpan = TimeSpan.FromSeconds(5)
     func Run(workingDirectory string, arguments ...string) DotnetProcessResult -> RunAsync(workingDirectory, arguments)
-        .GetAwaiter().GetResult()
+        .GetAwaiter()
+        .GetResult()
 
     async func RunAsync(
         workingDirectory string,

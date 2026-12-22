@@ -60,10 +60,9 @@ func Main() {
             .TypeDefinitions
             .Select(reader.GetTypeDefinition)
             .Single(
-            (t TypeDefinition) -> reader.GetString(t.Namespace) == "Cli.App" && reader.GetString(
-                t.Name
-            ) == "PerJobDownloadSettings"
-        )
+                (t TypeDefinition) -> reader.GetString(t.Namespace) == "Cli.App" &&
+                    reader.GetString(t.Name) == "PerJobDownloadSettings"
+            )
         let implementations = type.GetMethodImplementations().Select(reader.GetMethodImplementation).ToArray()
         Assert.Equal(2, implementations.Length)
         Assert.Equal(
@@ -87,9 +86,9 @@ func Main() {
         try {
             let assembly = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(artifacts.OutputPath)))
             let implementationType = assembly.GetType("Cli.App.PerJobDownloadSettings")!!
-            let interfaceType = implementationType.GetInterfaces().Single(
-                (i Type) -> i.FullName == "Oahu.Core.IDownloadSettings"
-            )
+            let interfaceType = implementationType
+                .GetInterfaces()
+                .Single((i Type) -> i.FullName == "Oahu.Core.IDownloadSettings")
             let interfaceMap = implementationType.GetInterfaceMap(interfaceType)
             Assert.Equal(
                 []string{"add_ChangedSettings", "remove_ChangedSettings"},
@@ -148,10 +147,10 @@ func Main() {
             let method = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .Single((candidate MethodInfo) -> candidate.Name == "RegisterRestore")
             Assert.Equal(typeof(() -> void), method.GetParameters().Single().ParameterType)
         } finally {
@@ -374,7 +373,7 @@ class DownloadSettings : IDownloadSettings {
             )
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

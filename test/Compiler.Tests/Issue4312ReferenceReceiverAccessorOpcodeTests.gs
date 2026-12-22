@@ -45,7 +45,7 @@ open class Issue4312ReferenceReceiverAccessorOpcodeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func EveryReceiverShape_VerifiesAndBehaves(name string, source string, expectedLines[]string) {
+    func EveryReceiverShape_VerifiesAndBehaves(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4312_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

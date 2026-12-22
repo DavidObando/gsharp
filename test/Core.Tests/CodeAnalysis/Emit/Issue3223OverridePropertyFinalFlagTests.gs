@@ -52,10 +52,8 @@ open class Issue3223OverridePropertyFinalFlagTests {
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "compilation should succeed: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((d Diagnostic) -> d.Message)
-            )
+            "compilation should succeed: " +
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.Message))
         )
         peStream.Position = 0
         using let peReader = PEReader(peStream, PEStreamOptions.LeaveOpen)

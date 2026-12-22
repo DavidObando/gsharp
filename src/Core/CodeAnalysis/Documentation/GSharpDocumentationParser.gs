@@ -80,10 +80,8 @@ internal shared class GSharpDocumentationParser {
                 case "@seealso" {
                     if TryExtractName(section.Body, out var saCref, out var saContent) {
                         let inlines = ParseInlineContent(saContent)
-                        if saCref.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || saCref.StartsWith(
-                            "https://",
-                            StringComparison.OrdinalIgnoreCase
-                        ) {
+                        if saCref.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            saCref.StartsWith("https://", StringComparison.OrdinalIgnoreCase) {
                             seeAlso.Add(DocReference(nil, saCref, inlines))
                         } else {
                             seeAlso.Add(DocReference(saCref, nil, inlines))
@@ -104,24 +102,18 @@ internal shared class GSharpDocumentationParser {
         )
     }
 
-    private func SplitIntoSections(lines[]string) List[Section] {
+    private func SplitIntoSections(lines []string) List[Section] {
         let sections = List[Section]()
         var currentTag string? = nil
         let currentBody = StringBuilder()
         for line in lines {
             let trimmed = line.TrimStart()
-            if trimmed.StartsWith("@param ", StringComparison.Ordinal) || trimmed.StartsWith(
-                "@typeparam ",
-                StringComparison.Ordinal
-            ) ||
-                trimmed.StartsWith("@returns", StringComparison.Ordinal) || trimmed.StartsWith(
-                "@remarks",
-                StringComparison.Ordinal
-            ) ||
-                trimmed.StartsWith("@value", StringComparison.Ordinal) || trimmed.StartsWith(
-                "@exception ",
-                StringComparison.Ordinal
-            ) ||
+            if trimmed.StartsWith("@param ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("@typeparam ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("@returns", StringComparison.Ordinal) ||
+                trimmed.StartsWith("@remarks", StringComparison.Ordinal) ||
+                trimmed.StartsWith("@value", StringComparison.Ordinal) ||
+                trimmed.StartsWith("@exception ", StringComparison.Ordinal) ||
                 trimmed.StartsWith("@seealso ", StringComparison.Ordinal) {
                 // Flush previous section.
                 if currentBody.Length > 0 || currentTag != nil {
@@ -229,10 +221,9 @@ internal shared class GSharpDocumentationParser {
             }
             // Paragraph: collect lines until blank line or special structure.
             let paraBuilder = StringBuilder()
-            while i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]) && !lines[i].TrimStart().StartsWith(
-                "```",
-                StringComparison.Ordinal
-            ) &&
+            while i < lines.Length &&
+                !string.IsNullOrWhiteSpace(lines[i]) &&
+                !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal) &&
                 !IsListItem(lines[i]) {
                 if paraBuilder.Length > 0 {
                     paraBuilder.Append(' ')
@@ -275,7 +266,7 @@ internal shared class GSharpDocumentationParser {
         return false
     }
 
-    private func ParseList(lines[]string, ref i int32)(ListType string, Items ImmutableArray[DocListItem]) {
+    private func ParseList(lines []string, ref i int32)(ListType string, Items ImmutableArray[DocListItem]) {
         let items = ImmutableArray.CreateBuilder[DocListItem]()
         let first = lines[i].TrimStart()
         let isOrdered = char.IsDigit(first[0])
@@ -348,10 +339,8 @@ internal shared class GSharpDocumentationParser {
                                 ImmutableArray.Create[DocInline](DocInline.Text(linkText))
                             }
                             result.Add(DocInline.SymbolRef(crefTarget, inner))
-                        } else if target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || target.StartsWith(
-                            "https://",
-                            StringComparison.OrdinalIgnoreCase
-                        ) {
+                        } else if target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) {
                             // [text](https://…) → Link
                             let inner = if string.IsNullOrEmpty(linkText) {
                                 ImmutableArray[DocInline].Empty

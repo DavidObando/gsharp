@@ -510,14 +510,14 @@ func Use(c C) string {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Calls(tree SyntaxTree, name string)[]CallExpressionSyntax -> tree
+        private func Calls(tree SyntaxTree, name string) []CallExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[CallExpressionSyntax]()
             .Where((c CallExpressionSyntax) -> c.Identifier.ValueText == name)
             .ToArray()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

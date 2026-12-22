@@ -120,22 +120,14 @@ shared class HotReloadAgent {
                 return true
             }
             let extension = Path.GetExtension(path)
-            return extension.Equals(".gs", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".cs",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                extension.Equals(".gsproj", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".props",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                extension.Equals(".targets", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".xaml",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                extension.Equals(".axaml", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                ".resx",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            return extension.Equals(".gs", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".gsproj", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".targets", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".xaml", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".axaml", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".resx", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase)
         }
 
@@ -346,7 +338,8 @@ shared class HotReloadAgent {
                 )
                 return
             }
-            let guardName = "GsharpHotReload_" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) +
+            let guardName = "GsharpHotReload_" +
+                Environment.ProcessId.ToString(CultureInfo.InvariantCulture) +
                 "_" +
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ProjectPath)))
             let processGuard = Mutex(initiallyOwned: false, guardName, out var createdNew)
@@ -420,7 +413,7 @@ shared class HotReloadAgent {
     /// @param assembly The updated assembly.
     /// @param tokens TypeDef tokens in update order.
     /// @returns The resolved types, in the same order.
-    private func ResolveUpdatedTypes(assembly Assembly, tokens ImmutableArray[int32])[]Type {
+    private func ResolveUpdatedTypes(assembly Assembly, tokens ImmutableArray[int32]) []Type {
         let types = List[Type](tokens.Length)
         for token in tokens {
             // Hot reload supports single-module assemblies only, so every

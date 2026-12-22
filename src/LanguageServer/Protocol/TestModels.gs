@@ -34,5 +34,5 @@ class TestDiscoveryItem {
     prop Filter string?
 
     @JsonPropertyName("children")
-    prop Children[]?TestDiscoveryItem
+    prop Children []?TestDiscoveryItem
 }

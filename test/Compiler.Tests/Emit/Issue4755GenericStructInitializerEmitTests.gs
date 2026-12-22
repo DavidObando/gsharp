@@ -238,12 +238,12 @@ public func ReadHidden() int32 -> Hidden
                 } else {
                     "public struct User" +
                         (
-                        if shape == 2 {
-                            ""
-                        } else {
-                            "<T>"
-                        }
-                    ) +
+                            if shape == 2 {
+                                ""
+                            } else {
+                                "<T>"
+                            }
+                        ) +
                         " { " +
                         nativeMembers +
                         " }"
@@ -253,12 +253,12 @@ public func ReadHidden() int32 -> Hidden
                 } else {
                     "struct User" +
                         (
-                        if shape == 2 {
-                            ""
-                        } else {
-                            "[T]"
-                        }
-                    ) +
+                            if shape == 2 {
+                                ""
+                            } else {
+                                "[T]"
+                            }
+                        ) +
                         " { " +
                         sourceMembers +
                         " }"
@@ -2183,7 +2183,7 @@ class Api {
             directory string,
             timeoutMilliseconds int32 = 30_000,
             graceMilliseconds int32 = 10_000
-        )[]uint8 {
+        ) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

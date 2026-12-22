@@ -319,11 +319,9 @@ Printed:
 
         private func CountOccurrences(text string, value string) int32 {
             var count = 0
-            for var index = text.IndexOf(value, StringComparison.Ordinal); index >= 0; index = text.IndexOf(
-                value,
-                index + value.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = text.IndexOf(value, StringComparison.Ordinal);
+                index >= 0;
+                index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

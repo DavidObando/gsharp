@@ -62,12 +62,12 @@ Console.Write(root.Width)
 Console.Write("|")
 Console.Write(GridHooks.Calls)
 `.Replace(
-                "RESULT",
-                result
-            ).Replace(
-                "LOCAL",
-                local
-            ).Replace("GROUP", group).Replace("PARAMETERS", parameters), "Configure|True|True|10|17|2")
+                    "RESULT",
+                    result
+                ).Replace(
+                    "LOCAL",
+                    local
+                ).Replace("GROUP", group).Replace("PARAMETERS", parameters), "Configure|True|True|10|17|2")
     }
 
     @Theory
@@ -90,10 +90,11 @@ GridHooks.Create()
         let result = fixture.Compile(source)
         Assert.Equal(1, result.Code)
         let error = Assert.Single(
-            Regex.Matches(
-                Encoding.UTF8.GetString(result.Bytes) + result.Error,
-                `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`
-            )
+            Regex
+                .Matches(
+                    Encoding.UTF8.GetString(result.Bytes) + result.Error,
+                    `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`
+                )
                 .Cast[Match]()
         )
         Assert.Equal(

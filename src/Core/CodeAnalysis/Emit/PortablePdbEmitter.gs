@@ -586,7 +586,7 @@ internal class PortablePdbEmitter {
         /// not shared with any other compiler.
         let GSharpLanguageGuid Guid = Guid("4F4D7B6A-0E33-4C2E-A3D7-2E5F8B7F9C00")
 
-        private let EmptyBlob[]uint8 = Array.Empty[uint8]()
+        private let EmptyBlob []uint8 = Array.Empty[uint8]()
 
         /// Writes a single `CompilationOptions` key/value pair using the
         /// spec's null-terminated UTF-8 layout: `name \0 value \0`.

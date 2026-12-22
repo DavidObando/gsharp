@@ -60,7 +60,7 @@ open class Issue1189FilenameCollisionTests {
 
     @Fact
     func IsDeterministic() {
-        let Run = func () string {
+        let Run = func() string {
             let used = NewUsedSet()
             let x = EmittedFileNaming.UniqueGsFileName("/proj/Types/Enums.cs", used)
             let y = EmittedFileNaming.UniqueGsFileName("/proj/Diagnostics/Enums.cs", used)

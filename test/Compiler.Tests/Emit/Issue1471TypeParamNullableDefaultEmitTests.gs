@@ -29,10 +29,12 @@ func Main() {
     Console.WriteLine(Box1471A[int32]().Make().Result)
 }`
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(source, []string{"T"}, 2)
-        let supported = source.Replace("Box1471A[T]", "Box1471A[T struct]").Replace(
-            "Console.WriteLine(Box1471A[int32]().Make().Result)",
-            "Console.WriteLine(Box1471A[int32]().Make().Result == nil)"
-        )
+        let supported = source
+            .Replace("Box1471A[T]", "Box1471A[T struct]")
+            .Replace(
+                "Console.WriteLine(Box1471A[int32]().Make().Result)",
+                "Console.WriteLine(Box1471A[int32]().Make().Result == nil)"
+            )
         let output = CompileAndRun(supported)
         Assert.Equal("True${Environment.NewLine}", output)
     }

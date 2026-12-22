@@ -140,8 +140,7 @@ Console.WriteLine(values[0])`)
         private func LocateSamplesDirectory() string {
             for var directory DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory);
                 directory != nil;
-                directory = directory!!
-                .Parent {
+                directory = directory!!.Parent {
                 let candidate = Path.Combine(directory.FullName, "samples")
                 if Directory.Exists(candidate) && RepositoryRootMarker.IsRoot(directory.FullName) {
                     return candidate

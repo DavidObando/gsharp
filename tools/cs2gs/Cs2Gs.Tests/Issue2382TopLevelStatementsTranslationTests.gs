@@ -383,10 +383,8 @@ namespace Demo
 `)}, outputKind: OutputKind.ConsoleApplication)
         Assert.True(
             project.BoundWithoutErrors,
-            "inline multi-file source should bind with no C# errors: " + string.Join(
-                Environment.NewLine,
-                project.ErrorDiagnostics
-            )
+            "inline multi-file source should bind with no C# errors: " +
+                string.Join(Environment.NewLine, project.ErrorDiagnostics)
         )
         Assert.Equal(2, project.Documents.Count)
         let translator = CSharpToGSharpTranslator()
@@ -434,10 +432,8 @@ Printed:
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

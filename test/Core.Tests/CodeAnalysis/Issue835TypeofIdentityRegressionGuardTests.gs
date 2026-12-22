@@ -53,15 +53,13 @@ open class Issue835TypeofIdentityRegressionGuardTests {
         }
         // Apply allow-list.
         let allowed = ExpectedAllowedSites.ToHashSet()
-        let actualOffenders = offenders.Where(
-            (o(RelativePath string, Line int32, Code string)) -> !allowed.Contains((o.RelativePath, o.Line))
-        )
+        let actualOffenders = offenders
+            .Where((o(RelativePath string, Line int32, Code string)) -> !allowed.Contains((o.RelativePath, o.Line)))
             .ToList()
         // Detect a stale allow-list entry: an entry that no longer matches
         // anything. Stale entries silently weaken the guard.
-        let realLocations = offenders.Select(
-            (o(RelativePath string, Line int32, Code string)) -> (o.RelativePath, o.Line)
-        )
+        let realLocations = offenders
+            .Select((o(RelativePath string, Line int32, Code string)) -> (o.RelativePath, o.Line))
             .ToHashSet()
         let stale = allowed.Where((a(RelativePath string, Line int32)) -> !realLocations.Contains(a)).ToList()
         if actualOffenders.Count > 0 {
@@ -120,9 +118,9 @@ open class Issue835TypeofIdentityRegressionGuardTests {
         /// Allow-list of `(relative path, lineNumber, justification)` tuples
         /// for legitimate reference-identity comparisons. Empty after issue #835
         /// — every prior occurrence migrated to `IsSameAs`.
-        private let ExpectedAllowedSites[](RelativePath string, Line int32) = Array.Empty[(string, int32)]()
+        private let ExpectedAllowedSites [](RelativePath string, Line int32) = Array.Empty[(string, int32)]()
 
-        private let ScannedRoots[]string = []string{"src/Core", "src/Compiler", "src/LanguageServer", "src/Sdk"}
+        private let ScannedRoots []string = []string{"src/Core", "src/Compiler", "src/LanguageServer", "src/Sdk"}
 
         // Matches forbidden reference-identity comparisons against typeof(...) in
         // *code* position. The pattern is intentionally tight: it requires whitespace

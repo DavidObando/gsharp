@@ -148,9 +148,9 @@ namespace Corpus.Issue3805.Tests
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             Assert.Empty(
-                compilation.GetDiagnostics().Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                )
+                compilation
+                    .GetDiagnostics()
+                    .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
             )
             return compilation.ToMetadataReference()
         }
@@ -165,10 +165,8 @@ namespace Corpus.Issue3805.Tests
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }

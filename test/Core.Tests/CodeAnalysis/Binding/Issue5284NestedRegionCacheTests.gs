@@ -25,7 +25,7 @@ import Xunit
 /// one: the diagnostics, and for the sample programs the emitted bytes, must be identical, and in verify
 /// mode every cache hit is re-analyzed and compared with the cached result.
 internal class SampleOutcome5284 {
-    internal init(diagnostics string, bytes[]uint8) {
+    internal init(diagnostics string, bytes []uint8) {
         Diagnostics = diagnostics
         Bytes = bytes
     }
@@ -33,7 +33,7 @@ internal class SampleOutcome5284 {
     prop Diagnostics string {
         get;
     }
-    prop Bytes[]uint8 {
+    prop Bytes []uint8 {
         get;
     }
 }
@@ -248,7 +248,7 @@ unsafe func Run(condition bool, out value int32) {
             return set
         }
 
-        private func Bind(source string, mode int32)[]string {
+        private func Bind(source string, mode int32) []string {
             let previous = DefiniteAssignmentAnalyzer.NestedRegionCacheMode
             DefiniteAssignmentAnalyzer.NestedRegionCacheMode = mode
             try {

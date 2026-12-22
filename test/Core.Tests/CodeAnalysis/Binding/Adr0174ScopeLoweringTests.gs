@@ -69,9 +69,8 @@ func run() {
     }
 }`)
         let run = program.Functions.Single((p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name == "run")
-        let enters = Collect[BoundImportedCallExpression](run.Value).Where(
-            (c BoundImportedCallExpression) -> c.Function.Name == "Enter"
-        )
+        let enters = Collect[BoundImportedCallExpression](run.Value)
+            .Where((c BoundImportedCallExpression) -> c.Function.Name == "Enter")
             .ToList()
         Assert.Equal(2, enters.Count)
         // A function containing a scope suspends, so its outermost block enters

@@ -126,12 +126,12 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
     override prop Method Symbol? -> ImportedMethod(
         ResolvedMethod ??
             (
-            if Candidates.IsDefaultOrEmpty {
-                default(MethodInfo?)
-            } else {
-                Candidates[0]
-            }
-        )
+                if Candidates.IsDefaultOrEmpty {
+                    default(MethodInfo?)
+                } else {
+                    Candidates[0]
+                }
+            )
     )
 
     /// ```xmldoc

@@ -170,9 +170,9 @@ partial class SemanticModel {
         let candidates = ScopedLocalCandidates(position, name)
         // The innermost, then the latest, declaration of a name shadows the others.
         let winners = List[ScopedLocal]()
-        for candidate in candidates.OrderByDescending((c ScopedLocal) -> c.Depth).ThenByDescending(
-            (c ScopedLocal) -> c.Start
-        ) {
+        for candidate in candidates
+            .OrderByDescending((c ScopedLocal) -> c.Depth)
+            .ThenByDescending((c ScopedLocal) -> c.Start) {
             if seen.Add(candidate.Local.Name) {
                 winners.Add(candidate)
             }
@@ -227,7 +227,8 @@ partial class SemanticModel {
         let visible = List[ScopedLocal]()
         let claimed = HashSet[string](StringComparer.Ordinal)
         let shadowedByVariable = HashSet[string](StringComparer.Ordinal)
-        for candidate in ScopedLocalCandidates(position, nil).OrderByDescending((c ScopedLocal) -> c.Depth)
+        for candidate in ScopedLocalCandidates(position, nil)
+            .OrderByDescending((c ScopedLocal) -> c.Depth)
             .ThenByDescending((c ScopedLocal) -> c.Start) {
             if claimed.Add(candidate.Local.Name) && candidate.Local is VariableSymbol {
                 shadowedByVariable.Add(candidate.Local.Name)
@@ -467,12 +468,13 @@ partial class SemanticModel {
             if includeInstance {
                 // Only the kinds the binder seeds before the statics; a method does not shadow a variable.
                 // The nearest accessible match wins.
-                member = TypeMemberModel.EnumerateMembers(type, MemberQuery.Instance(InstanceSeededKinds()))
+                member = TypeMemberModel
+                    .EnumerateMembers(type, MemberQuery.Instance(InstanceSeededKinds()))
                     .FirstOrDefault(
-                    (m Symbol) -> string.Equals(m.Name, name, StringComparison.Ordinal) &&
-                        IsInstanceMember(m) &&
-                        IsReceiverlessMember(m, type)
-                )
+                        (m Symbol) -> string.Equals(m.Name, name, StringComparison.Ordinal) &&
+                            IsInstanceMember(m) &&
+                            IsReceiverlessMember(m, type)
+                    )
             }
             if member == nil {
                 member = TypeMemberModel.LookupMember(type, name, query)
@@ -483,9 +485,9 @@ partial class SemanticModel {
             // An explicit interface implementation is not callable by its bare name: the callable
             // sibling of the same name is.
             if member == nil {
-                member = TypeMemberModel.GetMethods(type, name, query).FirstOrDefault(
-                    (m FunctionSymbol) -> IsReceiverlessMember(m, type)
-                )
+                member = TypeMemberModel
+                    .GetMethods(type, name, query)
+                    .FirstOrDefault((m FunctionSymbol) -> IsReceiverlessMember(m, type))
             }
             // An interface's own private and static members are outside the member model.
             if member == nil && type is InterfaceSymbol declaringInterface {
@@ -497,9 +499,9 @@ partial class SemanticModel {
             // wins over a member the hierarchy has further up.
             if FindConstant(hierarchy, name, type) is {} constant &&
                 (
-                member == nil ||
-                    (!IsInstanceMember(member) && DepthOf(constant, hierarchy) <= DepthOf(member, hierarchy))
-            ) {
+                    member == nil ||
+                        (!IsInstanceMember(member) && DepthOf(constant, hierarchy) <= DepthOf(member, hierarchy))
+                ) {
                 member = constant
             }
             if member != nil && seen.Add(member.Name) {
@@ -531,7 +533,8 @@ partial class SemanticModel {
         // the depth order.
         let winners = HashSet[Symbol](ReferenceEqualityComparer.Instance)
         let claimed = HashSet[string](StringComparer.Ordinal)
-        for candidate in candidates.OrderBy((c(Depth int32, Member Symbol)) -> InstanceRank(c.Member, includeInstance))
+        for candidate in candidates
+            .OrderBy((c(Depth int32, Member Symbol)) -> InstanceRank(c.Member, includeInstance))
             .ThenBy((c(Depth int32, Member Symbol)) -> c.Depth) {
             if !seen.Contains(candidate.Member.Name) && claimed.Add(candidate.Member.Name) {
                 winners.Add(candidate.Member)
@@ -586,10 +589,8 @@ partial class SemanticModel {
     private func DepthOf(member Symbol, hierarchy List[StructSymbol]) int32 {
         let owner = member.ContainingType
         for var depth = 0; depth < hierarchy.Count; depth++ {
-            if object.ReferenceEquals(hierarchy[depth], owner) || object.ReferenceEquals(
-                hierarchy[depth].Definition,
-                owner
-            ) {
+            if object.ReferenceEquals(hierarchy[depth], owner) ||
+                object.ReferenceEquals(hierarchy[depth].Definition, owner) {
                 return depth
             }
         }
@@ -613,13 +614,12 @@ partial class SemanticModel {
         }
         if accessibility == Accessibility.Private {
             let owner = member.ContainingType
-            return owner == nil || object.ReferenceEquals(owner, current) ||
+            return owner == nil ||
+                object.ReferenceEquals(owner, current) ||
                 (
-                current is StructSymbol{Definition: not nil} definition && object.ReferenceEquals(
-                    owner,
-                    definition.Definition
+                    current is StructSymbol{Definition: not nil} definition &&
+                        object.ReferenceEquals(owner, definition.Definition)
                 )
-            )
         }
         return true
     }
@@ -775,9 +775,8 @@ partial class SemanticModel {
                     // The span of a merged node runs from its first part to its last member, so it also
                     // covers what is declared between its parts (types, a merged `shared` block): the
                     // extents of its parts decide, and they win over a span that merely overlaps them (#5455).
-                    if exact == nil && extents.Any(
-                        (extent TextSpan) -> extent.Start <= position && position < extent.End
-                    ) {
+                    if exact == nil &&
+                        extents.Any((extent TextSpan) -> extent.Start <= position && position < extent.End) {
                         exact = child
                     } else if extents.Any((extent TextSpan) -> extent.End == position) {
                         touching = child
@@ -818,10 +817,8 @@ partial class SemanticModel {
         let result = List[TextSpan]()
         for extent in extents {
             // An unnamed tree has no path to compare: its text identifies it.
-            if object.ReferenceEquals(extent.Text, syntaxTree.Text) || SourcePathIdentity.AreSame(
-                extent.FileName,
-                syntaxTree.Text?.FileName
-            ) {
+            if object.ReferenceEquals(extent.Text, syntaxTree.Text) ||
+                SourcePathIdentity.AreSame(extent.FileName, syntaxTree.Text?.FileName) {
                 result.Add(extent.Span)
             }
         }
@@ -880,8 +877,8 @@ partial class SemanticModel {
             var owner SyntaxNode? = clause.Parent
             while owner != nil &&
                 owner is not(
-                IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
-            ) {
+                    IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
+                ) {
                 owner = owner.Parent
             }
             if owner is IfLetStatementSyntax ifLet {
@@ -927,13 +924,13 @@ partial class SemanticModel {
             var owner SyntaxNode? = parameter.Parent
             while owner != nil &&
                 owner is not(
-                FunctionDeclarationSyntax or
-                    ConstructorDeclarationSyntax or
-                    LambdaExpressionSyntax or
-                    FunctionLiteralExpressionSyntax or
-                    PropertyDeclarationSyntax or
-                    DeinitDeclarationSyntax
-            ) {
+                    FunctionDeclarationSyntax or
+                        ConstructorDeclarationSyntax or
+                        LambdaExpressionSyntax or
+                        FunctionLiteralExpressionSyntax or
+                        PropertyDeclarationSyntax or
+                        DeinitDeclarationSyntax
+                ) {
                 owner = owner.Parent
             }
             if owner != nil {
@@ -1031,8 +1028,8 @@ partial class SemanticModel {
         var owner SyntaxNode? = clause.Parent
         while owner != nil &&
             owner is not(
-            IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
-        ) {
+                IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
+            ) {
             owner = owner.Parent
         }
         return owner is GuardLetStatementSyntax guardLet &&
@@ -1209,9 +1206,8 @@ partial class SemanticModel {
                     }
                     if imported.Count > 1 {
                         let firstTarget = ResolvedTypeTarget(imported[0])
-                        if firstTarget != nil && imported.All(
-                            (s Symbol) -> object.ReferenceEquals(ResolvedTypeTarget(s), firstTarget)
-                        ) {
+                        if firstTarget != nil &&
+                            imported.All((s Symbol) -> object.ReferenceEquals(ResolvedTypeTarget(s), firstTarget)) {
                             selected.Add(imported[0])
                         }
                         continue
@@ -1254,11 +1250,9 @@ partial class SemanticModel {
             globalName string,
             symbol Symbol
         ) {
-            if IsListable(globalName) && byName.TryAdd(globalName, symbol) && string.Equals(
-                globalName,
-                symbol.Name,
-                StringComparison.Ordinal
-            ) {
+            if IsListable(globalName) &&
+                byName.TryAdd(globalName, symbol) &&
+                string.Equals(globalName, symbol.Name, StringComparison.Ordinal) {
                 ordered.Add((globalName, symbol))
             }
         }
@@ -1371,10 +1365,8 @@ partial class SemanticModel {
             }
             for declaredInterface in members.MemberBearingInterfaces {
                 for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
-                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                        fieldDecl.SyntaxTree,
-                        tree
-                    ) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl &&
+                        object.ReferenceEquals(fieldDecl.SyntaxTree, tree) {
                         RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
@@ -1392,18 +1384,14 @@ partial class SemanticModel {
                     )
                 }
                 for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
-                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                        fieldDecl.SyntaxTree,
-                        tree
-                    ) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl &&
+                        object.ReferenceEquals(fieldDecl.SyntaxTree, tree) {
                         RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
                 for constructor in aggregate.ExplicitConstructors {
-                    if constructor.Declaration is {} constructorDeclaration && object.ReferenceEquals(
-                        constructorDeclaration.SyntaxTree,
-                        tree
-                    ) {
+                    if constructor.Declaration is {} constructorDeclaration &&
+                        object.ReferenceEquals(constructorDeclaration.SyntaxTree, tree) {
                         RecordParameterTypeClauses(
                             constructorDeclaration.Parameters.ToArray(),
                             constructor.Parameters,
@@ -1509,10 +1497,8 @@ partial class SemanticModel {
                         }
                     }
                     case parameterSyntax is ParameterSyntax {
-                        if parameterSyntax.Identifier is {} paramId && declaredBySyntax.TryGetValue(
-                            paramId,
-                            out var symbol
-                        ) &&
+                        if parameterSyntax.Identifier is {} paramId &&
+                            declaredBySyntax.TryGetValue(paramId, out var symbol) &&
                             symbol is VariableSymbol variable {
                             RecordTypeClause(parameterSyntax.Type, variable.Type, record)
                         }
@@ -1550,7 +1536,7 @@ partial class SemanticModel {
         }
 
         private func RecordParameterTypeClauses(
-            syntaxParameters[]ParameterSyntax,
+            syntaxParameters []ParameterSyntax,
             parameters ImmutableArray[ParameterSymbol],
             record(SyntaxToken, TypeSymbol) -> void
         ) {

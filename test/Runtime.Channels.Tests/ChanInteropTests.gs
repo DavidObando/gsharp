@@ -73,7 +73,7 @@ open class ChanInteropTests {
     func TryComplete_WithError_IsRejected_ChanNeverFaults() {
         let ch = Chan[int32](1)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return ch.Writer.TryComplete(InvalidOperationException("boom"))
             }
         )
@@ -131,7 +131,7 @@ open class ChanInteropTests {
         let wait = ch.Reader.WaitToReadAsync(cts.Token).AsTask()
         cts.Cancel()
         await Assert.ThrowsAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return wait.WaitAsync(ChanInteropTests.Timeout)
             }
         )

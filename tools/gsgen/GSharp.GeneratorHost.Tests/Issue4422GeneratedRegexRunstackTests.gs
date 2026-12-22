@@ -52,11 +52,11 @@ open class Issue4422GeneratedRegexRunstackTests {
         let generated List[(HintName string, Source string)] = this
             .Generate()
             .Select(
-            (file(HintName string, Source string)) -> (
-                file.HintName,
-                file.Source.Replace("@SuppressDiagnostic(\"GS0612\") ", string.Empty, StringComparison.Ordinal)
+                (file(HintName string, Source string)) -> (
+                    file.HintName,
+                    file.Source.Replace("@SuppressDiagnostic(\"GS0612\") ", string.Empty, StringComparison.Ordinal)
+                )
             )
-        )
             .ToList()
         Assert.DoesNotContain(
             generated,

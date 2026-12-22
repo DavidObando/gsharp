@@ -587,7 +587,8 @@ Translated G#:
                 "Snippet",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences(),
-                CSharpCompilationOptions(outputKind).WithNullableContextOptions(NullableContextOptions.Enable)
+                CSharpCompilationOptions(outputKind)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(allowUnsafe)
             )
             Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))

@@ -148,7 +148,7 @@ Console.WriteLine("must-not-run")`)
         let (stdout, _) = CaptureConsole(
             () -> {
                 Assert.ThrowsAny[OperationCanceledException](
-                    func () object? {
+                    func() object? {
                         return EmittedProgramHost.Run(compilation, referencePaths: nil, cancellation.Token)
                     }
                 )
