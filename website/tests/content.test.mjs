@@ -389,7 +389,10 @@ test('tutorial source and output match the canonical showcase fixture', () => {
       const output = readFileSync(path.join(site, `../samples/${sample}.golden`), 'utf8').replace(/\r\n/g, '\n').trim();
       for (const page of pages) {
         const tutorial = readFileSync(path.join(site, directory, page), 'utf8').replace(/\r\n/g, '\n');
-        assert.ok(tutorial.includes(source), `${directory}/${page}: source must match ${sample}`);
+        // Current docs only: the released snapshots must not change when gsfmt changes a sample.
+        if (directory === 'docs') {
+          assert.ok(tutorial.includes(source), `${directory}/${page}: source must match ${sample}`);
+        }
         assert.ok(
           tutorial.includes(`\`\`\`text\n${output}\n\`\`\``),
           `${directory}/${page}: expected output`,

@@ -83,7 +83,7 @@ class Issue3083WithLambdaRoundTripTests {
         // the emitted `with` expression is what issue #3083 is about, not its
         // layout, which the formatter now owns — so match the construct and let
         // the line breaks fall where they may. See ContainsIgnoringWrap.
-        ContainsIgnoringWrap(".Select((s ArchScenario) -> (s with{ Steps = ", emitted)
+        ContainsIgnoringWrap(".Select((s ArchScenario) -> (s with { Steps = ", emitted)
         Assert.True(
             app.Succeeded,
             "Expected translated LINQ with-expression to compile and run. Stages: " +
