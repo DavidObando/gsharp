@@ -578,9 +578,9 @@ open class Issue5144ReferenceImageSetTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver -> ModeResolver(MetadataModelMode.Handles, paths)
+        private func HandleResolver(paths []string) ReferenceResolver -> ModeResolver(MetadataModelMode.Handles, paths)
 
-        private func ModeResolver(mode MetadataModelMode, paths[]string) ReferenceResolver {
+        private func ModeResolver(mode MetadataModelMode, paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(mode)
             return ReferenceResolver.WithReferences(paths)
         }
@@ -642,15 +642,15 @@ open class Issue5144ReferenceImageSetTests {
 
         private func AddAssemblyReference(metadata MetadataBuilder, name string) AssemblyReferenceHandle -> metadata
             .AddAssemblyReference(
-            metadata.GetOrAddString(name),
-            Version(1, 0, 0, 0),
-            StringHandle(),
-            BlobHandle(),
-            cast[AssemblyFlags](0),
-            BlobHandle()
-        )
+                metadata.GetOrAddString(name),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
 
-        private func Serialize(metadata MetadataBuilder)[]uint8 {
+        private func Serialize(metadata MetadataBuilder) []uint8 {
             let image = BlobBuilder()
             ManagedPEBuilder(
                 PEHeaderBuilder.CreateLibraryHeader(),
@@ -661,7 +661,7 @@ open class Issue5144ReferenceImageSetTests {
         }
 
         // Writes an assembly image that defines nothing and forwards one type to another assembly.
-        private func BuildForwarder(name string, target string, namespaceName string, typeName string)[]uint8 {
+        private func BuildForwarder(name string, target string, namespaceName string, typeName string) []uint8 {
             let metadata = NewMetadata(name)
             metadata.AddExportedType(
                 cast[TypeAttributes](0x00200000),
@@ -680,7 +680,7 @@ open class Issue5144ReferenceImageSetTests {
             namespaceName string,
             outerName string,
             nestedName string
-        )[]uint8 {
+        ) []uint8 {
             let metadata = NewMetadata(name)
             let outer = metadata.AddTypeReference(
                 AddAssemblyReference(metadata, target),
@@ -692,7 +692,7 @@ open class Issue5144ReferenceImageSetTests {
         }
 
         // Writes an assembly that defines N.T0 and the types T1 to T(count-1), each nested in the one before.
-        private func BuildDeepTarget(name string, count int32)[]uint8 {
+        private func BuildDeepTarget(name string, count int32) []uint8 {
             let metadata = NewMetadata(name)
             for var i = 0; i < count; i++ {
                 metadata.AddTypeDefinition(
@@ -723,7 +723,7 @@ open class Issue5144ReferenceImageSetTests {
         }
 
         // Writes an assembly with a chain of type references: row 1 names N.T0, row k names T(k-1) nested in row k-1.
-        private func BuildDeepReferencing(name string, target string, count int32)[]uint8 {
+        private func BuildDeepReferencing(name string, target string, count int32) []uint8 {
             let metadata = NewMetadata(name)
             var enclosing EntityHandle = AddAssemblyReference(metadata, target)
             for var i = 0; i < count; i++ {
@@ -741,7 +741,7 @@ open class Issue5144ReferenceImageSetTests {
         }
 
         // Writes an assembly image whose only type reference names itself as its resolution scope.
-        private func BuildSelfScoped(name string)[]uint8 {
+        private func BuildSelfScoped(name string) []uint8 {
             let metadata = NewMetadata(name)
             metadata.AddTypeReference(
                 MetadataTokens.TypeReferenceHandle(1),

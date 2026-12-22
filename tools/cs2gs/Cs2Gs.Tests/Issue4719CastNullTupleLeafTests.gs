@@ -1257,12 +1257,12 @@ public static class Obj {
         Assert.Contains(
             "async func Row(value string) " +
                 (
-                if envelope == "ValueTask" {
-                    "ValueTask[$tuple]"
-                } else {
-                    tuple
-                }
-            ),
+                    if envelope == "ValueTask" {
+                        "ValueTask[$tuple]"
+                    } else {
+                        tuple
+                    }
+                ),
             printed
         )
         Assert.DoesNotContain("MaybeBox?(value)!!", printed)
@@ -1522,10 +1522,10 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         if genericParameter {
             let site = Assert.Single(sites)
@@ -1618,10 +1618,10 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         Assert.Equal(2, sites.Length)
         Assert.Contains(
@@ -1844,12 +1844,12 @@ public static class Obj {
                 .Compilation
                 .Options
                 .WithNullableContextOptions(
-                if enabledDefault {
-                    NullableContextOptions.Enable
-                } else {
-                    NullableContextOptions.Disable
-                }
-            )
+                    if enabledDefault {
+                        NullableContextOptions.Enable
+                    } else {
+                        NullableContextOptions.Disable
+                    }
+                )
         )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
@@ -2693,10 +2693,10 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         if strictInput {
             let site = Assert.Single(sites)
@@ -2869,7 +2869,7 @@ public static partial class Obj {
             "public async"
         }
         // Issue #4772 tracks tuple-label metadata separately from the CLR leaf contract.
-        let sources[]string = []string{(`using System.Threading.Tasks;
+        let sources []string = []string{(`using System.Threading.Tasks;
 using Issue4719Fixture;
 public interface ISourceRows {
     ` + "$envelope" + `<(NullableResultBox Required, int Code)> Read(string value);
@@ -3013,12 +3013,12 @@ public static class Obj {
             }
         ) +
             (
-            if generic {
-                "<string>"
-            } else {
-                string.Empty
-            }
-        )
+                if generic {
+                    "<string>"
+                } else {
+                    string.Empty
+                }
+            )
         var branch = if switchArm {
             "Choose(choose) switch { true => Value, false => new NullableResultBox() }"
         } else {
@@ -3135,7 +3135,7 @@ public static class Obj {
         } else {
             "Optional"
         }
-        let sources[]string = []string{(`#nullable enable
+        let sources []string = []string{(`#nullable enable
 public interface IStrictRows<T> where T : class {
     (T Value, int Code) Required(T value);
 }
@@ -3346,10 +3346,10 @@ public static class Obj {
             .DescendantNodes()
             .OfType[IndexerDeclarationSyntax]()
             .Select(
-            (node IndexerDeclarationSyntax) -> Assert.IsAssignableFrom[IPropertySymbol](
-                document.SemanticModel.GetDeclaredSymbol(node)
+                (node IndexerDeclarationSyntax) -> Assert.IsAssignableFrom[IPropertySymbol](
+                    document.SemanticModel.GetDeclaredSymbol(node)
+                )
             )
-        )
             .ToArray()
         Assert.Equal(2, indexers.Length)
         Assert.NotNull(indexers[0].PartialImplementationPart)
@@ -3635,7 +3635,8 @@ namespace Demo {
         }
         let assembly = Path.Combine(dir, "SplitAttributes.dll")
         let compiler = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Compiler", "gsc.dll"))
-        let args = []string{compiler, "/target:exe", "/targetframework:net10.0", "/out:$assembly"}.Concat(sources)
+        let args = []string{compiler, "/target:exe", "/targetframework:net10.0", "/out:$assembly"}
+            .Concat(sources)
             .ToArray()
         let compiled = RunDotnet(args)
         Assert.True(compiled.Exit == 0, implPrinted + Environment.NewLine + compiled.Output)
@@ -3879,10 +3880,10 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         if strictInput {
             Assert.Contains("parameter 'value'", Assert.Single(sites).Message)
@@ -3989,11 +3990,13 @@ public static class Obj {
         const count = 1600
         let implementations = string.Join(
             Environment.NewLine,
-            Enumerable.Range(0, count).Select(
-                (
-                    index int32
-                ) -> "public sealed class Rows$index : IRows { public (string Value,int Code) Read() => (null,1); }"
-            )
+            Enumerable
+                .Range(0, count)
+                .Select(
+                    (
+                        index int32
+                    ) -> "public sealed class Rows$index : IRows { public (string Value,int Code) Read() => (null,1); }"
+                )
         )
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, string){
@@ -4024,16 +4027,16 @@ public static class Obj {
         } else {
             default([]?CSharpCompilation)
         }
-        let path[]int32 = []int32{0}
+        let path []int32 = []int32{0}
         let contract = Assert.Single(project.Compilation.GetTypeByMetadataName("IRows")!!.GetMembers("Read"))
         Assert.True(query(project.Compilation, contract, path, siblings))
         let symbols = Enumerable
             .Range(0, count)
             .Select(
-            (index int32) -> Assert.Single(
-                project.Compilation.GetTypeByMetadataName("Rows" + index.ToString())!!.GetMembers("Read")
+                (index int32) -> Assert.Single(
+                    project.Compilation.GetTypeByMetadataName("Rows" + index.ToString())!!.GetMembers("Read")
+                )
             )
-        )
             .ToArray()
         // ADR-0238: bound the per-query closure walk by event counts, not elapsed time.
         let counters = CompilerEventRecorder.Measure(
@@ -4088,12 +4091,12 @@ public static class Obj {
             .GetMembers("Read")
             .OfType[IMethodSymbol]()
             .Single(
-            (method IMethodSymbol) -> if genericMethod {
-                method.Arity == 1
-            } else {
-                method.Arity == 0 && method.Parameters[0].Type.SpecialType == SpecialType.System_Int32
-            }
-        )
+                (method IMethodSymbol) -> if genericMethod {
+                    method.Arity == 1
+                } else {
+                    method.Arity == 0 && method.Parameters[0].Type.SpecialType == SpecialType.System_Int32
+                }
+            )
         if genericMethod {
             input = input.Construct(text)
         }
@@ -4203,8 +4206,10 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-            (site TranslationDiagnostic) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (
+                    site TranslationDiagnostic
+                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         if strictInput {
             let input = Assert.Single(sites)
@@ -4405,14 +4410,14 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
             .GetMembers("Read")
             .OfType[IMethodSymbol]()
             .Single(
-            (method IMethodSymbol) -> method.Arity == (
-                if genericMethod {
-                    1
-                } else {
-                    0
-                }
+                (method IMethodSymbol) -> method.Arity == (
+                    if genericMethod {
+                        1
+                    } else {
+                        0
+                    }
+                )
             )
-        )
         if genericMethod {
             input = input.Construct(
                 source
@@ -4436,7 +4441,7 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
         }
     }
 
-    private func AssertSplitProjectsVerifyAndRun(sources[]string, fixture string, reverseOrder bool)[]string {
+    private func AssertSplitProjectsVerifyAndRun(sources []string, fixture string, reverseOrder bool) []string {
         Directory.CreateDirectory(Path.Combine(this.fixtureDirectory, "csharp"))
         let projects = [sources.Length]LoadedCSharpProject
         let sourceReferences = []MetadataReference{CachedFixtureReference.Value}.ToList()
@@ -4485,7 +4490,8 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
                 "/out:$assembly",
                 source
             }
-                .Concat(translatedReferences.Select((reference string) -> ("/reference:" + reference))).ToArray()
+                .Concat(translatedReferences.Select((reference string) -> ("/reference:" + reference)))
+                .ToArray()
             let compiled = RunDotnet(arguments)
             Assert.True(compiled.Exit == 0, printed + Environment.NewLine + compiled.Output)
             Assert.True(IlVerifyRunner.IsEnabled)
@@ -4976,7 +4982,7 @@ public static class Obj {
             IReadOnlyList[MetadataReference]
         ](() -> CSharpProjectLoader.RuntimeReferences().Append(CachedFixtureReference.Value).ToArray())
 
-        private func CompileFixtureBytes()[]uint8 {
+        private func CompileFixtureBytes() []uint8 {
             let fixture = CSharpProjectLoader.LoadInMemory([](string, string){("Fixture.cs", `namespace Issue4719Fixture {
     public sealed class Box {
         public static explicit operator Box(string text) => new Box();
@@ -5286,9 +5292,10 @@ public static class Obj {
             Assert.IsType(exception, result.UnhandledException)
             Assert.Equal(
                 "GS9999",
-                Assert.Single(
-                    result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
-                )
+                Assert
+                    .Single(
+                        result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+                    )
                     .Id
             )
         }

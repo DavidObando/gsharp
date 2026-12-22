@@ -366,7 +366,8 @@ class C {
             typeof(Issue2799NullConditionalStructuralDelegateReceiverEmitTests).GetMethod(handlerName)!!
         )
 
-        private func CompileType(source string, typeName string) Type -> CompileToAssembly(source, "library").GetTypes()
+        private func CompileType(source string, typeName string) Type -> CompileToAssembly(source, "library")
+            .GetTypes()
             .Single((t Type) -> t.Name == typeName)
 
         private func CompileAndRunExe(source string) string {

@@ -717,33 +717,33 @@ public static class App
 
             let (r0Nullable, controlNullable, stats) = Task
                 .Run(
-                () -> {
-                    using let measurements = CompilationMeasurements.Start("issue-6037-two-project-projected")
-                    using let _ = ObliviousNullabilityAnalyzer.UseCatalogScope(appCtx)
-                    let started = Stopwatch.GetTimestamp()
-                    let before = GC.GetAllocatedBytesForCurrentThread()
-                    let r0Res = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(app, r0)
-                    let controlRes = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(app, control)
-                    let alloc = GC.GetAllocatedBytesForCurrentThread() - before
-                    let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                    return (
-                        r0Res,
-                        controlRes,
-                        MeasurementStats(
-                            measurements.GetCounter("translation.return_contract_graph_builds"),
-                            measurements.GetCounter("translation.return_contract_owner_scans"),
-                            measurements.GetCounter("translation.return_contract_syntax_node_visits"),
-                            measurements.GetCounter("translation.return_contract_fixed_iterations"),
-                            measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
-                            measurements.GetCounter("translation.return_contract_propagation_iterations"),
-                            measurements.GetCounter("translation.return_contract_node_visits"),
-                            measurements.GetCounter("translation.return_contract_edge_visits"),
-                            ms,
-                            alloc
+                    () -> {
+                        using let measurements = CompilationMeasurements.Start("issue-6037-two-project-projected")
+                        using let _ = ObliviousNullabilityAnalyzer.UseCatalogScope(appCtx)
+                        let started = Stopwatch.GetTimestamp()
+                        let before = GC.GetAllocatedBytesForCurrentThread()
+                        let r0Res = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(app, r0)
+                        let controlRes = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(app, control)
+                        let alloc = GC.GetAllocatedBytesForCurrentThread() - before
+                        let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        return (
+                            r0Res,
+                            controlRes,
+                            MeasurementStats(
+                                measurements.GetCounter("translation.return_contract_graph_builds"),
+                                measurements.GetCounter("translation.return_contract_owner_scans"),
+                                measurements.GetCounter("translation.return_contract_syntax_node_visits"),
+                                measurements.GetCounter("translation.return_contract_fixed_iterations"),
+                                measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
+                                measurements.GetCounter("translation.return_contract_propagation_iterations"),
+                                measurements.GetCounter("translation.return_contract_node_visits"),
+                                measurements.GetCounter("translation.return_contract_edge_visits"),
+                                ms,
+                                alloc
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
                 .GetAwaiter()
                 .GetResult()
             Assert.True(r0Nullable)
@@ -902,9 +902,9 @@ public static class App
                 let leafTree = CSharpSyntaxTree.ParseText(leafSb.ToString(), path: "Leaf$i.cs")
                 let leafCompilation = CSharpCompilation.Create("Leaf$i", []SyntaxTree{leafTree}, leafRefs, options)
                 Assert.Empty(
-                    leafCompilation.GetDiagnostics().Where(
-                        (diag Diagnostic) -> diag.Severity == DiagnosticSeverity.Error
-                    )
+                    leafCompilation
+                        .GetDiagnostics()
+                        .Where((diag Diagnostic) -> diag.Severity == DiagnosticSeverity.Error)
                 )
                 compilations.Add(leafCompilation)
             }
@@ -918,18 +918,67 @@ public static class App
         )(bool, bool, MeasurementStats) {
             return Task
                 .Run(
-                () -> {
-                    using let measurements = CompilationMeasurements.Start("issue-6037-direct")
-                    let started = Stopwatch.GetTimestamp()
-                    let before = GC.GetAllocatedBytesForCurrentThread()
-                    let targetNullable = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(compilation, target)
-                    let controlNullable = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(compilation, control)
-                    let alloc = GC.GetAllocatedBytesForCurrentThread() - before
-                    let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                    return (
-                        targetNullable,
-                        controlNullable,
-                        MeasurementStats(
+                    () -> {
+                        using let measurements = CompilationMeasurements.Start("issue-6037-direct")
+                        let started = Stopwatch.GetTimestamp()
+                        let before = GC.GetAllocatedBytesForCurrentThread()
+                        let targetNullable = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(compilation, target)
+                        let controlNullable = ObliviousNullabilityAnalyzer.ReturnContractIsNullable(
+                            compilation,
+                            control
+                        )
+                        let alloc = GC.GetAllocatedBytesForCurrentThread() - before
+                        let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        return (
+                            targetNullable,
+                            controlNullable,
+                            MeasurementStats(
+                                measurements.GetCounter("translation.return_contract_graph_builds"),
+                                measurements.GetCounter("translation.return_contract_owner_scans"),
+                                measurements.GetCounter("translation.return_contract_syntax_node_visits"),
+                                measurements.GetCounter("translation.return_contract_fixed_iterations"),
+                                measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
+                                measurements.GetCounter("translation.return_contract_propagation_iterations"),
+                                measurements.GetCounter("translation.return_contract_node_visits"),
+                                measurements.GetCounter("translation.return_contract_edge_visits"),
+                                ms,
+                                alloc
+                            )
+                        )
+                    }
+                )
+                .GetAwaiter()
+                .GetResult()
+        }
+
+        private func MeasureDirectCatalogReturnContracts(compilations List[CSharpCompilation]) MeasurementStats {
+            return Task
+                .Run(
+                    () -> {
+                        using let measurements = CompilationMeasurements.Start("issue-6037-direct-catalog")
+                        let catalog = compilations.ToArray()
+                        let started = Stopwatch.GetTimestamp()
+                        let before = GC.GetAllocatedBytesForCurrentThread()
+                        for var i = 0; i < compilations.Count; i++ {
+                            let comp = compilations[i]
+                            let tree = comp.SyntaxTrees.Single()
+                            let model = comp.GetSemanticModel(tree)
+                            let context = TranslationContext(comp, model, tree.FilePath, catalog, catalog)
+                            using let scope_ = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
+                            let entry = comp.GetTypeByMetadataName("P$i")!!
+                                .GetMembers("Entry")
+                                .OfType[IMethodSymbol]()
+                                .Single()
+                            let helper = comp.GetTypeByMetadataName("P$i")!!
+                                .GetMembers("Helper0")
+                                .OfType[IMethodSymbol]()
+                                .Single()
+                            Assert.True(ObliviousNullabilityAnalyzer.ReturnContractIsNullable(comp, entry))
+                            Assert.False(ObliviousNullabilityAnalyzer.ReturnContractIsNullable(comp, helper))
+                        }
+                        let alloc = GC.GetAllocatedBytesForCurrentThread() - before
+                        let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        return MeasurementStats(
                             measurements.GetCounter("translation.return_contract_graph_builds"),
                             measurements.GetCounter("translation.return_contract_owner_scans"),
                             measurements.GetCounter("translation.return_contract_syntax_node_visits"),
@@ -941,54 +990,8 @@ public static class App
                             ms,
                             alloc
                         )
-                    )
-                }
-            )
-                .GetAwaiter()
-                .GetResult()
-        }
-
-        private func MeasureDirectCatalogReturnContracts(compilations List[CSharpCompilation]) MeasurementStats {
-            return Task
-                .Run(
-                () -> {
-                    using let measurements = CompilationMeasurements.Start("issue-6037-direct-catalog")
-                    let catalog = compilations.ToArray()
-                    let started = Stopwatch.GetTimestamp()
-                    let before = GC.GetAllocatedBytesForCurrentThread()
-                    for var i = 0; i < compilations.Count; i++ {
-                        let comp = compilations[i]
-                        let tree = comp.SyntaxTrees.Single()
-                        let model = comp.GetSemanticModel(tree)
-                        let context = TranslationContext(comp, model, tree.FilePath, catalog, catalog)
-                        using let scope_ = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
-                        let entry = comp.GetTypeByMetadataName("P$i")!!
-                            .GetMembers("Entry")
-                            .OfType[IMethodSymbol]()
-                            .Single()
-                        let helper = comp.GetTypeByMetadataName("P$i")!!
-                            .GetMembers("Helper0")
-                            .OfType[IMethodSymbol]()
-                            .Single()
-                        Assert.True(ObliviousNullabilityAnalyzer.ReturnContractIsNullable(comp, entry))
-                        Assert.False(ObliviousNullabilityAnalyzer.ReturnContractIsNullable(comp, helper))
                     }
-                    let alloc = GC.GetAllocatedBytesForCurrentThread() - before
-                    let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                    return MeasurementStats(
-                        measurements.GetCounter("translation.return_contract_graph_builds"),
-                        measurements.GetCounter("translation.return_contract_owner_scans"),
-                        measurements.GetCounter("translation.return_contract_syntax_node_visits"),
-                        measurements.GetCounter("translation.return_contract_fixed_iterations"),
-                        measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
-                        measurements.GetCounter("translation.return_contract_propagation_iterations"),
-                        measurements.GetCounter("translation.return_contract_node_visits"),
-                        measurements.GetCounter("translation.return_contract_edge_visits"),
-                        ms,
-                        alloc
-                    )
-                }
-            )
+                )
                 .GetAwaiter()
                 .GetResult()
         }
@@ -996,39 +999,39 @@ public static class App
         private func MeasureCatalogTranslation(compilations List[CSharpCompilation]) MeasurementStats {
             return Task
                 .Run(
-                () -> {
-                    using let measurements = CompilationMeasurements.Start("issue-6037-catalog")
-                    let catalog = compilations.ToArray()
-                    let translator = CSharpToGSharpTranslator()
-                    let started = Stopwatch.GetTimestamp()
-                    let before = GC.GetAllocatedBytesForCurrentThread()
-                    for compilation in compilations {
-                        let tree = compilation.SyntaxTrees.Single()
-                        let model = compilation.GetSemanticModel(tree)
-                        let context = TranslationContext(compilation, model, tree.FilePath, catalog, catalog)
-                        let printed = GSharpPrinter.Print(
-                            translator.TranslateDocument(LoadedDocument(tree.FilePath, tree, model), context)
-                        )
-                        if compilation == compilations[compilations.Count - 1] {
-                            Assert.Contains("Task[int32]?", printed, StringComparison.Ordinal)
+                    () -> {
+                        using let measurements = CompilationMeasurements.Start("issue-6037-catalog")
+                        let catalog = compilations.ToArray()
+                        let translator = CSharpToGSharpTranslator()
+                        let started = Stopwatch.GetTimestamp()
+                        let before = GC.GetAllocatedBytesForCurrentThread()
+                        for compilation in compilations {
+                            let tree = compilation.SyntaxTrees.Single()
+                            let model = compilation.GetSemanticModel(tree)
+                            let context = TranslationContext(compilation, model, tree.FilePath, catalog, catalog)
+                            let printed = GSharpPrinter.Print(
+                                translator.TranslateDocument(LoadedDocument(tree.FilePath, tree, model), context)
+                            )
+                            if compilation == compilations[compilations.Count - 1] {
+                                Assert.Contains("Task[int32]?", printed, StringComparison.Ordinal)
+                            }
                         }
+                        let alloc = GC.GetAllocatedBytesForCurrentThread() - before
+                        let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        return MeasurementStats(
+                            measurements.GetCounter("translation.return_contract_graph_builds"),
+                            measurements.GetCounter("translation.return_contract_owner_scans"),
+                            measurements.GetCounter("translation.return_contract_syntax_node_visits"),
+                            measurements.GetCounter("translation.return_contract_fixed_iterations"),
+                            measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
+                            measurements.GetCounter("translation.return_contract_propagation_iterations"),
+                            measurements.GetCounter("translation.return_contract_node_visits"),
+                            measurements.GetCounter("translation.return_contract_edge_visits"),
+                            ms,
+                            alloc
+                        )
                     }
-                    let alloc = GC.GetAllocatedBytesForCurrentThread() - before
-                    let ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                    return MeasurementStats(
-                        measurements.GetCounter("translation.return_contract_graph_builds"),
-                        measurements.GetCounter("translation.return_contract_owner_scans"),
-                        measurements.GetCounter("translation.return_contract_syntax_node_visits"),
-                        measurements.GetCounter("translation.return_contract_fixed_iterations"),
-                        measurements.GetCounter("translation.return_contract_fixed_edge_visits"),
-                        measurements.GetCounter("translation.return_contract_propagation_iterations"),
-                        measurements.GetCounter("translation.return_contract_node_visits"),
-                        measurements.GetCounter("translation.return_contract_edge_visits"),
-                        ms,
-                        alloc
-                    )
-                }
-            )
+                )
                 .GetAwaiter()
                 .GetResult()
         }

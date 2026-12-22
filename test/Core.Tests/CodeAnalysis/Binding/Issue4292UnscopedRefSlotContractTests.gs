@@ -620,15 +620,13 @@ struct Buffer : IValueProperty {
         {
             using let resolver = ReferenceResolver.WithReferences(contracts.Paths)
             Assert.True(resolver.TryResolveType("Issue4292.ScopedIdentity.IRuntimeScoped", out var runtimeScoped))
-            let attributeType Type? = Assert.Single(
-                runtimeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData()
-            )
+            let attributeType Type? = Assert
+                .Single(runtimeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData())
                 .AttributeType
             Assert.True(KnownAttributes.IsScopedRef(attributeType), attributeType!!.AssemblyQualifiedName)
             Assert.True(resolver.TryResolveType("Issue4292.ScopedIdentity.ILookalikeScoped", out var lookalikeScoped))
-            let lookalikeAttributeType Type? = Assert.Single(
-                lookalikeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData()
-            )
+            let lookalikeAttributeType Type? = Assert
+                .Single(lookalikeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData())
                 .AttributeType
             Assert.Equal("System.Runtime.CompilerServices.ScopedRefAttribute", lookalikeAttributeType!!.FullName)
             Assert.False(
@@ -645,22 +643,18 @@ import System.Diagnostics.CodeAnalysis
 import Issue4292.ScopedIdentity`
         Assert.Single(
             BindWithReferences(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "INTERFACE",
-                    "ILookalikeScoped",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("INTERFACE", "ILookalikeScoped", StringComparison.Ordinal),
                 contracts.Paths
             ),
             (d Diagnostic) -> d.Id == "GS0590"
         )
         Assert.Single(
             BindWithReferences(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "INTERFACE",
-                    "IRuntimeScoped",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("INTERFACE", "IRuntimeScoped", StringComparison.Ordinal),
                 contracts.Paths
             ),
             (d Diagnostic) -> d.Id == "GS0590"
@@ -672,7 +666,7 @@ import Issue4292.ScopedIdentity`
         var lookalikeDirectory = string.Empty
         var contractsDirectory = string.Empty
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Issue4292ScopedRefIdentityContracts(
                     (lookalike string, contracts string) -> {
                         lookalikeDirectory = lookalike
@@ -741,21 +735,17 @@ import System.Diagnostics.CodeAnalysis
 import Issue4292.Contracts`
         Assert.Empty(
             BindWithFixtures(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "$$INTERFACE$$",
-                    "IGetterIndexer",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("$$INTERFACE$$", "IGetterIndexer", StringComparison.Ordinal),
                 contracts
             )
         )
         Assert.Single(
             BindWithFixtures(
-                prefix + Environment.NewLine + implementation.Replace(
-                    "$$INTERFACE$$",
-                    "IUnannotatedIndexer",
-                    StringComparison.Ordinal
-                ),
+                prefix +
+                    Environment.NewLine +
+                    implementation.Replace("$$INTERFACE$$", "IUnannotatedIndexer", StringComparison.Ordinal),
                 contracts
             ),
             (d Diagnostic) -> d.Id == "GS0590"
@@ -1442,11 +1432,11 @@ interface IContract {
 open class Base : IContract {
     IMPLEMENTATION
 }
-class Derived : Base, IContract { }`.Replace("INTERFACE_MEMBER", interfaceMember, StringComparison.Ordinal).Replace(
-            "IMPLEMENTATION",
-            implementation,
-            StringComparison.Ordinal
-        )
+class Derived : Base, IContract { }`.Replace(
+                "INTERFACE_MEMBER",
+                interfaceMember,
+                StringComparison.Ordinal
+            ).Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
         Assert.Empty(Bind(source))
     }
 
@@ -1555,7 +1545,7 @@ contract.Value`, []string{contractPath})
             Diagnostic
         ] -> BindWithReferences(source, []string{contracts.Path})
 
-        private func BindWithReferences(source string, references[]string) ImmutableArray[Diagnostic] {
+        private func BindWithReferences(source string, references []string) ImmutableArray[Diagnostic] {
             using let resolver = ReferenceResolver.WithReferences(references)
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let globalScope = GSharp

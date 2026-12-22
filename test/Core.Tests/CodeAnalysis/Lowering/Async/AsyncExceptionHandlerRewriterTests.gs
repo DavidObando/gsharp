@@ -560,9 +560,9 @@ open class AsyncExceptionHandlerRewriterTests {
             .Select((es BoundExpressionStatement) -> es.Expression)
             .OfType[BoundImportedInstanceCallExpression]()
             .Where(
-            (ic BoundImportedInstanceCallExpression) -> ic.Method.DeclaringType == typeof(ExceptionDispatchInfo) &&
-                ic.Method.Name == "Throw"
-        )
+                (ic BoundImportedInstanceCallExpression) -> ic.Method.DeclaringType == typeof(ExceptionDispatchInfo) &&
+                    ic.Method.Name == "Throw"
+            )
             .ToArray()
         Assert.Single(ediThrowCalls)
         // The receiver must be ExceptionDispatchInfo.Capture(pendingException).
@@ -706,9 +706,8 @@ open class AsyncExceptionHandlerRewriterTests {
                     return block.Statements.Any(ContainsReturn)
                 }
                 case tryStmt is BoundTryStatement {
-                    return ContainsReturn(tryStmt.TryBlock) || tryStmt.CatchClauses.Any(
-                        (c BoundCatchClause) -> ContainsReturn(c.Body)
-                    ) ||
+                    return ContainsReturn(tryStmt.TryBlock) ||
+                        tryStmt.CatchClauses.Any((c BoundCatchClause) -> ContainsReturn(c.Body)) ||
                         (tryStmt.FinallyBlock != nil && ContainsReturn(tryStmt.FinallyBlock))
                 }
                 default {

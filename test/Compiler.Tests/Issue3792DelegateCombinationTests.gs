@@ -18,7 +18,7 @@ open class Issue3792DelegateCombinationTests {
     /// Compiles, IL-verifies, executes, and checks each case.
     @Theory
     @MemberData("Cases")
-    func DelegateCombination_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func DelegateCombination_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3792_").FullName
         try {
             let sourcePath = Path.Combine(tempDir, "Program.gs")

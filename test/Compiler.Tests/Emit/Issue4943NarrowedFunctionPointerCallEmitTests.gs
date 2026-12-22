@@ -278,7 +278,7 @@ run()`)
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",
@@ -300,7 +300,7 @@ run()`)
 
         /// The 4-byte `InlineType` / `InlineTok` operand that follows the
         /// opcode.
-        private func TypeOperand(il[]uint8, instruction IlInstruction) int32 {
+        private func TypeOperand(il []uint8, instruction IlInstruction) int32 {
             Assert.True(
                 instruction.OpCode.OperandType == OperandType.InlineType ||
                     instruction.OpCode.OperandType == OperandType.InlineTok
@@ -338,7 +338,7 @@ run()`)
         private func AssertEveryCalliUnwrapsItsPointer(
             methodIl IReadOnlyDictionary[string, []uint8],
             methodTokens IReadOnlyDictionary[int32, string],
-            methods[]string
+            methods []string
         ) {
             for method in methods {
                 let il = IlInstructionReader.Read(methodIl[method])
@@ -403,15 +403,14 @@ run()`)
                 .Select((line string) -> line.Trim())
                 .Where((line string) -> line.StartsWith("[IL]: Error", StringComparison.Ordinal))
                 .ToArray()
-            return errors.Length > 0 && errors.All(
-                (line string) -> line.EndsWith("ImportCalli not implemented", StringComparison.Ordinal)
-            )
+            return errors.Length > 0 &&
+                errors.All((line string) -> line.EndsWith("ImportCalli not implemented", StringComparison.Ordinal))
         }
 
         /// Compiles, verifies and runs the sample. The requested methods' IL
         /// and a description of every type token they use are read while
         /// the PE image is open, so nothing outlives its reader.
-        private func CompileInspectAndRun(source string, methods[]string)(
+        private func CompileInspectAndRun(source string, methods []string)(
             Output string,
             CompilerOutput string,
             MethodIl IReadOnlyDictionary[string, []uint8],
@@ -492,7 +491,7 @@ stderr:
 
         /// Reads each method's IL and describes every type token it uses,
         /// while the PE reader that backs the metadata is still open.
-        private func InspectMethods(outputPath string, methods[]string)(
+        private func InspectMethods(outputPath string, methods []string)(
             MethodIl Dictionary[string, []uint8],
             TypeTokens Dictionary[int32, string],
             MethodTokens Dictionary[int32, string]
@@ -520,7 +519,7 @@ stderr:
             return (methodIl, typeTokens, methodTokens)
         }
 
-        private func ReadMethodIl(peReader PEReader, metadata MetadataReader, methodName string)[]uint8 {
+        private func ReadMethodIl(peReader PEReader, metadata MetadataReader, methodName string) []uint8 {
             for methodHandle in metadata.MethodDefinitions {
                 let method = metadata.GetMethodDefinition(methodHandle)
                 if metadata.GetString(method.Name) != methodName || method.RelativeVirtualAddress == 0 {

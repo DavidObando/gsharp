@@ -106,29 +106,29 @@ class ManagedReferenceRuntimeTests {
 
     @Fact
     func ChecksRejectCovarianceNullAndLengthRatherThanCapacity() {
-        let covariant[]object = cast[[]object]([]string{"value"})
+        let covariant []object = cast[[]object]([]string{"value"})
         Assert.Throws[ArrayTypeMismatchException](
-            func () object? {
+            func() object? {
                 return managed[object].FromArray(covariant, 0)
             }
         )
         Assert.Throws[ArrayTypeMismatchException](
-            func () object? {
+            func() object? {
                 return readonly managed[object].FromArray(covariant, 0)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return managed[int32].FromArray([]int32{1}, 1)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[int32].Create(1, 4).GetManagedReference(1)
             }
         )
         Assert.Throws[IndexOutOfRangeException](
-            func () object? {
+            func() object? {
                 return slice[int32].Create(1, 4).AsReadOnly().GetReadOnlyManagedReference(1)
             }
         )
@@ -205,7 +205,7 @@ class ManagedReferenceRuntimeTests {
         private const OneTimeRuntimeAllowanceBytes int64 = 64 * 1024
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func WarmLocationFactories(owner[]int32) {
+        private func WarmLocationFactories(owner []int32) {
             let _ = managed[int32].FromArray(owner, 0).Borrow()
             let _ = readonly managed[int32].FromArray(owner, 0).Borrow()
             let _ = managed[int32].FromArray(owner, 0).GetLocation()

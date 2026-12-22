@@ -32,7 +32,7 @@ class KnightRiderAnimation {
     private let style KnightRiderStyle
     private let holdStart int32
     private let holdEnd int32
-    private let trail[]AlphaColor = System.Array.Empty[AlphaColor]()
+    private let trail []AlphaColor = System.Array.Empty[AlphaColor]()
     private let inactive AlphaColor
     private let enableFading bool
     private let minAlpha float64
@@ -42,7 +42,7 @@ class KnightRiderAnimation {
         style KnightRiderStyle = KnightRiderStyle.Diamonds,
         holdStart int32 = 30,
         holdEnd int32 = 9,
-        colors[]?AlphaColor = nil,
+        colors []?AlphaColor = nil,
         defaultColor AlphaColor? = nil,
         enableFading bool = true,
         minAlpha float64 = 0
@@ -168,7 +168,7 @@ class KnightRiderAnimation {
     }
 
     shared {
-        private let DefaultTrail[]AlphaColor = []AlphaColor{
+        private let DefaultTrail []AlphaColor = []AlphaColor{
             AlphaColor.Opaque(Color(0xff, 0x00, 0x00)),
             AlphaColor.Opaque(Color(0xff, 0x55, 0x55)),
             AlphaColor.Opaque(Color(0xdd, 0x00, 0x00)),
@@ -177,12 +177,12 @@ class KnightRiderAnimation {
             AlphaColor.Opaque(Color(0x44, 0x00, 0x00))
         }
         private let DefaultInactive AlphaColor = AlphaColor.Opaque(Color(0x33, 0x00, 0x00))
-        private let DiamondShapes[]char = []char{'⬥', '◆', '⬩', '⬪'}
+        private let DiamondShapes []char = []char{'⬥', '◆', '⬩', '⬪'}
 
         /// Derives a fading trail of alpha colors from a single bright color, matching
         /// `deriveTrailColors` in the original: full brightness at the head, a slight
         /// bloom on the second dot, then exponential alpha decay behind it.
-        func DeriveTrailColors(brightColor Color, steps int32 = 6)[]AlphaColor {
+        func DeriveTrailColors(brightColor Color, steps int32 = 6) []AlphaColor {
             let colors = [Math.Max(1, steps)]AlphaColor
             for var i = 0; i < colors.Length; i++ {
                 var alpha float64

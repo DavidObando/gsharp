@@ -158,7 +158,8 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
@@ -202,7 +203,8 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         shared {
             internal let Instance SignatureNames = SignatureNames()
@@ -363,21 +365,20 @@ class Program {
             assemblyPath
         )
             .Single(
-            (m(Type string, Method string, ReturnType string, Token int32)) -> m.Type == typeName &&
-                m.Method == methodName
-        )
+                (m(Type string, Method string, ReturnType string, Token int32)) -> m.Type == typeName &&
+                    m.Method == methodName
+            )
             .ReturnType
 
         private func TokenOf(assemblyPath string, typeName string, methodName string) int32 -> Methods(assemblyPath)
             .Single(
-            (m(Type string, Method string, ReturnType string, Token int32)) -> m.Type == typeName &&
-                m.Method == methodName
-        )
+                (m(Type string, Method string, ReturnType string, Token int32)) -> m.Type == typeName &&
+                    m.Method == methodName
+            )
             .Token
 
-        private func MethodNames(assemblyPath string) IEnumerable[string] -> Methods(assemblyPath).Select(
-            (m(Type string, Method string, ReturnType string, Token int32)) -> m.Method
-        )
+        private func MethodNames(assemblyPath string) IEnumerable[string] -> Methods(assemblyPath)
+            .Select((m(Type string, Method string, ReturnType string, Token int32)) -> m.Method)
             .ToList()
 
         private func Methods(assemblyPath string) List[(Type string, Method string, ReturnType string, Token int32)] {

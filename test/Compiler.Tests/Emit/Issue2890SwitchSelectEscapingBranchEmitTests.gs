@@ -114,7 +114,7 @@ func F() int32 {
 
 public var result = F()`
         let exception = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return CompileAndRun(Source)
             }
         )

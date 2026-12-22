@@ -37,16 +37,18 @@ shared class AnalyzerProjectDetector {
             .SyntaxTrees
             .Select((tree SyntaxTree) -> compilation.GetSemanticModel(tree))
             .Any(
-            (model SemanticModel) -> model
-                .SyntaxTree
-                .GetRoot()
-                .DescendantNodes()
-                .OfType[TypeDeclarationSyntax]()
-                .Any(
-                (declaration TypeDeclarationSyntax) -> model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type &&
-                    DerivesFrom(type, analyzerBase)
+                (model SemanticModel) -> model
+                    .SyntaxTree
+                    .GetRoot()
+                    .DescendantNodes()
+                    .OfType[TypeDeclarationSyntax]()
+                    .Any(
+                        (declaration TypeDeclarationSyntax) -> model.GetDeclaredSymbol(
+                            declaration
+                        ) is INamedTypeSymbol type &&
+                            DerivesFrom(type, analyzerBase)
+                    )
             )
-        )
     }
 
     /// Determines whether [`compilation`](paramref) is the TEST project
@@ -103,7 +105,8 @@ shared class AnalyzerProjectDetector {
                     continue
                 }
                 let declaring IAssemblySymbol? = created.ContainingAssembly
-                if declaring == nil || SymbolEqualityComparer.Default.Equals(declaring, compilation.Assembly) ||
+                if declaring == nil ||
+                    SymbolEqualityComparer.Default.Equals(declaring, compilation.Assembly) ||
                     IsRoslynAssembly(declaring) {
                     continue
                 }
@@ -128,10 +131,11 @@ shared class AnalyzerProjectDetector {
         symbol.IsStatic == true &&
         symbol.Parameters.Length >= 2 &&
         DerivesFromDiagnosticAnalyzer(
-        TranslationContext.GetRawCSharpParameterType(symbol.Parameters[0], RawRoslynTypeReason.InteropMetadata)
-    ) &&
-        TranslationContext.GetRawCSharpParameterType(symbol.Parameters[1], RawRoslynTypeReason.InteropMetadata)
-        .SpecialType == SpecialType.System_String
+            TranslationContext.GetRawCSharpParameterType(symbol.Parameters[0], RawRoslynTypeReason.InteropMetadata)
+        ) &&
+        TranslationContext
+            .GetRawCSharpParameterType(symbol.Parameters[1], RawRoslynTypeReason.InteropMetadata)
+            .SpecialType == SpecialType.System_String
 
     /// True when the compilation's own source declares an analyzer test
     /// harness entry point. Only declarations count: calling somebody else's

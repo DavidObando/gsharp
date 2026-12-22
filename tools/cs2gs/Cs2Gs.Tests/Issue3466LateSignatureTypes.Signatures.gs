@@ -17,12 +17,12 @@ shared class OptionalSignatureMethod {
         first?.Length ?? 1
     ) +
         (
-        if second == nil {
-            2
-        } else {
-            0
-        }
-    ) +
+            if second == nil {
+                2
+            } else {
+                0
+            }
+        ) +
         values.Count
 }
 
@@ -30,12 +30,12 @@ class OptionalSignatureConstructor {
     init(first StringBuilder? = nil, second Models.TextStringBuilder? = nil) {
         this.Value = (first?.Length ?? 1) +
             (
-            if second == nil {
-                2
-            } else {
-                0
-            }
-        )
+                if second == nil {
+                    2
+                } else {
+                    0
+                }
+            )
     }
 
     prop Value int32 {
@@ -46,7 +46,7 @@ class OptionalSignatureConstructor {
 }
 
 class TargetTypedDefaults {
-    prop Values[]Models.TextStringBuilder
+    prop Values []Models.TextStringBuilder
 
     prop this[index int32]Models.TextStringBuilder? {
         get -> this.Value!!

@@ -23,10 +23,11 @@ class Issue2638DeepImportedBaseLookupTests {
     func DeepOverloads_DifferingByGenericArity_AreNotDeduplicated() {
         Assert.Equal(
             2,
-            MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
-                PartialAggregateType(typeof(Issue2638DeepImportedBaseLookupTests.Leaf)),
-                "Generic"
-            )
+            MemberLookup
+                .SafeGetMethodsIncludingSelfAndInterfaces(
+                    PartialAggregateType(typeof(Issue2638DeepImportedBaseLookupTests.Leaf)),
+                    "Generic"
+                )
                 .Count
         )
     }
@@ -71,7 +72,7 @@ class Issue2638DeepImportedBaseLookupTests {
             this.delegatedType = delegatedType
         }
 
-        override func GetMethods(bindingAttr BindingFlags)[]MethodInfo {
+        override func GetMethods(bindingAttr BindingFlags) []MethodInfo {
             let methods = base.GetMethods(bindingAttr)
             return if (bindingAttr & BindingFlags.DeclaredOnly) == 0 {
                 methods.Where((method MethodInfo) -> method.Name == "Distractor").ToArray()

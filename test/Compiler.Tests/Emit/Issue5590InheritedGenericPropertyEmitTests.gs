@@ -237,14 +237,15 @@ public func RunAll() string {
                 let invoke = ownerType
                     .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
                     .SelectMany(
-                    (nested Type) -> nested.GetMethods(
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                        (nested Type) -> nested.GetMethods(
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                        )
                     )
-                )
                     .Single(
-                    (method MethodInfo) -> method.Name.Contains("Invoke", StringComparison.Ordinal) &&
-                        method.GetParameters().Length == 1 && method.GetParameters()[0].ParameterType == receiverType
-                )
+                        (method MethodInfo) -> method.Name.Contains("Invoke", StringComparison.Ordinal) &&
+                            method.GetParameters().Length == 1 &&
+                            method.GetParameters()[0].ParameterType == receiverType
+                    )
                 let methodBody = invoke.GetMethodBody()!!
                 Assert.Contains(methodBody.LocalVariables, (local LocalVariableInfo) -> local.LocalType == bigType)
                 let instructions = IlInstructionReader.Read(methodBody.GetILAsByteArray()!!)

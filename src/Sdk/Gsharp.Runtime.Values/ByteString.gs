@@ -17,10 +17,10 @@ import System.Text
 /// An immutable sequence of arbitrary bytes with content equality.
 @DebuggerDisplay("{Length} bytes: {ToString(),nq}")
 struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable[uint8] {
-    private let owner[]?uint8
+    private let owner []?uint8
     private let offset int32
 
-    private init(owner[]uint8, offset int32, length int32) {
+    private init(owner []uint8, offset int32, length int32) {
         this.owner = owner
         this.offset = offset
         Length = length
@@ -34,7 +34,7 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
     /// Gets whether this value is empty.
     prop IsEmpty bool -> Length == 0
 
-    private prop Owner[]uint8 -> owner ?? Array.Empty[uint8]()
+    private prop Owner []uint8 -> owner ?? Array.Empty[uint8]()
 
     /// Gets one byte by value.
     prop this[index int32]uint8 {
@@ -131,14 +131,13 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
     func StartsWith(prefix ByteString) bool -> prefix.Length <= Length && Subslice(0, prefix.Length).Equals(prefix)
 
     /// Tests a bytewise suffix.
-    func EndsWith(suffix ByteString) bool -> suffix.Length <= Length && Subslice(Length - suffix.Length, Length).Equals(
-        suffix
-    )
+    func EndsWith(suffix ByteString) bool -> suffix.Length <= Length &&
+        Subslice(Length - suffix.Length, Length).Equals(suffix)
 
     /// Finds a byte sequence, returning its byte offset or -1.
-    func IndexOf(needle ByteString) int32 -> Owner.AsSpan(offset, Length).IndexOf(
-        needle.Owner.AsSpan(needle.offset, needle.Length)
-    )
+    func IndexOf(needle ByteString) int32 -> Owner
+        .AsSpan(offset, Length)
+        .IndexOf(needle.Owner.AsSpan(needle.offset, needle.Length))
 
     /// Copies all bytes, rejecting a short destination before writing.
     func CopyTo(destination Slice[uint8]) {
@@ -149,7 +148,7 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
     }
 
     /// Returns independent writable storage containing the logical bytes.
-    func ToArray()[]uint8 {
+    func ToArray() []uint8 {
         if IsEmpty {
             return Array.Empty[uint8]()
         }

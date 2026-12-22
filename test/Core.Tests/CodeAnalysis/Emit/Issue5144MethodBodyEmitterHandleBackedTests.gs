@@ -706,9 +706,8 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let coalesceInstrs = DecodeMethodIl(pe, reader, "CoalesceNullableDateTime")
         Assert.Contains(
             coalesceInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Box && DescribeToken(reader, i.Token).Contains(
-                "System.DateTime"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Box &&
+                DescribeToken(reader, i.Token).Contains("System.DateTime")
         )
 
         // Finding 4 negative guard: emitting default(DateTime) WITHOUT a planned slot must throw loudly (NEVER emit ldnull).
@@ -1170,37 +1169,32 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let mapLitInstrs = DecodeMethodIl(pe, reader, "MakeMap")
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj && DescribeToken(reader, i.Token).Contains(
-                "Dictionary`2"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj &&
+                DescribeToken(reader, i.Token).Contains("Dictionary`2")
         )
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj && DescribeToken(reader, i.Token).Contains(
-                "System.DateTime"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj &&
+                DescribeToken(reader, i.Token).Contains("System.DateTime")
         )
         Assert.Contains(
             mapLitInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "set_Item"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("set_Item")
         )
 
         let mapReadInstrs = DecodeMethodIl(pe, reader, "ReadMap")
         Assert.Contains(
             mapReadInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "TryGetValue"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("TryGetValue")
         )
 
         let mapLenInstrs = DecodeMethodIl(pe, reader, "LenMap")
         Assert.Contains(
             mapLenInstrs,
-            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
-                "get_Count"
-            )
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt &&
+                DescribeToken(reader, i.Token).Contains("get_Count")
         )
 
         let boxModInstrs = DecodeMethodIl(pe, reader, "BoxModifiedDateTime")
@@ -2345,10 +2339,10 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
 
     private class SingleExtraAssemblyResolver : MetadataAssemblyResolver {
         private let extraName string
-        private let extraBytes[]uint8
+        private let extraBytes []uint8
         private let hostCorePath string
 
-        internal init(extraName string, extraBytes[]uint8, hostCorePath string) {
+        internal init(extraName string, extraBytes []uint8, hostCorePath string) {
             this.extraName = extraName
             this.extraBytes = extraBytes
             this.hostCorePath = hostCorePath
@@ -2400,7 +2394,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             pkg PackageSymbol,
             functions Dictionary[FunctionSymbol, BoundBlockStatement],
             assemblyName string
-        )[]uint8 {
+        ) []uint8 {
             let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
             let program = BoundProgram(
                 pkg,
@@ -2420,7 +2414,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         private func EmitSingleFunctionAndDecode(
             resolver ReferenceResolver,
             name string,
-            parameters[]ParameterSymbol,
+            parameters []ParameterSymbol,
             returnType TypeSymbol,
             body BoundBlockStatement
         )([]DecodedInstruction, MetadataReader) {
@@ -2435,16 +2429,19 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return (instrs, reader)
         }
 
-        private func ExecuteInCollectibleAssembly(peBytes[]uint8, packageName string, run(Type) -> void) {
+        private func ExecuteInCollectibleAssembly(peBytes []uint8, packageName string, run(Type) -> void) {
             let alc = CollectiblePeContext()
             try {
                 using let ms = MemoryStream(peBytes, writable: false)
                 let asm = alc.LoadFromStream(ms)
-                let hostType = asm.GetTypes().First(
-                    (t Type) -> t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                        .Length >
-                    0
-                )
+                let hostType = asm
+                    .GetTypes()
+                    .First(
+                        (t Type) -> t
+                            .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                            .Length >
+                        0
+                    )
                 Assert.NotNull(packageName)
                 run(hostType)
             } finally {
@@ -2452,7 +2449,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             }
         }
 
-        private func DecodeMethodIl(pe PEReader, reader MetadataReader, methodName string)[]DecodedInstruction {
+        private func DecodeMethodIl(pe PEReader, reader MetadataReader, methodName string) []DecodedInstruction {
             for handle in reader.MethodDefinitions {
                 let md = reader.GetMethodDefinition(handle)
                 if reader.GetString(md.Name) == methodName {
@@ -2463,7 +2460,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             throw InvalidOperationException("Method '$methodName' not found in emitted PE.")
         }
 
-        private func DecodeIl(il[]uint8)[]DecodedInstruction {
+        private func DecodeIl(il []uint8) []DecodedInstruction {
             let result = List[DecodedInstruction]()
             var offset = 0
             while offset < il.Length {
@@ -2663,9 +2660,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         private func EmitRawExpressions(
             resolver ReferenceResolver,
             locals Dictionary[VariableSymbol, int32],
-            expressions[]BoundExpression,
+            expressions []BoundExpression,
             typePatternScratchSlots Dictionary[BoundTypePattern, int32]? = nil
-        )[]uint8 {
+        ) []uint8 {
             let pkg = PackageSymbol("test5144", declaration: nil)
             let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
             let program = BoundProgram(
@@ -2708,25 +2705,28 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         private func CreateValidRuntimeAsyncCapabilities() RuntimeAsyncCapabilities {
             let t = typeof(ValidAsyncHelpersFixture)
             let methods = t.GetMethods(BindingFlags.Public | BindingFlags.Static)
-            let findNonGeneric = func (name string, paramType Type) MethodInfo {
+            let findNonGeneric = func(name string, paramType Type) MethodInfo {
                 return methods.Single(
-                    (m MethodInfo) -> m.Name == name && !m.IsGenericMethodDefinition && m.GetParameters().Length == 1 &&
+                    (m MethodInfo) -> m.Name == name &&
+                        !m.IsGenericMethodDefinition &&
+                        m.GetParameters().Length == 1 &&
                         m.GetParameters()[0].ParameterType == paramType
                 )
             }
-            let findGeneric = func (name string, openParamDef Type?) MethodInfo {
+            let findGeneric = func(name string, openParamDef Type?) MethodInfo {
                 return methods.Single(
-                    (m MethodInfo) -> m.Name == name && m.IsGenericMethodDefinition && m.GetGenericArguments()
-                        .Length == 1 &&
+                    (m MethodInfo) -> m.Name == name &&
+                        m.IsGenericMethodDefinition &&
+                        m.GetGenericArguments().Length == 1 &&
                         m.GetParameters().Length == 1 &&
                         (
-                        if openParamDef == nil {
-                            m.GetParameters()[0].ParameterType.IsGenericParameter
-                        } else {
-                            m.GetParameters()[0].ParameterType.IsGenericType &&
-                                m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == openParamDef
-                        }
-                    )
+                            if openParamDef == nil {
+                                m.GetParameters()[0].ParameterType.IsGenericParameter
+                            } else {
+                                m.GetParameters()[0].ParameterType.IsGenericType &&
+                                    m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == openParamDef
+                            }
+                        )
                 )
             }
             return RuntimeAsyncCapabilities(
@@ -2746,7 +2746,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             )
         }
 
-        private func EmitProgramWithMode(source string, mode MetadataModelMode, out disagreements int64)[]uint8 {
+        private func EmitProgramWithMode(source string, mode MetadataModelMode, out disagreements int64) []uint8 {
             using let modeOverride = MetadataModel.Override(mode)
             using let measurements = CompilationMeasurements.Start("test")
             using let resolver = SampleReferences.CreateResolver()
@@ -2767,7 +2767,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return stream.ToArray()
         }
 
-        private func BuildFakeCoreLibImage(assemblyName string)[]uint8 {
+        private func BuildFakeCoreLibImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2818,7 +2818,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildGenericNestedEnumImage(assemblyName string)[]uint8 {
+        private func BuildGenericNestedEnumImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2892,7 +2892,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildConversionPrecedenceImage(assemblyName string)[]uint8 {
+        private func BuildConversionPrecedenceImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2931,11 +2931,13 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             let tgtHandle = MetadataTokens.TypeDefinitionHandle(3)
 
             let convSig = BlobBuilder()
-            BlobEncoder(convSig).MethodSignature(isInstanceMethod: false).Parameters(
-                1,
-                returnType: (r ReturnTypeEncoder) -> r.Type().Type(tgtHandle, isValueType: true),
-                parameters: (ps ParametersEncoder) -> ps.AddParameter().Type().Type(srcHandle, isValueType: true)
-            )
+            BlobEncoder(convSig)
+                .MethodSignature(isInstanceMethod: false)
+                .Parameters(
+                    1,
+                    returnType: (r ReturnTypeEncoder) -> r.Type().Type(tgtHandle, isValueType: true),
+                    parameters: (ps ParametersEncoder) -> ps.AddParameter().Type().Type(srcHandle, isValueType: true)
+                )
             let convSigBlob = mb.GetOrAddBlob(convSig)
 
             let explicitMethod = mb.AddMethodDefinition(
@@ -2982,7 +2984,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildSimpleClassImage(assemblyName string, ns string, typeName string)[]uint8 {
+        private func BuildSimpleClassImage(assemblyName string, ns string, typeName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,

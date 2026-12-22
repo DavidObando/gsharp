@@ -38,7 +38,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func WholeAppEntry_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "reason": "these tests are all coupled to the C# spelling of the repo" } ] }`)
             }
@@ -51,7 +51,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func WildcardEntry_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "test": "SdkLayoutTests.Sdk_Csproj_*",
   "reason": "these tests are all coupled to the C# spelling of the repo" } ] }`)
@@ -65,7 +65,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func BareMethodNameEntry_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "test": "Sdk_Csproj_Packs_As_MSBuildSdk",
   "reason": "reads its own repository's csproj by the C# spelling" } ] }`)
@@ -117,7 +117,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func EntryWithoutJustification_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "test": "SdkLayoutTests.Sdk_Csproj_Packs_As_MSBuildSdk" } ] }`)
             }
@@ -129,7 +129,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func PlaceholderJustification_IsRejected() {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "test": "SdkLayoutTests.Sdk_Csproj_Packs_As_MSBuildSdk", "reason": "flaky" } ] }`)
             }
@@ -141,7 +141,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func MalformedIssueReference_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Sdk.Tests/Sdk.Tests.csproj",
   "test": "SdkLayoutTests.Sdk_Csproj_Packs_As_MSBuildSdk",
   "reason": "reads its own repository's csproj by the C# spelling",
@@ -156,7 +156,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func DuplicateEntry_IsRejected() {
         let error = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse(`{
   "entries": [
     { "app": "test/Sdk.Tests/Sdk.Tests.csproj", "test": "SdkLayoutTests.A",
@@ -176,7 +176,7 @@ class Issue3885TestParityAllowListTests {
     @Fact
     func MalformedJson_IsRejected() {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestParityAllowList.Parse("{ not json")
             }
         )
@@ -473,10 +473,8 @@ Failed!  - Failed:     1, Passed:     3, Skipped:     0, Total:     4, Duration:
                 "InternalAnalyzers.Tests",
                 StringComparison.Ordinal
             ) ||
-                entry.App.Contains("LanguageServer.Tests", StringComparison.Ordinal) || entry.App.Contains(
-                "GeneratorHost.Tests",
-                StringComparison.Ordinal
-            )
+                entry.App.Contains("LanguageServer.Tests", StringComparison.Ordinal) ||
+                entry.App.Contains("GeneratorHost.Tests", StringComparison.Ordinal)
         )
     }
 
@@ -545,7 +543,9 @@ Failed!  - Failed:     1, Passed:     3, Skipped:     0, Total:     4, Duration:
         let script = Path.Combine(dir, "gate.sh")
         File.WriteAllText(
             script,
-            "set -euo pipefail\n" + "source '" + Path.Combine(RepoRoot(), "build", "selfmig-common.sh") +
+            "set -euo pipefail\n" +
+                "source '" +
+                Path.Combine(RepoRoot(), "build", "selfmig-common.sh") +
                 "'\n" +
                 "labels=0; lifts=0; long_lines=0; bangs=0\n" +
                 "selfmig_apply_baseline '" +

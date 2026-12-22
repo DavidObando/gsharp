@@ -458,7 +458,7 @@ class Command {
     prop Name string
 
     @JsonPropertyName("arguments")
-    prop Arguments[]object?
+    prop Arguments []object?
 }
 
 struct CodeActionKind : IEquatable[CodeActionKind] {
@@ -599,10 +599,10 @@ class ReferenceCodeLens {
     @JsonPropertyName("referenceCount")
     prop ReferenceCount int32
 
-    private var _references[]Location = Array.Empty[Location]()
+    private var _references []Location = Array.Empty[Location]()
 
     @JsonPropertyName("references")
-    prop References[]Location {
+    prop References []Location {
         get {
             return _references
         }

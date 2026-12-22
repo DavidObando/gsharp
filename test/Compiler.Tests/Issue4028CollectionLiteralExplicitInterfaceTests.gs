@@ -133,7 +133,7 @@ open class Issue4028CollectionLiteralExplicitInterfaceTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("BindingCases")
-    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4028_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

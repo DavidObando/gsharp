@@ -123,10 +123,8 @@ import System.Linq.Expressions
 let factory Expression[Func[[,]int32]] = () -> [1, 2]int32{3, 4}`)
         Assert.Contains(
             diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0473" && diagnostic.Message.Contains(
-                "rectangular-array initializer",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0473" &&
+                diagnostic.Message.Contains("rectangular-array initializer", StringComparison.Ordinal)
         )
     }
 

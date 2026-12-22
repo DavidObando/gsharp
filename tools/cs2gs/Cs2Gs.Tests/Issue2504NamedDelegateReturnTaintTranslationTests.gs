@@ -319,9 +319,9 @@ public static class Repro
                 CSharpParseOptions(LanguageVersion.Latest),
                 path: assemblyName + ".cs"
             )
-            let allReferences = CSharpProjectLoader.RuntimeReferences().Concat(
-                references ?? Array.Empty[MetadataReference]()
-            )
+            let allReferences = CSharpProjectLoader
+                .RuntimeReferences()
+                .Concat(references ?? Array.Empty[MetadataReference]())
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{tree},

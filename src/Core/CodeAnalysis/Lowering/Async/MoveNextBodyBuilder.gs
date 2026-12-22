@@ -33,13 +33,13 @@ shared class MoveNextBodyBuilder {
         let resumePoints = awaitResumeStates
             .OrderBy((pair KeyValuePair[BoundAwaitExpression, int32]) -> pair.Value)
             .Select(
-            (pair KeyValuePair[BoundAwaitExpression, int32]) -> AwaitResumePoint(
-                pair.Key,
-                pair.Value,
-                Label("await_resume_" + pair.Value.ToString()),
-                Label("await_resume_after_" + pair.Value.ToString())
+                (pair KeyValuePair[BoundAwaitExpression, int32]) -> AwaitResumePoint(
+                    pair.Key,
+                    pair.Value,
+                    Label("await_resume_" + pair.Value.ToString()),
+                    Label("await_resume_after_" + pair.Value.ToString())
+                )
             )
-        )
             .ToImmutableArray()
         return MoveNextBodyPlan(loweredBody, Label("dispatch"), Label("expr_return"), Label("exit"), resumePoints)
     }

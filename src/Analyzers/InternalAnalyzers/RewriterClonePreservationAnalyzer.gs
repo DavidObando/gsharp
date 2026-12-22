@@ -141,14 +141,13 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                 .Concat(nodeType.GetConstructors())
                 .OfType[FunctionSymbol]()
                 .Where(
-                (candidate FunctionSymbol) -> candidate.Name == ".ctor" ||
-                    (
-                    candidate.IsStatic && candidate.Name != ".ctor" && SymbolEqualityComparer.Default.Equals(
-                        candidate.Type,
-                        nodeType
-                    )
+                    (candidate FunctionSymbol) -> candidate.Name == ".ctor" ||
+                        (
+                            candidate.IsStatic &&
+                                candidate.Name != ".ctor" &&
+                                SymbolEqualityComparer.Default.Equals(candidate.Type, nodeType)
+                        )
                 )
-            )
                 .ToList()
             let dependent = HashSet[string](StringComparer.Ordinal)
             if forms.Count == 0 {
@@ -191,10 +190,11 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                     continue
                 }
                 for invocation in initializer.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                    if invocation.Parent is BaseClassCallExpressionSyntax && invocation.Arguments.Any(
-                        (argument ExpressionSyntax) -> argument is NameExpressionSyntax identifier &&
-                            identifier.GetLastToken().Text == parameterName
-                    ) {
+                    if invocation.Parent is BaseClassCallExpressionSyntax &&
+                        invocation.Arguments.Any(
+                            (argument ExpressionSyntax) -> argument is NameExpressionSyntax identifier &&
+                                identifier.GetLastToken().Text == parameterName
+                        ) {
                         names.Add(declarator.Identifier.Text)
                         break
                     }
@@ -205,9 +205,8 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
             // which is as deep as the rewriters go.
             for var pass = 0; pass < 2; pass++ {
                 for pattern in declaration.DescendantNodes().OfType[IsExpressionSyntax]() {
-                    if pattern.Expression is not NameExpressionSyntax source || !names.Contains(
-                        source.GetLastToken().Text
-                    ) {
+                    if pattern.Expression is not NameExpressionSyntax source ||
+                        !names.Contains(source.GetLastToken().Text) {
                         continue
                     }
                     for designation in pattern
@@ -346,7 +345,8 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                     break
                 }
             }
-            if index < 0 || model.GetSymbolInfo(invocation, cancellationToken).Symbol is not FunctionSymbol target ||
+            if index < 0 ||
+                model.GetSymbolInfo(invocation, cancellationToken).Symbol is not FunctionSymbol target ||
                 index >= target.Parameters.Length {
                 return
             }

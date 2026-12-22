@@ -225,7 +225,8 @@ open class Issue5144MemberLookupHandleBackedTests {
         let relationships = MemberLookup.GetClrRelationshipTypeSymbols(boxString)
         Assert.NotEmpty(relationships)
         Assert.Contains(relationships, (r TypeSymbol) -> MetadataTypeSymbolQueries.HasFullName(r, "NullBox5144.IBox`1"))
-        let enumArgs = MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(multiBoxDef, iBoxOpenRefl)
+        let enumArgs = MemberLookup
+            .EnumerateConstructedTypeArgumentsThroughHierarchy(multiBoxDef, iBoxOpenRefl)
             .ToArray()
         Assert.Equal(2, enumArgs.Length)
     }
@@ -671,13 +672,15 @@ open class Issue5144MemberLookupHandleBackedTests {
 
         // Without traversal-wide deduplication, 18-level diamond has 2^19 = 524,288 paths.
         // With deduplication, it finishes immediately and returns exactly 1 projection.
-        let deepResults = MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(deepDiamond, iRootOpen)
+        let deepResults = MemberLookup
+            .EnumerateConstructedTypeArgumentsThroughHierarchy(deepDiamond, iRootOpen)
             .ToArray()
         Assert.Single(deepResults)
         Assert.Equal(TypeSymbol.Int32, deepResults[0][0])
 
         // Distinct nullability instantiations (IRoot<string> vs IRoot<string?>) are both preserved.
-        let dualResults = MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(dualNullDiamond, iRootOpen)
+        let dualResults = MemberLookup
+            .EnumerateConstructedTypeArgumentsThroughHierarchy(dualNullDiamond, iRootOpen)
             .ToArray()
         Assert.Equal(2, dualResults.Length)
         Assert.Contains(dualResults, (args ImmutableArray[TypeSymbol]) -> !args[0].IsStatedNullable)
@@ -2402,7 +2405,7 @@ open class Issue5144MemberLookupHandleBackedTests {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private func BuildStructWithUnsupportedCtorFeatureImage(assemblyName string)[]uint8 {
+    private func BuildStructWithUnsupportedCtorFeatureImage(assemblyName string) []uint8 {
         let mb = MetadataBuilder()
         let _ = mb.AddModule(
             0,
@@ -2434,11 +2437,9 @@ open class Issue5144MemberLookupHandleBackedTests {
             mb.GetOrAddString("CompilerFeatureRequiredAttribute")
         )
         let strCtorSig = BlobBuilder()
-        BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(strCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(strCtorSig))
 
         let emptyCtorSig = BlobBuilder()
@@ -2494,7 +2495,7 @@ open class Issue5144MemberLookupHandleBackedTests {
         return peBlob.ToArray()
     }
 
-    private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string)[]uint8 {
+    private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string) []uint8 {
         let tree = SyntaxTree.Parse(SourceText.From(source, "Parity5144.gs"))
         using let compilation = Compilation(references, ownsReferences: false, tree){
             IsLibrary = true,

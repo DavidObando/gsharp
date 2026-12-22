@@ -102,7 +102,7 @@ func Probe(queue ConcurrentQueue[string]) {
 
         override func GetGenericTypeDefinition() Type -> delegatedType.GetGenericTypeDefinition()
 
-        override func GetMethods(bindingAttr BindingFlags)[]MethodInfo -> if (
+        override func GetMethods(bindingAttr BindingFlags) []MethodInfo -> if (
             bindingAttr & BindingFlags.DeclaredOnly
         ) == 0 {
             throw FileNotFoundException("Simulated missing metadata dependency.")
@@ -119,10 +119,10 @@ func Probe(queue ConcurrentQueue[string]) {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                func (tree SyntaxTree) IEnumerable[Diagnostic] {
-                    return tree.Diagnostics
-                }
-            )
+                    func(tree SyntaxTree) IEnumerable[Diagnostic] {
+                        return tree.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .ToImmutableArray()

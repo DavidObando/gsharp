@@ -86,10 +86,8 @@ namespace Demo
         Assert.DoesNotContain("data struct Coord", printed)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "Coord",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("Coord", StringComparison.Ordinal)
         )
     }
 
@@ -129,10 +127,8 @@ namespace Demo
         let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
         Assert.True(
             result!!.Success,
-            "Translated G# (with the unsupported type dropped) must still round-trip. Errors:\n" + string.Join(
-                "\n",
-                result!!.Errors
-            ) +
+            "Translated G# (with the unsupported type dropped) must still round-trip. Errors:\n" +
+                string.Join("\n", result!!.Errors) +
                 `
 
 Printed:

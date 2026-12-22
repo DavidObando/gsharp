@@ -110,15 +110,15 @@ let x = 1
 ` + "```"))
         let cb = doc!!.Summary.OfType[DocInline.CodeBlock]().FirstOrDefault() ??
             doc!!
-            .Summary
-            .OfType[DocInline.Para]()
-            .SelectMany(
-            func (p DocInline.Para) IEnumerable[DocInline] {
-                return p.Content
-            }
-        )
-            .OfType[DocInline.CodeBlock]()
-            .First()
+                .Summary
+                .OfType[DocInline.Para]()
+                .SelectMany(
+                    func(p DocInline.Para) IEnumerable[DocInline] {
+                        return p.Content
+                    }
+                )
+                .OfType[DocInline.CodeBlock]()
+                .First()
         Assert.Equal("gs", cb.Language)
         Assert.Contains("let x = 1", cb.Value)
     }
@@ -131,15 +131,15 @@ let x = 1
 ` + "```"))
         let unknown = doc!!.Summary.OfType[DocInline.UnknownXmlElement]().FirstOrDefault() ??
             doc!!
-            .Summary
-            .OfType[DocInline.Para]()
-            .SelectMany(
-            func (p DocInline.Para) IEnumerable[DocInline] {
-                return p.Content
-            }
-        )
-            .OfType[DocInline.UnknownXmlElement]()
-            .First()
+                .Summary
+                .OfType[DocInline.Para]()
+                .SelectMany(
+                    func(p DocInline.Para) IEnumerable[DocInline] {
+                        return p.Content
+                    }
+                )
+                .OfType[DocInline.UnknownXmlElement]()
+                .First()
         Assert.Contains("<note>Important</note>", unknown.RawXml)
     }
 
@@ -150,15 +150,15 @@ let x = 1
 - Second`)
         let list = doc!!.Summary.OfType[DocInline.List]().FirstOrDefault() ??
             doc!!
-            .Summary
-            .OfType[DocInline.Para]()
-            .SelectMany(
-            func (p DocInline.Para) IEnumerable[DocInline] {
-                return p.Content
-            }
-        )
-            .OfType[DocInline.List]()
-            .First()
+                .Summary
+                .OfType[DocInline.Para]()
+                .SelectMany(
+                    func(p DocInline.Para) IEnumerable[DocInline] {
+                        return p.Content
+                    }
+                )
+                .OfType[DocInline.List]()
+                .First()
         Assert.Equal("bullet", list.ListType)
         Assert.Equal(2, list.Items.Length)
     }
@@ -170,15 +170,15 @@ let x = 1
 2. Beta`)
         let list = doc!!.Summary.OfType[DocInline.List]().FirstOrDefault() ??
             doc!!
-            .Summary
-            .OfType[DocInline.Para]()
-            .SelectMany(
-            func (p DocInline.Para) IEnumerable[DocInline] {
-                return p.Content
-            }
-        )
-            .OfType[DocInline.List]()
-            .First()
+                .Summary
+                .OfType[DocInline.Para]()
+                .SelectMany(
+                    func(p DocInline.Para) IEnumerable[DocInline] {
+                        return p.Content
+                    }
+                )
+                .OfType[DocInline.List]()
+                .First()
         Assert.Equal("number", list.ListType)
         Assert.Equal(2, list.Items.Length)
     }

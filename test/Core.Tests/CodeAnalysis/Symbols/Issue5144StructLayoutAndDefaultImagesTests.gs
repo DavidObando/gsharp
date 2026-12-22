@@ -1932,11 +1932,13 @@ public struct SourceInlineLong3Pack1AfterByte {
                 let all = MetadataModelComparison.Compare(defResolver, defResolver.ImageSet)
                 let summary = string.Join(
                     "\n",
-                    all.GroupBy((d ModelDisagreement) -> d.Question).Select(
-                        (
-                            g IGrouping[string, ModelDisagreement]
-                        ) -> "${g.Key}: ${g.Count()} (e.g. ${g.First().Subject}: exp=[${g.First().Expected}] act=[${g.First().Actual}])"
-                    )
+                    all
+                        .GroupBy((d ModelDisagreement) -> d.Question)
+                        .Select(
+                            (
+                                g IGrouping[string, ModelDisagreement]
+                            ) -> "${g.Key}: ${g.Count()} (e.g. ${g.First().Subject}: exp=[${g.First().Expected}] act=[${g.First().Actual}])"
+                        )
                 )
                 Assert.Fail("Default() compare mode had ${defDisagreements} disagreements:\n${summary}")
             }
@@ -1976,7 +1978,7 @@ func Main() {
         }
     }
 
-    private func HandleResolver(paths[]string) ReferenceResolver {
+    private func HandleResolver(paths []string) ReferenceResolver {
         using let _ = MetadataModel.Override(MetadataModelMode.Handles)
         return ReferenceResolver.WithReferences(paths)
     }
@@ -2003,7 +2005,7 @@ func Main() {
     // - ExplicitNoOffset (ExplicitLayout value type whose field has no FieldLayout row)
     // - InlineZero ([InlineArray(0)] struct)
     // - Inf<T> (infinite generic struct recursion: field of type Inf<Inf<T>>)
-    private func BuildMalformedLayoutPe(assemblyName string)[]uint8 {
+    private func BuildMalformedLayoutPe(assemblyName string) []uint8 {
         let md = MetadataBuilder()
         md.AddModule(
             0,
@@ -2040,11 +2042,9 @@ func Main() {
         )
         let ctorSig = BlobBuilder()
         let ctorEnc = BlobEncoder(ctorSig)
-        ctorEnc.MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-        )
+        ctorEnc
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Int32())
         let inlineAttrCtor EntityHandle = md.AddMemberReference(
             inlineAttrRef,
             md.GetOrAddString(".ctor"),
@@ -2161,7 +2161,7 @@ func Main() {
     // - InlineTrailingBytes: 9-byte blob with trailing garbage byte
     // - InlineNonZeroNamed: 8-byte blob with NumNamed == 1 and no named args
     // - InlineValid8: exact valid 8-byte blob (prolog=1, length=3, NumNamed=0)
-    private func BuildMalformedInlineArrayBlobsPe(assemblyName string)[]uint8 {
+    private func BuildMalformedInlineArrayBlobsPe(assemblyName string) []uint8 {
         let md = MetadataBuilder()
         md.AddModule(
             0,
@@ -2197,11 +2197,9 @@ func Main() {
             md.GetOrAddString("InlineArrayAttribute")
         )
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Int32())
         let inlineAttrCtor EntityHandle = md.AddMemberReference(
             inlineAttrRef,
             md.GetOrAddString(".ctor"),
@@ -2251,7 +2249,7 @@ func Main() {
     // Builds a synthetic PE containing:
     // - Pair`2 (struct Pair<T1, T2> { T1 A; T2 B; })
     // - Grow`1 (struct Grow<T> { Grow<Pair<T, T>> Next; })
-    private func BuildBranchingGenericRecursionPe(assemblyName string)[]uint8 {
+    private func BuildBranchingGenericRecursionPe(assemblyName string) []uint8 {
         let md = MetadataBuilder()
         md.AddModule(
             0,
@@ -2344,7 +2342,7 @@ func Main() {
     // Builds a synthetic PE containing two explicit-layout ref structs with interior `byref` (`ref int`) fields:
     // - ExplicitObjectAndRefInt: `object Obj` at offset 0 and `ref int RefVal` at offset 0
     // - ExplicitRefIntOnly: `ref int RefVal` at offset 0
-    private func BuildExplicitByRefStructPe(assemblyName string)[]uint8 {
+    private func BuildExplicitByRefStructPe(assemblyName string) []uint8 {
         let md = MetadataBuilder()
         md.AddModule(
             0,

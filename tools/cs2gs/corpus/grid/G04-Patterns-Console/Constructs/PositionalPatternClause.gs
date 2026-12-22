@@ -52,7 +52,7 @@ shared class PositionalPatternClauseFixture {
         let triple = (0, 0, 5)
         let tripleMatch = triple.Item1 == 0 && triple.Item2 == 0 && triple.Item3 == 5
         Console.WriteLine("PositionalPatternClause: $triple is (0, 0, 5) = $tripleMatch")
-        let points[]PpPoint = []PpPoint{PpPoint(0, 0), PpPoint(0, 4), PpPoint(3, 4)}
+        let points []PpPoint = []PpPoint{PpPoint(0, 0), PpPoint(0, 4), PpPoint(3, 4)}
         for p in points {
             let quadrant = switch p {
                 case {X: 0, Y: 0}: "origin"
@@ -63,7 +63,7 @@ shared class PositionalPatternClauseFixture {
             }
             Console.WriteLine("PositionalPatternClause: (${p.X}, ${p.Y}) -> $quadrant")
         }
-        let tuplePoints[](int32, int32) = [](int32, int32){(0, 0), (0, 4), (3, 0), (3, 4)}
+        let tuplePoints [](int32, int32) = [](int32, int32){(0, 0), (0, 4), (3, 0), (3, 4)}
         for tp in tuplePoints {
             let tupleQuadrant = switch tp {
                 case {Item1: 0, Item2: 0}: "origin"
@@ -77,7 +77,7 @@ shared class PositionalPatternClauseFixture {
         // Issue #1943: a TYPED recursive arm's positional subpattern —
         // constant, relational, and nested — previously accepted only
         // `var` (anything else was a loud gap).
-        let typedSubjects[]object = []object{PpPoint(0, 0), PpPoint(3, 0), PpPoint(3, 4)}
+        let typedSubjects []object = []object{PpPoint(0, 0), PpPoint(3, 0), PpPoint(3, 4)}
         for subject in typedSubjects {
             let typedQuadrant = switch subject {
                 case ppPoint is PpPoint when ppPoint.X == 0 && ppPoint.Y == 0: "typed-origin"

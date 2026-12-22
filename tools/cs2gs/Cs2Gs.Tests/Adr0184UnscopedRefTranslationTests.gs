@@ -323,9 +323,12 @@ namespace Demo
         Assert.Contains("@Obsolete(\"legacy\")", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("@MethodImpl", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("@AllowNull", printed, StringComparison.Ordinal)
-        let dropped = diagnostics.Where(
-            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
-        )
+        let dropped = diagnostics
+            .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            )
             .ToArray()
         Assert.Equal(2, dropped.Length)
 

@@ -160,7 +160,7 @@ open class Adr0186NullabilitySwitchTests {
     @InlineData([0]string, true)
     @InlineData([]string{"/nullability:platform-types"}, true)
     @InlineData([]string{"/nullability:oblivious"}, true)
-    func TheCliDefault_Reads_AnObliviousPosition_As_APlatformType(extraArguments[]string, expectSuccess bool) {
+    func TheCliDefault_Reads_AnObliviousPosition_As_APlatformType(extraArguments []string, expectSuccess bool) {
         let directory = Directory.CreateTempSubdirectory("gsc_adr0186_default_").FullName
         try {
             let libraryPath = EmitObliviousLibrary(directory)
@@ -372,7 +372,7 @@ public static class Ob
         /// @param workingDirectory The directory gsc runs in.
         /// @param arguments The full argument vector.
         /// @returns The exit code and the captured stdout/stderr.
-        private func RunGscWith(workingDirectory string, arguments[]string)(Exit int32, Output string, Error string) {
+        private func RunGscWith(workingDirectory string, arguments []string)(Exit int32, Output string, Error string) {
             let originalCwd = Directory.GetCurrentDirectory()
             Directory.SetCurrentDirectory(workingDirectory)
             using let outWriter = StringWriter()

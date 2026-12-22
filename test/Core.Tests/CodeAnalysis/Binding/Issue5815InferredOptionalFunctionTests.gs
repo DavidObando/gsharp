@@ -111,10 +111,11 @@ first.Value() * 10000 + second.Value(y: 3) * 100 + many.Value() * 10 + many.Valu
         let source = ImportedTypeSymbol.GetConstructed(closed, definition, ImmutableArray.Create[TypeSymbol](optional))
         let target = ImportedTypeSymbol.GetConstructed(closed, definition, ImmutableArray.Create[TypeSymbol](plain))
         Assert.False(
-            Conversion.Classify(
-                SequenceTypeSymbol.Get(NullableTypeSymbol.Get(source)),
-                SequenceTypeSymbol.Get(NullableTypeSymbol.Get(target))
-            )
+            Conversion
+                .Classify(
+                    SequenceTypeSymbol.Get(NullableTypeSymbol.Get(source)),
+                    SequenceTypeSymbol.Get(NullableTypeSymbol.Get(target))
+                )
                 .Exists
         )
     }
@@ -163,7 +164,7 @@ let alias = cast[IList[(int32) -> int32]](values)`)
         let plain = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
         let first = plain.WithParameters(ImmutableArray.Create(parameter7))
         let second = plain.WithParameters(ImmutableArray.Create(parameter9))
-        let Wrap = func (element TypeSymbol) TypeSymbol {
+        let Wrap = func(element TypeSymbol) TypeSymbol {
             return switch kind {
                 case "map": MapTypeSymbol.Get(TypeSymbol.Int32, element)
                 case "sequence": SequenceTypeSymbol.Get(element)
@@ -211,9 +212,9 @@ trace`)
     func Review4NeverConversionsPreserveGenericOverloads() {
         let parameter = ParameterSymbol("x", TypeSymbol.Int32)
         parameter.SetExplicitDefaultValue(7)
-        let optional = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32).WithParameters(
-            ImmutableArray.Create(parameter)
-        )
+        let optional = FunctionTypeSymbol
+            .Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
+            .WithParameters(ImmutableArray.Create(parameter))
         Assert.True(Conversion.Classify(TypeSymbol.Never, optional).IsImplicit)
         Assert.True(Conversion.Classify(TypeSymbol.Never, SliceTypeSymbol.Get(optional)).IsImplicit)
         let result = EmittedOracle.Evaluate(`import System
@@ -280,15 +281,11 @@ f()`)
         value.SetExplicitDefaultValue(7)
         let plain = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
         let optional = plain.WithParameters(ImmutableArray.Create(value))
-        let plainConsumer = FunctionTypeSymbol.Get(
-            ImmutableArray.Create[TypeSymbol](plain, TypeSymbol.Int32),
-            TypeSymbol.Int32
-        )
+        let plainConsumer = FunctionTypeSymbol
+            .Get(ImmutableArray.Create[TypeSymbol](plain, TypeSymbol.Int32), TypeSymbol.Int32)
             .WithParameters(ImmutableArray.Create(ParameterSymbol("callback", plain, refKind: RefKind.Ref), value))
-        let optionalConsumer = FunctionTypeSymbol.Get(
-            ImmutableArray.Create[TypeSymbol](optional, TypeSymbol.Int32),
-            TypeSymbol.Int32
-        )
+        let optionalConsumer = FunctionTypeSymbol
+            .Get(ImmutableArray.Create[TypeSymbol](optional, TypeSymbol.Int32), TypeSymbol.Int32)
             .WithParameters(ImmutableArray.Create(ParameterSymbol("callback", optional, refKind: RefKind.Ref), value))
         Assert.False(Conversion.Classify(optionalConsumer, plainConsumer).Exists)
         Assert.False(Conversion.Classify(plainConsumer, optionalConsumer).Exists)
@@ -607,12 +604,12 @@ class Issue5872SignedInt64BoundaryTests {
             let expression = prefix +
                 magnitude +
                 (
-                if prefix == "-(" {
-                    ")"
-                } else {
-                    ""
-                }
-            )
+                    if prefix == "-(" {
+                        ")"
+                    } else {
+                        ""
+                    }
+                )
             let tree = SyntaxTree.Parse("let value = " + expression)
             let diagnostic = Assert.Single(tree.Diagnostics)
             Assert.Equal("GS0004", diagnostic.Id)

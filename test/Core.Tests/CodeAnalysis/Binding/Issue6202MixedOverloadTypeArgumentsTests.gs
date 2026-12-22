@@ -145,7 +145,7 @@ func Constrained[T IDisposableLike](x T) T -> x
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func DescribeErrors(compilation Compilation)[]string -> compilation
+        private func DescribeErrors(compilation Compilation) []string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select((d Diagnostic) -> d.Id + " " + d.Message)

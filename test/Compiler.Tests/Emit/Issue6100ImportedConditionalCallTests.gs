@@ -59,19 +59,22 @@ namespace ConditionalNarrowing6100 {
             let enabled = symbol.Length != 0
             let nativeSource = "#nullable enable\n" +
                 (
-                if enabled {
-                    "#define " + symbol + "\n"
-                } else {
-                    ""
-                }
-            ) +
+                    if enabled {
+                        "#define " + symbol + "\n"
+                    } else {
+                        ""
+                    }
+                ) +
                 `using ConditionalNarrowing6100;
 public static class Consumer {
     public static int Effects;
     public static string MakeReady() { Effects++; return "ready"; }
     public static string Run() {
         string? value = ` +
-                initial.Replace("nil", "null") + ";\n" + call.Replace("nil", "null") + `;
+                initial.Replace("nil", "null") +
+                ";\n" +
+                call.Replace("nil", "null") +
+                `;
         return (value?.Length ?? -1).ToString() + ":" + Probe.Calls + ":" + Effects;
     }
 }`
@@ -152,12 +155,12 @@ Recorder.Trace += "O"; return Recorder.Trace; } }`,
             let expected = Encoding.UTF8.GetBytes(
                 ":" +
                     (
-                    if symbol.Length == 0 {
-                        "O"
-                    } else {
-                        enabledOutput
-                    }
-                )
+                        if symbol.Length == 0 {
+                            "O"
+                        } else {
+                            enabledOutput
+                        }
+                    )
             )
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = "import System.Linq.Expressions\n" +
@@ -230,10 +233,9 @@ shared class Consumer {
 }
 Consumer.Run()`
         if asyncCaller {
-            source = source.Replace("func Run()", "async func Run()").Replace(
-                "Consumer.Run()",
-                "Consumer.Run().GetAwaiter().GetResult()"
-            )
+            source = source
+                .Replace("func Run()", "async func Run()")
+                .Replace("Consumer.Run()", "Consumer.Run().GetAwaiter().GetResult()")
         }
         for enabled in[]bool{false, true} {
             using let references = ReferenceResolver.WithReferences(referencePaths)
@@ -332,7 +334,7 @@ shared class Consumer {
             let result = compilation.Emit(image)
             if !enabled {
                 let error = Assert.ThrowsAny[Exception](
-                    func () {
+                    func() {
                         fixture.CompileCSharp(nativeSource, "NativeConditionalOut6100", library)
                     }
                 )
@@ -441,7 +443,7 @@ return Recorder.Trace
     }
 
     shared {
-        private func Run(assembly Assembly)[]uint8 -> Encoding.UTF8.GetBytes(
+        private func Run(assembly Assembly) []uint8 -> Encoding.UTF8.GetBytes(
             cast[string](
                 assembly.GetTypes().Single((t Type) -> t.Name == "Consumer").GetMethod("Run")!!.Invoke(nil, nil)
             )

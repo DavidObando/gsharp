@@ -275,10 +275,9 @@ ps[0] = tmp`)
             Assert.True(result.HasError, "cell '$cell' bound without error — the write would silently drop")
             Assert.Contains(
                 result.Diagnostics,
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString().Contains(
-                    StructTemporaryMessageFragment,
-                    StringComparison.Ordinal
-                )
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d
+                    .ToString()
+                    .Contains(StructTemporaryMessageFragment, StringComparison.Ordinal)
             )
         }
     }

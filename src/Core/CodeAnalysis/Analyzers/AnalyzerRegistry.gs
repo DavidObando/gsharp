@@ -94,7 +94,7 @@ internal class AnalyzerRegistry {
         bucket Dictionary[TKind, List[AnalyzerActionEntry[TContext]]],
         owner GSharpDiagnosticAnalyzer,
         action(TContext) -> void,
-        kinds[]TKind
+        kinds []TKind
     ) {
         // Issue #4436: several Roslyn kinds can map to one G# kind (a type,
         // declaration and recursive pattern are all a G# TypePattern), so one

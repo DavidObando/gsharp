@@ -122,10 +122,8 @@ import System.Linq.Expressions
 let expression Expression[Func[int32, bool]] = (value int32) -> value is 1 or 2`)
         Assert.Contains(
             diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0473" && diagnostic.Message.Contains(
-                "general pattern 'is' expression",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0473" &&
+                diagnostic.Message.Contains("general pattern 'is' expression", StringComparison.Ordinal)
         )
     }
 

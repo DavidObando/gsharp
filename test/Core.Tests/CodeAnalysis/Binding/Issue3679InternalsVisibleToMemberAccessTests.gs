@@ -146,7 +146,7 @@ func Run() int32 {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]Issue3679InternalsVisibleToMemberAccessTests.DiagnosticInfo
+        Diagnostics []Issue3679InternalsVisibleToMemberAccessTests.DiagnosticInfo
     ) : IEquatable[Issue3679InternalsVisibleToMemberAccessTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -202,10 +202,10 @@ public class Bag
                 emit
                     .Diagnostics
                     .Select(
-                    (
-                        d GSharp.Core.CodeAnalysis.Diagnostic
-                    ) -> Issue3679InternalsVisibleToMemberAccessTests.DiagnosticInfo(d.Id, d.Message)
-                )
+                        (
+                            d GSharp.Core.CodeAnalysis.Diagnostic
+                        ) -> Issue3679InternalsVisibleToMemberAccessTests.DiagnosticInfo(d.Id, d.Message)
+                    )
                     .ToArray()
             )
         }
@@ -229,9 +229,8 @@ public class Bag
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

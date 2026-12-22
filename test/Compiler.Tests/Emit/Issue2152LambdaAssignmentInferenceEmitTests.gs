@@ -51,7 +51,7 @@ Console.WriteLine(total)`
     }
 
     shared {
-        private func CompileAndRun(source string, referencePaths[]?string = nil) string {
+        private func CompileAndRun(source string, referencePaths []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue2152_emit_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

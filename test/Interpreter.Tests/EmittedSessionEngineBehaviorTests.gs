@@ -33,7 +33,7 @@ class EmittedSessionEngineBehaviorTests {
 
     @Theory
     @MemberData("Scripts")
-    func CellsMatchPinnedGoldens(label string, submissions[]string, expected[]ExpectedCell) {
+    func CellsMatchPinnedGoldens(label string, submissions []string, expected []ExpectedCell) {
         Assert.Equal(submissions.Length, expected.Length)
         using let engine = EmittedSessionEngine(default(IReadOnlyList[string])){CaptureConsole = true}
         let mismatches = List[string]()

@@ -654,7 +654,7 @@ open class Issue5144RetentionTests {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func CreateSetAndAllWrappersWithoutDispose(paths[]string) List[WeakReference] {
+        private func CreateSetAndAllWrappersWithoutDispose(paths []string) List[WeakReference] {
             let resolver = HandleResolver(paths)
             let set = resolver.ImageSet!!
             let coreLib = set.FindModule("System.Private.CoreLib")!!
@@ -726,7 +726,7 @@ open class Issue5144RetentionTests {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func CreateCrossSetMapAndDrop(paths[]string) List[WeakReference] {
+        private func CreateCrossSetMapAndDrop(paths []string) List[WeakReference] {
             let resolver1 = HandleResolver(paths)
             let resolver2 = HandleResolver(paths)
             let set1 = resolver1.ImageSet!!
@@ -833,7 +833,7 @@ open class Issue5144RetentionTests {
             return (symbols, nodes)
         }
 
-        private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {
+        private func CollectUntilDead(references []WeakReference, maxAttempts int32) {
             for var attempt = 0; attempt < maxAttempts; attempt++ {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
                 GC.WaitForPendingFinalizers()
@@ -844,7 +844,7 @@ open class Issue5144RetentionTests {
             }
         }
 
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

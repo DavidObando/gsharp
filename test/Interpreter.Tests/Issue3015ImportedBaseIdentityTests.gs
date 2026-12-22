@@ -189,10 +189,8 @@ Console.WriteLine(value.GetType().FullName)`
             Assert.Equal(0, exit)
             let emittedTypeName = CollectibleAssembly.Inspect(
                 assemblyPath,
-                (assembly Assembly) -> Assert.Single(
-                    assembly.GetTypes(),
-                    (type Type) -> type.FullName == "Issue3015.CompilerDriver.Sentinel"
-                )
+                (assembly Assembly) -> Assert
+                    .Single(assembly.GetTypes(), (type Type) -> type.FullName == "Issue3015.CompilerDriver.Sentinel")
                     .FullName
             )
             Assert.Equal(emittedTypeName, oracleTypeName)
@@ -318,10 +316,8 @@ Console.WriteLine(instance.GetType().FullName)`
             let errors = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError).ToArray()
             Assert.True(
                 errors.Length == 0,
-                "evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "evaluation failed:\n" +
+                    string.Join("\n", errors.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString()))
             )
             return result.Output.ReplaceLineEndings(Environment.NewLine)
         }

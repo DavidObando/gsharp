@@ -135,13 +135,13 @@ internal class ConstructorBodyEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(cctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(cctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     /// Emits the package `<Program>` initializer for constants that require runtime storage.
@@ -185,13 +185,13 @@ internal class ConstructorBodyEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     /// ADR-0089 / issue #1030: builds the IL body for an interface
@@ -388,12 +388,12 @@ internal class ConstructorBodyEmitter {
         let initializersRunInPrimaryConstructor = structSym.ValueStructDefaultCtorIsZeroInitialization
         if !initializersRunInPrimaryConstructor &&
             TryEmitInitialization(
-            structSym,
-            false,
-            default(EntityHandle),
-            default(ImmutableArray[RefKind]),
-            out var planned
-        ) {
+                structSym,
+                false,
+                default(EntityHandle),
+                default(ImmutableArray[RefKind]),
+                out var planned
+            ) {
             return planned
         }
         // Synthesize a `this` parameter for the field-initializer receiver.
@@ -731,14 +731,14 @@ internal class ConstructorBodyEmitter {
             .emitCtx
             .Pdb
             ?.RecordMethod(
-            nextMethodDef,
-            emitter.SequencePoints,
-            MethodBodyPlanner.CollectLocalInfo(session.Locals),
-            MethodBodyPlanner.CollectLocalConstantInfo(session.ConstValues),
-            codeSize,
-            localsSignature,
-            declaration.SyntaxTree
-        )
+                nextMethodDef,
+                emitter.SequencePoints,
+                MethodBodyPlanner.CollectLocalInfo(session.Locals),
+                MethodBodyPlanner.CollectLocalConstantInfo(session.ConstValues),
+                codeSize,
+                localsSignature,
+                declaration.SyntaxTree
+            )
     }
 
     private func TryEmitInitialization(
@@ -774,12 +774,12 @@ internal class ConstructorBodyEmitter {
         for var i = 0; i < plan.Function.Parameters.Length; i++ {
             slots[plan.Function.Parameters[i]] = i +
                 (
-                if isStatic {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if isStatic {
+                        0
+                    } else {
+                        1
+                    }
+                )
         }
         let signature = session.BuildLocalsSignature()
         let emitter = session.CreateEmitter(
@@ -812,12 +812,12 @@ internal class ConstructorBodyEmitter {
                             .outer
                             .userTokens
                             .ResolveUserTypeToken(
-                            Invariant.Required(
-                                aggregate,
-                                "instance initialization has an aggregate owner",
-                                expression: "aggregate"
+                                Invariant.Required(
+                                    aggregate,
+                                    "instance initialization has an aggregate owner",
+                                    expression: "aggregate"
+                                )
                             )
-                        )
                     )
                 }
             }
@@ -892,11 +892,12 @@ internal class ConstructorBodyEmitter {
         il.Token(baseFinalizeToken)
         il.OpCode(ILOpCode.Endfinally)
         il.MarkLabel(finallyEnd)
-        Invariant.Required(
-            il.ControlFlowBuilder,
-            "the encoder for a constructor body with a protected region is created with a control-flow builder",
-            expression: "il.ControlFlowBuilder"
-        )
+        Invariant
+            .Required(
+                il.ControlFlowBuilder,
+                "the encoder for a constructor body with a protected region is created with a control-flow builder",
+                expression: "il.ControlFlowBuilder"
+            )
             .AddFinallyRegion(tryStart, finallyStart, finallyStart, finallyEnd)
         return this.AddCompletedMethodBody(il, emitter, localsSignature)
     }

@@ -113,23 +113,22 @@ internal class ImportedMemberRefFactory {
         fallbackSet ReferenceImageSet? = nil
     ) MetadataSymbolEmitter -> this.TryGetSymbolEmitter(fallbackSet) ??
         throw InvalidOperationException(
-        "Handle-backed symbol emission requires a ReferenceImageSet on EmitContext.References."
-    )
+            "Handle-backed symbol emission requires a ReferenceImageSet on EmitContext.References."
+        )
 
     /// Symbol-keyed `AssemblyRef` resolution from an (cref:AssemblyIdentity) (ADR-0209 PR 5).
-    internal func GetAssemblyReference(identity AssemblyIdentity) AssemblyReferenceHandle -> this.GetSymbolEmitter()
+    internal func GetAssemblyReference(identity AssemblyIdentity) AssemblyReferenceHandle -> this
+        .GetSymbolEmitter()
         .GetAssemblyReference(identity)
 
     /// Symbol-keyed `TypeRef` resolution from a (cref:MetadataTypeSymbol) (ADR-0209 PR 5).
-    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this.GetSymbolEmitter(
-        definition.Module.Set
-    )
+    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this
+        .GetSymbolEmitter(definition.Module.Set)
         .GetTypeReference(definition)
 
     /// Symbol-keyed parent token (`TypeRef` / `TypeDef` / `TypeSpec`) for a member reference (ADR-0209 PR 5).
-    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this.GetSymbolEmitter(
-        MetadataSymbolEmitter.TryGetOwnerImageSet(type)
-    )
+    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this
+        .GetSymbolEmitter(MetadataSymbolEmitter.TryGetOwnerImageSet(type))
         .GetTypeHandleForMember(type)
 
     /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataMethodSymbol) (including `.ctor`) (ADR-0209 PR 5).
@@ -137,7 +136,8 @@ internal class ImportedMemberRefFactory {
         method MetadataMethodSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodReference(method, containingType)
+        .GetSymbolEmitter(method.Owner.Module.Set)
+        .GetMethodReference(method, containingType)
 
     /// Symbol-keyed callable handle (`MemberRef` or `MethodSpec`) for a (cref:MetadataMethodSymbol) (ADR-0209 PR 5).
     internal func GetMethodEntityHandle(
@@ -145,14 +145,16 @@ internal class ImportedMemberRefFactory {
         containingType TypeSymbol? = nil,
         methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) EntityHandle -> this
-        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodEntityHandle(method, containingType, methodTypeArguments)
+        .GetSymbolEmitter(method.Owner.Module.Set)
+        .GetMethodEntityHandle(method, containingType, methodTypeArguments)
 
     /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataFieldSymbol) (ADR-0209 PR 5).
     internal func GetFieldReference(
         field MetadataFieldSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetSymbolEmitter(field.Owner.Module.Set).GetFieldReference(field, containingType)
+        .GetSymbolEmitter(field.Owner.Module.Set)
+        .GetFieldReference(field, containingType)
 
     /// Issue #4938: the token for an opcode that names a type's exact
     /// identity rather than a value's runtime type: the array-element opcodes
@@ -171,9 +173,8 @@ internal class ImportedMemberRefFactory {
         if element.TryGetPlatformUnderlying(out var platformElement) {
             return this.GetExactTypeToken(platformElement)
         }
-        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
-            element.UnwrapAnyNullability()
-        ) is MetadataFunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol ||
+            MetadataModifiers.Strip(element.UnwrapAnyNullability()) is MetadataFunctionPointerTypeSymbol {
             let sigBlob = BlobBuilder()
             this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -255,9 +256,8 @@ internal class ImportedMemberRefFactory {
         // (unmanaged[CC] () -> R)?` silently yielded nil and `x is …` false.
         // Only the opcodes that name a type's identity (array elements,
         // `typeof`) need the exact FNPTR type; they use GetExactTypeToken.
-        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
-            element
-        ) is MetadataFunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol ||
+            MetadataModifiers.Strip(element) is MetadataFunctionPointerTypeSymbol {
             return this.GetElementTypeToken(TypeSymbol.NInt)
         }
         if MetadataSymbolEmitter.IsHandleBackedImportedType(element) {
@@ -308,7 +308,8 @@ internal class ImportedMemberRefFactory {
         // class's own type parameters. Without this branch, boxing a
         // `(int32, T)` to `object` from inside a state-machine method
         // body throws GS9998 from the EnumSymbol/throw tail below.
-        if element is TupleTypeSymbol symbolicTuple && !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicTuple) &&
+        if element is TupleTypeSymbol symbolicTuple &&
+            !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicTuple) &&
             symbolicTuple.Arity >= 2 {
             return this.GetTupleTypeSpec(symbolicTuple)
         }
@@ -324,8 +325,9 @@ internal class ImportedMemberRefFactory {
         }
         if element is FunctionTypeSymbol fnElement &&
             (
-            !MetadataTypeSymbolQueries.HasLegacyClrType(fnElement) || TypeSymbol.RequiresSymbolicProjection(fnElement)
-        ) {
+                !MetadataTypeSymbolQueries.HasLegacyClrType(fnElement) ||
+                    TypeSymbol.RequiresSymbolicProjection(fnElement)
+            ) {
             // ADR-0087 §3 R6: an open-bearing function type
             // (e.g. `(T) -> U`) tokenises as a TypeSpec for the
             // reified `Func<...>` / `Action<...>` shape, with VAR/MVAR
@@ -446,10 +448,8 @@ internal class ImportedMemberRefFactory {
                 this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), type)
                 return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
             }
-            if !NullableLifting.RequiresSymbolicNullableGetValue(type) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                nullableUnderlying,
-                out var valueClr
-            ) &&
+            if !NullableLifting.RequiresSymbolicNullableGetValue(type) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(nullableUnderlying, out var valueClr) &&
                 valueClr.IsValueType {
                 // Issue #571: see GetElementTypeToken for rationale.
                 if !NullableLifting.TryConstructNullable(this.emitCtx.References, valueClr, out var nullableType) {
@@ -467,10 +467,8 @@ internal class ImportedMemberRefFactory {
         // (`Slot<!0>`) names VAR slots that have no binding in this scope, so
         // the emitted PE failed to load with BadImageFormatException the
         // moment the `typeof` ran.
-        if TryGetOpenGenericDefinition(type, out var definition) && this.TryGetUserTypeDef(
-            definition,
-            out var definitionHandle
-        ) {
+        if TryGetOpenGenericDefinition(type, out var definition) &&
+            this.TryGetUserTypeDef(definition, out var definitionHandle) {
             return definitionHandle
         }
         return this.GetExactTypeToken(type)
@@ -529,13 +527,13 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .Metadata
             .AddAssemblyReference(
-            name: this.emitCtx.Metadata.GetOrAddString(name.Name ?? string.Empty),
-            version: name.Version ?? Version(0, 0, 0, 0),
-            culture: default(StringHandle),
-            publicKeyOrToken: publicKeyOrTokenBlob,
-            flags: default(AssemblyFlags),
-            hashValue: default(BlobHandle)
-        )
+                name: this.emitCtx.Metadata.GetOrAddString(name.Name ?? string.Empty),
+                version: name.Version ?? Version(0, 0, 0, 0),
+                culture: default(StringHandle),
+                publicKeyOrToken: publicKeyOrTokenBlob,
+                flags: default(AssemblyFlags),
+                hashValue: default(BlobHandle)
+            )
         this.cache.AssemblyRefs[assembly] = handle
         return handle
     }
@@ -584,13 +582,13 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .Metadata
             .AddAssemblyReference(
-            name: this.emitCtx.Metadata.GetOrAddString(sysRuntimeName.Name ?? "System.Runtime"),
-            version: sysRuntimeName.Version ?? Version(0, 0, 0, 0),
-            culture: default(StringHandle),
-            publicKeyOrToken: publicKeyOrTokenBlob,
-            flags: default(AssemblyFlags),
-            hashValue: default(BlobHandle)
-        )
+                name: this.emitCtx.Metadata.GetOrAddString(sysRuntimeName.Name ?? "System.Runtime"),
+                version: sysRuntimeName.Version ?? Version(0, 0, 0, 0),
+                culture: default(StringHandle),
+                publicKeyOrToken: publicKeyOrTokenBlob,
+                flags: default(AssemblyFlags),
+                hashValue: default(BlobHandle)
+            )
         return this.cache.SystemRuntimeAssemblyRef
     }
 
@@ -639,10 +637,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .Metadata
             .AddTypeReference(
-            resolutionScope: resolutionScope,
-            namespace: namespace,
-            name: this.emitCtx.Metadata.GetOrAddString(type.Name)
-        )
+                resolutionScope: resolutionScope,
+                namespace: namespace,
+                name: this.emitCtx.Metadata.GetOrAddString(type.Name)
+            )
         this.cache.TypeRefs[type] = handle
         return handle
     }
@@ -719,10 +717,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(method.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(method.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.MethodRefs[method] = handle
         return handle
     }
@@ -786,9 +784,8 @@ internal class ImportedMemberRefFactory {
         // bypassed the cache entirely, producing duplicate MethodSpec rows when
         // the same generic method was referenced multiple times with the same
         // user-type generic args.
-        let hasSymbolArgs = !typeArgSymbols.IsDefaultOrEmpty && typeArgSymbols.Any(
-            (symbol TypeSymbol?) -> symbol != nil && TypeSymbol.RequiresSymbolicProjection(symbol)
-        )
+        let hasSymbolArgs = !typeArgSymbols.IsDefaultOrEmpty &&
+            typeArgSymbols.Any((symbol TypeSymbol?) -> symbol != nil && TypeSymbol.RequiresSymbolicProjection(symbol))
         if !hasSymbolArgs {
             if this.cache.MethodSpecs.TryGetValue(method, out var existing) {
                 return existing
@@ -939,10 +936,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(method.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(method.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.symbolicContainerMethodRefCache[cacheKey] = (true, handle)
         return true
     }
@@ -1001,10 +998,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.CtorRefs[ctor] = handle
         return handle
     }
@@ -1056,10 +1053,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.CtorRefsWithSymbolArgs[cacheKey] = handle
         return true
     }
@@ -1105,10 +1102,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.NullableOpenCtorMemberRefs[tpKey] = handle
         return handle
     }
@@ -1145,10 +1142,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.NullableUserEnumCtorMemberRefs[enumKey] = handle
         return handle
     }
@@ -1196,10 +1193,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.NullableUserStructCtorMemberRefs[underlyingKey] = handle
         return handle
     }
@@ -1220,7 +1217,8 @@ internal class ImportedMemberRefFactory {
     /// struct-constrained type parameter.
     /// @returns The `get_Value()` MemberRef.
     internal func GetNullableGetValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+        if nullableOfUserVt == nil ||
+            !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
             !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetValueMemberRefForUserValueType requires Nullable<symbolic value type>."
@@ -1243,10 +1241,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("get_Value"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("get_Value"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.NullableUserValueTypeGetValueMemberRefs[underlyingKey] = handle
         return handle
     }
@@ -1265,7 +1263,8 @@ internal class ImportedMemberRefFactory {
     /// @param nullableOfUserVt A `Nullable<T>` over a user value type (enum or value struct).
     /// @returns The `get_HasValue()` MemberRef.
     internal func GetNullableGetHasValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+        if nullableOfUserVt == nil ||
+            !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
             !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetHasValueMemberRefForUserValueType requires Nullable<symbolic value type>."
@@ -1288,10 +1287,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("get_HasValue"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("get_HasValue"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.NullableUserValueTypeGetHasValueMemberRefs[underlyingKey] = handle
         return handle
     }
@@ -1308,10 +1307,12 @@ internal class ImportedMemberRefFactory {
         let parent = this.GetTypeHandleForMember(declaring)
         // Use the open field's FieldType so it encodes as !N when applicable.
         let openField = if declaring.IsConstructedGenericType {
-            declaring.GetGenericTypeDefinition().GetField(
-                field.Name,
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-            ) ??
+            declaring
+                .GetGenericTypeDefinition()
+                .GetField(
+                    field.Name,
+                    BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+                ) ??
                 field
         } else {
             field
@@ -1322,10 +1323,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(field.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(field.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         this.cache.FieldRefs[field] = handle
         return handle
     }
@@ -1344,8 +1345,8 @@ internal class ImportedMemberRefFactory {
             BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
         ) ??
             throw InvalidOperationException(
-            "Open generic type '${openDefinition.FullName}' has no field '${field.Name}'."
-        )
+                "Open generic type '${openDefinition.FullName}' has no field '${field.Name}'."
+            )
         let symbolicView = ImportedTypeSymbol.GetConstructed(openDefinition, openDefinition, typeArguments)
         let parentBlob = BlobBuilder()
         this.signatures.EncodeTypeSymbol(BlobEncoder(parentBlob).TypeSpecificationSignature(), symbolicView)
@@ -1356,10 +1357,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent,
-            this.emitCtx.Metadata.GetOrAddString(field.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent,
+                this.emitCtx.Metadata.GetOrAddString(field.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #649: Gets a MemberRef for a field on a constructed generic type without
@@ -1383,10 +1384,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(fieldName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(fieldName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return handle
     }
 
@@ -1423,10 +1424,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return handle
     }
 
@@ -1511,10 +1512,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(fieldName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(fieldName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #649: Gets a MemberRef for a tuple constructor when the tuple's
@@ -1553,10 +1554,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #1481: builds a `TypeSpec` encoding
@@ -1572,11 +1573,9 @@ internal class ImportedMemberRefFactory {
     private func GetMapTypeSpec(mapType MapTypeSymbol) EntityHandle {
         let dictionaryOpen = typeof(System.Collections.Generic.Dictionary[_, _])
         let sigBlob = BlobBuilder()
-        let genInst = BlobEncoder(sigBlob).TypeSpecificationSignature().GenericInstantiation(
-            this.GetTypeReference(dictionaryOpen),
-            genericArgumentCount: 2,
-            isValueType: false
-        )
+        let genInst = BlobEncoder(sigBlob)
+            .TypeSpecificationSignature()
+            .GenericInstantiation(this.GetTypeReference(dictionaryOpen), genericArgumentCount: 2, isValueType: false)
         this.signatures.EncodeTypeSymbol(genInst.AddArgument(), mapType.KeyType)
         this.signatures.EncodeTypeSymbol(genInst.AddArgument(), mapType.ValueType)
         return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -1599,10 +1598,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #1481: gets a MemberRef for
@@ -1627,10 +1626,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("set_Item"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("set_Item"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #3301: gets a MemberRef for
@@ -1656,10 +1655,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("TryGetValue"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("TryGetValue"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #3301: gets a MemberRef for `Dictionary`2::Remove(!0)`
@@ -1672,19 +1671,21 @@ internal class ImportedMemberRefFactory {
     internal func GetMapRemoveReference(mapType MapTypeSymbol) MemberReferenceHandle {
         let parent = this.GetMapTypeSpec(mapType)
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            returnType: (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            parameters: (ps ParametersEncoder) -> ps.AddParameter().Type().GenericTypeParameter(0)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                returnType: (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                parameters: (ps ParametersEncoder) -> ps.AddParameter().Type().GenericTypeParameter(0)
+            )
         return this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("Remove"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("Remove"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #3301: gets a MemberRef for `Dictionary`2::get_Count()`
@@ -1706,10 +1707,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString("get_Count"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString("get_Count"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     internal func GetRectangularArrayTypeSpec(arrayType RectangularArrayTypeSymbol) TypeSpecificationHandle ->
@@ -1748,12 +1749,12 @@ internal class ImportedMemberRefFactory {
         } else {
             let parameterCount = rank +
                 (
-                if name == "Set" {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if name == "Set" {
+                        1
+                    } else {
+                        0
+                    }
+                )
             signature.Parameters(
                 parameterCount,
                 returnType: (r ReturnTypeEncoder) -> {
@@ -1777,10 +1778,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent,
-            this.emitCtx.Metadata.GetOrAddString(name),
-            this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent,
+                this.emitCtx.Metadata.GetOrAddString(name),
+                this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     // ADR-0087 §3 R6: cache reified delegate metadata by function shape and
@@ -1853,10 +1854,10 @@ internal class ImportedMemberRefFactory {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// ADR-0087 §3 R6: returns the MemberRef handle for the reified
@@ -1887,10 +1888,10 @@ internal class ImportedMemberRefFactory {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.functionDelegateCtorRefCache[cacheKey] = handle
         return handle
@@ -1943,10 +1944,10 @@ internal class ImportedMemberRefFactory {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.functionDelegateInvokeRefCache[cacheKey] = handle
         return handle
@@ -2461,11 +2462,11 @@ internal class ImportedMemberRefFactory {
                     for current in userType.GetHierarchy() {
                         if current.ImportedBaseType != nil &&
                             TryNormalizeToSymbolicContainer(
-                            current.ImportedBaseType,
-                            out openDefinition,
-                            out typeArguments,
-                            references
-                        ) {
+                                current.ImportedBaseType,
+                                out openDefinition,
+                                out typeArguments,
+                                references
+                            ) {
                             return true
                         }
                     }
@@ -2500,9 +2501,8 @@ internal class ImportedMemberRefFactory {
                     return true
                 }
                 case map_ is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(map_) ||
-                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) || TypeSymbol.RequiresSymbolicProjection(
-                    map_.ValueType
-                ) {
+                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) ||
+                    TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
                     openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(map_, out var mapClr) &&
                         mapClr.IsGenericType {
                         mapClr.GetGenericTypeDefinition()
@@ -2513,9 +2513,8 @@ internal class ImportedMemberRefFactory {
                     return true
                 }
                 default {
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetStatedNullableUnderlying(
-                        out var nullableUnderlying
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                         if NullableLifting.RequiresSymbolicNullableGetValue(containingTypeSymbol) {
                             openDefinition = typeof(System.Nullable[_])
                             typeArguments = ImmutableArray.Create[TypeSymbol](nullableUnderlying)
@@ -2530,9 +2529,8 @@ internal class ImportedMemberRefFactory {
                             )
                         }
                     }
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetPlatformUnderlying(
-                        out var platformUnderlying
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetPlatformUnderlying(out var platformUnderlying) {
                         return TryNormalizeToSymbolicContainer(
                             platformUnderlying,
                             out openDefinition,
@@ -2540,9 +2538,8 @@ internal class ImportedMemberRefFactory {
                             references
                         )
                     }
-                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetNullabilityAnnotationBase(
-                        out var annotatedBase
-                    ) {
+                    if containingTypeSymbol != nil &&
+                        containingTypeSymbol.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                         return TryNormalizeToSymbolicContainer(
                             annotatedBase,
                             out openDefinition,

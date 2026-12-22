@@ -37,7 +37,7 @@ func Check() {
         Assert.Equal([]string{"GS0155 int32", "GS0155 string", "GS0155 int32", "GS0155 int32"}, errors)
     }
 
-    private func RuntimeRefArgs()[]string -> HostRuntime.Assemblies().Select((path string) -> "/r:" + path).ToArray()
+    private func RuntimeRefArgs() []string -> HostRuntime.Assemblies().Select((path string) -> "/r:" + path).ToArray()
 
     private func ErrorPattern() Regex -> Regex(`Rejected6405_[^\(]+\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
 

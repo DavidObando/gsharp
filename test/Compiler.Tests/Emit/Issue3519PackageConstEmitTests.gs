@@ -352,9 +352,10 @@ const Platform ` + "$type" + ` = 42`))
         Assert.False(result.Success)
         Assert.Equal(
             "GS0538",
-            Assert.Single(
-                result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
-            )
+            Assert
+                .Single(
+                    result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+                )
                 .Id
         )
         Assert.DoesNotContain(
@@ -371,9 +372,10 @@ const PlatformValue int64 = nint(4294967297L)`)
         Assert.False(result.Success)
         Assert.Equal(
             "GS0538",
-            Assert.Single(
-                result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
-            )
+            Assert
+                .Single(
+                    result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+                )
                 .Id
         )
         Assert.DoesNotContain(
@@ -398,9 +400,10 @@ const PlatformValue int64 = nint(4294967297L)`)
         Assert.False(result.Success)
         Assert.Equal(
             "GS0376",
-            Assert.Single(
-                result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
-            )
+            Assert
+                .Single(
+                    result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+                )
                 .Id
         )
         Assert.DoesNotContain(
@@ -508,7 +511,7 @@ interface IConstants {
         private func CompileTarget(
             references IReadOnlyList[string],
             library bool,
-            sources[](FileName string, Source string)
+            sources [](FileName string, Source string)
         ) Issue3519PackageConstEmitTests
             .CompiledProgram {
             let directory = Path.Combine(AppContext.BaseDirectory, "issue3519-" + Guid.NewGuid().ToString("N"))
@@ -548,9 +551,9 @@ interface IConstants {
                 "Issue3519.ExplicitEnums." + Guid.NewGuid().ToString("N") + ".dll"
             )
             let trustedPlatformAssemblies = Assert.IsType[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
-            let references = trustedPlatformAssemblies.Split(Path.PathSeparator).Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            )
+            let references = trustedPlatformAssemblies
+                .Split(Path.PathSeparator)
+                .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "Issue3519.ExplicitEnums",
                 []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`namespace Issue3519.ExplicitEnums;

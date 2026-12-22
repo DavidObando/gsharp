@@ -308,13 +308,14 @@ namespace Repro
         private const DriverThrewResult int32 = 3
 
         private func Translate(sources ...(Path string, Source string)) IReadOnlyDictionary[string, string] {
-            let trees = sources.Select(
-                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                    source.Source,
-                    CSharpParseOptions(LanguageVersion.Latest),
-                    path: source.Path
+            let trees = sources
+                .Select(
+                    (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                        source.Source,
+                        CSharpParseOptions(LanguageVersion.Latest),
+                        path: source.Path
+                    )
                 )
-            )
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 "Repro",
@@ -387,10 +388,8 @@ Translated G#:
                 let emitted = driverCompilation.Emit(driverPath)
                 Assert.True(
                     emitted.Success,
-                    "The C# driver must compile against the gsc-emitted assembly. Diagnostics:\n" + string.Join(
-                        Environment.NewLine,
-                        emitted.Diagnostics
-                    )
+                    "The C# driver must compile against the gsc-emitted assembly. Diagnostics:\n" +
+                        string.Join(Environment.NewLine, emitted.Diagnostics)
                 )
                 let driver = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(driverPath)))
                 let result object? = driver.GetType("Repro.Driver")!!.GetMethod("Run")!!.Invoke(nil, nil)

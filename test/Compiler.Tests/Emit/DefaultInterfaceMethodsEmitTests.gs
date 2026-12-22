@@ -236,7 +236,7 @@ stderr:
             return outPath
         }
 
-        private func CompileExpectingErrors(source string)[]string {
+        private func CompileExpectingErrors(source string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_dim_err_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

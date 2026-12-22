@@ -204,13 +204,11 @@ derived:write`.ReplaceLineEndings(Environment.NewLine) + Environment.NewLine, Ru
         let contracts = loaded2525[0]
         let derivedType = contracts.GetType("Issue2525.Contracts.IDerived", throwOnError: true)!!
         let baseType = contracts.GetType("Issue2525.Contracts.IBase", throwOnError: true)!!
-        let derivedProperty = derivedType.GetProperties(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )
+        let derivedProperty = derivedType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single()
-        let baseProperty = baseType.GetProperties(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )
+        let baseProperty = baseType
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single()
         Assert.NotEqual(baseProperty.MetadataToken, derivedProperty.MetadataToken)
         let emitted = loaded2525[1]
@@ -899,9 +897,8 @@ namespace Issue2525.Contracts
             outputKind OutputKind,
             additionalReferences ...string
         ) CSharpCompilation {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .Concat(additionalReferences.Select((path string) -> MetadataReference.CreateFromFile(path)))
             return CSharpCompilation.Create(
                 assemblyName,
@@ -1025,7 +1022,7 @@ stderr:
             return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
-        private func GetAspNetReferences()[]string {
+        private func GetAspNetReferences() []string {
             let coreDirectory string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let sharedDirectory string? = Directory.GetParent(coreDirectory!!)?.Parent?.FullName
             let aspNetRoot string? = if sharedDirectory == nil {

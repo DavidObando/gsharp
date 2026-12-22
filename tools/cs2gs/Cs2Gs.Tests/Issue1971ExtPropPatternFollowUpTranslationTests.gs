@@ -266,10 +266,8 @@ namespace Corpus.Issue1971
 `)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "'B'",
-                StringComparison.Ordinal
-            ) &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("'B'", StringComparison.Ordinal) &&
                 d.Message!!.Contains("'A'", StringComparison.Ordinal)
         )
         let rendered = GSharpPrinter.Print(unit)
@@ -315,10 +313,8 @@ namespace Corpus.Issue1971
 `)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "'B'",
-                StringComparison.Ordinal
-            ) &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("'B'", StringComparison.Ordinal) &&
                 d.Message!!.Contains("'A'", StringComparison.Ordinal)
         )
         let rendered = GSharpPrinter.Print(unit)
@@ -387,10 +383,8 @@ namespace Corpus.Issue1971
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Source.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -417,10 +411,8 @@ Printed:
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Source.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

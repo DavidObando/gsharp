@@ -75,10 +75,8 @@ public static class Program
         Assert.Contains("override func Equals", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected the default --via-sdk compile to accept implicit Object overrides. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the default --via-sdk compile to accept implicit Object overrides. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

@@ -18,7 +18,7 @@ import System.Threading.Tasks
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
-    internal init(bytes[]uint8, path string?, isSearched bool, isRawMetadata bool = false) {
+    internal init(bytes []uint8, path string?, isSearched bool, isRawMetadata bool = false) {
         Bytes = bytes
         Path = path
         IsSearched = isSearched
@@ -26,7 +26,7 @@ internal class ReferenceImage {
     }
 
     /// Gets the image bytes.
-    internal prop Bytes[]uint8
+    internal prop Bytes []uint8
 
     /// Gets the path that the image was read from, or `null`.
     internal prop Path string?
@@ -304,11 +304,8 @@ internal class ReferenceImageSet {
     internal func IsWellKnown(module MetadataModule, handle TypeDefinitionHandle, special SpecialType) bool {
         let known = WellKnown.Get(special)
         if WellKnownTypes.RequiresCoreLibrary(special) {
-            return module.IsCoreLibrary && string.Equals(
-                module.GetFullName(handle),
-                known.FullName,
-                StringComparison.Ordinal
-            )
+            return module.IsCoreLibrary &&
+                string.Equals(module.GetFullName(handle), known.FullName, StringComparison.Ordinal)
         }
         return known.Module != nil && object.ReferenceEquals(known.Module, module) && known.Handle == handle
     }
@@ -955,10 +952,9 @@ internal class ReferenceImageSet {
                 HashSet[string](StringComparer.Ordinal)
             )
             let outerModule = outer?.Module
-            if outer != nil && outerModule != nil && outerModule.TryGetDefinition(
-                outer.FullName + fullName.Substring(separator),
-                out var nested
-            ) {
+            if outer != nil &&
+                outerModule != nil &&
+                outerModule.TryGetDefinition(outer.FullName + fullName.Substring(separator), out var nested) {
                 return ResolvedTypeReference(outerModule, nested)
             }
         }
@@ -1081,11 +1077,8 @@ internal class MissingTypeKey : IEquatable[MissingTypeKey] {
 
     internal prop FullName string
 
-    func Equals(other MissingTypeKey?) bool -> other != nil && string.Equals(
-        FullName,
-        other.FullName,
-        StringComparison.Ordinal
-    ) &&
+    func Equals(other MissingTypeKey?) bool -> other != nil &&
+        string.Equals(FullName, other.FullName, StringComparison.Ordinal) &&
         object.Equals(Identity, other.Identity)
 
     override func Equals(obj object?) bool -> obj is MissingTypeKey other && Equals(other)

@@ -4177,20 +4177,17 @@ Console.WriteLine(head[0] + len)
     }
 
     shared {
-        private func EmitAndReadFieldNames(sources[]string) List[string] {
-            let trees = sources.Select(
-                (s string, idx int32) -> SyntaxTree.Parse(SourceText.From(s, "TopLevel${idx}.gs"))
-            )
+        private func EmitAndReadFieldNames(sources []string) List[string] {
+            let trees = sources
+                .Select((s string, idx int32) -> SyntaxTree.Parse(SourceText.From(s, "TopLevel${idx}.gs")))
                 .ToArray()
             using let peStream = MemoryStream()
             let compilation = Compilation(trees)
             let emitResult = compilation.Emit(peStream)
             Assert.True(
                 emitResult.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    emitResult.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             using let peReader = PEReader(peStream, PEStreamOptions.LeaveOpen)

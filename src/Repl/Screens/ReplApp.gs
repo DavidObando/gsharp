@@ -573,7 +573,10 @@ public open class ReplApp : Column {
     private func EvaluationCompleted(cell Cell) {
         worker = nil
         busyFrame = 0
-        message = cell.HasError ? "cell " + cell.Index.ToString() + " failed" : "cell " + cell.Index.ToString() +
+        message = cell.HasError ? "cell " +
+            cell.Index.ToString() +
+            " failed" : "cell " +
+            cell.Index.ToString() +
             " complete"
         RebuildSessionViews()
         if editor.Text != "" || pendingAnalysis != nil {

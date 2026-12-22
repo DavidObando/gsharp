@@ -287,9 +287,9 @@ class ParameterSymbol : LocalVariableSymbol {
     ) &&
         GetEffectiveRefScope() == other.GetEffectiveRefScope() &&
         (
-        (!TypeSymbol.IsByRefLike(Type) && !TypeSymbol.IsByRefLike(other.Type)) ||
-            GetEffectiveValueScope() == other.GetEffectiveValueScope()
-    )
+            (!TypeSymbol.IsByRefLike(Type) && !TypeSymbol.IsByRefLike(other.Type)) ||
+                GetEffectiveValueScope() == other.GetEffectiveValueScope()
+        )
 
     shared {
         /// Re-points parameter symbols at the matching parameter syntax nodes in a re-parsed tree (#5904).

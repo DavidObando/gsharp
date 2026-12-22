@@ -145,8 +145,8 @@ open class IncrementalSemanticModelTests {
         Assert.NotEmpty(reads)
         let repeated = reads
             .Where(
-            (pair KeyValuePair[string, int64]) -> !IsTypeReadKey(pair.Key) && pair.Value > MaxUseSiteReadsPerMember
-        )
+                (pair KeyValuePair[string, int64]) -> !IsTypeReadKey(pair.Key) && pair.Value > MaxUseSiteReadsPerMember
+            )
             .Select((pair KeyValuePair[string, int64]) -> "${pair.Key} x${pair.Value}")
             .ToList()
         Assert.True(repeated.Count == 0, "Use-site attributes read once per use:\n" + string.Join("\n", repeated))

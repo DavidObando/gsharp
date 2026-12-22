@@ -115,13 +115,14 @@ internal class InterfaceImplEmitter {
                     .GetMethodEntityHandle(property.ExternalOverriddenSetter!!, property.ExternalOverrideContainingType)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, accessors.Setter!!, declaration)
             }
-            if property.OverriddenProperty is {} overriddenProperty && DeclarationBinder.IsCovariantPropertyOverride(
-                overriddenProperty,
-                property.Type,
-                property.HasGetter,
-                property.HasSetter,
-                property.ReturnRefKind
-            ) &&
+            if property.OverriddenProperty is {} overriddenProperty &&
+                DeclarationBinder.IsCovariantPropertyOverride(
+                    overriddenProperty,
+                    property.Type,
+                    property.HasGetter,
+                    property.HasSetter,
+                    property.ReturnRefKind
+                ) &&
                 (accessors.Getter != nil) {
                 let declaration = this.ResolveSourcePropertyGetterToken(structSymbol, overriddenProperty)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, accessors.Getter!!, declaration)
@@ -137,9 +138,9 @@ internal class InterfaceImplEmitter {
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(
-                    eventSymbol.ExternalOverriddenAddMethod!!,
-                    eventSymbol.ExternalOverrideContainingType
-                )
+                        eventSymbol.ExternalOverriddenAddMethod!!,
+                        eventSymbol.ExternalOverrideContainingType
+                    )
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, accessors.Add, declaration)
             }
             if eventSymbol.ExternalOverriddenRemoveMethod != nil {
@@ -147,9 +148,9 @@ internal class InterfaceImplEmitter {
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(
-                    eventSymbol.ExternalOverriddenRemoveMethod!!,
-                    eventSymbol.ExternalOverrideContainingType
-                )
+                        eventSymbol.ExternalOverriddenRemoveMethod!!,
+                        eventSymbol.ExternalOverrideContainingType
+                    )
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, accessors.Remove, declaration)
             }
             if eventSymbol.ExternalOverriddenRaiseMethod != nil && (accessors.Raise != nil) {
@@ -157,9 +158,9 @@ internal class InterfaceImplEmitter {
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(
-                    eventSymbol.ExternalOverriddenRaiseMethod!!,
-                    eventSymbol.ExternalOverrideContainingType
-                )
+                        eventSymbol.ExternalOverriddenRaiseMethod!!,
+                        eventSymbol.ExternalOverrideContainingType
+                    )
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, accessors.Raise!!, declaration)
             }
         }
@@ -173,10 +174,10 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            method,
-            this.outer.wellKnown.GetPreserveBaseOverridesAttributeCtorRef(),
-            this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                method,
+                this.outer.wellKnown.GetPreserveBaseOverridesAttributeCtorRef(),
+                this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     private func ResolveSourcePropertyGetterToken(structSymbol StructSymbol, property PropertySymbol) EntityHandle {
@@ -195,13 +196,13 @@ internal class InterfaceImplEmitter {
             .outer
             .userTokens
             .ResolveUserPropertyAccessorToken(
-            containingType ??
-                throw InvalidOperationException(
-                "The declaring type for overridden property '${property.Name}' was not found."
-            ),
-            property,
-            wantSetter: false
-        )
+                containingType ??
+                    throw InvalidOperationException(
+                        "The declaring type for overridden property '${property.Name}' was not found."
+                    ),
+                property,
+                wantSetter: false
+            )
     }
 
     /// Issue #985 / #2010: emit MethodImpl rows for covariant-return interface
@@ -245,14 +246,14 @@ internal class InterfaceImplEmitter {
                 (method.ExplicitInterfaceSlotContainingType ?? method.ExplicitInterfaceClauseTarget) is {} mdTarget &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfaceMethodSlot(
-                mdTarget,
-                method,
-                method.Name,
-                isStatic: method.IsStatic,
-                out var mdSlot,
-                out var mdOwner,
-                this.emitCtx.ImportContext
-            ) {
+                    mdTarget,
+                    method,
+                    method.Name,
+                    isStatic: method.IsStatic,
+                    out var mdSlot,
+                    out var mdOwner,
+                    this.emitCtx.ImportContext
+                ) {
                 let slotRef = this.outer.memberRefs.GetMethodEntityHandle(mdSlot, mdOwner)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implHandle, slotRef)
             }
@@ -342,14 +343,14 @@ internal class InterfaceImplEmitter {
                 (prop.ExplicitInterfaceSlotContainingType ?? prop.ExplicitInterfaceClauseTarget) is {} mdPropTarget &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdPropTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
-                mdPropTarget,
-                prop,
-                prop.Name,
-                isStatic: prop.IsStatic,
-                out var mdPropSlot,
-                out var mdPropOwner,
-                this.emitCtx.ImportContext
-            ) {
+                    mdPropTarget,
+                    prop,
+                    prop.Name,
+                    isStatic: prop.IsStatic,
+                    out var mdPropSlot,
+                    out var mdPropOwner,
+                    this.emitCtx.ImportContext
+                ) {
                 if !mdPropSlot.Getter.IsNil && (implAccessors.Getter != nil) {
                     let getterMethod = mdPropSlot.Owner.Module.GetMethodSymbol(mdPropSlot.Getter)
                     let declaration = this.outer.memberRefs.GetMethodEntityHandle(getterMethod, mdPropOwner)
@@ -482,14 +483,14 @@ internal class InterfaceImplEmitter {
                 (ev.ExplicitInterfaceSlotContainingType ?? ev.ExplicitInterfaceClauseTarget) is {} mdEvTarget &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdEvTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
-                mdEvTarget,
-                ev,
-                ev.Name,
-                isStatic: ev.IsStatic,
-                out var mdEvSlot,
-                out var mdEvOwner,
-                this.emitCtx.ImportContext
-            ) {
+                    mdEvTarget,
+                    ev,
+                    ev.Name,
+                    isStatic: ev.IsStatic,
+                    out var mdEvSlot,
+                    out var mdEvOwner,
+                    this.emitCtx.ImportContext
+                ) {
                 if !mdEvSlot.Adder.IsNil {
                     let adderMethod = mdEvSlot.Owner.Module.GetMethodSymbol(mdEvSlot.Adder)
                     let declaration = this.outer.memberRefs.GetMethodEntityHandle(adderMethod, mdEvOwner)
@@ -605,18 +606,18 @@ internal class InterfaceImplEmitter {
             for slotEvent in defIface.Events {
                 if IsExplicitlyImplemented(structSymbol, slotEvent) ||
                     !TryFindImplicitEvent(
-                    structSymbol,
-                    iface,
-                    slotEvent,
-                    sourceOrigin,
-                    out var ev,
-                    out var declaringType
-                ) ||
+                        structSymbol,
+                        iface,
+                        slotEvent,
+                        sourceOrigin,
+                        out var ev,
+                        out var declaringType
+                    ) ||
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) &&
-                        ev.IsFieldLike &&
-                        !(sourceOrigin != nil && ev.IsOverride)
-                ) ||
+                        object.ReferenceEquals(declaringType, structSymbol) &&
+                            ev.IsFieldLike &&
+                            !(sourceOrigin != nil && ev.IsOverride)
+                    ) ||
                     !this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
                     continue
                 }
@@ -676,12 +677,10 @@ internal class InterfaceImplEmitter {
             }
         }
         let emittedClrSlots = List[(Owner TypeSymbol, Slot MethodInfo)]()
-        let TryEmitClrEventSlot = func (owner TypeSymbol, slot MethodInfo) bool {
+        let TryEmitClrEventSlot = func(owner TypeSymbol, slot MethodInfo) bool {
             for existing in emittedClrSlots {
-                if DeclarationBinder.ExactInterfaceTypeMatches(existing.Owner, owner) && DeclarationBinder.SameClrSlot(
-                    existing.Slot,
-                    slot
-                ) {
+                if DeclarationBinder.ExactInterfaceTypeMatches(existing.Owner, owner) &&
+                    DeclarationBinder.SameClrSlot(existing.Slot, slot) {
                     return false
                 }
             }
@@ -691,9 +690,9 @@ internal class InterfaceImplEmitter {
         let emittedMetadataSlots = HashSet[(TypeSymbol, MetadataMethodSymbol)]()
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
             let declaredInterface = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(ifaceSymbol)
-            if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
-                ifaceSymbol
-            ) {
+            if declaredInterface == nil &&
+                ifaceSymbol != nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSymbol) {
                 for entry in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(ifaceSymbol) {
                     if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out var mdArgs) ||
                         !mdIfaceDef.Kinds.IsInterface {
@@ -786,26 +785,24 @@ internal class InterfaceImplEmitter {
                         structSymbol.BaseClass,
                         containingType
                     )
-                    let reimplementsClr = sourceOrigin != nil || DeclarationBinder.BaseImplementsClrInterface(
-                        structSymbol,
-                        containingType
-                    )
+                    let reimplementsClr = sourceOrigin != nil ||
+                        DeclarationBinder.BaseImplementsClrInterface(structSymbol, containingType)
                     if IsImportedSlotExplicitlyImplemented(structSymbol, slotEvent) ||
                         !TryFindImplicitEvent(
-                        structSymbol,
-                        slotEvent.Name,
-                        slotType,
-                        containingType,
-                        sourceOrigin,
-                        reimplementsClr,
-                        out var ev,
-                        out var declaringType
-                    ) ||
+                            structSymbol,
+                            slotEvent.Name,
+                            slotType,
+                            containingType,
+                            sourceOrigin,
+                            reimplementsClr,
+                            out var ev,
+                            out var declaringType
+                        ) ||
                         (
-                        object.ReferenceEquals(declaringType, structSymbol) &&
-                            ev.IsFieldLike &&
-                            !(reimplementsClr && ev.IsOverride)
-                    ) ||
+                            object.ReferenceEquals(declaringType, structSymbol) &&
+                                ev.IsFieldLike &&
+                                !(reimplementsClr && ev.IsOverride)
+                        ) ||
                         !this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
                         continue
                     }
@@ -845,10 +842,8 @@ internal class InterfaceImplEmitter {
     internal func PlanImportedAccessorBridges(structSymbol StructSymbol, firstMethodRow int32) int32 {
         let bridges = List[ImportedAccessorBridge]()
         for selection in structSymbol.ImportedInterfaceAccessors {
-            if selection.Accessor.IsVirtual || DeclarationBinder.SourceBaseImplementsInterface(
-                structSymbol.BaseClass,
-                selection.Interface
-            ) {
+            if selection.Accessor.IsVirtual ||
+                DeclarationBinder.SourceBaseImplementsInterface(structSymbol.BaseClass, selection.Interface) {
                 continue
             }
             let handle = MetadataTokens.MethodDefinitionHandle(firstMethodRow + bridges.Count)
@@ -884,18 +879,18 @@ internal class InterfaceImplEmitter {
                 .outer
                 .userTokens
                 .ResolveUserInterfaceInstanceMethodToken(
-                bridge.Interface,
-                Invariant.Required(slot, "a selected interface accessor has its slot symbol", expression: "slot")
-            )
+                    bridge.Interface,
+                    Invariant.Required(slot, "a selected interface accessor has its slot symbol", expression: "slot")
+                )
             var bodyOffset = -1
             let parameterCount = bridge.Property.Parameters.Length +
                 (
-                if bridge.IsSetter {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if bridge.IsSetter {
+                        1
+                    } else {
+                        0
+                    }
+                )
             if !this.emitCtx.MetadataOnly {
                 let il = InstructionEncoder(BlobBuilder())
                 for var i = 0; i <= parameterCount; i++ {
@@ -925,18 +920,18 @@ internal class InterfaceImplEmitter {
                         .outer
                         .signatures
                         .EncodeReturnSymbol(
-                        returnType,
-                        if bridge.IsSetter {
-                            TypeSymbol.Void
-                        } else {
-                            propertyType
-                        },
-                        if bridge.IsSetter {
-                            RefKind.None
-                        } else {
-                            bridge.Property.ReturnRefKind
-                        }
-                    )
+                            returnType,
+                            if bridge.IsSetter {
+                                TypeSymbol.Void
+                            } else {
+                                propertyType
+                            },
+                            if bridge.IsSetter {
+                                RefKind.None
+                            } else {
+                                bridge.Property.ReturnRefKind
+                            }
+                        )
                 },
                 (parameters ParametersEncoder) -> {
                     for parameter in bridge.Property.Parameters {
@@ -947,9 +942,9 @@ internal class InterfaceImplEmitter {
                                 .outer
                                 .signatures
                                 .EncodeTypeSymbol(
-                                encoder,
-                                DeclarationBinder.GetInterfacePropertySlotType(type, typeMap)
-                            ),
+                                    encoder,
+                                    DeclarationBinder.GetInterfacePropertySlotType(type, typeMap)
+                                ),
                             this.outer.wellKnown
                         )
                     }
@@ -990,13 +985,13 @@ internal class InterfaceImplEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
-                MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-                this.emitCtx.Metadata.GetOrAddBlob(signature),
-                bodyOffset,
-                firstParameter
-            )
+                    MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                    MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                    this.emitCtx.Metadata.GetOrAddBlob(signature),
+                    bodyOffset,
+                    firstParameter
+                )
             if emittedHandle != bridge.Handle {
                 throw InvalidOperationException(
                     "Imported accessor bridge MethodDef row was not emitted in planned order."
@@ -1015,7 +1010,7 @@ internal class InterfaceImplEmitter {
 
     internal func PlanInheritedEventBridges(structSymbol StructSymbol, firstMethodRow int32) int32 {
         var nextMethodRow = firstMethodRow
-        let PlanBridge = func (ev EventSymbol) {
+        let PlanBridge = func(ev EventSymbol) {
             if !this.inheritedEventBridges.TryGetValue(structSymbol, out var bridges) {
                 bridges = List[InheritedEventBridge]()
                 this.inheritedEventBridges[structSymbol] = bridges
@@ -1052,13 +1047,13 @@ internal class InterfaceImplEmitter {
             for slotEvent in defIface.Events {
                 if !IsExplicitlyImplemented(structSymbol, slotEvent) &&
                     TryFindImplicitEvent(
-                    structSymbol,
-                    iface,
-                    slotEvent,
-                    sourceOrigin,
-                    out var ev,
-                    out var declaringType
-                ) &&
+                        structSymbol,
+                        iface,
+                        slotEvent,
+                        sourceOrigin,
+                        out var ev,
+                        out var declaringType
+                    ) &&
                     !object.ReferenceEquals(declaringType, structSymbol) {
                     PlanBridge(ev)
                 }
@@ -1066,9 +1061,9 @@ internal class InterfaceImplEmitter {
         }
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
             let declaredInterface = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(ifaceSymbol)
-            if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
-                ifaceSymbol
-            ) {
+            if declaredInterface == nil &&
+                ifaceSymbol != nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSymbol) {
                 for entry in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(ifaceSymbol) {
                     if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out var mdArgs) ||
                         !mdIfaceDef.Kinds.IsInterface {
@@ -1130,21 +1125,19 @@ internal class InterfaceImplEmitter {
                         structSymbol.BaseClass,
                         containingType
                     )
-                    let reimplementsClr = sourceOrigin != nil || DeclarationBinder.BaseImplementsClrInterface(
-                        structSymbol,
-                        containingType
-                    )
+                    let reimplementsClr = sourceOrigin != nil ||
+                        DeclarationBinder.BaseImplementsClrInterface(structSymbol, containingType)
                     if !IsImportedSlotExplicitlyImplemented(structSymbol, slotEvent) &&
                         TryFindImplicitEvent(
-                        structSymbol,
-                        slotEvent.Name,
-                        slotType,
-                        containingType,
-                        sourceOrigin,
-                        reimplementsClr,
-                        out var ev,
-                        out var declaringType
-                    ) &&
+                            structSymbol,
+                            slotEvent.Name,
+                            slotType,
+                            containingType,
+                            sourceOrigin,
+                            reimplementsClr,
+                            out var ev,
+                            out var declaringType
+                        ) &&
                         !object.ReferenceEquals(declaringType, structSymbol) {
                         PlanBridge(ev)
                     }
@@ -1199,10 +1192,8 @@ internal class InterfaceImplEmitter {
         } else {
             ev.RemoveMethodSymbol
         }
-        let target = if declaringType.Definition != nil && !object.ReferenceEquals(
-            declaringType.Definition,
-            declaringType
-        ) &&
+        let target = if declaringType.Definition != nil &&
+            !object.ReferenceEquals(declaringType.Definition, declaringType) &&
             accessor != nil {
             this.outer.userTokens.ResolveUserInstanceMethodToken(declaringType, accessor)
         } else {
@@ -1232,14 +1223,16 @@ internal class InterfaceImplEmitter {
         }
         let eventType = declaringType.SubstituteMemberType(ev.Type)
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (returnType ReturnTypeEncoder) -> returnType.Void(),
-            (parameters ParametersEncoder) -> this
-                .outer
-                .signatures
-                .EncodeTypeSymbol(parameters.AddParameter().Type(), eventType)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (returnType ReturnTypeEncoder) -> returnType.Void(),
+                (parameters ParametersEncoder) -> this
+                    .outer
+                    .signatures
+                    .EncodeTypeSymbol(parameters.AddParameter().Type(), eventType)
+            )
         let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
             this.outer.memberRefs.GetTypeReference,
@@ -1257,25 +1250,25 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this
-                .emitCtx
-                .Metadata
-                .GetOrAddString(
-                (
-                    if isAdd {
-                        "add_"
-                    } else {
-                        "remove_"
-                    }
-                ) +
-                    ev.Name
-            ),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            firstParameter
-        )
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this
+                    .emitCtx
+                    .Metadata
+                    .GetOrAddString(
+                        (
+                            if isAdd {
+                                "add_"
+                            } else {
+                                "remove_"
+                            }
+                        ) +
+                            ev.Name
+                    ),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                firstParameter
+            )
         if emittedHandle != expectedHandle {
             throw InvalidOperationException("Inherited event bridge MethodDef row was not emitted in planned order.")
         }
@@ -1296,21 +1289,21 @@ internal class InterfaceImplEmitter {
         if !structSymbol.IsClass ||
             structSymbol.BaseClass == nil ||
             (
-            !HasStaticMethodsInHierarchy(structSymbol.BaseClass) &&
-                !HasStaticPropertiesInHierarchy(structSymbol.BaseClass) &&
-                !HasStaticEventsInHierarchy(structSymbol.BaseClass)
-        ) {
+                !HasStaticMethodsInHierarchy(structSymbol.BaseClass) &&
+                    !HasStaticPropertiesInHierarchy(structSymbol.BaseClass) &&
+                    !HasStaticEventsInHierarchy(structSymbol.BaseClass)
+            ) {
             return 0
         }
         var nextMethodRow = firstMethodRow
-        let EnsureList = func () List[InheritedStaticBridge] {
+        let EnsureList = func() List[InheritedStaticBridge] {
             if !this.inheritedStaticBridges.TryGetValue(structSymbol, out var list) {
                 list = List[InheritedStaticBridge]()
                 this.inheritedStaticBridges[structSymbol] = list
             }
             return list
         }
-        let PlanMethodBridge = func (declaringType StructSymbol, method FunctionSymbol) {
+        let PlanMethodBridge = func(declaringType StructSymbol, method FunctionSymbol) {
             let bridges = EnsureList()
             for existing in bridges {
                 if object.ReferenceEquals(existing.Method, method) {
@@ -1331,7 +1324,7 @@ internal class InterfaceImplEmitter {
                 )
             )
         }
-        let PlanPropertyBridge = func (declaringType StructSymbol, property PropertySymbol, isSetter bool) {
+        let PlanPropertyBridge = func(declaringType StructSymbol, property PropertySymbol, isSetter bool) {
             let bridges = EnsureList()
             for existing in bridges {
                 if object.ReferenceEquals(existing.Property, property) && existing.Flag == isSetter {
@@ -1357,7 +1350,7 @@ internal class InterfaceImplEmitter {
                 )
             )
         }
-        let PlanEventBridge = func (declaringType StructSymbol, ev EventSymbol, isAdd bool) {
+        let PlanEventBridge = func(declaringType StructSymbol, ev EventSymbol, isAdd bool) {
             let bridges = EnsureList()
             for existing in bridges {
                 if object.ReferenceEquals(existing.Event, ev) && existing.Flag == isAdd {
@@ -1428,11 +1421,8 @@ internal class InterfaceImplEmitter {
             for (symbolicIface, concreteIface) in DeclarationBinder.EnumerateClrInterfaceClosure(structSymbol) {
                 var openIface Type? = nil
                 var symbolicArgs = default(ImmutableArray[TypeSymbol])
-                if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
-                    symbolicIface,
-                    out openIface,
-                    out symbolicArgs
-                ) {
+                if symbolicIface != nil &&
+                    !MemberLookup.TryGetSymbolicClrGenericInterface(symbolicIface, out openIface, out symbolicArgs) {
                     continue
                 }
                 let slotOwner Type? = if symbolicIface != nil {
@@ -1443,10 +1433,8 @@ internal class InterfaceImplEmitter {
                 if slotOwner == nil {
                     continue
                 }
-                let slotOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    slotOwner,
-                    NullabilityFreeReason.TypeStructure
-                )
+                let slotOwnerSymbol = symbolicIface ??
+                    TypeSymbol.FromClrTypeWithoutNullability(slotOwner, NullabilityFreeReason.TypeStructure)
                 for slot in ClrTypeUtilities.SafeGetMethods(
                     slotOwner,
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
@@ -1532,11 +1520,8 @@ internal class InterfaceImplEmitter {
                     continue
                 }
                 for symbolicIface in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(declaredIface) {
-                    if !seenMetadataOwners.Add(symbolicIface) || !MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-                        symbolicIface,
-                        out var mdIfaceDef,
-                        out _
-                    ) ||
+                    if !seenMetadataOwners.Add(symbolicIface) ||
+                        !MetadataSymbolEmitter.TryGetHandleBackedDefinition(symbolicIface, out var mdIfaceDef, out _) ||
                         !mdIfaceDef.Kinds.IsInterface {
                         continue
                     }
@@ -1698,13 +1683,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            methodAttrs,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                methodAttrs,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException("Inherited static bridge MethodDef row was not emitted in planned order.")
         }
@@ -1717,7 +1702,7 @@ internal class InterfaceImplEmitter {
                 if gpRow.InterfaceConstraintType is {} constraintType {
                     let substitutedConstraint TypeSymbol = bridge.DeclaringType.SubstituteMemberType(constraintType) ??
                         constraintType
-                    pendingRows[gi] = gpRow with{
+                    pendingRows[gi] = gpRow with {
                         InterfaceConstraintType = substitutedConstraint,
                         PreResolvedConstraintHandle = this.outer.memberRefs.GetElementTypeToken(substitutedConstraint)
                     }
@@ -1735,12 +1720,12 @@ internal class InterfaceImplEmitter {
         let isSetter = bridge.Flag
         let parameterCount = prop.Parameters.Length +
             (
-            if isSetter {
-                1
-            } else {
-                0
-            }
-        )
+                if isSetter {
+                    1
+                } else {
+                    0
+                }
+            )
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let target = this
@@ -1791,13 +1776,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException("Inherited static bridge MethodDef row was not emitted in planned order.")
         }
@@ -1841,14 +1826,16 @@ internal class InterfaceImplEmitter {
             "an inherited static event's handler type substitutes into its bridge"
         )
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (returnType ReturnTypeEncoder) -> returnType.Void(),
-            (parameters ParametersEncoder) -> this
-                .outer
-                .signatures
-                .EncodeTypeSymbol(parameters.AddParameter().Type(), eventType)
-        )
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (returnType ReturnTypeEncoder) -> returnType.Void(),
+                (parameters ParametersEncoder) -> this
+                    .outer
+                    .signatures
+                    .EncodeTypeSymbol(parameters.AddParameter().Type(), eventType)
+            )
         let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
             this.outer.memberRefs.GetTypeReference,
@@ -1860,13 +1847,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException("Inherited static bridge MethodDef row was not emitted in planned order.")
         }
@@ -2043,31 +2030,25 @@ internal class InterfaceImplEmitter {
         if structSymbol == nil ||
             structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty ||
             (
-            !HasStaticMethodsInHierarchy(structSymbol) &&
-                !HasStaticPropertiesInHierarchy(structSymbol) &&
-                !HasStaticEventsInHierarchy(structSymbol)
-        ) ||
+                !HasStaticMethodsInHierarchy(structSymbol) &&
+                    !HasStaticPropertiesInHierarchy(structSymbol) &&
+                    !HasStaticEventsInHierarchy(structSymbol)
+            ) ||
             !this.cache.StructTypeDefs.TryGetValue(structSymbol, out var implTypeDef) {
             return
         }
         let closure = ClrInterfaceClosure.Build(structSymbol, this.outer.signatures)
         for (symbolicIface, concreteIface, _) in closure.Entries {
-            if symbolicIface != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-                symbolicIface,
-                out var mdIfaceDef,
-                out _
-            ) &&
+            if symbolicIface != nil &&
+                MetadataSymbolEmitter.TryGetHandleBackedDefinition(symbolicIface, out var mdIfaceDef, out _) &&
                 mdIfaceDef.Kinds.IsInterface {
                 this.EmitMetadataStaticVirtualMethodImpls(structSymbol, implTypeDef, symbolicIface, mdIfaceDef)
                 continue
             }
             var openIface Type? = nil
             var symbolicArgs = default(ImmutableArray[TypeSymbol])
-            if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
-                symbolicIface,
-                out openIface,
-                out symbolicArgs
-            ) {
+            if symbolicIface != nil &&
+                !MemberLookup.TryGetSymbolicClrGenericInterface(symbolicIface, out openIface, out symbolicArgs) {
                 continue
             }
             let slotOwner Type? = if symbolicIface != nil {
@@ -2078,10 +2059,8 @@ internal class InterfaceImplEmitter {
             if slotOwner == nil {
                 continue
             }
-            let slotOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                slotOwner,
-                NullabilityFreeReason.TypeStructure
-            )
+            let slotOwnerSymbol = symbolicIface ??
+                TypeSymbol.FromClrTypeWithoutNullability(slotOwner, NullabilityFreeReason.TypeStructure)
             for slot in ClrTypeUtilities.SafeGetMethods(
                 slotOwner,
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
@@ -2150,45 +2129,45 @@ internal class InterfaceImplEmitter {
                 }
                 if slotGetter != nil &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implementation.GetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implementation.GetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    implementation,
-                    isSetter: false,
-                    out var implGetter
-                ) {
+                        structSymbol,
+                        declaringType,
+                        implementation,
+                        isSetter: false,
+                        out var implGetter
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implGetter,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotGetter, symbolicIface)
-                    )
+                            implTypeDef,
+                            implGetter,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotGetter, symbolicIface)
+                        )
                 }
                 if slotSetter != nil &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implementation.SetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implementation.SetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    implementation,
-                    isSetter: true,
-                    out var implSetter
-                ) {
+                        structSymbol,
+                        declaringType,
+                        implementation,
+                        isSetter: true,
+                        out var implSetter
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implSetter,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotSetter, symbolicIface)
-                    )
+                            implTypeDef,
+                            implSetter,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotSetter, symbolicIface)
+                        )
                 }
             }
         }
@@ -2260,45 +2239,45 @@ internal class InterfaceImplEmitter {
                 }
                 if slotGetter != nil &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        matchedProp.GetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            matchedProp.GetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    matchedProp,
-                    isSetter: false,
-                    out var implGetter
-                ) {
+                        structSymbol,
+                        declaringType,
+                        matchedProp,
+                        isSetter: false,
+                        out var implGetter
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implGetter,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotGetter, slotOwner)
-                    )
+                            implTypeDef,
+                            implGetter,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotGetter, slotOwner)
+                        )
                 }
                 if slotSetter != nil &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        matchedProp.SetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            matchedProp.SetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    matchedProp,
-                    isSetter: true,
-                    out var implSetter
-                ) {
+                        structSymbol,
+                        declaringType,
+                        matchedProp,
+                        isSetter: true,
+                        out var implSetter
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implSetter,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotSetter, slotOwner)
-                    )
+                            implTypeDef,
+                            implSetter,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotSetter, slotOwner)
+                        )
                 }
             }
         }
@@ -2337,37 +2316,39 @@ internal class InterfaceImplEmitter {
                 ) {
                     continue
                 }
-                if slotAdder != nil && this.TryGetStaticEventAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    matchedEvent,
-                    isAdd: true,
-                    out var implAdd
-                ) {
+                if slotAdder != nil &&
+                    this.TryGetStaticEventAccessorBody(
+                        structSymbol,
+                        declaringType,
+                        matchedEvent,
+                        isAdd: true,
+                        out var implAdd
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implAdd,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotAdder, slotOwner)
-                    )
+                            implTypeDef,
+                            implAdd,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotAdder, slotOwner)
+                        )
                 }
-                if slotRemover != nil && this.TryGetStaticEventAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    matchedEvent,
-                    isAdd: false,
-                    out var implRemove
-                ) {
+                if slotRemover != nil &&
+                    this.TryGetStaticEventAccessorBody(
+                        structSymbol,
+                        declaringType,
+                        matchedEvent,
+                        isAdd: false,
+                        out var implRemove
+                    ) {
                     this
                         .emitCtx
                         .Metadata
                         .AddMethodImplementation(
-                        implTypeDef,
-                        implRemove,
-                        this.outer.memberRefs.GetMethodEntityHandle(slotRemover, slotOwner)
-                    )
+                            implTypeDef,
+                            implRemove,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotRemover, slotOwner)
+                        )
                 }
             }
         }
@@ -2388,11 +2369,11 @@ internal class InterfaceImplEmitter {
                 if (m.HasExplicitInterfaceClause || m.ExplicitInterfaceClauseTarget != nil) &&
                     m.ExplicitInterfaceClauseTarget is {} clauseTarget &&
                     MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                    ownerSet,
-                    slotOwner,
-                    clauseTarget,
-                    this.emitCtx.ImportContext
-                ) {
+                        ownerSet,
+                        slotOwner,
+                        clauseTarget,
+                        this.emitCtx.ImportContext
+                    ) {
                     let effective = DeclarationBinder.SubstituteStaticMethodForOwner(structSymbol, m)
                     if MethodInfoHelpers.SourceMethodMatchesMetadataSlot(
                         ownerSet,
@@ -2416,8 +2397,9 @@ internal class InterfaceImplEmitter {
                     candidate.ExplicitInterfaceClauseTarget != nil ||
                     !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                     (
-                    !object.ReferenceEquals(current, structSymbol) && candidate.Accessibility != Accessibility.Public
-                ) {
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
                     continue
                 }
                 let effective = DeclarationBinder.SubstituteStaticMethodForOwner(current, candidate)
@@ -2454,20 +2436,20 @@ internal class InterfaceImplEmitter {
                 if (p.HasExplicitInterfaceClause || p.ExplicitInterfaceClauseTarget != nil) &&
                     p.ExplicitInterfaceClauseTarget is {} clauseTarget &&
                     MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                    ownerSet,
-                    slotOwner,
-                    clauseTarget,
-                    this.emitCtx.ImportContext
-                ) &&
+                        ownerSet,
+                        slotOwner,
+                        clauseTarget,
+                        this.emitCtx.ImportContext
+                    ) &&
                     MethodInfoHelpers.SourcePropertyMatchesMetadataSlot(
-                    ownerSet,
-                    p,
-                    slotProp,
-                    slotOwner,
-                    isStatic: true,
-                    matchName: slotProp.Name,
-                    context: this.emitCtx.ImportContext
-                ) {
+                        ownerSet,
+                        p,
+                        slotProp,
+                        slotOwner,
+                        isStatic: true,
+                        matchName: slotProp.Name,
+                        context: this.emitCtx.ImportContext
+                    ) {
                     implementation = p
                     declaringType = structSymbol
                     return true
@@ -2480,8 +2462,9 @@ internal class InterfaceImplEmitter {
                     candidate.ExplicitInterfaceClauseTarget != nil ||
                     !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                     (
-                    !object.ReferenceEquals(current, structSymbol) && candidate.Accessibility != Accessibility.Public
-                ) {
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
                     continue
                 }
                 if MethodInfoHelpers.SourcePropertyMatchesMetadataSlot(
@@ -2517,21 +2500,21 @@ internal class InterfaceImplEmitter {
                 if (ev.HasExplicitInterfaceClause || ev.ExplicitInterfaceClauseTarget != nil) &&
                     ev.ExplicitInterfaceClauseTarget is {} clauseTarget &&
                     MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                    ownerSet,
-                    slotOwner,
-                    clauseTarget,
-                    this.emitCtx.ImportContext
-                ) &&
+                        ownerSet,
+                        slotOwner,
+                        clauseTarget,
+                        this.emitCtx.ImportContext
+                    ) &&
                     MethodInfoHelpers.SourceEventMatchesMetadataSlot(
-                    ownerSet,
-                    ev,
-                    slotEv,
-                    slotOwner,
-                    isStatic: true,
-                    matchName: slotEv.Name,
-                    context: this.emitCtx.ImportContext,
-                    overrideSourceHandlerType: structSymbol.SubstituteMemberType(ev.Type) ?? ev.Type
-                ) {
+                        ownerSet,
+                        ev,
+                        slotEv,
+                        slotOwner,
+                        isStatic: true,
+                        matchName: slotEv.Name,
+                        context: this.emitCtx.ImportContext,
+                        overrideSourceHandlerType: structSymbol.SubstituteMemberType(ev.Type) ?? ev.Type
+                    ) {
                     implementation = ev
                     declaringType = structSymbol
                     return true
@@ -2544,8 +2527,9 @@ internal class InterfaceImplEmitter {
                     candidate.ExplicitInterfaceClauseTarget != nil ||
                     !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                     (
-                    !object.ReferenceEquals(current, structSymbol) && candidate.Accessibility != Accessibility.Public
-                ) {
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
                     continue
                 }
                 if MethodInfoHelpers.SourceEventMatchesMetadataSlot(
@@ -2608,11 +2592,8 @@ internal class InterfaceImplEmitter {
         slotOwner = nil
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         var current TypeSymbol? = importedBase
-        while current != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-            current,
-            out var def,
-            out var typeArgs
-        ) {
+        while current != nil &&
+            MetadataSymbolEmitter.TryGetHandleBackedDefinition(current, out var def, out var typeArgs) {
             if !visited.Add(def) {
                 break
             }
@@ -2700,37 +2681,39 @@ internal class InterfaceImplEmitter {
             ) {
                 continue
             }
-            if slotAdd != nil && this.TryGetStaticEventAccessorBody(
-                structSymbol,
-                declaringType,
-                implementation,
-                isAdd: true,
-                out var addBody
-            ) {
+            if slotAdd != nil &&
+                this.TryGetStaticEventAccessorBody(
+                    structSymbol,
+                    declaringType,
+                    implementation,
+                    isAdd: true,
+                    out var addBody
+                ) {
                 this
                     .emitCtx
                     .Metadata
                     .AddMethodImplementation(
-                    implTypeDef,
-                    addBody,
-                    this.outer.memberRefs.GetMethodEntityHandle(slotAdd, symbolicIface)
-                )
+                        implTypeDef,
+                        addBody,
+                        this.outer.memberRefs.GetMethodEntityHandle(slotAdd, symbolicIface)
+                    )
             }
-            if slotRemove != nil && this.TryGetStaticEventAccessorBody(
-                structSymbol,
-                declaringType,
-                implementation,
-                isAdd: false,
-                out var removeBody
-            ) {
+            if slotRemove != nil &&
+                this.TryGetStaticEventAccessorBody(
+                    structSymbol,
+                    declaringType,
+                    implementation,
+                    isAdd: false,
+                    out var removeBody
+                ) {
                 this
                     .emitCtx
                     .Metadata
                     .AddMethodImplementation(
-                    implTypeDef,
-                    removeBody,
-                    this.outer.memberRefs.GetMethodEntityHandle(slotRemove, symbolicIface)
-                )
+                        implTypeDef,
+                        removeBody,
+                        this.outer.memberRefs.GetMethodEntityHandle(slotRemove, symbolicIface)
+                    )
             }
         }
     }
@@ -2783,16 +2766,16 @@ internal class InterfaceImplEmitter {
                 if slotProp.HasGetter &&
                     (slotAccessors.Getter != nil) &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implProp.GetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implProp.GetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    implProp,
-                    isSetter: false,
-                    out var getterBody
-                ) {
+                        structSymbol,
+                        declaringType,
+                        implProp,
+                        isSetter: false,
+                        out var getterBody
+                    ) {
                     let getterDecl = if isGenericIface && slotProp.GetterSymbol != nil {
                         this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(iface, slotProp.GetterSymbol!!)
                     } else {
@@ -2803,16 +2786,16 @@ internal class InterfaceImplEmitter {
                 if slotProp.HasSetter &&
                     (slotAccessors.Setter != nil) &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implProp.SetterAccessibility == Accessibility.Public
-                ) &&
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implProp.SetterAccessibility == Accessibility.Public
+                    ) &&
                     this.TryGetStaticPropertyAccessorBody(
-                    structSymbol,
-                    declaringType,
-                    implProp,
-                    isSetter: true,
-                    out var setterBody
-                ) {
+                        structSymbol,
+                        declaringType,
+                        implProp,
+                        isSetter: true,
+                        out var setterBody
+                    ) {
                     let setterDecl = if isGenericIface && slotProp.SetterSymbol != nil {
                         this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(iface, slotProp.SetterSymbol!!)
                     } else {
@@ -2887,14 +2870,14 @@ internal class InterfaceImplEmitter {
             return 0
         }
         var nextMethodRow = firstMethodRow
-        let EnsureBridges = func () List[ReimplBridge] {
+        let EnsureBridges = func() List[ReimplBridge] {
             if !this.reimplBridges.TryGetValue(structSymbol, out var list) {
                 list = List[ReimplBridge]()
                 this.reimplBridges[structSymbol] = list
             }
             return list
         }
-        let EnsureDirectImpls = func () List[DirectReimplMethodImpl] {
+        let EnsureDirectImpls = func() List[DirectReimplMethodImpl] {
             if !this.directReimplMethodImpls.TryGetValue(structSymbol, out var list) {
                 list = List[DirectReimplMethodImpl]()
                 this.directReimplMethodImpls[structSymbol] = list
@@ -3057,7 +3040,7 @@ internal class InterfaceImplEmitter {
         }
         if !structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty {
             let plannedClrSlots = List[(Owner TypeSymbol, Slot MethodInfo)]()
-            let TryPlanClrSlot = func (owner TypeSymbol, slot MethodInfo) bool {
+            let TryPlanClrSlot = func(owner TypeSymbol, slot MethodInfo) bool {
                 for existing in plannedClrSlots {
                     if DeclarationBinder.ExactInterfaceTypeMatches(existing.Owner, owner) &&
                         DeclarationBinder.SameClrSlot(existing.Slot, slot) {
@@ -3071,11 +3054,8 @@ internal class InterfaceImplEmitter {
                 .EnumerateAnnotatedClrInterfaceClosure(structSymbol) {
                 var openIface Type? = nil
                 var symbolicArgs = default(ImmutableArray[TypeSymbol])
-                if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
-                    symbolicIface,
-                    out openIface,
-                    out symbolicArgs
-                ) {
+                if symbolicIface != nil &&
+                    !MemberLookup.TryGetSymbolicClrGenericInterface(symbolicIface, out openIface, out symbolicArgs) {
                     continue
                 }
                 let slotOwner Type? = if symbolicIface != nil {
@@ -3297,9 +3277,8 @@ internal class InterfaceImplEmitter {
                             )
                         }
                     } else if importedImpl != nil && importedDeclaringType != nil {
-                        if slotProp.GetMethod is {} getterSlot && importedImpl.GetGetMethod(
-                            nonPublic: false
-                        ) is {} importedGetter &&
+                        if slotProp.GetMethod is {} getterSlot &&
+                            importedImpl.GetGetMethod(nonPublic: false) is {} importedGetter &&
                             TryPlanClrSlot(slotOwnerSymbol, getterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
@@ -3327,9 +3306,8 @@ internal class InterfaceImplEmitter {
                                 )
                             )
                         }
-                        if slotProp.SetMethod is {} setterSlot && importedImpl.GetSetMethod(
-                            nonPublic: false
-                        ) is {} importedSetter &&
+                        if slotProp.SetMethod is {} setterSlot &&
+                            importedImpl.GetSetMethod(nonPublic: false) is {} importedSetter &&
                             TryPlanClrSlot(slotOwnerSymbol, setterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
@@ -3373,9 +3351,8 @@ internal class InterfaceImplEmitter {
                     ) {
                         continue
                     }
-                    if slotEvent.AddMethod is {} addSlot && importedImpl.GetAddMethod(
-                        nonPublic: false
-                    ) is {} importedAdd &&
+                    if slotEvent.AddMethod is {} addSlot &&
+                        importedImpl.GetAddMethod(nonPublic: false) is {} importedAdd &&
                         TryPlanClrSlot(slotOwnerSymbol, addSlot) {
                         let bridges = EnsureBridges()
                         let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
@@ -3400,9 +3377,8 @@ internal class InterfaceImplEmitter {
                             )
                         )
                     }
-                    if slotEvent.RemoveMethod is {} removeSlot && importedImpl.GetRemoveMethod(
-                        nonPublic: false
-                    ) is {} importedRemove &&
+                    if slotEvent.RemoveMethod is {} removeSlot &&
+                        importedImpl.GetRemoveMethod(nonPublic: false) is {} importedRemove &&
                         TryPlanClrSlot(slotOwnerSymbol, removeSlot) {
                         let bridges = EnsureBridges()
                         let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
@@ -3639,13 +3615,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            methodAttrs,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                methodAttrs,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException(
                 "Interface re-implementation bridge MethodDef row was not emitted in planned order."
@@ -3687,7 +3663,7 @@ internal class InterfaceImplEmitter {
                         } else {
                             declaringType.SubstituteMemberType(constraintType) ?? constraintType
                         }
-                        pendingRows[gi] = gpRow with{
+                        pendingRows[gi] = gpRow with {
                             InterfaceConstraintType = substitutedConstraint,
                             PreResolvedConstraintHandle = this
                                 .outer
@@ -3714,12 +3690,12 @@ internal class InterfaceImplEmitter {
         let isSetter = bridge.IsSetter
         let parameterCount = prop.Parameters.Length +
             (
-            if isSetter {
-                1
-            } else {
-                0
-            }
-        )
+                if isSetter {
+                    1
+                } else {
+                    0
+                }
+            )
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let target = this
@@ -3782,13 +3758,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException(
                 "Interface re-implementation bridge MethodDef row was not emitted in planned order."
@@ -3890,34 +3866,35 @@ internal class InterfaceImplEmitter {
             genericArgs
         }
         let signature = BlobBuilder()
-        BlobEncoder(signature).MethodSignature(isInstanceMethod: true, genericParameterCount: genericArgs.Length)
+        BlobEncoder(signature)
+            .MethodSignature(isInstanceMethod: true, genericParameterCount: genericArgs.Length)
             .Parameters(
-            bridgeParams.Length,
-            (r ReturnTypeEncoder) -> {
-                if isInitOnly {
-                    let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(slotContract)
-                    if !isExternalInit.IsNil {
-                        r.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
+                bridgeParams.Length,
+                (r ReturnTypeEncoder) -> {
+                    if isInitOnly {
+                        let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(slotContract)
+                        if !isExternalInit.IsNil {
+                            r.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
+                        }
+                    }
+                    this.outer.signatures.EncodeReturnSymbol(r, returnType, returnRefKind)
+                },
+                (ps ParametersEncoder) -> {
+                    for var i = 0; i < bridgeParams.Length; i++ {
+                        TypeDefEmitter.EncodeParameterSignature(
+                            ps,
+                            bridgeParams[i],
+                            this.outer.signatures.EncodeTypeSymbol,
+                            this.outer.wellKnown,
+                            if i < slotParams.Length {
+                                slotParams[i]
+                            } else {
+                                rawParams[i]
+                            }
+                        )
                     }
                 }
-                this.outer.signatures.EncodeReturnSymbol(r, returnType, returnRefKind)
-            },
-            (ps ParametersEncoder) -> {
-                for var i = 0; i < bridgeParams.Length; i++ {
-                    TypeDefEmitter.EncodeParameterSignature(
-                        ps,
-                        bridgeParams[i],
-                        this.outer.signatures.EncodeTypeSymbol,
-                        this.outer.wellKnown,
-                        if i < slotParams.Length {
-                            slotParams[i]
-                        } else {
-                            rawParams[i]
-                        }
-                    )
-                }
-            }
-        )
+            )
         let bridgeRows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
             this.outer.memberRefs.GetTypeReference,
@@ -3941,13 +3918,13 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            methodAttrs,
-            MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            this.emitCtx.Metadata.GetOrAddString(bridge.Name),
-            this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset,
-            bridgeRows.First
-        )
+                methodAttrs,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                this.emitCtx.Metadata.GetOrAddString(bridge.Name),
+                this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset,
+                bridgeRows.First
+            )
         if emittedHandle != bridge.Handle {
             throw InvalidOperationException(
                 "Interface re-implementation bridge MethodDef row was not emitted in planned order."
@@ -3963,7 +3940,7 @@ internal class InterfaceImplEmitter {
     private func EmitClrGenericParamRows(
         owner MethodDefinitionHandle,
         slotContractOwner TypeSymbol,
-        slotGenericArgs[]Type
+        slotGenericArgs []Type
     ) {
         for var i = 0; i < slotGenericArgs.Length; i++ {
             let ga = slotGenericArgs[i]
@@ -3998,21 +3975,21 @@ internal class InterfaceImplEmitter {
                 .emitCtx
                 .PendingGenericParameters
                 .Add(
-                PendingGenericParameter(
-                    Owner: owner,
-                    Attributes: ga.GenericParameterAttributes & constraintMask,
-                    Name: ga.Name,
-                    Index: uint16(i),
-                    InterfaceConstraintType: primaryConstraint,
-                    HasUnmanagedConstraint: hasUnmanaged,
-                    PreResolvedConstraintHandle: primaryHandle,
-                    AdditionalConstraints: if extraBuilder == nil {
-                        default(ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)])
-                    } else {
-                        extraBuilder.ToImmutable()
-                    }
+                    PendingGenericParameter(
+                        Owner: owner,
+                        Attributes: ga.GenericParameterAttributes & constraintMask,
+                        Name: ga.Name,
+                        Index: uint16(i),
+                        InterfaceConstraintType: primaryConstraint,
+                        HasUnmanagedConstraint: hasUnmanaged,
+                        PreResolvedConstraintHandle: primaryHandle,
+                        AdditionalConstraints: if extraBuilder == nil {
+                            default(ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)])
+                        } else {
+                            extraBuilder.ToImmutable()
+                        }
+                    )
                 )
-            )
         }
     }
 
@@ -4021,8 +3998,9 @@ internal class InterfaceImplEmitter {
             for candidate in definition.Properties {
                 if object.ReferenceEquals(candidate, property) ||
                     (
-                    property.Declaration != nil && object.ReferenceEquals(candidate.Declaration, property.Declaration)
-                ) {
+                        property.Declaration != nil &&
+                            object.ReferenceEquals(candidate.Declaration, property.Declaration)
+                    ) {
                     return true
                 }
             }
@@ -4047,12 +4025,9 @@ internal class InterfaceImplEmitter {
                         candidate.Name == slot.Name &&
                         (object.ReferenceEquals(current, type) || candidate.Accessibility == Accessibility.Public) &&
                         (
-                        sourceOrigin == nil || DeclarationBinder.IsOverrideIntroducedBelowOrigin(
-                            candidate,
-                            type,
-                            sourceOrigin
-                        )
-                    ) &&
+                            sourceOrigin == nil ||
+                                DeclarationBinder.IsOverrideIntroducedBelowOrigin(candidate, type, sourceOrigin)
+                        ) &&
                         DeclarationBinder.InterfaceEventTypesEquivalent(iface, slot, candidate, current) {
                         implementation = candidate
                         declaringType = current
@@ -4095,13 +4070,14 @@ internal class InterfaceImplEmitter {
                     }
                     let ownerMatches = DeclarationBinder.ExactInterfaceTypeMatches(explicitTarget, slotOwner) ||
                         (
-                        ownerSet != nil && MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                            ownerSet,
-                            slotOwner,
-                            explicitTarget,
-                            context: nil
+                            ownerSet != nil &&
+                                MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                    ownerSet,
+                                    slotOwner,
+                                    explicitTarget,
+                                    context: nil
+                                )
                         )
-                    )
                     if !ownerMatches {
                         continue
                     }
@@ -4112,13 +4088,14 @@ internal class InterfaceImplEmitter {
                         explicitCandidateType
                     ) ||
                         (
-                        ownerSet != nil && MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                            ownerSet,
-                            slotType,
-                            explicitCandidateType,
-                            context: nil
+                            ownerSet != nil &&
+                                MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                    ownerSet,
+                                    slotType,
+                                    explicitCandidateType,
+                                    context: nil
+                                )
                         )
-                    )
                     if typeMatches {
                         implementation = nil
                         declaringType = nil
@@ -4144,28 +4121,29 @@ internal class InterfaceImplEmitter {
                         candidate.Name == name &&
                         (object.ReferenceEquals(current, type) || candidate.Accessibility == Accessibility.Public) &&
                         (
-                        !reimplementsClr || DeclarationBinder.IsOverrideIntroducedBelowOrigin(
-                            candidate,
-                            type,
-                            sourceOrigin,
-                            importedOrigin
-                        )
-                    ) &&
+                            !reimplementsClr ||
+                                DeclarationBinder.IsOverrideIntroducedBelowOrigin(
+                                    candidate,
+                                    type,
+                                    sourceOrigin,
+                                    importedOrigin
+                                )
+                        ) &&
                         (
-                        DeclarationBinder.ConformanceSignaturesEquivalent(slotType, candidateType) ||
-                            (
-                            (
-                                MetadataSymbolEmitter.TryGetOwnerImageSet(slotType) ??
-                                    MetadataSymbolEmitter.TryGetOwnerImageSet(candidateType)
-                            ) is {} eventOwnerSet &&
-                                MethodInfoHelpers.MetadataTypeMatchesSourceType(
-                                eventOwnerSet,
-                                slotType,
-                                candidateType,
-                                context: nil
-                            )
-                        )
-                    ) {
+                            DeclarationBinder.ConformanceSignaturesEquivalent(slotType, candidateType) ||
+                                (
+                                    (
+                                        MetadataSymbolEmitter.TryGetOwnerImageSet(slotType) ??
+                                            MetadataSymbolEmitter.TryGetOwnerImageSet(candidateType)
+                                    ) is {} eventOwnerSet &&
+                                        MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                            eventOwnerSet,
+                                            slotType,
+                                            candidateType,
+                                            context: nil
+                                        )
+                                )
+                        ) {
                         implementation = candidate
                         declaringType = current
                         return true
@@ -4264,12 +4242,13 @@ internal class InterfaceImplEmitter {
                 for candidate in current.GetStaticMethods(slot.Name) {
                     if MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) &&
                         (
-                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
-                    ) &&
+                            object.ReferenceEquals(current, structSymbol) ||
+                                candidate.Accessibility == Accessibility.Public
+                        ) &&
                         DeclarationBinder.StaticVirtualSignaturesMatch(
-                        slot,
-                        DeclarationBinder.SubstituteStaticMethodForOwner(current, candidate)
-                    ) {
+                            slot,
+                            DeclarationBinder.SubstituteStaticMethodForOwner(current, candidate)
+                        ) {
                         implementation = candidate
                         declaringType = current
                         return true
@@ -4291,13 +4270,13 @@ internal class InterfaceImplEmitter {
             for explicitCandidate in structSymbol.StaticProperties {
                 if object.ReferenceEquals(explicitCandidate.ExplicitInterfaceMember, slotProp) &&
                     DeclarationBinder.ConformanceSignaturesEquivalent(
-                    Invariant.Required(
-                        explicitCandidate.ExplicitInterfaceClauseTarget,
-                        "an explicit property implementation has a target",
-                        expression: "explicitCandidate.ExplicitInterfaceClauseTarget"
-                    ),
-                    iface
-                ) {
+                        Invariant.Required(
+                            explicitCandidate.ExplicitInterfaceClauseTarget,
+                            "an explicit property implementation has a target",
+                            expression: "explicitCandidate.ExplicitInterfaceClauseTarget"
+                        ),
+                        iface
+                    ) {
                     implementation = explicitCandidate
                     declaringType = structSymbol
                     return true

@@ -157,16 +157,16 @@ internal partial class StatementBinder {
     }
 
     internal data struct NarrowingBindSnapshot(
-        Frames[]?NarrowingFrameSnapshot?,
-        Aliases[]?VariableSymbol,
-        JournalEntries[]?(Frame NarrowingFrame, Path AccessPath, Type TypeSymbol),
+        Frames []?NarrowingFrameSnapshot?,
+        Aliases []?VariableSymbol,
+        JournalEntries []?(Frame NarrowingFrame, Path AccessPath, Type TypeSymbol),
         AppliedBinaryLeftsCount int32 = 0,
         FullyAppliedCount int32 = 0,
-        NonNullByRef[]?VariableSymbol = nil
+        NonNullByRef []?VariableSymbol = nil
     ) { }
 
     internal func CaptureNarrowingBindSnapshot() NarrowingBindSnapshot {
-        var frames[]?NarrowingFrameSnapshot? = nil
+        var frames []?NarrowingFrameSnapshot? = nil
         if HasAnyActiveNarrowings() {
             frames = [binderCtx.NarrowedVariables.Count]NarrowingFrameSnapshot?
             for var i = 0; i < binderCtx.NarrowedVariables.Count; i++ {
@@ -288,10 +288,8 @@ internal partial class StatementBinder {
     }
 
     internal func ApplyPendingMultiAssignmentValueSnapshot(syntax SyntaxNode) {
-        if pendingMultiAssignmentValueSyntax != nil && object.ReferenceEquals(
-            syntax,
-            pendingMultiAssignmentValueSyntax
-        ) &&
+        if pendingMultiAssignmentValueSyntax != nil &&
+            object.ReferenceEquals(syntax, pendingMultiAssignmentValueSyntax) &&
             pendingMultiAssignmentValueSnapshot is {} snapshot {
             pendingMultiAssignmentValueSyntax = nil
             pendingMultiAssignmentValueSnapshot = nil
@@ -704,9 +702,9 @@ internal partial class StatementBinder {
         if !anyRootAssigned &&
             !dropAllMemberPaths &&
             (
-            statementCollector == nil ||
-                (!statementCollector.MayMutateReferenceStorage && !statementCollector.HasCallReferenceEffects)
-        ) &&
+                statementCollector == nil ||
+                    (!statementCollector.MayMutateReferenceStorage && !statementCollector.HasCallReferenceEffects)
+            ) &&
             !dropAllRoots &&
             !dropGlobalRoots &&
             !runsEscapedClosure &&
@@ -728,26 +726,26 @@ internal partial class StatementBinder {
                         (FilterWritesVariable(filterWrites, key.Root) || MayBeMutatedByUnknownCallable(key))
                 ) ||
                     (
-                    if statementCollector != nil {
-                        StatementKillsPath(
-                            statementCollector,
-                            key,
-                            dropAllMemberPaths,
-                            statementCollector.MayWriteStorageOf(key)
-                        )
-                    } else {
-                        assignedRoots!!.Any(
-                            (assigned VariableSymbol) -> object.ReferenceEquals(assigned, key.Root) ||
-                                MayShareStorage(assigned, key.Root)
-                        ) ||
-                            DropsOnMemberMutation(key, dropAllMemberPaths, dropAllMemberPaths)
-                    }
-                )
+                        if statementCollector != nil {
+                            StatementKillsPath(
+                                statementCollector,
+                                key,
+                                dropAllMemberPaths,
+                                statementCollector.MayWriteStorageOf(key)
+                            )
+                        } else {
+                            assignedRoots!!.Any(
+                                (assigned VariableSymbol) -> object.ReferenceEquals(assigned, key.Root) ||
+                                    MayShareStorage(assigned, key.Root)
+                            ) ||
+                                DropsOnMemberMutation(key, dropAllMemberPaths, dropAllMemberPaths)
+                        }
+                    )
                 if drop &&
                     (
-                    !IsNullableWidening(key, frame[key]) ||
-                        StatementDischargesNullableWidening(boundStatement, key, frame[key])
-                ) {
+                        !IsNullableWidening(key, frame[key]) ||
+                            StatementDischargesNullableWidening(boundStatement, key, frame[key])
+                    ) {
                     (
                         (
                             if toRemove == nil {
@@ -777,13 +775,13 @@ internal partial class StatementBinder {
         // user gotos/labels already updated and joined `NonNullByRefVariables` per branch.
         if binderCtx.NonNullByRefVariables.Count > 0 &&
             !(
-            filterWrites == nil &&
-                boundStatement is BoundIfStatement or
-                BoundPatternSwitchStatement or
-                BoundTryStatement or
-                BoundBlockStatement{Syntax: BlockStatementSyntax or IfStatementSyntax} &&
-                !ContainsUserGotoOrLabel(boundStatement)
-        ) {
+                filterWrites == nil &&
+                    boundStatement is BoundIfStatement or
+                    BoundPatternSwitchStatement or
+                    BoundTryStatement or
+                    BoundBlockStatement{Syntax: BlockStatementSyntax or IfStatementSyntax} &&
+                    !ContainsUserGotoOrLabel(boundStatement)
+            ) {
             for variable in binderCtx.NonNullByRefVariables.ToArray() {
                 if boundStatement is BoundExpressionStatement callStmt &&
                     CallPreservesNonNullByRefVariable(callStmt.Expression, variable) &&
@@ -794,20 +792,20 @@ internal partial class StatementBinder {
                 let killed = (filterWrites != nil && FilterWritesVariable(filterWrites, variable)) ||
                     (dropGlobalRoots && variable is GlobalVariableSymbol && !variable.IsReadOnly) ||
                     (
-                    if statementCollector != nil {
-                        StatementKillsPath(
-                            statementCollector,
-                            varPath,
-                            dropAllMemberPaths,
-                            statementCollector.MayWriteStorageOf(varPath)
-                        )
-                    } else {
-                        assignedRoots!!.Any(
-                            (assigned VariableSymbol) -> object.ReferenceEquals(assigned, variable) ||
-                                MayShareStorage(assigned, variable)
-                        )
-                    }
-                )
+                        if statementCollector != nil {
+                            StatementKillsPath(
+                                statementCollector,
+                                varPath,
+                                dropAllMemberPaths,
+                                statementCollector.MayWriteStorageOf(varPath)
+                            )
+                        } else {
+                            assignedRoots!!.Any(
+                                (assigned VariableSymbol) -> object.ReferenceEquals(assigned, variable) ||
+                                    MayShareStorage(assigned, variable)
+                            )
+                        }
+                    )
                 if killed {
                     binderCtx.NonNullByRefVariables.Remove(variable)
                 }
@@ -876,7 +874,7 @@ internal partial class StatementBinder {
         var collector AssignedRootsCollector? = nil
         var dropAllMemberPaths = false
         var filterWrites List[(TryBlock SyntaxNode?, Names HashSet[string])]? = nil
-        return func (variable VariableSymbol) bool {
+        return func(variable VariableSymbol) bool {
             let strippedType = StripNullability(variable.Type) ?? variable.Type
             let isValueType = !Binder.IsReferenceTypeForConstraint(strippedType)
             if variable.IsReadOnly &&
@@ -905,9 +903,9 @@ internal partial class StatementBinder {
                     (FilterWritesVariable(filterWrites, variable) || MayBeMutatedByUnknownCallable(path))
             ) ||
                 (
-                (isValueType || IsExternalStorageAlias(variable) || IsByReferenceRoot(variable)) &&
-                    (dropAllMemberPaths || effects.MayWriteStorageOf(path) || effects.MayMutateGlobalRoots)
-            ) ||
+                    (isValueType || IsExternalStorageAlias(variable) || IsByReferenceRoot(variable)) &&
+                        (dropAllMemberPaths || effects.MayWriteStorageOf(path) || effects.MayMutateGlobalRoots)
+                ) ||
                 StatementKillsPath(effects, path, dropAllMemberPaths, effects.MayWriteStorageOf(path))
         }
     }
@@ -1094,17 +1092,17 @@ internal partial class StatementBinder {
         }
         if assignsExternalCallable {
             aliases.Add(
-                Invariant.Required(
-                    directAssignment,
-                    "an external callable assignment has a target",
-                    expression: "directAssignment"
-                )
+                Invariant
+                    .Required(
+                        directAssignment,
+                        "an external callable assignment has a target",
+                        expression: "directAssignment"
+                    )
                     .Variable
             )
         }
-        if statement is BoundVariableDeclaration declaration && collector.DefinitelyExternalFunctionValues.Contains(
-            declaration.Variable
-        ) {
+        if statement is BoundVariableDeclaration declaration &&
+            collector.DefinitelyExternalFunctionValues.Contains(declaration.Variable) {
             aliases.Add(declaration.Variable)
         }
     }
@@ -1219,9 +1217,9 @@ internal partial class StatementBinder {
                 Syntax: ExpressionStatementSyntax{Expression: NullCoalescingAssignmentExpressionSyntax}
             } ncaBlock &&
                 TryClassifyNullCoalescingBlockStatementNonNullAssignments(
-                ncaBlock,
-                aliasesAtEntry
-            ) is {} blockNarrowed {
+                    ncaBlock,
+                    aliasesAtEntry
+                ) is {} blockNarrowed {
                 for kv in blockNarrowed {
                     SetPersistentNarrowing(persistentFrame, kv.Key, kv.Value)
                 }
@@ -1239,9 +1237,8 @@ internal partial class StatementBinder {
     }
 
     private func CallPreservesNonNullByRefVariable(expr BoundExpression, target VariableSymbol) bool {
-        if !SmartCastStability.IsAssignmentNarrowingRoot(target) || !target.Type.TryGetStatedNullableUnderlying(
-            out var underlying
-        ) ||
+        if !SmartCastStability.IsAssignmentNarrowingRoot(target) ||
+            !target.Type.TryGetStatedNullableUnderlying(out var underlying) ||
             !IsReferenceLikeType(underlying) {
             return false
         }
@@ -1345,9 +1342,8 @@ internal partial class StatementBinder {
                 IsReadOnly: false,
                 Operand: BoundVariableExpression{Variable: var outVar}
             } &&
-                SmartCastStability.IsAssignmentNarrowingRoot(outVar) && outVar.Type.TryGetStatedNullableUnderlying(
-                out var outVarUnderlying
-            ) &&
+                SmartCastStability.IsAssignmentNarrowingRoot(outVar) &&
+                outVar.Type.TryGetStatedNullableUnderlying(out var outVarUnderlying) &&
                 IsReferenceLikeType(outVarUnderlying) &&
                 OutputTypeDischargesNullableWidening(param.Type, outVarUnderlying) &&
                 !HasCompetingWritableReferenceArgument(arguments, i, outVar) {
@@ -1460,12 +1456,12 @@ internal partial class StatementBinder {
                     commonIncoming.Add(entry.Key, commonType)
                     if incomingSnapshots[0].TryGetNarrowingFrameIndex(entry.Key, out var frameIndex) &&
                         incomingSnapshots.All(
-                        (snapshot NarrowingJumpState) -> snapshot.TryGetNarrowingFrameIndex(
-                            entry.Key,
-                            out var incomingFrame
-                        ) &&
-                            incomingFrame == frameIndex
-                    ) {
+                            (snapshot NarrowingJumpState) -> snapshot.TryGetNarrowingFrameIndex(
+                                entry.Key,
+                                out var incomingFrame
+                            ) &&
+                                incomingFrame == frameIndex
+                        ) {
                         commonFrameIndices.Add(entry.Key, frameIndex)
                     }
                 }
@@ -1549,10 +1545,8 @@ internal partial class StatementBinder {
         for region in snapshot.ActiveCleanupRegions {
             var summary FinallyFlowSummary
             if region.FinallyClause is {} finallyClause {
-                if activeFinallySet.Contains(finallyClause) || !boundFinallyBlocks.TryGetValue(
-                    finallyClause,
-                    out var finallyBlock
-                ) {
+                if activeFinallySet.Contains(finallyClause) ||
+                    !boundFinallyBlocks.TryGetValue(finallyClause, out var finallyBlock) {
                     continue
                 }
                 summary = CreateFinallyFlowSummary(finallyClause, finallyBlock, snapshot.ExternalCallableAliases)
@@ -1660,10 +1654,8 @@ internal partial class StatementBinder {
 
     private func ApplyMutationsToState(state Dictionary[AccessPath, TypeSymbol], mutations AssignedRootsCollector) {
         for entry in state.ToArray() {
-            if MayBeMutatedByUnknownWrite(mutations, entry.Key) || mutations.MayMutateGlobalRoot(
-                entry.Key.Root,
-                entry.Value
-            ) ||
+            if MayBeMutatedByUnknownWrite(mutations, entry.Key) ||
+                mutations.MayMutateGlobalRoot(entry.Key.Root, entry.Value) ||
                 DropsOnMemberMutation(entry.Key, mutations) ||
                 mutations.InvalidatesNarrowing(entry.Key.Root, entry.Value) {
                 state.Remove(entry.Key)
@@ -1691,13 +1683,11 @@ internal partial class StatementBinder {
             for entry in frame.ToArray() {
                 if !IsNullableWidening(entry.Key, entry.Value) &&
                     (
-                    MayBeMutatedByUnknownWrite(summary.Mutations, entry.Key) || summary.Mutations.MayMutateGlobalRoot(
-                        entry.Key.Root,
-                        entry.Value
-                    ) ||
-                        DropsOnMemberMutation(entry.Key, summary.Mutations) ||
-                        summary.Mutations.InvalidatesNarrowing(entry.Key.Root, entry.Value)
-                ) {
+                        MayBeMutatedByUnknownWrite(summary.Mutations, entry.Key) ||
+                            summary.Mutations.MayMutateGlobalRoot(entry.Key.Root, entry.Value) ||
+                            DropsOnMemberMutation(entry.Key, summary.Mutations) ||
+                            summary.Mutations.InvalidatesNarrowing(entry.Key.Root, entry.Value)
+                    ) {
                     conditionKillJournal?.Add((frame, entry.Key, entry.Value))
                     frame.Remove(entry.Key)
                 }
@@ -1714,13 +1704,11 @@ internal partial class StatementBinder {
         for entry in snapshot.GetNarrowedVariablesSnapshot() {
             if !IsNullableWidening(entry.Key, entry.Value) &&
                 (
-                MayBeMutatedByUnknownWrite(summary.Mutations, entry.Key) || summary.Mutations.MayMutateGlobalRoot(
-                    entry.Key.Root,
-                    entry.Value
-                ) ||
-                    DropsOnMemberMutation(entry.Key, summary.Mutations) ||
-                    summary.Mutations.InvalidatesNarrowing(entry.Key.Root, entry.Value)
-            ) {
+                    MayBeMutatedByUnknownWrite(summary.Mutations, entry.Key) ||
+                        summary.Mutations.MayMutateGlobalRoot(entry.Key.Root, entry.Value) ||
+                        DropsOnMemberMutation(entry.Key, summary.Mutations) ||
+                        summary.Mutations.InvalidatesNarrowing(entry.Key.Root, entry.Value)
+                ) {
                 snapshot.RemoveNarrowing(entry.Key)
             }
         }
@@ -1775,10 +1763,10 @@ internal partial class StatementBinder {
         if !AssignmentTypePreservesNarrowing(assign.AssignedValueType, u) &&
             !NestedAssignmentPreservesNarrowing(assign.Expression, u) &&
             !(
-            u is TypeParameterSymbol &&
-                assign.AssignedValueType == u &&
-                ExpressionBinder.IsProvenNonNullTypeParameterExpression(assign.Expression)
-        ) {
+                u is TypeParameterSymbol &&
+                    assign.AssignedValueType == u &&
+                    ExpressionBinder.IsProvenNonNullTypeParameterExpression(assign.Expression)
+            ) {
             return false
         }
         variable = assign.Variable
@@ -1790,7 +1778,8 @@ internal partial class StatementBinder {
         if path.HasMembers || !widenedType.TryGetStatedNullableUnderlying(out var underlying) {
             return false
         }
-        if !IsReferenceLikeType(underlying) || !SmartCastStability.IsAssignmentNarrowingRoot(path.Root) ||
+        if !IsReferenceLikeType(underlying) ||
+            !SmartCastStability.IsAssignmentNarrowingRoot(path.Root) ||
             path.Root.IsReadOnly {
             return false
         }
@@ -1810,7 +1799,8 @@ internal partial class StatementBinder {
         }
         let assignments = TryClassifyNestedAssignmentNarrowings(expr)
         return (
-            assignments != nil && assignments.TryGetValue(path, out var assignedType) &&
+            assignments != nil &&
+                assignments.TryGetValue(path, out var assignedType) &&
                 AssignmentTypePreservesNarrowing(assignedType, underlying)
         ) ||
             CallDischargesNullableWidening(expr, path.Root, underlying)
@@ -2011,9 +2001,12 @@ internal partial class StatementBinder {
                         (object.ReferenceEquals(tv.Variable, targetRoot) || MayShareStorage(tv.Variable, targetRoot))
                 ) ||
                     (
-                    condAddr.WhenFalseOperand is BoundVariableExpression fv &&
-                        (object.ReferenceEquals(fv.Variable, targetRoot) || MayShareStorage(fv.Variable, targetRoot))
-                )
+                        condAddr.WhenFalseOperand is BoundVariableExpression fv &&
+                            (
+                                object.ReferenceEquals(fv.Variable, targetRoot) ||
+                                    MayShareStorage(fv.Variable, targetRoot)
+                            )
+                    )
             }
             default {
                 return false
@@ -2099,7 +2092,8 @@ internal partial class StatementBinder {
                 ?.IsStatedNullable != true: true
             case _ when SmartCastStability.TryGetStableMemberPath(expression, out var path, out _) &&
                 path != nil &&
-                binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed && !pathNarrowed.IsStatedNullable: true
+                binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed &&
+                !pathNarrowed.IsStatedNullable: true
             case variable is BoundVariableExpression: IsDefinitelyNonNullVariable(variable.Variable)
             case call is BoundCallExpression: FunctionReturnsDefinitelyNonNull(call.Function)
             default: false
@@ -2129,11 +2123,8 @@ internal partial class StatementBinder {
         }
         let descendants = DescendantsAndSelf(body).ToArray()
         for node in descendants {
-            if node is VariableDeclarationSyntax variable && string.Equals(
-                variable.Identifier.ValueText,
-                function.Type.Name,
-                StringComparison.Ordinal
-            ) {
+            if node is VariableDeclarationSyntax variable &&
+                string.Equals(variable.Identifier.ValueText, function.Type.Name, StringComparison.Ordinal) {
                 return false
             }
         }
@@ -2156,11 +2147,8 @@ internal partial class StatementBinder {
         if expression is not CallExpressionSyntax call || call.Callee != nil || call.NullableQuestionToken != nil {
             return false
         }
-        return expectedType is StructSymbol && string.Equals(
-            call.Identifier.ValueText,
-            expectedType.Name,
-            StringComparison.Ordinal
-        ) &&
+        return expectedType is StructSymbol &&
+            string.Equals(call.Identifier.ValueText, expectedType.Name, StringComparison.Ordinal) &&
             $scope.TryLookupFunctions(call.Identifier.ValueText).IsDefaultOrEmpty
     }
 
@@ -2787,9 +2775,9 @@ internal partial class StatementBinder {
         exitAliases Dictionary[BoundExpression, HashSet[VariableSymbol]],
         includeNullableNullCoalescing bool = false
     ) {
-        if node == nil || node is BoundCallOperationExpression{IsElidedConditionalCall: true} || processed.Contains(
-            node
-        ) {
+        if node == nil ||
+            node is BoundCallOperationExpression{IsElidedConditionalCall: true} ||
+            processed.Contains(node) {
             return
         }
         switch node {
@@ -3166,9 +3154,9 @@ internal partial class StatementBinder {
                             for kv in skippedState {
                                 if evalState.TryGetValue(kv.Key, out var evalType) &&
                                     FindCommonImplicitSupertype(
-                                    kv.Key,
-                                    List[TypeSymbol]{kv.Value, evalType}
-                                ) is {} common {
+                                        kv.Key,
+                                        List[TypeSymbol]{kv.Value, evalType}
+                                    ) is {} common {
                                     state[kv.Key] = common
                                 }
                             }
@@ -3850,15 +3838,17 @@ internal partial class StatementBinder {
             let rootPath = AccessPath.ForVariable(path.Root)
             if filterWrites != nil &&
                 (
-                FilterWritesVariable(filterWrites, path.Root) ||
-                    MayBeMutatedByUnknownCallable(
-                    if path.HasMembers && !IsExternalStorageAlias(path.Root) && HasSeparateMemberPathLinks(path) {
-                        rootPath
-                    } else {
-                        path
-                    }
-                )
-            ) {
+                    FilterWritesVariable(filterWrites, path.Root) ||
+                        MayBeMutatedByUnknownCallable(
+                            if path.HasMembers &&
+                                !IsExternalStorageAlias(path.Root) &&
+                                HasSeparateMemberPathLinks(path) {
+                                rootPath
+                            } else {
+                                path
+                            }
+                        )
+                ) {
                 state.Remove(path)
                 continue
             }
@@ -3868,13 +3858,15 @@ internal partial class StatementBinder {
                 }
                 continue
             }
-            if MayBeMutatedByUnknownWrite(collector, path) || collector.MayMutateGlobalRoot(path.Root, entry.Value) ||
+            if MayBeMutatedByUnknownWrite(collector, path) ||
+                collector.MayMutateGlobalRoot(path.Root, entry.Value) ||
                 DropsOnMemberMutation(
-                path,
-                syntaxMutatesMembers || collector.MayMutateMemberPaths || collector.ByReferenceWritesReach(path),
-                collector.MayWriteStorageOf(path)
-            ) ||
-                collector.InvalidatesNarrowing(path.Root, entry.Value) || collector.Roots.Contains(path.Root) {
+                    path,
+                    syntaxMutatesMembers || collector.MayMutateMemberPaths || collector.ByReferenceWritesReach(path),
+                    collector.MayWriteStorageOf(path)
+                ) ||
+                collector.InvalidatesNarrowing(path.Root, entry.Value) ||
+                collector.Roots.Contains(path.Root) {
                 state.Remove(path)
             }
         }
@@ -3892,14 +3884,14 @@ internal partial class StatementBinder {
         syntaxMutatesMembers bool
     ) bool {
         let rootPath = AccessPath.ForVariable(path.Root)
-        return collector.AssignsRoot(path.Root) || collector.HasMemberStorageWrite || collector.ByReferenceWritesReach(
-            path
-        ) ||
+        return collector.AssignsRoot(path.Root) ||
+            collector.HasMemberStorageWrite ||
+            collector.ByReferenceWritesReach(path) ||
             MayBeMutatedByUnknownWrite(collector, rootPath) ||
             (
-            (syntaxMutatesMembers || collector.MayMutateMemberPaths) &&
-                (MayBeMutatedByUnknownCallable(rootPath) || !HasSeparateMemberPathLinks(path))
-        )
+                (syntaxMutatesMembers || collector.MayMutateMemberPaths) &&
+                    (MayBeMutatedByUnknownCallable(rootPath) || !HasSeparateMemberPathLinks(path))
+            )
     }
 
     // An unknown callable can reach a member path, a global or an implicit
@@ -3909,13 +3901,13 @@ internal partial class StatementBinder {
     // unrelated locals after any call to a local lambda.
     private func MayBeMutatedByUnknownCallable(path AccessPath) bool -> path.HasMembers ||
         (
-        (!path.Root.IsReadOnly || IsByReferenceRoot(path.Root)) &&
-            (
-            path.Root is not(LocalVariableSymbol or ParameterSymbol) ||
-                IsByReferenceRoot(path.Root) ||
-                binderCtx.MayBeAssignedByClosure(path.Root)
+            (!path.Root.IsReadOnly || IsByReferenceRoot(path.Root)) &&
+                (
+                    path.Root is not(LocalVariableSymbol or ParameterSymbol) ||
+                        IsByReferenceRoot(path.Root) ||
+                        binderCtx.MayBeAssignedByClosure(path.Root)
+                )
         )
-    )
 
     private func MayBeMutatedByUnknownWrite(mutations AssignedRootsCollector, path AccessPath) bool ->
     MayBeMutatedByUnknownWrite(mutations.MayMutateAnyRoot, mutations.MayMutateAnyRootViaPointer, path) ||
@@ -4046,10 +4038,8 @@ internal partial class StatementBinder {
             return
         }
         if fullyAppliedSubExpressions.Count > 0 && fullyAppliedSubExpressions.Contains(expression) {
-            if fullyAppliedExitAliases.Count > 0 && fullyAppliedExitAliases.TryGetValue(
-                expression,
-                out var exitAliases
-            ) {
+            if fullyAppliedExitAliases.Count > 0 &&
+                fullyAppliedExitAliases.TryGetValue(expression, out var exitAliases) {
                 externalCallableAliases.Clear()
                 externalCallableAliases.UnionWith(exitAliases)
                 SyncExpressionCallableAliasesNow()
@@ -4089,9 +4079,9 @@ internal partial class StatementBinder {
             }
             return
         }
-        if expression is BoundBinaryExpression binExpr && appliedBinaryLefts.Count > 0 && appliedBinaryLefts.Contains(
-            binExpr
-        ) {
+        if expression is BoundBinaryExpression binExpr &&
+            appliedBinaryLefts.Count > 0 &&
+            appliedBinaryLefts.Contains(binExpr) {
             binaryRightEntryAliases.TryGetValue(binExpr, out var rightAliases)
             ApplySubExpressionNarrowingEffectsCore(binExpr.Right.Syntax, binExpr.Right, rightAliases)
             if BinaryEqualityRunsUserCode(binExpr) {
@@ -4117,10 +4107,9 @@ internal partial class StatementBinder {
             return
         }
         var effectiveEntryAliases = entryAliases
-        if effectiveEntryAliases == nil && expressionEntryAliases.Count > 0 && expressionEntryAliases.TryGetValue(
-            expression,
-            out var recordedEntry
-        ) {
+        if effectiveEntryAliases == nil &&
+            expressionEntryAliases.Count > 0 &&
+            expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
             effectiveEntryAliases = recordedEntry
         }
         if effectiveEntryAliases != nil {
@@ -4375,10 +4364,9 @@ internal partial class StatementBinder {
                     }
                     if !hasDefault &&
                         (
-                        discriminant.Type == TypeSymbol.Error || !ExhaustivenessAnalyzer.IsExhaustiveDiscriminant(
-                            discriminant.Type
-                        )
-                    ) {
+                            discriminant.Type == TypeSymbol.Error ||
+                                !ExhaustivenessAnalyzer.IsExhaustiveDiscriminant(discriminant.Type)
+                        ) {
                         IntersectNarrowingWithSnapshot(fallthroughNoMatch)
                     }
                 }
@@ -4419,10 +4407,9 @@ internal partial class StatementBinder {
             boundCall is BoundErrorExpression ||
             initialArgumentBySyntax.Count == 0 ||
             (
-            verifyingArgumentSyntaxes.Count > 0 && verifyingArgumentSyntaxes.Contains(
-                OverloadResolver.UnwrapNamedArgumentValue(arguments[0])
-            )
-        ) {
+                verifyingArgumentSyntaxes.Count > 0 &&
+                    verifyingArgumentSyntaxes.Contains(OverloadResolver.UnwrapNamedArgumentValue(arguments[0]))
+            ) {
             return boundCall
         }
         var targetSyntaxes HashSet[SyntaxNode]? = nil
@@ -4443,10 +4430,8 @@ internal partial class StatementBinder {
         var firstChanged = -1
         for var i = 0; i < arguments.Count - 1; i++ {
             let argSyntax = OverloadResolver.UnwrapNamedArgumentValue(arguments[i])
-            if initialArgumentBySyntax.TryGetValue(argSyntax, out var initial) && finalBySyntax.TryGetValue(
-                argSyntax,
-                out var finalArg
-            ) &&
+            if initialArgumentBySyntax.TryGetValue(argSyntax, out var initial) &&
+                finalBySyntax.TryGetValue(argSyntax, out var finalArg) &&
                 ConversionAddedNarrowingEffects(initial, finalArg, argSyntax) {
                 firstChanged = i
                 break
@@ -4662,18 +4647,14 @@ internal partial class StatementBinder {
             finalBySyntax[originSyntax] = node
             return
         }
-        if node.ImplicitConversionOperand is {} convOperand && syntaxByTrackedArgument.TryGetValue(
-            convOperand,
-            out var convOrigin
-        ) &&
+        if node.ImplicitConversionOperand is {} convOperand &&
+            syntaxByTrackedArgument.TryGetValue(convOperand, out var convOrigin) &&
             targetSyntaxes.Contains(convOrigin) {
             finalBySyntax[convOrigin] = node
             return
         }
-        if node is BoundClrConversionCallExpression clrConv && syntaxByTrackedArgument.TryGetValue(
-            clrConv.Source,
-            out var clrOrigin
-        ) &&
+        if node is BoundClrConversionCallExpression clrConv &&
+            syntaxByTrackedArgument.TryGetValue(clrConv.Source, out var clrOrigin) &&
             targetSyntaxes.Contains(clrOrigin) {
             finalBySyntax[clrOrigin] = node
             return
@@ -4928,19 +4909,18 @@ internal partial class StatementBinder {
             headerEffects = collector
         }
         for kill in thenKills {
-            if !kill.Frame.ContainsKey(kill.Path) && IsOnNarrowingStack(kill.Frame) && object.Equals(
-                entry.NarrowedType(kill.Path),
-                kill.Type
-            ) &&
+            if !kill.Frame.ContainsKey(kill.Path) &&
+                IsOnNarrowingStack(kill.Frame) &&
+                object.Equals(entry.NarrowedType(kill.Path), kill.Type) &&
                 !(
-                headerEffects != nil &&
-                    StatementKillsPath(
-                    headerEffects,
-                    kill.Path,
-                    headerMutatesMemberPaths || headerEffects.MayMutateMemberPaths,
-                    headerEffects.MayWriteStorageOf(kill.Path)
-                )
-            ) {
+                    headerEffects != nil &&
+                        StatementKillsPath(
+                            headerEffects,
+                            kill.Path,
+                            headerMutatesMemberPaths || headerEffects.MayMutateMemberPaths,
+                            headerEffects.MayWriteStorageOf(kill.Path)
+                        )
+                ) {
                 kill.Frame[kill.Path] = kill.Type
                 restored.Add(kill)
             }
@@ -4988,8 +4968,9 @@ internal partial class StatementBinder {
         }
         return current is BoundBinaryExpression binary &&
             (
-            binary.Op.Kind == BoundBinaryOperatorKind.LogicalAnd || binary.Op.Kind == BoundBinaryOperatorKind.LogicalOr
-        )
+                binary.Op.Kind == BoundBinaryOperatorKind.LogicalAnd ||
+                    binary.Op.Kind == BoundBinaryOperatorKind.LogicalOr
+            )
     }
 
     internal func ApplyShortCircuitOperandEffects(
@@ -5268,9 +5249,8 @@ internal partial class StatementBinder {
             RestoreNarrowingFramesSnapshot(postFrames)
             if removedOnRebind is {} removedSet {
                 for kill in rebindKills {
-                    if IsOnNarrowingStack(kill.Frame) && removedSet.Contains(
-                        SpeculativeFrameKey(kill.Frame, kill.Path)
-                    ) {
+                    if IsOnNarrowingStack(kill.Frame) &&
+                        removedSet.Contains(SpeculativeFrameKey(kill.Frame, kill.Path)) {
                         kill.Frame.Remove(kill.Path)
                         outerJournal?.Add(kill)
                     }
@@ -5300,7 +5280,7 @@ internal partial class StatementBinder {
         }
     }
 
-    private func CaptureNarrowingFramesSnapshot()[](Frame NarrowingFrame, Entries NarrowingFrameSnapshot) -> binderCtx
+    private func CaptureNarrowingFramesSnapshot() [](Frame NarrowingFrame, Entries NarrowingFrameSnapshot) -> binderCtx
         .NarrowedVariables
         .Select((frame NarrowingFrame) -> (Frame: frame, Entries: frame.SnapshotEntries()))
         .ToArray()
@@ -5322,7 +5302,7 @@ internal partial class StatementBinder {
         }
     }
 
-    private func RestoreNarrowingFramesSnapshot(snapshot[](Frame NarrowingFrame, Entries NarrowingFrameSnapshot)) {
+    private func RestoreNarrowingFramesSnapshot(snapshot [](Frame NarrowingFrame, Entries NarrowingFrameSnapshot)) {
         let count = Math.Min(snapshot.Length, binderCtx.NarrowedVariables.Count)
         for var i = 0; i < count; i++ {
             let frame = binderCtx.NarrowedVariables[i]
@@ -5735,9 +5715,9 @@ internal partial class StatementBinder {
                 for path in state
                     .Keys
                     .Where(
-                    (path AccessPath) -> FilterWritesVariable(filterWrites, path.Root) ||
-                        MayBeMutatedByUnknownCallable(path)
-                )
+                        (path AccessPath) -> FilterWritesVariable(filterWrites, path.Root) ||
+                            MayBeMutatedByUnknownCallable(path)
+                    )
                     .ToArray() {
                     state.Remove(path)
                 }
@@ -6074,8 +6054,8 @@ internal partial class StatementBinder {
         private sealed class SwitchFrame {
             let IsStatement bool
             let IsVoidExpression bool
-            let SwitchArms[]?BoundPatternSwitchArm
-            let ExprArms[]?BoundSwitchExpressionArm
+            let SwitchArms []?BoundPatternSwitchArm
+            let ExprArms []?BoundSwitchExpressionArm
             let BranchStart(Normal CallableAliasState, AllEntry CallableAliasState)
             var DispatchState(Normal CallableAliasState, AllEntry CallableAliasState)
             var Joined(Normal CallableAliasState, AllEntry CallableAliasState)?
@@ -6088,8 +6068,8 @@ internal partial class StatementBinder {
             init(
                 isStatement bool,
                 isVoidExpression bool,
-                switchArms[]?BoundPatternSwitchArm,
-                exprArms[]?BoundSwitchExpressionArm,
+                switchArms []?BoundPatternSwitchArm,
+                exprArms []?BoundSwitchExpressionArm,
                 branchStart(Normal CallableAliasState, AllEntry CallableAliasState),
                 canMiss bool
             ) {
@@ -6191,14 +6171,14 @@ internal partial class StatementBinder {
             let Arguments ImmutableArray[BoundExpression]
             let RefKinds ImmutableArray[RefKind]
             let Parameters ImmutableArray[ParameterSymbol]
-            let ImportedParameters[]?ParameterInfo
+            let ImportedParameters []?ParameterInfo
             let ApplyArguments bool
             let InvalidateUnknownAfter bool
             let RefMode CallSiteRefMode
             let IndirectMode CallSiteIndirectMode
             let IndirectTarget BoundExpression?
             var TargetState(Normal CallableAliasState, AllEntry CallableAliasState)?
-            var Snapshots[]?CallableProvenance?
+            var Snapshots []?CallableProvenance?
             var ArgIndex int32
             var Phase int32
 
@@ -6208,7 +6188,7 @@ internal partial class StatementBinder {
                 refMode CallSiteRefMode = CallSiteRefMode.None,
                 refKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
                 parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol]),
-                importedParameters[]?ParameterInfo = nil,
+                importedParameters []?ParameterInfo = nil,
                 invalidateUnknownAfter bool = false,
                 indirectMode CallSiteIndirectMode = CallSiteIndirectMode.None,
                 indirectTarget BoundExpression? = nil
@@ -6228,11 +6208,11 @@ internal partial class StatementBinder {
         }
 
         private sealed class ApplyCallableArgsFrame {
-            let Snapshots[]?CallableProvenance?
+            let Snapshots []?CallableProvenance?
             var Previous(Normal CallableAliasState, AllEntry CallableAliasState)
             var Index int32
 
-            init(snapshots[]?CallableProvenance?, previous(Normal CallableAliasState, AllEntry CallableAliasState)) {
+            init(snapshots []?CallableProvenance?, previous(Normal CallableAliasState, AllEntry CallableAliasState)) {
                 Snapshots = snapshots
                 Previous = previous
                 Index = 0
@@ -6244,7 +6224,7 @@ internal partial class StatementBinder {
             let Combined List[BoundFunctionLiteralExpression]
             let NormalSet HashSet[BoundFunctionLiteralExpression]?
             let AllSet HashSet[BoundFunctionLiteralExpression]?
-            let ArgumentSnapshots[]?CallableProvenance?
+            let ArgumentSnapshots []?CallableProvenance?
             var JoinedNormal CallableAliasState?
             var JoinedAllEntry CallableAliasState?
             var Index int32
@@ -6256,7 +6236,7 @@ internal partial class StatementBinder {
                 allSet HashSet[BoundFunctionLiteralExpression]?,
                 joinedNormal CallableAliasState?,
                 joinedAllEntry CallableAliasState?,
-                argumentSnapshots[]?CallableProvenance?
+                argumentSnapshots []?CallableProvenance?
             ) {
                 EntryState = entryState
                 Combined = combined
@@ -6467,9 +6447,8 @@ internal partial class StatementBinder {
                 }
                 let result = List[VariableSymbol](normalCallableState.External.Count)
                 for variable in normalCallableState.External {
-                    if !normalCallableState.Unknown.Contains(variable) && !normalCallableState.Literals.ContainsKey(
-                        variable
-                    ) {
+                    if !normalCallableState.Unknown.Contains(variable) &&
+                        !normalCallableState.Literals.ContainsKey(variable) {
                         result.Add(variable)
                     }
                 }
@@ -6776,10 +6755,8 @@ internal partial class StatementBinder {
                             if index < propPattern.Fields.Length {
                                 let field = propPattern.Fields[index]
                                 // A computed property of a pattern runs its getter.
-                                if field.Property is {} property && StatementBinder.SourcePropertyRunsUserCode(
-                                    property,
-                                    propPattern.Type
-                                ) {
+                                if field.Property is {} property &&
+                                    StatementBinder.SourcePropertyRunsUserCode(property, propPattern.Type) {
                                     MarkMayMutateGlobalRoots()
                                     InvalidateCallableStateForUnknownClosure()
                                 }
@@ -6838,10 +6815,8 @@ internal partial class StatementBinder {
                                 if !StatementBinder.EndsInUnconditionalExit(thenStatement, gotoExits: false) {
                                     joined = JoinCallableStates(joined, frame.ThenState)
                                 }
-                                if elseStatement == nil || !StatementBinder.EndsInUnconditionalExit(
-                                    elseStatement,
-                                    gotoExits: false
-                                ) {
+                                if elseStatement == nil ||
+                                    !StatementBinder.EndsInUnconditionalExit(elseStatement, gotoExits: false) {
                                     joined = JoinCallableStates(joined, elseState)
                                 }
                                 RestoreCallableState(joined ?? frame.AfterCondition)
@@ -7571,10 +7546,9 @@ internal partial class StatementBinder {
                 }
                 return
             }
-            if frame.HasFinally && frame.TryReturnState != nil && !StatementBinder.EndsInUnconditionalExit(
-                node.FinallyBlock,
-                gotoExits: false
-            ) {
+            if frame.HasFinally &&
+                frame.TryReturnState != nil &&
+                !StatementBinder.EndsInUnconditionalExit(node.FinallyBlock, gotoExits: false) {
                 let returnAfterFinally = CaptureCallableState()
                 if functionLiteralFinallyDepth > 0 {
                     functionLiteralTryReturnState = JoinCallableStates(
@@ -7585,10 +7559,8 @@ internal partial class StatementBinder {
                     functionLiteralReturnState = JoinCallableStates(functionLiteralReturnState, returnAfterFinally)
                 }
             }
-            if frame.JoinedNormal == nil || StatementBinder.EndsInUnconditionalExit(
-                node.FinallyBlock,
-                gotoExits: false
-            ) ||
+            if frame.JoinedNormal == nil ||
+                StatementBinder.EndsInUnconditionalExit(node.FinallyBlock, gotoExits: false) ||
                 HasEscapingRegionJump(frame.DeclaredStart, frame.JumpedStart) {
                 normalCallableState = allEntryCallableState
             }
@@ -7643,10 +7615,8 @@ internal partial class StatementBinder {
             if AlreadyProcessedExpressions != nil &&
                 visitedFunctionLiterals.Count == 0 &&
                 (AlreadyProcessedExpressions!!.Contains(node) || !localProcessedExpressions.Add(node)) {
-                if ProcessedExpressionExitAliases != nil && ProcessedExpressionExitAliases!!.TryGetValue(
-                    node,
-                    out var exitAliases
-                ) {
+                if ProcessedExpressionExitAliases != nil &&
+                    ProcessedExpressionExitAliases!!.TryGetValue(node, out var exitAliases) {
                     normalCallableState = normalCallableState.WithExternalOnly(exitAliases, isClosureAssigned)
                     allEntryCallableState = allEntryCallableState.WithExternalOnly(exitAliases, isClosureAssigned)
                 }
@@ -7660,17 +7630,19 @@ internal partial class StatementBinder {
             if separateSourceWrite && storage.ByReferenceRoot is {} byReferenceRoot {
                 byReferenceWriteRoots.Add(byReferenceRoot)
             }
-            if !isStableSystemIndexOp && StatementBinder.IsPotentiallyMutatingMemberPathExpression(node.Kind) &&
+            if !isStableSystemIndexOp &&
+                StatementBinder.IsPotentiallyMutatingMemberPathExpression(node.Kind) &&
                 !separateSourceWrite {
                 MayMutateMemberPaths = true
             }
             if StatementBinder.IsMemberStorageWriteExpression(node.Kind) ||
                 (
-                !isStableSystemIndexOp && StatementBinder.IsPotentiallyMutatingMemberPathExpression(node.Kind) &&
-                    node is not BoundCallOperationExpression &&
-                    node is not BoundConstructorCallExpression &&
-                    node is not BoundBaseClassCallExpression{IsPropertyAccessor: false}
-            ) {
+                    !isStableSystemIndexOp &&
+                        StatementBinder.IsPotentiallyMutatingMemberPathExpression(node.Kind) &&
+                        node is not BoundCallOperationExpression &&
+                        node is not BoundConstructorCallExpression &&
+                        node is not BoundBaseClassCallExpression{IsPropertyAccessor: false}
+                ) {
                 RecordReferenceStorageWrite(node)
             }
             // ADR-0208 R14 (#5215, #5599, #5786): a source accessor with user code is a call.
@@ -7703,7 +7675,8 @@ internal partial class StatementBinder {
             // with user code may assign a mutable global. A static member access runs the type initializer (#5504).
             if sourcePropertyRunsUserCode ||
                 sourceConstructionRunsUserCode ||
-                StatementBinder.StaticMemberAccessRunsUserCode(node) || node is BoundClrConversionCallExpression {
+                StatementBinder.StaticMemberAccessRunsUserCode(node) ||
+                node is BoundClrConversionCallExpression {
                 MarkMayMutateGlobalRoots(invalidateCallableAliases: false)
                 if node is not BoundStructLiteralExpression {
                     runsEscapedClosureHere = true
@@ -7719,9 +7692,9 @@ internal partial class StatementBinder {
                     callExpressions.Add(interpolation)
                 } else {
                     for part in interpolation.Parts {
-                        if part.Value is {} hole && hole.Type != TypeSymbol.String && !TypeSymbol.IsLegalPointeeType(
-                            hole.Type
-                        ) {
+                        if part.Value is {} hole &&
+                            hole.Type != TypeSymbol.String &&
+                            !TypeSymbol.IsLegalPointeeType(hole.Type) {
                             MarkMayMutateGlobalRoots(writesReferenceStorage: false, invalidateCallableAliases: false)
                             runsEscapedClosureHere = true
                             callExpressions.Add(interpolation)
@@ -7826,19 +7799,20 @@ internal partial class StatementBinder {
                         var current BoundExpression = bin
                         while current is BoundBinaryExpression stepBin &&
                             stepBin
-                            .Op
-                            .Kind is not(
-                            BoundBinaryOperatorKind.LogicalAnd or
-                                BoundBinaryOperatorKind.LogicalOr or
-                                BoundBinaryOperatorKind.NullCoalesce
-                        ) {
+                                .Op
+                                .Kind is not(
+                                BoundBinaryOperatorKind.LogicalAnd or
+                                    BoundBinaryOperatorKind.LogicalOr or
+                                    BoundBinaryOperatorKind.NullCoalesce
+                            ) {
                             spine.Add(stepBin)
                             let left = stepBin.Left
                             if AlreadyProcessedExpressions != nil &&
                                 visitedFunctionLiterals.Count == 0 &&
                                 (
-                                AlreadyProcessedExpressions!!.Contains(left) || localProcessedExpressions.Contains(left)
-                            ) {
+                                    AlreadyProcessedExpressions!!.Contains(left) ||
+                                        localProcessedExpressions.Contains(left)
+                                ) {
                                 current = left
                                 break
                             }
@@ -8260,9 +8234,8 @@ internal partial class StatementBinder {
                     while argument is BoundConversionExpression conversion {
                         argument = conversion.Expression
                     }
-                    if argument is BoundConditionalAddressExpression && RefCapabilities.GetParameterRefKind(
-                        parameters[i]
-                    ) is RefKind.Ref or
+                    if argument is BoundConditionalAddressExpression &&
+                        RefCapabilities.GetParameterRefKind(parameters[i]) is RefKind.Ref or
                         RefKind.Out {
                         RecordWritableReference(argument, invalidateCallableState: true)
                     }
@@ -8473,7 +8446,7 @@ internal partial class StatementBinder {
             }
         }
 
-        private func StartApplyCallableArguments(snapshots[]?CallableProvenance?) {
+        private func StartApplyCallableArguments(snapshots []?CallableProvenance?) {
             if snapshots == nil {
                 return
             }
@@ -8691,29 +8664,29 @@ internal partial class StatementBinder {
             return Roots.Contains(root) ||
                 SharesStorageWithAssignedRoot(root) ||
                 (
-                root is ImplicitFieldVariableSymbol field &&
-                    (
-                    assignedFields.Contains(field.Field.OriginalDefinition ?? field.Field) ||
-                        AssignsRoot(field.Receiver)
-                )
-            ) ||
+                    root is ImplicitFieldVariableSymbol field &&
+                        (
+                            assignedFields.Contains(field.Field.OriginalDefinition ?? field.Field) ||
+                                AssignsRoot(field.Receiver)
+                        )
+                ) ||
                 (
-                root is ImplicitStaticFieldVariableSymbol staticField && assignedFields.Contains(
-                    staticField.Field.OriginalDefinition ?? staticField.Field
-                )
-            ) ||
+                    root is ImplicitStaticFieldVariableSymbol staticField &&
+                        assignedFields.Contains(staticField.Field.OriginalDefinition ?? staticField.Field)
+                ) ||
                 (
-                root is ImplicitPropertyVariableSymbol property &&
-                    (
-                    assignedProperties.Contains(property.Property.OriginalDefinition ?? property.Property) ||
-                        AssignsRoot(property.Receiver)
-                )
-            ) ||
+                    root is ImplicitPropertyVariableSymbol property &&
+                        (
+                            assignedProperties.Contains(property.Property.OriginalDefinition ?? property.Property) ||
+                                AssignsRoot(property.Receiver)
+                        )
+                ) ||
                 (
-                root is ImplicitStaticPropertyVariableSymbol staticProperty && assignedProperties.Contains(
-                    staticProperty.Property.OriginalDefinition ?? staticProperty.Property
+                    root is ImplicitStaticPropertyVariableSymbol staticProperty &&
+                        assignedProperties.Contains(
+                            staticProperty.Property.OriginalDefinition ?? staticProperty.Property
+                        )
                 )
-            )
         }
 
         func InvalidatesNarrowing(root VariableSymbol, narrowedType TypeSymbol) bool {
@@ -8732,18 +8705,20 @@ internal partial class StatementBinder {
             }
             return !SmartCastStability.IsAssignmentNarrowingRoot(root) ||
                 assignmentPreservesNarrowing == nil ||
-                !assignments.TryGetValue(root, out var rootAssignments) || rootAssignments.Any(
-                (assignment BoundAssignmentExpression) -> !assignmentPreservesNarrowing!!(assignment, narrowedType)
-            )
+                !assignments.TryGetValue(root, out var rootAssignments) ||
+                rootAssignments.Any(
+                    (assignment BoundAssignmentExpression) -> !assignmentPreservesNarrowing!!(assignment, narrowedType)
+                )
         }
 
         func MayMutateGlobalRoot(root VariableSymbol, narrowedType TypeSymbol) bool -> MayMutateGlobalRoots &&
             root is GlobalVariableSymbol &&
             !root.IsReadOnly &&
             (
-            globalMutationProtectedRoots == nil || !globalMutationProtectedRoots!!.Contains(root) ||
-                InvalidatesNarrowing(root, narrowedType)
-        )
+                globalMutationProtectedRoots == nil ||
+                    !globalMutationProtectedRoots!!.Contains(root) ||
+                    InvalidatesNarrowing(root, narrowedType)
+            )
 
         // `callback.Invoke()` on a delegate value: the explicit form of `callback()`.
         private func IsCallableValueInvocation(
@@ -8783,7 +8758,7 @@ internal partial class StatementBinder {
 
         private func InvalidateImportedParameterRefArguments(
             arguments ImmutableArray[BoundExpression],
-            parameters[]ParameterInfo
+            parameters []ParameterInfo
         ) {
             let count = Math.Min(arguments.Length, parameters.Length)
             for var i = 0; i < count; i++ {
@@ -8877,7 +8852,7 @@ internal partial class StatementBinder {
         private func AnalyzeCallableInvocation(
             expression BoundExpression,
             targetState(Normal CallableAliasState, AllEntry CallableAliasState)? = nil,
-            argumentSnapshots[]?CallableProvenance? = nil
+            argumentSnapshots []?CallableProvenance? = nil
         ) {
             let callable = UnwrapCallable(expression)
             if callable is BoundFunctionLiteralExpression direct {
@@ -8903,13 +8878,14 @@ internal partial class StatementBinder {
         private func AnalyzeCallableVariable(
             variable VariableSymbol,
             targetState(Normal CallableAliasState, AllEntry CallableAliasState)? = nil,
-            argumentSnapshots[]?CallableProvenance? = nil
+            argumentSnapshots []?CallableProvenance? = nil
         ) {
             let normalSource = targetState?.Normal ?? normalCallableState
             let allSource = targetState?.AllEntry ?? allEntryCallableState
             let isReadonlyCallableParameter = variable is ParameterSymbol &&
                 variable.IsReadOnly == true &&
-                !normalSource.LocalParameters.Contains(variable) && !allSource.LocalParameters.Contains(variable)
+                !normalSource.LocalParameters.Contains(variable) &&
+                !allSource.LocalParameters.Contains(variable)
             normalSource.Literals.TryGetValue(variable, out var normalLiterals)
             let isNormalExternal = isReadonlyCallableParameter || normalSource.External.Contains(variable)
             let isNormalUnknown = normalSource.Unknown.Contains(variable) ||
@@ -8960,7 +8936,7 @@ internal partial class StatementBinder {
             normalKeepsEntry bool,
             allTargets ImmutableHashSet[BoundFunctionLiteralExpression]?,
             allKeepsEntry bool,
-            argumentSnapshots[]?CallableProvenance? = nil
+            argumentSnapshots []?CallableProvenance? = nil
         ) {
             let normalCount = normalTargets?.Count ?? 0
             let allCount = allTargets?.Count ?? 0
@@ -9107,7 +9083,7 @@ internal partial class StatementBinder {
 
         private func PushFunctionLiteralBody(
             literal BoundFunctionLiteralExpression,
-            argumentSnapshots[]?CallableProvenance? = nil
+            argumentSnapshots []?CallableProvenance? = nil
         ) {
             if literal.Body is not{} body || !visitedFunctionLiterals.Add(literal) {
                 return
@@ -9195,8 +9171,8 @@ internal partial class StatementBinder {
                 if !(expression is BoundAddressOfExpression) &&
                     !(expression is BoundConversionExpression) &&
                     !(
-                    expression is BoundUnaryExpression && expression.Op.Kind == BoundUnaryOperatorKind.NullAssertion
-                ) &&
+                        expression is BoundUnaryExpression && expression.Op.Kind == BoundUnaryOperatorKind.NullAssertion
+                    ) &&
                     !(expression is BoundTupleElementAccessExpression) {
                     break
                 }
@@ -9520,14 +9496,12 @@ internal partial class StatementBinder {
                 if !object.ReferenceEquals(External, other.External) && !External.SetEquals(other.External) {
                     return false
                 }
-                if !object.ReferenceEquals(LocalParameters, other.LocalParameters) && !LocalParameters.SetEquals(
-                    other.LocalParameters
-                ) {
+                if !object.ReferenceEquals(LocalParameters, other.LocalParameters) &&
+                    !LocalParameters.SetEquals(other.LocalParameters) {
                     return false
                 }
-                if !object.ReferenceEquals(CapturedVariables, other.CapturedVariables) && !CapturedVariables.SetEquals(
-                    other.CapturedVariables
-                ) {
+                if !object.ReferenceEquals(CapturedVariables, other.CapturedVariables) &&
+                    !CapturedVariables.SetEquals(other.CapturedVariables) {
                     return false
                 }
                 if !object.ReferenceEquals(Literals, other.Literals) {
@@ -9535,9 +9509,8 @@ internal partial class StatementBinder {
                         if !other.Literals.TryGetValue(entry.Key, out var otherLiterals) {
                             return false
                         }
-                        if !object.ReferenceEquals(entry.Value, otherLiterals) && !entry.Value.SetEquals(
-                            otherLiterals
-                        ) {
+                        if !object.ReferenceEquals(entry.Value, otherLiterals) &&
+                            !entry.Value.SetEquals(otherLiterals) {
                             return false
                         }
                     }
@@ -9592,10 +9565,8 @@ internal partial class StatementBinder {
                     literals = ImmutableHashSet.Create(direct)
                     return true
                 }
-                if callable is BoundVariableExpression variable && Literals.TryGetValue(
-                    variable.Variable,
-                    out var stored
-                ) {
+                if callable is BoundVariableExpression variable &&
+                    Literals.TryGetValue(variable.Variable, out var stored) {
                     literals = stored
                     return true
                 }
@@ -9711,16 +9682,13 @@ internal partial class StatementBinder {
                     unknown = invalidated.Unknown
                     closureKeys = invalidated.ClosureKeys
                 }
-                let preserveCaptured = LocalParameters.Contains(node.Variable) && CapturedVariables.Contains(
-                    node.Variable
-                )
+                let preserveCaptured = LocalParameters.Contains(node.Variable) &&
+                    CapturedVariables.Contains(node.Variable)
                 let externalCallable = IsExternalCallable(node.Expression)
                 let unknownCallable = IsUnknownCallable(node.Expression)
                 if TryGetFunctionLiterals(node.Expression, out var targetLiterals) {
-                    if (pendingConditionalTargetsCount > 0 || preserveCaptured) && literals.TryGetValue(
-                        node.Variable,
-                        out var existing
-                    ) {
+                    if (pendingConditionalTargetsCount > 0 || preserveCaptured) &&
+                        literals.TryGetValue(node.Variable, out var existing) {
                         let merged = existing.Union(targetLiterals)
                         if !object.ReferenceEquals(merged, existing) {
                             literals = literals.SetItem(node.Variable, merged)
@@ -9806,15 +9774,12 @@ internal partial class StatementBinder {
                 let nextCapturedVariables = capturedVariables ?? CapturedVariables
                 let nextClosureKeys = closureAssignedKeys ?? ClosureAssignedKeys
                 let nextAliasedKeys = aliasedOrExternalKeys ?? AliasedOrExternalKeys
-                if object.ReferenceEquals(nextLiterals, Literals) && object.ReferenceEquals(nextUnknown, Unknown) &&
-                    object.ReferenceEquals(nextExternal, External) && object.ReferenceEquals(
-                    nextLocalParameters,
-                    LocalParameters
-                ) &&
-                    object.ReferenceEquals(nextCapturedVariables, CapturedVariables) && object.ReferenceEquals(
-                    nextClosureKeys,
-                    ClosureAssignedKeys
-                ) &&
+                if object.ReferenceEquals(nextLiterals, Literals) &&
+                    object.ReferenceEquals(nextUnknown, Unknown) &&
+                    object.ReferenceEquals(nextExternal, External) &&
+                    object.ReferenceEquals(nextLocalParameters, LocalParameters) &&
+                    object.ReferenceEquals(nextCapturedVariables, CapturedVariables) &&
+                    object.ReferenceEquals(nextClosureKeys, ClosureAssignedKeys) &&
                     object.ReferenceEquals(nextAliasedKeys, AliasedOrExternalKeys) {
                     return this
                 }
@@ -10020,13 +9985,15 @@ internal partial class StatementBinder {
                         }
                         if !sameExternal {
                             for variable in left.External {
-                                if !right.External.Contains(variable) && !right.Unknown.Contains(variable) &&
+                                if !right.External.Contains(variable) &&
+                                    !right.Unknown.Contains(variable) &&
                                     !right.Literals.ContainsKey(variable) {
                                     unknown = unknown.Add(variable)
                                 }
                             }
                             for variable in right.External {
-                                if !left.External.Contains(variable) && !left.Unknown.Contains(variable) &&
+                                if !left.External.Contains(variable) &&
+                                    !left.Unknown.Contains(variable) &&
                                     !left.Literals.ContainsKey(variable) {
                                     unknown = unknown.Add(variable)
                                 }
@@ -10108,9 +10075,8 @@ internal partial class StatementBinder {
         }
         switch statement {
             case label is BoundLabelStatement {
-                return internallyReachableLoopExits.Contains(label.Label) || internallyReachableLoopBacks.Contains(
-                    label.Label
-                )
+                return internallyReachableLoopExits.Contains(label.Label) ||
+                    internallyReachableLoopBacks.Contains(label.Label)
             }
             case block is BoundBlockStatement {
                 var fallsThrough = false
@@ -10131,10 +10097,11 @@ internal partial class StatementBinder {
             case tryStatement is BoundTryStatement {
                 return (tryStatement.FinallyBlock == nil || !EndsInUnconditionalExit(tryStatement.FinallyBlock)) &&
                     (
-                    HasInternallyReachableFallthrough(tryStatement.TryBlock) || tryStatement.CatchClauses.Any(
-                        (clause BoundCatchClause) -> HasInternallyReachableFallthrough(clause.Body)
+                        HasInternallyReachableFallthrough(tryStatement.TryBlock) ||
+                            tryStatement.CatchClauses.Any(
+                                (clause BoundCatchClause) -> HasInternallyReachableFallthrough(clause.Body)
+                            )
                     )
-                )
             }
             case switchStatement is BoundPatternSwitchStatement {
                 return (
@@ -10142,11 +10109,11 @@ internal partial class StatementBinder {
                         CanCompleteNormally(switchStatement)
                 ) ||
                     switchStatement.Arms.Any(
-                    (arm BoundPatternSwitchArm) -> (
-                        HasInternallyReachableExpressionFallthrough(arm.Guard) && !EndsInUnconditionalExit(arm.Body)
-                    ) ||
-                        HasInternallyReachableFallthrough(arm.Body)
-                )
+                        (arm BoundPatternSwitchArm) -> (
+                            HasInternallyReachableExpressionFallthrough(arm.Guard) && !EndsInUnconditionalExit(arm.Body)
+                        ) ||
+                            HasInternallyReachableFallthrough(arm.Body)
+                    )
             }
             case infiniteLoop is BoundForInfiniteStatement {
                 return internallyReachableLoopExits.Contains(infiniteLoop.BreakLabel)
@@ -10424,9 +10391,8 @@ internal partial class StatementBinder {
                 isFormattableStringTargetType(type) {
                 variableType = type
                 convertedInitializer = bindInterpolatedStringAsFormattable(interpolatedInit, type)
-            } else if type != nil && OverloadResolver.GetLambdaArgumentSyntax(
-                syntax.Initializer
-            ) is {} targetTypedLambda &&
+            } else if type != nil &&
+                OverloadResolver.GetLambdaArgumentSyntax(syntax.Initializer) is {} targetTypedLambda &&
                 bindLambdaWithTargetType != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out var targetFnType) {
                 // ADR-0076 / issue #716: when a binding has an explicit
@@ -10472,14 +10438,14 @@ internal partial class StatementBinder {
                 }
             } else if type != nil &&
                 (
-                syntax.Initializer is IfExpressionSyntax ||
-                    syntax.Initializer is IfLetExpressionSyntax ||
-                    syntax.Initializer is ConditionalExpressionSyntax ||
-                    syntax.Initializer is SwitchExpressionSyntax ||
-                    syntax.Initializer is BlockExpressionSyntax ||
-                    IsNullCoalescingExpression(syntax.Initializer) ||
-                    conversions.ContainsNestedLambdaSyntax(syntax.Initializer!!)
-            ) {
+                    syntax.Initializer is IfExpressionSyntax ||
+                        syntax.Initializer is IfLetExpressionSyntax ||
+                        syntax.Initializer is ConditionalExpressionSyntax ||
+                        syntax.Initializer is SwitchExpressionSyntax ||
+                        syntax.Initializer is BlockExpressionSyntax ||
+                        IsNullCoalescingExpression(syntax.Initializer) ||
+                        conversions.ContainsNestedLambdaSyntax(syntax.Initializer!!)
+                ) {
                 // Issue #1158: when a typed local is initialised with an
                 // if-/conditional-/switch-expression, thread the declared type
                 // into the binder as the target type so sibling arms can unify
@@ -10796,22 +10762,19 @@ internal partial class StatementBinder {
         // value on their symbol so every separately emitted body can inline it.
         var constValue object? = nil
         if syntax.Keyword?.Kind == SyntaxKind.ConstKeyword && convertedInitializer != nil {
-            if TypeSymbol.IsByRefLike(convertedInitializer.Type) && StatementBinderHandleQueries.IsReadOnlyByteSpanType(
-                convertedInitializer.Type,
-                $scope.References!!
-            ) {
+            if TypeSymbol.IsByRefLike(convertedInitializer.Type) &&
+                StatementBinderHandleQueries.IsReadOnlyByteSpanType(convertedInitializer.Type, $scope.References!!) {
                 Diagnostics.ReportInvalidUtf8StringLiteral(
                     syntax.Initializer?.Location ?? syntax.Identifier.Location,
                     "A readonly byte span is not a constant."
                 )
-            } else if declaredVariable is GlobalVariableSymbol && ConstantExpressionEvaluator.TryFindNativeInteger(
-                convertedInitializer,
-                out var nativeType
-            ) {
+            } else if declaredVariable is GlobalVariableSymbol &&
+                ConstantExpressionEvaluator.TryFindNativeInteger(convertedInitializer, out var nativeType) {
                 Diagnostics.ReportConstNativeIntegerNotSupported(
                     syntax.Identifier.Location,
                     syntax.Identifier.ValueText,
-                    Invariant.Required(nativeType, "a detected native integer has a type", expression: "nativeType")
+                    Invariant
+                        .Required(nativeType, "a detected native integer has a type", expression: "nativeType")
                         .Name
                 )
             } else if ConstantExpressionEvaluator.TryFold(
@@ -10820,10 +10783,11 @@ internal partial class StatementBinder {
                 out constValue
             ) ||
                 (
-                declaredVariable is LocalVariableSymbol &&
-                    declaredVariable.Type.IsValueTypeNullable &&
-                    ConstantExpressionEvaluator.TryEvaluate(convertedInitializer, out constValue) && constValue == nil
-            ) {
+                    declaredVariable is LocalVariableSymbol &&
+                        declaredVariable.Type.IsValueTypeNullable &&
+                        ConstantExpressionEvaluator.TryEvaluate(convertedInitializer, out constValue) &&
+                        constValue == nil
+                ) {
                 // Nullable value constants have no CLR Constant row. Keep their null payload on local symbols only.
                 if declaredVariable is GlobalVariableSymbol global {
                     if !binderCtx.IsPreservedTopLevelGlobal(global) {
@@ -10836,9 +10800,9 @@ internal partial class StatementBinder {
             } else if (
                 declaredVariable is GlobalVariableSymbol ||
                     (
-                    !LambdaBinder.TryGetFunctionLiteral(convertedInitializer, out _) &&
-                        Conversion.IsReferenceLikeTarget(declaredVariable.Type.StripToBareShape())
-                )
+                        !LambdaBinder.TryGetFunctionLiteral(convertedInitializer, out _) &&
+                            Conversion.IsReferenceLikeTarget(declaredVariable.Type.StripToBareShape())
+                    )
             ) &&
                 !(convertedInitializer is BoundErrorExpression) &&
                 !ConstantExpressionEvaluator.ContainsCheckedOutOfRangeFloatingConstantConversion(convertedInitializer) {
@@ -10866,11 +10830,12 @@ internal partial class StatementBinder {
     /// route subsequent reads/writes through the indirection.
     private func BindRefAliasLocalDeclaration(syntax VariableDeclarationSyntax) BoundStatement {
         let isReadOnly = syntax.ReadOnlyRefModifier != nil
-        let refModifierLoc = Invariant.Required(
-            syntax.RefKindModifier,
-            "a ref-alias declaration has a ref modifier",
-            expression: "syntax.RefKindModifier"
-        )
+        let refModifierLoc = Invariant
+            .Required(
+                syntax.RefKindModifier,
+                "a ref-alias declaration has a ref modifier",
+                expression: "syntax.RefKindModifier"
+            )
             .Location
         let declaredType TypeSymbol? = if syntax.TypeClause is {} declaredTypeClause {
             bindTypeClause(declaredTypeClause)
@@ -10912,11 +10877,9 @@ internal partial class StatementBinder {
         var rhsValid = true
         if !isReadOnly &&
             (
-            RefCapabilities.IsReadOnlyStorage(initializer) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                initializer,
-                function?.ThisParameter
-            )
-        ) {
+                RefCapabilities.IsReadOnlyStorage(initializer) ||
+                    RefCapabilities.IsCapturedValueTypeReceiverStorage(initializer, function?.ThisParameter)
+            ) {
             // Aliasing a read-only binding would let the alias mutate it; mirror
             // the existing `&readonly` rejection (GS9005 / GS0237 for `in`).
             if initializer is BoundVariableExpression{Variable: ParameterSymbol inParam} &&
@@ -11381,24 +11344,24 @@ internal partial class StatementBinder {
     ) bool {
         return TryBindSourceInstanceDeconstruct(receiver, identifiers, location, isReadOnly, out statements) ||
             TryBindImportedDeconstruct(
-            receiver,
-            identifiers,
-            location,
-            isReadOnly,
-            out statements,
-            includeInstance: true,
-            includeExtensions: false
-        ) ||
+                receiver,
+                identifiers,
+                location,
+                isReadOnly,
+                out statements,
+                includeInstance: true,
+                includeExtensions: false
+            ) ||
             TryBindSourceExtensionDeconstruct(receiver, identifiers, location, isReadOnly, out statements) ||
             TryBindImportedDeconstruct(
-            receiver,
-            identifiers,
-            location,
-            isReadOnly,
-            out statements,
-            includeInstance: false,
-            includeExtensions: true
-        )
+                receiver,
+                identifiers,
+                location,
+                isReadOnly,
+                out statements,
+                includeInstance: false,
+                includeExtensions: true
+            )
     }
 
     private func TryBindSourceInstanceDeconstruct(
@@ -11430,11 +11393,12 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            if bareReceiverType is InterfaceSymbol && AccessibilityChecker.IsAccessible(
-                Accessibility.Private,
-                rootIface.Definition ?? rootIface,
-                getCurrentFunction()
-            ) {
+            if bareReceiverType is InterfaceSymbol &&
+                AccessibilityChecker.IsAccessible(
+                    Accessibility.Private,
+                    rootIface.Definition ?? rootIface,
+                    getCurrentFunction()
+                ) {
                 for candidate in rootIface.GetPrivateMethods("Deconstruct") {
                     if IsMatchingSourceInstanceDeconstruct(candidate, identifiers.Count, bareReceiverType, rootIface) {
                         AddUniqueInterfaceDeconstructMatch(instanceMatches, candidate, rootIface)
@@ -11469,13 +11433,14 @@ internal partial class StatementBinder {
                                 }
                                 baseIface.EnsureMembersResolved()
                                 for candidate in baseIface.Methods {
-                                    if candidate.Name == "Deconstruct" && InterfaceSymbol.HasDefaultBody(candidate) &&
+                                    if candidate.Name == "Deconstruct" &&
+                                        InterfaceSymbol.HasDefaultBody(candidate) &&
                                         IsMatchingSourceInstanceDeconstruct(
-                                        candidate,
-                                        identifiers.Count,
-                                        bareReceiverType,
-                                        baseIface
-                                    ) {
+                                            candidate,
+                                            identifiers.Count,
+                                            bareReceiverType,
+                                            baseIface
+                                        ) {
                                         AddUniqueInterfaceDeconstructMatch(instanceMatches, candidate, baseIface)
                                     }
                                 }
@@ -11522,9 +11487,9 @@ internal partial class StatementBinder {
         let declarations = ImmutableArray.CreateBuilder[BoundStatement](identifiers.Count)
         let receiverScoped = HasFunctionLocalEscapeScope(receiver) ||
             (
-            (method.HasUnscopedRef || method.ThisParameter?.IsUnscopedRefReceiver == true) &&
-                HasLocalOrSpilledReceiverStorageScope(receiver, bareReceiverType)
-        )
+                (method.HasUnscopedRef || method.ThisParameter?.IsUnscopedRefReceiver == true) &&
+                    HasLocalOrSpilledReceiverStorageScope(receiver, bareReceiverType)
+            )
         for var i = 0; i < identifiers.Count; i++ {
             let parameter = method.Parameters[i + parameterOffset]
             var elementType = parameter.Type
@@ -11625,10 +11590,8 @@ internal partial class StatementBinder {
         declaringInterface InterfaceSymbol
     ) {
         for existing in matches {
-            if object.ReferenceEquals(existing.Method, candidate) || BoundScope.FunctionSignaturesEqual(
-                existing.Method,
-                candidate
-            ) {
+            if object.ReferenceEquals(existing.Method, candidate) ||
+                BoundScope.FunctionSignaturesEqual(existing.Method, candidate) {
                 return
             }
         }
@@ -11805,12 +11768,13 @@ internal partial class StatementBinder {
         if !AccessibilityChecker.IsAccessible(candidate.Accessibility, effectiveDeclaringType, getCurrentFunction()) {
             return false
         }
-        if effectiveDeclaringType != nil && AccessibilityChecker.ViolatesProtectedReceiverRule(
-            candidate.Accessibility,
-            effectiveDeclaringType,
-            receiverType,
-            getCurrentFunction()
-        ) {
+        if effectiveDeclaringType != nil &&
+            AccessibilityChecker.ViolatesProtectedReceiverRule(
+                candidate.Accessibility,
+                effectiveDeclaringType,
+                receiverType,
+                getCurrentFunction()
+            ) {
             return false
         }
         let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
@@ -11885,9 +11849,8 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-                if tp.ClassConstraint is StructSymbol classConstraint && TypeSymbol.ContainsTypeParameter(
-                    classConstraint
-                ) &&
+                if tp.ClassConstraint is StructSymbol classConstraint &&
+                    TypeSymbol.ContainsTypeParameter(classConstraint) &&
                     strippedArg is StructSymbol classArg {
                     for current in classArg.GetHierarchy() {
                         Binder.InferTypeArguments(classConstraint, current, inferred)
@@ -11895,7 +11858,8 @@ internal partial class StatementBinder {
                 }
             }
             for tp in candidate.TypeParameters {
-                if !inferred.TryGetValue(tp, out var typeArg) || TypeSymbol.IsByRefLike(typeArg) ||
+                if !inferred.TryGetValue(tp, out var typeArg) ||
+                    TypeSymbol.IsByRefLike(typeArg) ||
                     !Binder.SatisfiesConstraint(typeArg, tp, inferred) {
                     return false
                 }
@@ -11976,9 +11940,8 @@ internal partial class StatementBinder {
                 inferenceTypes[0] = receiverClrType!!
             }
             let closedCandidates = List[MethodInfo]()
-            let isHandleBackedExtension = receiverOffset == 1 && StatementBinderHandleQueries.IsHandleBacked(
-                receiver.Type
-            )
+            let isHandleBackedExtension = receiverOffset == 1 &&
+                StatementBinderHandleQueries.IsHandleBacked(receiver.Type)
             for candidate in candidates {
                 if !candidate.IsGenericMethodDefinition {
                     closedCandidates.Add(candidate)
@@ -12060,28 +12023,29 @@ internal partial class StatementBinder {
             if receiverOffset == 1 {
                 let hasSymbolicExtArgs = StatementBinderHandleQueries
                     .TryInferHandleBackedExtensionDeconstructTypeArguments(
-                    receiver.Type,
-                    method,
-                    identifiers.Count,
-                    out openExtMethod,
-                    out symbolicExtMethodTypeArgs
-                )
-                let receiverTargetType = if hasSymbolicExtArgs && openExtMethod != nil {
-                    StatementBinderHandleQueries.GetHandleBackedExtensionParameterPointeeTypeSymbol(
-                        openExtMethod.GetParameters()[0],
-                        openExtMethod,
-                        symbolicExtMethodTypeArgs
+                        receiver.Type,
+                        method,
+                        identifiers.Count,
+                        out openExtMethod,
+                        out symbolicExtMethodTypeArgs
                     )
+                let receiverTargetType = if hasSymbolicExtArgs && openExtMethod != nil {
+                    StatementBinderHandleQueries
+                        .GetHandleBackedExtensionParameterPointeeTypeSymbol(
+                            openExtMethod.GetParameters()[0],
+                            openExtMethod,
+                            symbolicExtMethodTypeArgs
+                        )
                         .StripToBareShape()
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
                 }
                 if isHandleBackedExtension &&
                     StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
-                    receiver.Type,
-                    receiverTargetType,
-                    out var needsBoxing
-                ) &&
+                        receiver.Type,
+                        receiverTargetType,
+                        out var needsBoxing
+                    ) &&
                     !(needsBoxing && TypeSymbol.IsByRefLike(receiver.Type)) {
                     if needsBoxing {
                         arguments.Add(BoundConversionExpression(nil, receiverTargetType, receiver))
@@ -12097,13 +12061,13 @@ internal partial class StatementBinder {
             let receiverScoped = if receiverOffset == 0 {
                 HasFunctionLocalEscapeScope(receiver) ||
                     (
-                    RefCapabilities.HasUnscopedRef(method) &&
-                        HasLocalOrSpilledReceiverStorageScope(
-                        receiver,
-                        bareReceiverType,
-                        RefCapabilities.IsReadOnlyMethod(method)
+                        RefCapabilities.HasUnscopedRef(method) &&
+                            HasLocalOrSpilledReceiverStorageScope(
+                                receiver,
+                                bareReceiverType,
+                                RefCapabilities.IsReadOnlyMethod(method)
+                            )
                     )
-                )
             } else {
                 !RefCapabilities.IsScoped(parameters[0]) &&
                     (HasFunctionLocalEscapeScope(receiver) || HasFunctionLocalEscapeScope(arguments[0]))
@@ -12308,16 +12272,17 @@ internal partial class StatementBinder {
 
     private func TryResolveDeconstructionAggregate(type TypeSymbol, out structType StructSymbol?) bool {
         structType = nil
-        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || type.StripReferenceNullability(deep: false)
-            .IsValueTypeNullable {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
+            type.StripReferenceNullability(deep: false).IsValueTypeNullable {
             return false
         }
         structType = type.StripNullabilityAnnotation() as StructSymbol
-        if structType == nil && StatementBinderHandleQueries.TryGetSemanticAggregateReflectionType(
-            type,
-            binderCtx.References,
-            out var clrType
-        ) &&
+        if structType == nil &&
+            StatementBinderHandleQueries.TryGetSemanticAggregateReflectionType(
+                type,
+                binderCtx.References,
+                out var clrType
+            ) &&
             $scope.TryCreateSemanticAggregate(clrType, out var importedAggregate) {
             structType = importedAggregate
         }
@@ -12329,7 +12294,8 @@ internal partial class StatementBinder {
             return false
         }
         for member in members {
-            if member is PropertySymbol prop && !aggregate.Properties.Contains(prop) &&
+            if member is PropertySymbol prop &&
+                !aggregate.Properties.Contains(prop) &&
                 prop.GetterAccessibility != Accessibility.Public {
                 return true
             }
@@ -12353,12 +12319,12 @@ internal partial class StatementBinder {
         }
         if MetadataTypeSymbolQueries.IsImportedAggregate(aggregate) &&
             TryBindImportedDeconstruct(
-            receiver,
-            identifiers,
-            syntax?.Location ?? default(TextLocation),
-            isReadOnly,
-            out var importedStatements
-        ) {
+                receiver,
+                identifiers,
+                syntax?.Location ?? default(TextLocation),
+                isReadOnly,
+                out var importedStatements
+            ) {
             statements.AddRange(importedStatements)
             return statements.ToImmutable()
         }
@@ -12599,13 +12565,13 @@ internal partial class StatementBinder {
             if !inner.Type.IsStatedNullable &&
                 inner.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 (
-                AssignmentTypePreservesNarrowing(inner.Type, narrowedType) ||
-                    (
-                    narrowedType is TypeParameterSymbol &&
-                        inner.Type == narrowedType &&
-                        ExpressionBinder.IsProvenNonNullTypeParameterExpression(inner)
-                )
-            ) {
+                    AssignmentTypePreservesNarrowing(inner.Type, narrowedType) ||
+                        (
+                            narrowedType is TypeParameterSymbol &&
+                                inner.Type == narrowedType &&
+                                ExpressionBinder.IsProvenNonNullTypeParameterExpression(inner)
+                        )
+                ) {
                 return true
             }
             var innerValue = inner
@@ -12615,13 +12581,13 @@ internal partial class StatementBinder {
             return (
                 innerValue.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                     (
-                    AssignmentTypePreservesNarrowing(innerValue.Type, narrowedType) ||
-                        (
-                        narrowedType is TypeParameterSymbol &&
-                            innerValue.Type == narrowedType &&
-                            ExpressionBinder.IsProvenNonNullTypeParameterExpression(innerValue)
+                        AssignmentTypePreservesNarrowing(innerValue.Type, narrowedType) ||
+                            (
+                                narrowedType is TypeParameterSymbol &&
+                                    innerValue.Type == narrowedType &&
+                                    ExpressionBinder.IsProvenNonNullTypeParameterExpression(innerValue)
+                            )
                     )
-                )
             ) ||
                 NestedAssignmentPreservesNarrowing(innerValue, narrowedType)
         }
@@ -13049,14 +13015,10 @@ internal partial class StatementBinder {
                 }
             }
             let boundScope = binderCtx?.RootScope
-            if call.Callee == nil && binderCtx != nil && boundScope != nil && binderCtx.TryLookupSourceType(
-                boundScope,
-                call.Identifier.ValueText,
-                -1,
-                nil,
-                out _,
-                out _
-            ) {
+            if call.Callee == nil &&
+                binderCtx != nil &&
+                boundScope != nil &&
+                binderCtx.TryLookupSourceType(boundScope, call.Identifier.ValueText, -1, nil, out _, out _) {
                 return false
             }
             let isUnsafe = if unsafeKnownFromRoot {
@@ -13099,13 +13061,13 @@ internal partial class StatementBinder {
                 binderCtx != nil &&
                 boundScope != nil &&
                 binderCtx.TryLookupSourceType(
-                boundScope,
-                leftName.IdentifierToken.ValueText,
-                -1,
-                nil,
-                out var ownerType,
-                out _
-            ) &&
+                    boundScope,
+                    leftName.IdentifierToken.ValueText,
+                    -1,
+                    nil,
+                    out var ownerType,
+                    out _
+                ) &&
                 ownerType != nil {
                 if ownerType is StructSymbol ownerStruct {
                     let memberName = accessor.RightPart.GetFirstToken().ValueText
@@ -13451,10 +13413,9 @@ internal partial class StatementBinder {
             }
             if location is EnumSymbol ||
                 (
-                !TypeSymbol.ContainsTypeParameter(location) && StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(
-                    location
-                )
-            ) {
+                    !TypeSymbol.ContainsTypeParameter(location) &&
+                        StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(location)
+                ) {
                 return false
             }
             if Binder.IsReferenceTypeForConstraint(location) {
@@ -13593,17 +13554,17 @@ internal partial class StatementBinder {
             node is BoundClrPropertyAccessExpression{Member: var member} && ClrMemberReadRunsUserCode(member)
         ) ||
             (
-            node is BoundClrPropertyAssignmentExpression{Member: PropertyInfo setter} &&
-                !IsStableClrAccessor(setter, isSetter: true)
-        ) ||
+                node is BoundClrPropertyAssignmentExpression{Member: PropertyInfo setter} &&
+                    !IsStableClrAccessor(setter, isSetter: true)
+            ) ||
             (
-            node is BoundClrIndexExpression{Indexer: var getter} indexRead &&
-                (!IsStableClrAccessor(getter, isSetter: false) || ClrIndexReadIsErasedInterfaceCall(indexRead))
-        ) ||
+                node is BoundClrIndexExpression{Indexer: var getter} indexRead &&
+                    (!IsStableClrAccessor(getter, isSetter: false) || ClrIndexReadIsErasedInterfaceCall(indexRead))
+            ) ||
             (
-            node is BoundClrIndexAssignmentExpression{Indexer: var indexer} &&
-                !IsStableClrAccessor(indexer, isSetter: true)
-        )
+                node is BoundClrIndexAssignmentExpression{Indexer: var indexer} &&
+                    !IsStableClrAccessor(indexer, isSetter: true)
+            )
 
         /// ADR-0208 R17 (#5532): an index read on a receiver of an erased generic type (`List[T]` over a type
         /// parameter) is emitted as a call through the non-generic `IList` or `IDictionary` interface, which a
@@ -13612,7 +13573,8 @@ internal partial class StatementBinder {
         /// (so not a `Span<T>`), and only one index argument. A write is always emitted on the concrete setter.
         private func ClrIndexReadIsErasedInterfaceCall(node BoundClrIndexExpression) bool {
             if node.Target.Type is not ImportedTypeSymbol{HasTypeParameterArgument: true} erased ||
-                !MetadataTypeSymbolQueries.TryGetLegacyClrType(erased, out var clrType) || node.Arguments.Length != 1 {
+                !MetadataTypeSymbolQueries.TryGetLegacyClrType(erased, out var clrType) ||
+                node.Arguments.Length != 1 {
                 return false
             }
             return (ClrLoadContext.Satisfies(clrType, typeof(IList)) && node.Arguments[0].Type == TypeSymbol.Int32) ||
@@ -13633,10 +13595,12 @@ internal partial class StatementBinder {
             node.LengthProperty
         ) ||
             (
-            node.IndexerProperty is {} indexer && !IsStableClrAccessor(indexer, isSetter: false) && node.Elements.Any(
-                (element BoundPattern) -> element is not BoundSlicePattern && PatternReadsInput(element)
+                node.IndexerProperty is {} indexer &&
+                    !IsStableClrAccessor(indexer, isSetter: false) &&
+                    node.Elements.Any(
+                        (element BoundPattern) -> element is not BoundSlicePattern && PatternReadsInput(element)
+                    )
             )
-        )
 
         /// ADR-0208 R19 (#5593): whether the emitted test of [`pattern`](paramref) loads its input value, as
         /// `EmitPattern` decides it. A discard without a variable loads nothing. Nor does `{}` on a value type that
@@ -13667,15 +13631,13 @@ internal partial class StatementBinder {
             return value.Type == TypeSymbol.Null ||
                 value is BoundLiteralExpression{Value: nil} ||
                 (
-                value is BoundFieldAccessExpression field && ConstantExpressionEvaluator.IsNullConstantSymbol(
-                    field.Field
-                )
-            ) ||
+                    value is BoundFieldAccessExpression field &&
+                        ConstantExpressionEvaluator.IsNullConstantSymbol(field.Field)
+                ) ||
                 (
-                value is BoundVariableExpression variable && ConstantExpressionEvaluator.IsNullConstantSymbol(
-                    variable.Variable
-                )
-            ) ||
+                    value is BoundVariableExpression variable &&
+                        ConstantExpressionEvaluator.IsNullConstantSymbol(variable.Variable)
+                ) ||
                 (value is BoundDefaultExpression && Conversion.IsNullDefault(value.Type))
         }
 
@@ -13950,15 +13912,18 @@ internal partial class StatementBinder {
             mayMutateReferenceStorage bool
         ) bool -> (HasMemberLinks(path) && mayMutateMemberPaths) ||
             (
-            EffectiveMemberRoot(path) is {} root &&
-                (
-                (IsTupleElementAlias(root) && mayMutateReferenceStorage) ||
+                EffectiveMemberRoot(path) is {} root &&
                     (
-                    IsExternalStorageAlias(root) &&
-                        (mayMutateReferenceStorage || (mayMutateMemberPaths && CallsMayWriteAliasedStorage(root)))
-                )
+                        (IsTupleElementAlias(root) && mayMutateReferenceStorage) ||
+                            (
+                                IsExternalStorageAlias(root) &&
+                                    (
+                                        mayMutateReferenceStorage ||
+                                            (mayMutateMemberPaths && CallsMayWriteAliasedStorage(root))
+                                    )
+                            )
+                    )
             )
-        )
 
         /// ADR-0208 R21 (#5786, #5830): a fact on a bare member name (an implicit member symbol) is a fact on the
         /// member of `this`, so it has member links like a member path.
@@ -14059,9 +14024,9 @@ internal partial class StatementBinder {
                     ConstructionRunsUserCode(construction.StructType)
                 case literal is BoundStructLiteralExpression: ConstructionRunsUserCode(literal.StructType) ||
                     literal.Initializers.Any(
-                    (initializer BoundFieldInitializer) -> initializer.Property is {} property &&
-                        SourcePropertyRunsUserCode(property, receiverType: nil, isWrite: true)
-                )
+                        (initializer BoundFieldInitializer) -> initializer.Property is {} property &&
+                            SourcePropertyRunsUserCode(property, receiverType: nil, isWrite: true)
+                    )
                 case call is BoundBaseClassCallExpression: call.IsSetterAccessor ||
                     (!call.IsPropertyAccessor && call.Method != nil)
                 default: false
@@ -14178,9 +14143,8 @@ internal partial class StatementBinder {
                     if nestedTry.FinallyBlock != nil && EndsInEscapingExit(nestedTry.FinallyBlock) {
                         return true
                     }
-                    return EndsInEscapingExit(nestedTry.TryBlock) && nestedTry.CatchClauses.All(
-                        (clause BoundCatchClause) -> EndsInEscapingExit(clause.Body)
-                    )
+                    return EndsInEscapingExit(nestedTry.TryBlock) &&
+                        nestedTry.CatchClauses.All((clause BoundCatchClause) -> EndsInEscapingExit(clause.Body))
                 }
                 default {
                     return EndsInUnconditionalExit(statement, gotoExits: false)
@@ -14245,9 +14209,10 @@ internal partial class StatementBinder {
                     if nestedTry.FinallyBlock != nil && EndsInUnconditionalExit(nestedTry.FinallyBlock, gotoExits) {
                         return true
                     }
-                    return EndsInUnconditionalExit(nestedTry.TryBlock, gotoExits) && nestedTry.CatchClauses.All(
-                        (clause BoundCatchClause) -> EndsInUnconditionalExit(clause.Body, gotoExits)
-                    )
+                    return EndsInUnconditionalExit(nestedTry.TryBlock, gotoExits) &&
+                        nestedTry.CatchClauses.All(
+                            (clause BoundCatchClause) -> EndsInUnconditionalExit(clause.Body, gotoExits)
+                        )
                 }
                 case nestedSwitch is BoundPatternSwitchStatement {
                     {
@@ -14302,13 +14267,13 @@ internal partial class StatementBinder {
             }
             return expression is BoundVariableExpression variable &&
                 (
-                (
-                    variable.Variable is ParameterSymbol and
-                        {IsReadOnly: true} &&
-                        (localParameters == nil || !localParameters.Contains(variable.Variable))
-                ) ||
-                    externalAliases.Contains(variable.Variable)
-            )
+                    (
+                        variable.Variable is ParameterSymbol and
+                            {IsReadOnly: true} &&
+                            (localParameters == nil || !localParameters.Contains(variable.Variable))
+                    ) ||
+                        externalAliases.Contains(variable.Variable)
+                )
         }
 
         private func IsMethodCallableSource(expression BoundExpression) bool {
@@ -14578,17 +14543,15 @@ internal partial class StatementBinder {
                         memberType
                     }
                 }
-                if member is PropertySymbol{ImportedMember: PropertyInfo importedProperty} && !ClrTypeUtilities.AreSame(
-                    importedProperty.DeclaringType,
-                    aggregateClrType
-                ) {
+                if member is PropertySymbol{ImportedMember: PropertyInfo importedProperty} &&
+                    !ClrTypeUtilities.AreSame(importedProperty.DeclaringType, aggregateClrType) {
                     let positionalType = if receiverType is ImportedTypeSymbol{
                         TypeArguments: {IsDefaultOrEmpty: false}
                     } &&
                         ImportedTypeSymbol.FindPrimaryConstructor(
-                        aggregateClrType,
-                        aggregate.PrimaryConstructorParameters
-                    ) is {} primaryCtor {
+                            aggregateClrType,
+                            aggregate.PrimaryConstructorParameters
+                        ) is {} primaryCtor {
                         scope_.NormalizeSemanticAggregate(
                             MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, primaryCtor, index),
                             importedProperty.PropertyType

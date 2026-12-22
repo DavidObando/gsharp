@@ -510,7 +510,7 @@ Console.WriteLine(holder.Value.Current)`)
     }
 
     shared {
-        private func Run(source string)[]string {
+        private func Run(source string) []string {
             let result = EmittedOracle.Evaluate(source)
             Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
             Assert.Null(result.UnhandledException)

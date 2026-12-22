@@ -165,16 +165,17 @@ open class IlVerifierTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                        method.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let code = header + int32(bytes[header + 1] >> 4) * 4
                 Assert.Equal(uint8(0x1A), bytes[code + 14])
                 bytes[code + 14] = uint8(0x1B)
             } else {
-                let name = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.String) +
+                let name = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.String) +
                     MetadataTokens.GetHeapOffset(method.Name)
                 bytes[name + 1] = uint8('u')
             }
@@ -342,10 +343,10 @@ open class IlVerifierTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                        method.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let code = header + if (bytes[header] & uint8(3)) == uint8(2) {
                     1
@@ -364,15 +365,16 @@ open class IlVerifierTests {
                     .MethodDefinitions
                     .Select(md.GetMethodDefinition)
                     .First(
-                    (candidate MethodDefinition) -> {
-                        let signature = md.GetBlobBytes(candidate.Signature)
-                        return signature.Length >= 3 &&
-                            signature[0] == uint8(0x20) &&
-                            signature[1] == uint8(0) &&
-                            signature[2] == uint8(0x10)
-                    }
-                )
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.MethodDef) +
+                        (candidate MethodDefinition) -> {
+                            let signature = md.GetBlobBytes(candidate.Signature)
+                            return signature.Length >= 3 &&
+                                signature[0] == uint8(0x20) &&
+                                signature[1] == uint8(0) &&
+                                signature[2] == uint8(0x10)
+                        }
+                    )
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.MethodDef) +
                     (MetadataTokens.GetRowNumber(target) - 1) * md.GetTableRowSize(TableIndex.MethodDef)
                 Assert.Equal(
                     2,
@@ -397,7 +399,8 @@ open class IlVerifierTests {
                 )
             } else if mutant == 4 {
                 let owner = md.GetTypeDefinition(method.GetDeclaringType()).GetFields().First()
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.Field) +
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.Field) +
                     (MetadataTokens.GetRowNumber(owner) - 1) * md.GetTableRowSize(TableIndex.Field)
                 let flags = BitConverter.ToUInt16(bytes, row) | uint16(FieldAttributes.Static)
                 Array.Copy(BitConverter.GetBytes(flags), 0, bytes, row, 2)
@@ -407,7 +410,8 @@ open class IlVerifierTests {
                 } else {
                     md.GetAssemblyReference(md.AssemblyReferences.First()).Name
                 }
-                let offset = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.String) +
+                let offset = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.String) +
                     MetadataTokens.GetHeapOffset(name)
                 bytes[offset] = uint8('X')
             }
@@ -430,20 +434,20 @@ open class IlVerifierTests {
         let child = CreateChildProcess(
             "[Console]::Out.Write('${report.Replace("'", "''")}'); " +
                 (
-                if stderr {
-                    "[Console]::Error.Write('failure'); exit $exitCode"
-                } else {
-                    "exit $exitCode"
-                }
-            ),
+                    if stderr {
+                        "[Console]::Error.Write('failure'); exit $exitCode"
+                    } else {
+                        "exit $exitCode"
+                    }
+                ),
             "printf '%s' '$escaped'; " +
                 (
-                if stderr {
-                    "printf failure >&2; exit $exitCode"
-                } else {
-                    "exit $exitCode"
-                }
-            )
+                    if stderr {
+                        "printf failure >&2; exit $exitCode"
+                    } else {
+                        "exit $exitCode"
+                    }
+                )
         )
         Assert.Throws[XunitException](
             () -> IlVerifier.VerifyCore(
@@ -558,8 +562,10 @@ open class IlVerifierTests {
                     (md.GetMethodDefinition(h).Attributes & MethodAttributes.Abstract) != 0
             )
             if mutant < 2 {
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(TableIndex.MethodDef) +
-                    (MetadataTokens.GetRowNumber(slotHandle) - 1) * md.GetTableRowSize(TableIndex.MethodDef) + 6
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.MethodDef) +
+                    (MetadataTokens.GetRowNumber(slotHandle) - 1) * md.GetTableRowSize(TableIndex.MethodDef) +
+                    6
                 let flags = BitConverter.ToUInt16(bytes, row)
                 let remove = if mutant == 0 {
                     MethodAttributes.Static
@@ -585,16 +591,16 @@ open class IlVerifierTests {
                 let unrelated = md.TypeDefinitions.Single(
                     (h TypeDefinitionHandle) -> md.GetString(md.GetTypeDefinition(h).Name) == "P"
                 )
-                let row = pe.PEHeaders.MetadataStartOffset + md.GetTableMetadataOffset(
-                    TableIndex.GenericParamConstraint
-                ) +
+                let row = pe.PEHeaders.MetadataStartOffset +
+                    md.GetTableMetadataOffset(TableIndex.GenericParamConstraint) +
                     2
                 Array.Copy(BitConverter.GetBytes(uint16(MetadataTokens.GetRowNumber(unrelated) << 2)), 0, bytes, row, 2)
             } else {
                 let signature = md.GetMethodDefinition(slotHandle).Signature
                 let length = md.GetBlobBytes(signature).Length
                 Assert.InRange(length, 1, 127)
-                let blob = pe.PEHeaders.MetadataStartOffset + md.GetHeapMetadataOffset(HeapIndex.Blob) +
+                let blob = pe.PEHeaders.MetadataStartOffset +
+                    md.GetHeapMetadataOffset(HeapIndex.Blob) +
                     MetadataTokens.GetHeapOffset(signature)
                 Assert.Equal(uint8(length), bytes[blob])
                 Assert.Equal(uint8(0), bytes[blob + 1])
@@ -948,10 +954,10 @@ public func Bad() {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                        method.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let bodyOffset = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = 1
                 bytes[bodyOffset + headerSize] = uint8(0x26)
@@ -1041,7 +1047,7 @@ public static class Holder
         let assemblyPath = typeof(IlVerifierTests).Assembly.Location
         // The child outlives the hang guard: only the 2-second timeout lets this test finish.
         let exception = Assert.Throws[XunitException](
-            func () object? {
+            func() object? {
                 return IlVerifier.RunProcess(
                     CreateChildProcess(
                         "[Console]::Out.Write('timeout-stdout'); [Console]::Error.Write('timeout-stderr'); Start-Sleep -Seconds 600",
@@ -1107,7 +1113,7 @@ public static class Holder
             // The escaped descendant outlives the hang guard and holds the pipes: the reported
             // unavailable output shows that the reader stopped waiting for it.
             let exception = Assert.Throws[XunitException](
-                func () object? {
+                func() object? {
                     return IlVerifier.RunProcess(
                         CreateChildProcess(
                             string.Empty,
@@ -1172,10 +1178,10 @@ public static int Run() {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                        method.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 Assert.Equal(uint8(3), bytes[header] & uint8(3))
                 let code = header + int32(bytes[header + 1] >> 4) * 4
@@ -1310,7 +1316,7 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
             return result.Stdout
         }
 
-        private func StaticInterfaceCallLayout(bytes[]uint8)(CodeStart int32, PrefixOffset int32, CallOffset int32) {
+        private func StaticInterfaceCallLayout(bytes []uint8)(CodeStart int32, PrefixOffset int32, CallOffset int32) {
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let md = pe.GetMetadataReader()
             let method = md
@@ -1326,10 +1332,10 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                    method.RelativeVirtualAddress < s.VirtualAddress +
-                    s.SizeOfRawData
-            )
+                    (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
+                        method.RelativeVirtualAddress < s.VirtualAddress +
+                        s.SizeOfRawData
+                )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
             let headerSize = if (bytes[header] & uint8(3)) == uint8(2) {
                 1

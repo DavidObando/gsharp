@@ -184,8 +184,8 @@ internal shared class VariadicCarriers {
         // Resolve IEnumerable<elem> in the SAME load context as the carrier
         // (MetadataLoadContext types cannot mix with runtime typeofs).
         for iface in carrierClr.GetInterfaces() {
-            if iface.IsGenericType && iface.GetGenericTypeDefinition()
-                .FullName == "System.Collections.Generic.IEnumerable`1" &&
+            if iface.IsGenericType &&
+                iface.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1" &&
                 iface.GetGenericArguments()[0] == elementClr {
                 return iface
             }

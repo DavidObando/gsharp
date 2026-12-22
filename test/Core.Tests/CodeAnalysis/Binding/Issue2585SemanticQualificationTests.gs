@@ -166,19 +166,18 @@ func Run() {
 
         private func Bind(sources ...string) IReadOnlyList[GSharp.Core.CodeAnalysis.Diagnostic] {
             using let resolver = ReferenceResolver.WithReferences([]string{LibraryPath})
-            let trees = sources.Select(
-                (source string) -> GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))
-            )
+            let trees = sources
+                .Select((source string) -> GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source)))
                 .ToArray()
             let compilation = GsCompilation(resolver, trees){IsLibrary = true}
             return trees
                 .SelectMany(
-                func (tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
-                    GSharp.Core.CodeAnalysis.Diagnostic
-                ] {
-                    return tree.Diagnostics
-                }
-            )
+                    func(tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
+                        GSharp.Core.CodeAnalysis.Diagnostic
+                    ] {
+                        return tree.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)

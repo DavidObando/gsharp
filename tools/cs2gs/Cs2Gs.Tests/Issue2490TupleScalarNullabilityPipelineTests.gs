@@ -85,10 +85,8 @@ public static class Repro
         Assert.Contains("func CleanupCore(items List[string]?) int32", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected the default --via-sdk compile to accept tuple-element forwarding. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the default --via-sdk compile to accept tuple-element forwarding. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

@@ -406,7 +406,7 @@ try {
             values
         }
 
-        private func GetErrors(source string)[]Diagnostic {
+        private func GetErrors(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "Issue3288.gs"))
             let compilation = Compilation(tree)
             using let peStream = MemoryStream()

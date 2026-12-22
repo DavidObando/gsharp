@@ -297,10 +297,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         private func Record(variable VariableSymbol?) {
             if variable is LocalVariableSymbol local &&
                 (
-                RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(local) ||
-                    (!collectByRefLikeLocals && (local.Type is ByRefTypeSymbol || local.IsManagedPointerSlot)) ||
-                    (collectByRefLikeLocals && TypeSymbol.IsByRefLike(local.Type))
-            ) {
+                    RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(local) ||
+                        (!collectByRefLikeLocals && (local.Type is ByRefTypeSymbol || local.IsManagedPointerSlot)) ||
+                        (collectByRefLikeLocals && TypeSymbol.IsByRefLike(local.Type))
+                ) {
                 Locals.Add(local)
             } else if collectByRefLikeLocals &&
                 variable is GlobalVariableSymbol global &&
@@ -454,11 +454,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     BoundAssignmentExpression
             ) &&
                 !(
-                node is BoundBinaryExpression bin &&
-                    bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) &&
+                    node is BoundBinaryExpression bin &&
+                        bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 MergeExceptionalOverwrites(definitelyOverwritten)
             }
@@ -468,10 +468,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             if node.Initializer is {} initializer {
                 let prePts = RefStructAsyncLivenessAnalyzer.ClonePointsTo(pointsTo)
                 VisitExpression(initializer)
-                if node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                    node.Variable
-                ) {
-                    let resolved = RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(prePts, interesting)
+                if node.Variable.Type is ByRefTypeSymbol ||
+                    RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(node.Variable) {
+                    let resolved = RefStructAsyncLivenessAnalyzer
+                        .PointsToExpressionUpdater(prePts, interesting)
                         .ResolveAssignmentTargets(node.Variable, initializer)
                     RefStructAsyncLivenessAnalyzer.SetPointsTo(node.Variable, resolved, pointsTo, exceptionalUnion: nil)
                 }
@@ -485,7 +485,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let prePts = RefStructAsyncLivenessAnalyzer.ClonePointsTo(pointsTo)
             VisitExpression(node.Expression)
             if node.Variable.Type is ByRefTypeSymbol {
-                let resolved = RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(prePts, interesting)
+                let resolved = RefStructAsyncLivenessAnalyzer
+                    .PointsToExpressionUpdater(prePts, interesting)
                     .ResolveAssignmentTargets(node.Variable, node.Expression)
                 RefStructAsyncLivenessAnalyzer.SetPointsTo(node.Variable, resolved, pointsTo, exceptionalUnion: nil)
             }
@@ -745,12 +746,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     }
                     let discrGotos = Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]]()
                     if allowNormalStart {
-                        RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(
-                            RefStructAsyncLivenessAnalyzer.ClonePointsTo(entryPointsTo),
-                            interesting,
-                            exceptionalUnion: nil,
-                            discrGotos
-                        )
+                        RefStructAsyncLivenessAnalyzer
+                            .PointsToExpressionUpdater(
+                                RefStructAsyncLivenessAnalyzer.ClonePointsTo(entryPointsTo),
+                                interesting,
+                                exceptionalUnion: nil,
+                                discrGotos
+                            )
                             .VisitExpression(switchStmt.Discriminant)
                     }
                     let summary = RefStructAsyncLivenessAnalyzer.ComputeSwitchPointsToSummary(
@@ -1115,9 +1117,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                 )
                             }
                             filterNormal = filterCollector.HasNormalExit
-                            filterNonThrowing = filterNormal && RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(
-                                filter
-                            )
+                            filterNonThrowing = filterNormal &&
+                                RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(filter)
                             filterExceptionalOver = filterCollector.ExceptionalOverwrites
                             if collectEffects && catchDispatchReachable {
                                 Reads.UnionWith(filterCollector.Reads)
@@ -1665,10 +1666,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         if ControlFlowGraph.CanCreate(flattened) {
                             let (_, _, prefixExit, _, prefixHasNormalExit, _) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                entryPointsTo,
-                                interesting
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    entryPointsTo,
+                                    interesting
+                                )
                             let tailCrossings = HashSet[VariableSymbol]()
                             if prefixHasNormalExit {
                                 CollectAwaitCrossings(block.Expression, prefixExit, tailCrossings)
@@ -1841,7 +1842,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     }
                 }
             }
-            let HasBackEdgeSuccessor = func (b ControlFlowGraph.BasicBlock) bool {
+            let HasBackEdgeSuccessor = func(b ControlFlowGraph.BasicBlock) bool {
                 let idx = blockIndex[b]
                 for branch in b.Outgoing {
                     if !branch.To.IsEnd && blockIndex[branch.To] <= idx {
@@ -1850,7 +1851,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 }
                 return false
             }
-            let RouteNestedSwitchOver = func (lbl BoundLabel, overSet HashSet[VariableSymbol]) bool {
+            let RouteNestedSwitchOver = func(lbl BoundLabel, overSet HashSet[VariableSymbol]) bool {
                 if !nestedLabelToSwitch.TryGetValue(lbl, out var info) {
                     return false
                 }
@@ -2095,7 +2096,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                             )
                         }
                         curOverwritten = HashSet[VariableSymbol](stmtCollector.definitelyOverwritten)
-                        if !canTransfer || ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
+                        if !canTransfer ||
+                            ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
                             ControlFlowGraph.HasNeverValue(stmt) {
                             canTransfer = false
                             break
@@ -2224,9 +2226,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                     escapingLabelLiveIn != nil &&
                                     escapingLabelLiveIn.TryGetValue(cgs.Label, out var targetLive) {
                                     for v in targetLive {
-                                        if !curOverwritten.Contains(v) && !stmtCollector.definitelyOverwritten.Contains(
-                                            v
-                                        ) {
+                                        if !curOverwritten.Contains(v) &&
+                                            !stmtCollector.definitelyOverwritten.Contains(v) {
                                             Reads.Add(v)
                                         }
                                     }
@@ -2262,7 +2263,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         if stmt is BoundReturnStatement or
                             BoundThrowStatement or
                             BoundRethrowStatement ||
-                            ControlFlowGraph.StatementDefinitelyReturns(stmt) || ControlFlowGraph.HasNeverValue(stmt) {
+                            ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
+                            ControlFlowGraph.HasNeverValue(stmt) {
                             break
                         }
                     }
@@ -2313,10 +2315,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     }
                     if lastStmt != nil &&
                         (
-                        ControlFlowGraph.StatementDefinitelyReturns(lastStmt) || ControlFlowGraph.HasNeverValue(
-                            lastStmt
-                        )
-                    ) {
+                            ControlFlowGraph.StatementDefinitelyReturns(lastStmt) ||
+                                ControlFlowGraph.HasNeverValue(lastStmt)
+                        ) {
                         continue
                     }
                 }
@@ -2352,10 +2353,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let preEntryPointsTo = RefStructAsyncLivenessAnalyzer.ClonePointsTo(pointsTo)
                     let (_, _, prefixExit, _, prefixHasNormalExit, _) = RefStructAsyncLivenessAnalyzer
                         .ComputeGraphPointsTo(
-                        ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                        pointsTo,
-                        interesting
-                    )
+                            ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                            pointsTo,
+                            interesting
+                        )
                     let prevAwait = ContainsAwait
                     ContainsAwait = false
                     let localBlockGotos = Dictionary[BoundLabel, HashSet[VariableSymbol]]()
@@ -2658,7 +2659,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let guardCrossings = HashSet[VariableSymbol]()
                     CollectAwaitCrossings(arm.Guard, armGuardEntryStates[i], guardCrossings)
                     for v in guardCrossings {
-                        if !armBindings.Contains(v) && !discrCollector.definitelyOverwritten.Contains(v) &&
+                        if !armBindings.Contains(v) &&
+                            !discrCollector.definitelyOverwritten.Contains(v) &&
                             armPatternMatchedOverwritten[i].Contains(v) {
                             InternalUnsafeVariables.Add(v)
                         }
@@ -2668,7 +2670,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let resultCrossings = HashSet[VariableSymbol]()
                     CollectAwaitCrossings(arm.Result, armResultEntryStates[i], resultCrossings)
                     for v in resultCrossings {
-                        if !armBindings.Contains(v) && !discrCollector.definitelyOverwritten.Contains(v) &&
+                        if !armBindings.Contains(v) &&
+                            !discrCollector.definitelyOverwritten.Contains(v) &&
                             armResultEntryOverwritten[i].Contains(v) {
                             InternalUnsafeVariables.Add(v)
                         }
@@ -2698,8 +2701,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     RefStructAsyncLivenessAnalyzer.UnionPointsToInto(selectedExits, resultCollector.pointsTo)
                     let armKills = HashSet[VariableSymbol]()
                     for v in resultCollector.definitelyOverwritten {
-                        if !discrCollector.definitelyOverwritten.Contains(v) && !discrCollector.Reads.Contains(v) &&
-                            !patternCollector.Reads.Contains(v) && !guardCollector.Reads.Contains(v) &&
+                        if !discrCollector.definitelyOverwritten.Contains(v) &&
+                            !discrCollector.Reads.Contains(v) &&
+                            !patternCollector.Reads.Contains(v) &&
+                            !guardCollector.Reads.Contains(v) &&
                             !resultCollector.Reads.Contains(v) {
                             armKills.Add(v)
                         }
@@ -2813,8 +2818,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 patUnmatchedOver
             }
             for killed in guaranteedOverwritten {
-                if !leftCollector.definitelyOverwritten.Contains(killed) && !leftCollector.Reads.Contains(killed) &&
-                    !patternCollector.Reads.Contains(killed) && !isBindings.Contains(killed) {
+                if !leftCollector.definitelyOverwritten.Contains(killed) &&
+                    !leftCollector.Reads.Contains(killed) &&
+                    !patternCollector.Reads.Contains(killed) &&
+                    !isBindings.Contains(killed) {
                     if definitelyOverwritten.Add(killed) && !Reads.Contains(killed) {
                         PatternKills.Add(killed)
                     }
@@ -3173,21 +3180,20 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     Visit(dereference.Operand)
                 }
                 case field is BoundFieldAccessExpression {
-                    if field.Receiver != nil && !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(
-                        field.Receiver.Type
-                    ) {
+                    if field.Receiver != nil &&
+                        !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(field.Receiver.Type) {
                         Visit(field.Receiver)
                     }
                 }
                 case clrProp is BoundClrPropertyAccessExpression {
                     if clrProp.Receiver != nil &&
                         (
-                        (
-                            clrProp.Member is System.Reflection.FieldInfo &&
-                                !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(clrProp.Receiver.Type)
-                        ) ||
-                            RefCapabilities.IsRefReturningAccess(clrProp)
-                    ) {
+                            (
+                                clrProp.Member is System.Reflection.FieldInfo &&
+                                    !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(clrProp.Receiver.Type)
+                            ) ||
+                                RefCapabilities.IsRefReturningAccess(clrProp)
+                        ) {
                         Visit(clrProp.Receiver)
                     }
                 }
@@ -3239,8 +3245,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Initializer != nil &&
                 (
-                node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(node.Variable)
-            ) {
+                    node.Variable.Type is ByRefTypeSymbol ||
+                        RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(node.Variable)
+                ) {
                 Found = true
             }
             base.VisitVariableDeclaration(node)
@@ -3331,20 +3338,20 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             base.VisitExpression(node)
             if exceptionalUnion != nil &&
                 !(
-                node is BoundBlockExpression or
-                    BoundConditionalExpression or
-                    BoundConditionalAddressExpression or
-                    BoundSwitchExpression or
-                    BoundIsExpression or
-                    BoundNullConditionalAccessExpression or
-                    BoundAssignmentExpression
-            ) &&
+                    node is BoundBlockExpression or
+                        BoundConditionalExpression or
+                        BoundConditionalAddressExpression or
+                        BoundSwitchExpression or
+                        BoundIsExpression or
+                        BoundNullConditionalAccessExpression or
+                        BoundAssignmentExpression
+                ) &&
                 !(
-                node is BoundBinaryExpression bin &&
-                    bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) &&
+                    node is BoundBinaryExpression bin &&
+                        bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, state)
             }
@@ -3354,7 +3361,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             VariableSymbol
         ] {
             let targets = ResolveTargets(expression)
-            if expression != nil && variable.Type is ByRefTypeSymbol && interesting.Contains(variable) &&
+            if expression != nil &&
+                variable.Type is ByRefTypeSymbol &&
+                interesting.Contains(variable) &&
                 RefInitializationHoister.ContainsOpaqueStorage(expression) {
                 targets.Add(variable)
             }
@@ -3370,10 +3379,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let resolved = HashSet[VariableSymbol]()
                     if interesting.Contains(ve.Variable) &&
                         (
-                        TypeSymbol.IsByRefLike(ve.Variable.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                            ve.Variable
-                        )
-                    ) {
+                            TypeSymbol.IsByRefLike(ve.Variable.Type) ||
+                                RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(ve.Variable)
+                        ) {
                         resolved.Add(ve.Variable)
                     }
                     if state.TryGetValue(ve.Variable, out var transitive) {
@@ -3441,11 +3449,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                 prefixGotoExits
                             ) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                state,
-                                interesting,
-                                outReturnUnion: returnUnion
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    state,
+                                    interesting,
+                                    outReturnUnion: returnUnion
+                                )
                             if exceptionalUnion != nil {
                                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                             }
@@ -3590,9 +3598,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     return ResolveAddressedStorageTargets(clrField.Receiver)
                 }
                 case clrProp is BoundClrPropertyAccessExpression when RefCapabilities.IsRefReturningAccess(clrProp) {
-                    let resolved = if clrProp.Receiver != nil && !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(
-                        clrProp.Receiver.Type
-                    ) {
+                    let resolved = if clrProp.Receiver != nil &&
+                        !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(clrProp.Receiver.Type) {
                         ResolveAddressedStorageTargets(clrProp.Receiver)
                     } else {
                         if clrProp.Receiver != nil {
@@ -3729,11 +3736,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                 prefixGotoExits
                             ) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                state,
-                                interesting,
-                                outReturnUnion: returnUnion
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    state,
+                                    interesting,
+                                    outReturnUnion: returnUnion
+                                )
                             if exceptionalUnion != nil {
                                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                             }
@@ -3767,10 +3774,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             for referenced in collector.Targets {
                 if interesting.Contains(referenced) &&
                     (
-                    TypeSymbol.IsByRefLike(referenced.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                        referenced
-                    )
-                ) {
+                        TypeSymbol.IsByRefLike(referenced.Type) ||
+                            RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(referenced)
+                    ) {
                     resolved.Add(referenced)
                 }
                 if state.TryGetValue(referenced, out var transitive) {
@@ -3782,9 +3788,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
 
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Initializer is {} initializer {
-                if node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                    node.Variable
-                ) {
+                if node.Variable.Type is ByRefTypeSymbol ||
+                    RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(node.Variable) {
                     let targets = ResolveAssignmentTargets(node.Variable, initializer)
                     RefStructAsyncLivenessAnalyzer.SetPointsTo(node.Variable, targets, state, exceptionalUnion)
                 } else {
@@ -3893,11 +3898,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         prefixGotoExits
                     ) = RefStructAsyncLivenessAnalyzer
                         .ComputeGraphPointsTo(
-                        ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                        state,
-                        interesting,
-                        outReturnUnion: returnUnion
-                    )
+                            ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                            state,
+                            interesting,
+                            outReturnUnion: returnUnion
+                        )
                     if exceptionalUnion != nil {
                         RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                     }
@@ -4297,9 +4302,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
     }
 
     private func IsCatchAllExceptionType(type TypeSymbol?) bool -> type == nil ||
-        BindingAuxHandleQueries.IsSystemExceptionType(type) || BindingAuxHandleQueries.IsObjectTypeUnwrappingNullable(
-        type
-    )
+        BindingAuxHandleQueries.IsSystemExceptionType(type) ||
+        BindingAuxHandleQueries.IsObjectTypeUnwrappingNullable(type)
 
     private func AddressOperandCannotThrow(operand BoundExpression?) bool {
         switch operand {
@@ -4362,10 +4366,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 if srcClr == "System.Decimal" && dstClr != "System.Decimal" {
                     return false
                 }
-                if dstClr == "System.Decimal" && srcClr != "System.Decimal" && !NumericWideningLattice.IsWidening(
-                    srcClr,
-                    dstClr
-                ) {
+                if dstClr == "System.Decimal" &&
+                    srcClr != "System.Decimal" &&
+                    !NumericWideningLattice.IsWidening(srcClr, dstClr) {
                     return false
                 }
                 return true
@@ -4455,19 +4458,19 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     if (
                         leftIsNull &&
                             (
-                            binary.Right.Type.IsStatedNullable ||
-                                binary.Right.Type is PointerTypeSymbol ||
-                                IsReferenceOwnerType(binary.Right.Type)
-                        )
+                                binary.Right.Type.IsStatedNullable ||
+                                    binary.Right.Type is PointerTypeSymbol ||
+                                    IsReferenceOwnerType(binary.Right.Type)
+                            )
                     ) ||
                         (
-                        rightIsNull &&
-                            (
-                            binary.Left.Type.IsStatedNullable ||
-                                binary.Left.Type is PointerTypeSymbol ||
-                                IsReferenceOwnerType(binary.Left.Type)
-                        )
-                    ) {
+                            rightIsNull &&
+                                (
+                                    binary.Left.Type.IsStatedNullable ||
+                                        binary.Left.Type is PointerTypeSymbol ||
+                                        IsReferenceOwnerType(binary.Left.Type)
+                                )
+                        ) {
                         return true
                     }
                 }
@@ -4650,10 +4653,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         }
         var changed = false
         for entry in sourceGotos {
-            if labelToBlock != nil && pendingIncomingForBlock != nil && labelToBlock.TryGetValue(
-                entry.Key,
-                out var targetBlock
-            ) {
+            if labelToBlock != nil &&
+                pendingIncomingForBlock != nil &&
+                labelToBlock.TryGetValue(entry.Key, out var targetBlock) {
                 if !pendingIncomingForBlock.TryGetValue(targetBlock, out var sink) {
                     sink = Dictionary[VariableSymbol, HashSet[VariableSymbol]]()
                     pendingIncomingForBlock[targetBlock] = sink
@@ -5162,9 +5164,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
 
     private class SwitchPointsToSummary {
         init(
-            armHeaderStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
-            armGuardEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
-            armEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armHeaderStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armGuardEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
             armLabelEntries Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]],
             afterSwitch Dictionary[VariableSymbol, HashSet[VariableSymbol]],
             hasNormalExit bool,
@@ -5183,13 +5185,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             ReturnUnion = returnUnion
         }
 
-        prop ArmHeaderStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmHeaderStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
-        prop ArmGuardEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmGuardEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
-        prop ArmEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
         prop ArmLabelEntries Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]] {
@@ -5793,12 +5795,12 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         let hasEntryLabels = entryLabelPointsTo != nil && entryLabelPointsTo.Count > 0
         if interesting.Count == 0 ||
             (
-            allowStartEntry &&
-                !hasEntry &&
-                !hasEntryLabels &&
-                !GraphMayMutatePointers(graph) &&
-                !GraphHasCompoundStatements(graph)
-        ) {
+                allowStartEntry &&
+                    !hasEntry &&
+                    !hasEntryLabels &&
+                    !GraphMayMutatePointers(graph) &&
+                    !GraphHasCompoundStatements(graph)
+            ) {
             let (fastExit, fastNormal, fastGotos) = CollectEndExits(graph, nil, nil, nil)
             return (nil, nil, fastExit, Dictionary[VariableSymbol, HashSet[VariableSymbol]](), fastNormal, fastGotos)
         }
@@ -5844,7 +5846,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 }
             }
         }
-        let HasBackEdgeSuccessor = func (b ControlFlowGraph.BasicBlock) bool {
+        let HasBackEdgeSuccessor = func(b ControlFlowGraph.BasicBlock) bool {
             let idx = blockIndex[b]
             for branch in b.Outgoing {
                 if !branch.To.IsEnd && blockIndex[branch.To] <= idx {
@@ -5853,10 +5855,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             }
             return false
         }
-        let RouteNestedSwitchGoto = func (
-            lbl BoundLabel,
-            pts Dictionary[VariableSymbol, HashSet[VariableSymbol]]
-        ) bool {
+        let RouteNestedSwitchGoto = func(lbl BoundLabel, pts Dictionary[VariableSymbol, HashSet[VariableSymbol]]) bool {
             if !nestedLabelToSwitch.TryGetValue(lbl, out var info) {
                 return false
             }
@@ -5965,10 +5964,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         BoundLabel,
                         Dictionary[VariableSymbol, HashSet[VariableSymbol]]
                     ]? = nil
-                    if stmt is BoundPatternSwitchStatement sw && nestedSwitchEntries.TryGetValue(
-                        sw,
-                        out var foundSwEntries
-                    ) {
+                    if stmt is BoundPatternSwitchStatement sw &&
+                        nestedSwitchEntries.TryGetValue(sw, out var foundSwEntries) {
                         extSwitchEntries = foundSwEntries
                     }
                     let stepCompoundGotos = Dictionary[
@@ -6111,7 +6108,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         } else {
             default(ControlFlowGraph.BasicBlock?)
         }
-        let LookupTargetLiveIn = func (target BoundLabel) HashSet[VariableSymbol]? {
+        let LookupTargetLiveIn = func(target BoundLabel) HashSet[VariableSymbol]? {
             if escapingLabelLiveIn != nil && escapingLabelLiveIn.TryGetValue(target, out var liveOut) {
                 return liveOut
             }
@@ -6120,7 +6117,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             }
             return nil
         }
-        let ComputeLiveOut = func (block ControlFlowGraph.BasicBlock) HashSet[VariableSymbol] {
+        let ComputeLiveOut = func(block ControlFlowGraph.BasicBlock) HashSet[VariableSymbol] {
             let result = HashSet[VariableSymbol]()
             let lastStmt = if block.Statements.Count > 0 {
                 block.Statements[block.Statements.Count - 1]
@@ -6153,7 +6150,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             }
             return result
         }
-        let BuildCurrentLabelLiveIn = func () Dictionary[BoundLabel, HashSet[VariableSymbol]]? {
+        let BuildCurrentLabelLiveIn = func() Dictionary[BoundLabel, HashSet[VariableSymbol]]? {
             if !hasCompound &&
                 labelToBlock.Count == 0 &&
                 nestedSwitchLabels.Count == 0 &&
@@ -6519,10 +6516,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         BoundLabel,
                         Dictionary[VariableSymbol, HashSet[VariableSymbol]]
                     ]? = nil
-                    if nestedSwitchEntries != nil && nestedSwitchEntries.TryGetValue(
-                        switchStmt,
-                        out var foundSwEntries
-                    ) {
+                    if nestedSwitchEntries != nil &&
+                        nestedSwitchEntries.TryGetValue(switchStmt, out var foundSwEntries) {
                         extEntries = foundSwEntries
                     }
                     let allowNormalStart = nestedSwitchNormalStart == nil ||
@@ -6932,7 +6927,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 return true
             }
             for lbl in armLabels[index] {
-                if combinedLabels.ContainsKey(lbl) || allSwitchTargets.Contains(lbl) ||
+                if combinedLabels.ContainsKey(lbl) ||
+                    allSwitchTargets.Contains(lbl) ||
                     (armLabelEntries != nil && armLabelEntries.ContainsKey(lbl)) {
                     return true
                 }
@@ -7281,9 +7277,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         if exprCanThrow {
             live.UnionWith(ambientLive!!)
         }
-        let effectiveAwaitKill VariableSymbol? = if killTarget != nil && exprCanThrow && ambientLive!!.Contains(
-            killTarget
-        ) {
+        let effectiveAwaitKill VariableSymbol? = if killTarget != nil &&
+            exprCanThrow &&
+            ambientLive!!.Contains(killTarget) {
             default(VariableSymbol?)
         } else {
             killTarget

@@ -166,7 +166,8 @@ func Predicate(asin Asin) Expression[Func[Book, bool]] {
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)

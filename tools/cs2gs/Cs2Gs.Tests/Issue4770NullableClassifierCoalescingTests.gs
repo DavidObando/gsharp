@@ -127,7 +127,7 @@ public static class Probe
             Controls,
             (assembly Assembly) -> {
                 let exception = Assert.Throws[TargetInvocationException](
-                    func () object? {
+                    func() object? {
                         return Invoke(assembly, "Run")
                     }
                 )
@@ -231,9 +231,7 @@ public static class Probe
         let source = `#nullable enable
 using System;
 using GSharp.Core.CodeAnalysis.Binding;
-namespace Issue4770;` + record.ToFullString() + callback.ToFullString() +
-            "public static class Helper\n{" +
-            implementation.ToFullString() + `}
+namespace Issue4770;` + record.ToFullString() + callback.ToFullString() + "public static class Helper\n{" + implementation.ToFullString() + `}
 public class Holder
 {
     private readonly TryGetFunctionLiteralDelegate tryGetFunctionLiteral;
@@ -276,7 +274,7 @@ public static class Probe
                 Assert.NotNull(method)
                 let callbackValue = method!!.CreateDelegate(callbackType!!)
                 Assert.NotNull(holderConstructor.Invoke([]object? {callbackValue}))
-                let arguments[]object? = []object? {nil, nil}
+                let arguments []object? = []object? {nil, nil}
                 Assert.Equal(false, callbackValue.DynamicInvoke(arguments))
                 Assert.Null(arguments[1])
                 Assert.Equal(
@@ -370,7 +368,9 @@ public static class Probe
                 Assert.False(verified.TimedOut, verified.Output)
                 Assert.True(verified.ExitCode == 0, verified.Output)
                 this.output.WriteLine(
-                    Path.GetFileName(path) + " strict ILVerify exit=" + verified.ExitCode.ToString() +
+                    Path.GetFileName(path) +
+                        " strict ILVerify exit=" +
+                        verified.ExitCode.ToString() +
                         "\n" +
                         verified.Output
                 )
@@ -464,23 +464,23 @@ public static class Classifier
             }
             let methods = csFiles
                 .SelectMany(
-                func (path string) IEnumerable[MethodDeclarationSyntax] {
-                    return CSharpSyntaxTree
-                        .ParseText(File.ReadAllText(path))
-                        .GetRoot()
-                        .DescendantNodes()
-                        .OfType[MethodDeclarationSyntax]()
-                        .Where((method MethodDeclarationSyntax) -> method.Modifiers.Any(SyntaxKind.StaticKeyword))
-                }
-            )
+                    func(path string) IEnumerable[MethodDeclarationSyntax] {
+                        return CSharpSyntaxTree
+                            .ParseText(File.ReadAllText(path))
+                            .GetRoot()
+                            .DescendantNodes()
+                            .OfType[MethodDeclarationSyntax]()
+                            .Where((method MethodDeclarationSyntax) -> method.Modifiers.Any(SyntaxKind.StaticKeyword))
+                    }
+                )
                 .GroupBy((method MethodDeclarationSyntax) -> method.Identifier.ValueText)
                 .ToDictionary(
-                func (group IGrouping[string, MethodDeclarationSyntax]) string {
-                    return group.Key
-                },
-                (group IGrouping[string, MethodDeclarationSyntax]) -> group.ToArray(),
-                StringComparer.Ordinal
-            )
+                    func(group IGrouping[string, MethodDeclarationSyntax]) string {
+                        return group.Key
+                    },
+                    (group IGrouping[string, MethodDeclarationSyntax]) -> group.ToArray(),
+                    StringComparer.Ordinal
+                )
             var wrapper = Assert.Single(methods["ClassifyParameterSlotForTests"])
             let pending = Queue[string]()
             pending.Enqueue("ClassifyParameterSlot")
@@ -492,9 +492,8 @@ public static class Classifier
                 let method = Assert.Single(methods[name])
                 selected.Add(name, method)
                 for invocation in method.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                    if invocation.Expression is IdentifierNameSyntax identifier && methods.ContainsKey(
-                        identifier.Identifier.ValueText
-                    ) {
+                    if invocation.Expression is IdentifierNameSyntax identifier &&
+                        methods.ContainsKey(identifier.Identifier.ValueText) {
                         pending.Enqueue(identifier.Identifier.ValueText)
                     }
                 }
@@ -521,7 +520,7 @@ private static class DeclarationVisitor {
 }`
         }
 
-        private func Emit(path string, source string, references[]MetadataReference) {
+        private func Emit(path string, source string, references []MetadataReference) {
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(path),
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Preview))},
@@ -533,7 +532,7 @@ private static class DeclarationVisitor {
             Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
         }
 
-        private func Hash(bytes[]uint8) string -> Convert.ToHexString(SHA256.HashData(bytes))
+        private func Hash(bytes []uint8) string -> Convert.ToHexString(SHA256.HashData(bytes))
 
         private const FrozenParamsElementTestSource string = `public class FrozenIssue4612 {
     public void ParamsElement_ClassifiesExpandedElementsOnly()

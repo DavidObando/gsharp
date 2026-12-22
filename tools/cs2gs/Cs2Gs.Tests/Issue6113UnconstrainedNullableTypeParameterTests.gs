@@ -949,9 +949,9 @@ public static class Probe
                 context.Diagnostics.Where(
                     (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported ||
                         (
-                        d.Severity == TranslationSeverity.Warning &&
-                            d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-                    )
+                            d.Severity == TranslationSeverity.Warning &&
+                                d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                        )
                 )
             )
             let printed = GSharpPrinter.Print(unit)
@@ -963,10 +963,11 @@ public static class Probe
             let result = EmittedOracle.Evaluate(printed + Environment.NewLine + entryExpr)
             Assert.True(
                 !result.Diagnostics.Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError),
-                "Emitted G# failed to compile: " + string.Join(
-                    Environment.NewLine,
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                ) +
+                "Emitted G# failed to compile: " +
+                    string.Join(
+                        Environment.NewLine,
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    ) +
                     Environment.NewLine +
                     printed
             )

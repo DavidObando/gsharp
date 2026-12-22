@@ -381,7 +381,7 @@ public class Derived : Base {
     }
 
     shared {
-        private func EmitDeterministicBytes(source string, path string)[]uint8 {
+        private func EmitDeterministicBytes(source string, path string) []uint8 {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, path))){
                 DebugInformation = DebugInformationOptions{
                     Format: DebugInformationFormat.Portable,

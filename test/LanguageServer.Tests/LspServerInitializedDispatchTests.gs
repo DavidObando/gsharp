@@ -128,14 +128,14 @@ open class LspServerInitializedDispatchTests {
         server.Attach(serverRpc)
         serverRpc.StartListening()
 
-        let WriteFrameAsync = async func (payload string) {
+        let WriteFrameAsync = async func(payload string) {
             let body = System.Text.Encoding.UTF8.GetBytes(payload)
             let header = System.Text.Encoding.ASCII.GetBytes("Content-Length: ${body.Length}\r\n\r\n")
             await clientStream.WriteAsync(header, 0, header.Length)
             await clientStream.WriteAsync(body, 0, body.Length)
             await clientStream.FlushAsync()
         }
-        let ReadFrameAsync = async func () string {
+        let ReadFrameAsync = async func() string {
             let headerBytes = System.Collections.Generic.List[uint8]()
             let one = [1]uint8
             while true {

@@ -25,7 +25,7 @@ open class HoverDocumentationRendererTests {
 
     @Fact
     func Summary_RendersAsLeadSectionWithoutHeading() {
-        let doc = DocumentationComment.Empty with{Summary = Inline("Gets the length.")}
+        let doc = DocumentationComment.Empty with { Summary = Inline("Gets the length.") }
         let section = Assert.Single(HoverDocumentationRenderer.Render(doc))
         Assert.Null(section.Heading)
         Assert.Equal("Gets the length.", section.Body)
@@ -33,7 +33,7 @@ open class HoverDocumentationRendererTests {
 
     @Fact
     func Parameters_RenderAsBulletedList() {
-        let doc = DocumentationComment.Empty with{
+        let doc = DocumentationComment.Empty with {
             Summary = Inline("Does a thing."),
             Parameters = ImmutableArray.Create(
                 DocParam("count", Inline("How many.")),
@@ -48,7 +48,7 @@ open class HoverDocumentationRendererTests {
 
     @Fact
     func ReturnsAndExceptions_RenderAsSections() {
-        let doc = DocumentationComment.Empty with{
+        let doc = DocumentationComment.Empty with {
             Returns = Inline("The result."),
             Exceptions = ImmutableArray.Create(DocException("T:System.ArgumentNullException", Inline("When null.")))
         }
@@ -67,7 +67,7 @@ open class HoverDocumentationRendererTests {
             DocInline.SymbolRef("M:System.Collections.Generic.List`1.Clear", ImmutableArray[DocInline].Empty),
             DocInline.Text(".")
         )
-        let doc = DocumentationComment.Empty with{Summary = summary}
+        let doc = DocumentationComment.Empty with { Summary = summary }
         let body = Assert.Single(HoverDocumentationRenderer.Render(doc)).Body
         Assert.Contains("`Add`", body)
         Assert.Contains("`Clear`", body)
@@ -75,7 +75,7 @@ open class HoverDocumentationRendererTests {
 
     @Fact
     func MarkdownSpecialCharactersInText_AreEscaped() {
-        let doc = DocumentationComment.Empty with{Summary = Inline("a * b _ c [d]")}
+        let doc = DocumentationComment.Empty with { Summary = Inline("a * b _ c [d]") }
         let body = Assert.Single(HoverDocumentationRenderer.Render(doc)).Body
         Assert.Contains("\\*", body)
         Assert.Contains("\\_", body)

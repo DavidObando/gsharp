@@ -134,9 +134,8 @@ let id = UserId("u-1")
                     continue
                 }
                 let member = reader.GetMemberReference(MemberReferenceHandle(attribute.Constructor))
-                if member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                    reader.GetTypeReference(TypeReferenceHandle(member.Parent)).Name
-                ) == name {
+                if member.Parent.Kind == HandleKind.TypeReference &&
+                    reader.GetString(reader.GetTypeReference(TypeReferenceHandle(member.Parent)).Name) == name {
                     return true
                 }
             }

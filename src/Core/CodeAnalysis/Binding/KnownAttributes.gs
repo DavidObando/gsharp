@@ -294,7 +294,8 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr == nil || !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+            if attr == nil ||
+                !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
                 fullName != "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute" {
                 continue
             }
@@ -336,10 +337,8 @@ internal shared class KnownAttributes {
             }
             if string.Equals(suppressionScope, "member", StringComparison.OrdinalIgnoreCase) {
                 for context in contexts {
-                    if context is not TypeSymbol && SymbolDocumentationIdProvider.GetDocumentationId(
-                        context,
-                        containingType
-                    ) == targetId {
+                    if context is not TypeSymbol &&
+                        SymbolDocumentationIdProvider.GetDocumentationId(context, containingType) == targetId {
                         return true
                     }
                 }
@@ -507,12 +506,9 @@ internal shared class KnownAttributes {
         for attr in attributes {
             if TryGetBoundUseSiteAttribute(attr, kind, out var info) &&
                 (
-                kind != UseSiteAttributeKind.Experimental || string.Equals(
-                    info.DiagnosticId,
-                    id,
-                    StringComparison.Ordinal
-                )
-            ) {
+                    kind != UseSiteAttributeKind.Experimental ||
+                        string.Equals(info.DiagnosticId, id, StringComparison.Ordinal)
+                ) {
                 return true
             }
         }
@@ -579,8 +575,8 @@ internal shared class KnownAttributes {
                 url = text
             }
         }
-        let isError = kind == UseSiteAttributeKind.Obsolete && attr.GetConstructorArgument(1, "error")
-            ?.Value is bool error &&
+        let isError = kind == UseSiteAttributeKind.Obsolete &&
+            attr.GetConstructorArgument(1, "error")?.Value is bool error &&
             error
         info = UseSiteAttributeInfo(id, message, url, isError)
         return true
@@ -640,16 +636,16 @@ internal shared class KnownAttributes {
             let obsolete = MetadataAttributes.TryReadObsolete(module.Reader, entity)
             if obsolete == nil ||
                 (
-                obsolete.IsError &&
-                    obsolete.Message == MetadataAttributes.ByRefLikeObsoleteMessage &&
-                    entity.Kind == HandleKind.TypeDefinition &&
-                    MetadataAttributes.HasAttribute(
-                    module.Reader,
-                    entity,
-                    MetadataAttributes.CompilerServicesNamespace,
-                    MetadataAttributes.IsByRefLikeName
-                )
-            ) {
+                    obsolete.IsError &&
+                        obsolete.Message == MetadataAttributes.ByRefLikeObsoleteMessage &&
+                        entity.Kind == HandleKind.TypeDefinition &&
+                        MetadataAttributes.HasAttribute(
+                            module.Reader,
+                            entity,
+                            MetadataAttributes.CompilerServicesNamespace,
+                            MetadataAttributes.IsByRefLikeName
+                        )
+                ) {
                 return false
             }
             info = UseSiteAttributeInfo(obsolete.DiagnosticId, obsolete.Message, obsolete.UrlFormat, obsolete.IsError)
@@ -1180,11 +1176,8 @@ internal shared class KnownAttributes {
     }
 
     private func IsKnownRuntimeAttribute(candidate Type?, expected Type, expectedFullName string? = nil) bool {
-        if candidate == nil || !string.Equals(
-            candidate.FullName,
-            expectedFullName ?? expected.FullName,
-            StringComparison.Ordinal
-        ) {
+        if candidate == nil ||
+            !string.Equals(candidate.FullName, expectedFullName ?? expected.FullName, StringComparison.Ordinal) {
             return false
         }
         let candidateAssembly = candidate.Assembly.GetName()
@@ -1196,9 +1189,9 @@ internal shared class KnownAttributes {
                 candidateToken.AsSpan().SequenceEqual(expectedToken)
         ) ||
             (
-            IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
-                IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
-        )
+                IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
+                    IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
+            )
     }
 
     // Issue #4584: the same BCL type has a different assembly identity
@@ -1214,7 +1207,7 @@ internal shared class KnownAttributes {
     // UnscopedRef).
     // ReferenceResolver.WellKnownBclAssemblyNames is name-only, so it cannot
     // serve this token-checked identity test.
-    private func IsPlatformAssemblyIdentity(name string?, publicKeyToken[]uint8) bool -> switch (
+    private func IsPlatformAssemblyIdentity(name string?, publicKeyToken []uint8) bool -> switch (
         name?.ToLowerInvariant(),
         Convert.ToHexString(publicKeyToken).ToLowerInvariant()
     ) {
@@ -1391,10 +1384,8 @@ internal shared class KnownAttributes {
         if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method = method.GetGenericMethodDefinition()
         }
-        return conditionalMetadata.GetValue(
-            method,
-            (key MethodInfo) -> ConditionalMetadata(ReadConditionalSymbols(key))
-        )
+        return conditionalMetadata
+            .GetValue(method, (key MethodInfo) -> ConditionalMetadata(ReadConditionalSymbols(key)))
             .Symbols
     }
 
@@ -1744,9 +1735,9 @@ internal shared class KnownAttributes {
             typeof(SuppressGCTransitionAttribute)
         ) ||
             DeclarationBinderHandleQueries.MatchesKnownAttributeType(
-            attrType,
-            typeof(DefaultDllImportSearchPathsAttribute)
-        )
+                attrType,
+                typeof(DefaultDllImportSearchPathsAttribute)
+            )
     }
 
     /// Finds the first `@LibraryImport(...)` attribute on
@@ -1883,9 +1874,10 @@ internal shared class KnownAttributes {
                 return false
             }
             if shortName is "Cdecl" or "Stdcall" or "Thiscall" or "Fastcall" {
-                if seen.Contains("Cdecl") || seen.Contains("Stdcall") || seen.Contains("Thiscall") || seen.Contains(
-                    "Fastcall"
-                ) {
+                if seen.Contains("Cdecl") ||
+                    seen.Contains("Stdcall") ||
+                    seen.Contains("Thiscall") ||
+                    seen.Contains("Fastcall") {
                     errorReason = "'@UnmanagedCallersOnly' CallConvs may specify only one base calling convention"
                     return false
                 }
@@ -1936,10 +1928,10 @@ internal shared class KnownAttributes {
             }
             if bare is ImportedTypeSymbol imp &&
                 (
-                !imp.TypeArguments.IsDefaultOrEmpty ||
-                    imp.OpenDefinition?.IsGenericType == true ||
-                    imp.OpenDefinition?.IsNested == true
-            ) {
+                    !imp.TypeArguments.IsDefaultOrEmpty ||
+                        imp.OpenDefinition?.IsGenericType == true ||
+                        imp.OpenDefinition?.IsNested == true
+                ) {
                 return false
             }
             if !MetadataTypeSymbolQueries.TryGetFullName(bare, out fullName) {
@@ -1950,7 +1942,8 @@ internal shared class KnownAttributes {
             displayName = element.ToString() ?? "<unknown>"
             return false
         }
-        if fullName == nil || !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
+        if fullName == nil ||
+            !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
             fullName.Length <= prefix.Length {
             return false
         }

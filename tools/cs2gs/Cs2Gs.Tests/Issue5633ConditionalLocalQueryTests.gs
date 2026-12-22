@@ -157,7 +157,8 @@ open class Issue5633ConditionalLocalQueryTests {
             "#nullable enable\nnamespace Demo {\n" +
                 "public class Node { }\npublic static class P {\n" +
                 "static Node Chain(Node p, bool flag) {\n" +
-                body.ToString() + "return $result;\n} } }",
+                body.ToString() +
+                "return $result;\n} } }",
             enabled: true
         )
         Assert.Contains("return $result", printed)
@@ -182,7 +183,8 @@ open class Issue5633ConditionalLocalQueryTests {
             "#nullable enable\nnamespace Demo {\n" +
                 "public class Node { }\npublic static class P {\n" +
                 "static Node Chain(Node p, bool flag, bool again, int choice) {\n" +
-                body.ToString() + "\n} } }",
+                body.ToString() +
+                "\n} } }",
             enabled: true
         )
         Assert.Contains("return seed", printed)
@@ -328,7 +330,8 @@ open class Issue5633ConditionalLocalQueryTests {
                 )
             }
             let printed = this.TranslateWithinBound(
-                "namespace Demo { public static class P { public static int Run(object? p) {\n" + body.ToString() +
+                "namespace Demo { public static class P { public static int Run(object? p) {\n" +
+                    body.ToString() +
                     "return ${if guards { "0" } else { "x$links" }}; } } }",
                 enabled: true,
                 measureWork: true
@@ -356,14 +359,10 @@ open class Issue5633ConditionalLocalQueryTests {
                     "$narrowingVisits assignment-narrowing visits; ${this.translationAllocatedBytes} allocated bytes"
             )
             for counter in this.translationWork {
-                if counter.Key.StartsWith("guard", StringComparison.Ordinal) || counter.Key.StartsWith(
-                    "reassignment",
-                    StringComparison.Ordinal
-                ) ||
-                    counter.Key.StartsWith("storage_write", StringComparison.Ordinal) || counter.Key.StartsWith(
-                    "scope_",
-                    StringComparison.Ordinal
-                ) {
+                if counter.Key.StartsWith("guard", StringComparison.Ordinal) ||
+                    counter.Key.StartsWith("reassignment", StringComparison.Ordinal) ||
+                    counter.Key.StartsWith("storage_write", StringComparison.Ordinal) ||
+                    counter.Key.StartsWith("scope_", StringComparison.Ordinal) {
                     this.output.WriteLine("${counter.Key}: ${counter.Value}")
                 }
             }
@@ -390,7 +389,8 @@ open class Issue5633ConditionalLocalQueryTests {
             }
             let printed = this.TranslateWithinBound(
                 "#nullable enable\nnamespace Demo { public static class P { public static int Run(object? p, object? q) {\n" +
-                    body.ToString() + "return 0; } } }",
+                    body.ToString() +
+                    "return 0; } } }",
                 enabled: true,
                 measureWork: true
             )
@@ -469,7 +469,8 @@ namespace Demo
         body.AppendLine("var b = guarded.ToString();")
         body.AppendLine("return (a != null && b != null) ? \"ok\" : \"bad\";")
         let source = "#nullable enable\nnamespace Demo { public static class P { public static string Run(object? p) {\n" +
-            body.ToString() + "} } }"
+            body.ToString() +
+            "} } }"
         let printed = this.TranslateWithinBound(source, enabled: true)
         Assert.DoesNotContain("assigned!!", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("guarded!!", printed, StringComparison.Ordinal)
@@ -495,7 +496,8 @@ namespace Demo
                 chain.Append(".P$i")
             }
             let printed = this.TranslateWithinBound(
-                "#nullable enable\nnamespace Demo { public class Node {\n" + fields.ToString() +
+                "#nullable enable\nnamespace Demo { public class Node {\n" +
+                    fields.ToString() +
                     "public Node() {\n" +
                     initialize.ToString() +
                     "}\npublic int Read() => 7;\n}\n" +
@@ -591,13 +593,15 @@ public static class P {
         let local = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetDeclaredSymbol(declaration))
         Assert.Equal(
             writesRoot,
-            root.DescendantNodes().Any(
-                (node SyntaxNode) -> CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(
-                    node,
-                    local,
-                    document.SemanticModel
+            root
+                .DescendantNodes()
+                .Any(
+                    (node SyntaxNode) -> CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(
+                        node,
+                        local,
+                        document.SemanticModel
+                    )
                 )
-            )
         )
         let printed = this.TranslateWithinBound(source, enabled: true, measureWork: true)
         Assert.Contains("${if writesRoot { "var" } else { "let" }} root", printed)
@@ -752,12 +756,12 @@ namespace Demo
             "static Node Chain(Node${if enabled && widened { "?" } else { "" }} p, bool flag) {\n" +
             body.ToString() +
             (
-            if deconstruct {
-                "var (end, code) = x24; return end;"
-            } else {
-                "var result = First(x24); return result;"
-            }
-        ) +
+                if deconstruct {
+                    "var (end, code) = x24; return end;"
+                } else {
+                    "var result = First(x24); return result;"
+                }
+            ) +
             "\n} } }"
         let printed = this.TranslateWithinBound(source, enabled)
         Assert.Contains("var x24 = if flag { x23 } else { x23 }\n", printed)
@@ -923,10 +927,9 @@ namespace Demo
         TranslationTestValidation.AssertBinds(printed)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "System.Console.WriteLine(P.Run(\"value\"))", "True")
         let supported = this.TranslateWithinBound(
-            source.Replace("Run<T>(T replacement)", "Run<T>(T replacement) where T : class").Replace(
-                "var pair = (replacement, 0);",
-                "(T?, int) pair = (replacement, 0);"
-            ),
+            source
+                .Replace("Run<T>(T replacement)", "Run<T>(T replacement) where T : class")
+                .Replace("var pair = (replacement, 0);", "(T?, int) pair = (replacement, 0);"),
             enabled: true
         )
         Assert.Contains("let (captured, _) = pair", supported)
@@ -1024,7 +1027,8 @@ namespace Demo
         let source = "#nullable $mode\nnamespace Demo {\n" +
             "public class Node { }\npublic static class P {\n" +
             "static Node Chain(Node p, bool flag) {\n" +
-            body.ToString() + "return x24;\n} } }"
+            body.ToString() +
+            "return x24;\n} } }"
         let printed = this.TranslateWithinBound(source, enabled)
         Assert.Contains("return x24", printed)
         TranslationTestValidation.AssertBinds(printed)
@@ -1067,7 +1071,8 @@ namespace Demo
         Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(printed)
         let supported = this.TranslateWithinBound(
-            source.Replace("Loop<T>(T replacement, bool again)", "Loop<T>(T replacement, bool again) where T : class")
+            source
+                .Replace("Loop<T>(T replacement, bool again)", "Loop<T>(T replacement, bool again) where T : class")
                 .Replace("Jump<T>(T replacement, bool again)", "Jump<T>(T replacement, bool again) where T : class"),
             enabled: true
         )
@@ -1109,12 +1114,12 @@ namespace Demo
                 .Compilation
                 .Options
                 .WithNullableContextOptions(
-                if enabled {
-                    NullableContextOptions.Enable
-                } else {
-                    NullableContextOptions.Disable
-                }
-            )
+                    if enabled {
+                        NullableContextOptions.Enable
+                    } else {
+                        NullableContextOptions.Disable
+                    }
+                )
         )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),

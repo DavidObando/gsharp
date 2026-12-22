@@ -122,13 +122,13 @@ Console.WriteLine("${tuple.Item1.Value ?? "nil"} ${calls}")`.Replace(
             }
         )
             .Replace(
-            "CELL",
-            if native {
-                "Cell{}"
-            } else {
-                `DictionaryEntry("key", nil)`
-            }
-        )
+                "CELL",
+                if native {
+                    "Cell{}"
+                } else {
+                    `DictionaryEntry("key", nil)`
+                }
+            )
         Assert.Equal("v 1\nw 2\n", CompileAndRun(source))
     }
 
@@ -218,40 +218,40 @@ Console.WriteLine(pending.IsCompleted)
 gate.SetResult(0)
 pending.GetAwaiter().GetResult()
 Console.WriteLine(CALLS)`.Replace(
-            "DECLARATIONS",
-            if imported {
-                "import RefArray5023"
-            } else {
-                `
+                "DECLARATIONS",
+                if imported {
+                    "import RefArray5023"
+                } else {
+                    `
 var items = []int32{1}
 var calls = 0
 func Items() ref []int32 {
     calls++
     return ref items
 }`
-            }
-        ).Replace(
-            "OWNER",
-            if imported {
-                "Api.Slot"
-            } else {
-                "items"
-            }
-        ).Replace(
-            "PRODUCER",
-            if imported {
-                "Api.Items()"
-            } else {
-                "Items()"
-            }
-        ).Replace(
-            "CALLS",
-            if imported {
-                "Api.Calls"
-            } else {
-                "calls"
-            }
-        )
+                }
+            ).Replace(
+                "OWNER",
+                if imported {
+                    "Api.Slot"
+                } else {
+                    "items"
+                }
+            ).Replace(
+                "PRODUCER",
+                if imported {
+                    "Api.Items()"
+                } else {
+                    "Items()"
+                }
+            ).Replace(
+                "CALLS",
+                if imported {
+                    "Api.Calls"
+                } else {
+                    "calls"
+                }
+            )
         let executable = fixture.Compile(source, "RefArrayBorrow5023", true, "/r:" + contract)
         IlVerifier.Verify(executable, []string{contract})
         Assert.Equal("False\n2\n1\n", fixture.Run(executable))
@@ -314,27 +314,27 @@ async func Run(flag bool) {
     }
 }
 Run(true).GetAwaiter().GetResult()`.Replace(
-            "CELLTYPE",
-            if native {
-                "Cell"
-            } else {
-                "DictionaryEntry"
-            }
-        ).Replace(
-            "CELL",
-            if native {
-                "Cell{}"
-            } else {
-                `DictionaryEntry("key", nil)`
-            }
-        ).Replace(
-            "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        )
+                "CELLTYPE",
+                if native {
+                    "Cell"
+                } else {
+                    "DictionaryEntry"
+                }
+            ).Replace(
+                "CELL",
+                if native {
+                    "Cell{}"
+                } else {
+                    `DictionaryEntry("key", nil)`
+                }
+            ).Replace(
+                "SUSPEND",
+                if suspending {
+                    "await Task.Yield()"
+                } else {
+                    ""
+                }
+            )
         Assert.Equal("local\nv v nil laib\n0\n", CompileAndRun(source))
     }
 
@@ -565,34 +565,34 @@ func Run() {
     }))
 }
 Run()`.Replace(
-            "TYPE",
-            if symbolic {
-                "Cell"
-            } else {
-                "int32"
-            }
-        ).Replace(
-            "RESULT",
-            if symbolic {
-                "value.Stored"
-            } else {
-                "value"
-            }
-        ).Replace(
-            "FIRST",
-            if symbolic {
-                "Cell{Stored: 1}"
-            } else {
-                "1"
-            }
-        ).Replace(
-            "SECOND",
-            if symbolic {
-                "Cell{Stored: 2}"
-            } else {
-                "2"
-            }
-        )
+                "TYPE",
+                if symbolic {
+                    "Cell"
+                } else {
+                    "int32"
+                }
+            ).Replace(
+                "RESULT",
+                if symbolic {
+                    "value.Stored"
+                } else {
+                    "value"
+                }
+            ).Replace(
+                "FIRST",
+                if symbolic {
+                    "Cell{Stored: 1}"
+                } else {
+                    "1"
+                }
+            ).Replace(
+                "SECOND",
+                if symbolic {
+                    "Cell{Stored: 2}"
+                } else {
+                    "2"
+                }
+            )
         Assert.Equal("2\n", CompileAndRun(source))
     }
 
@@ -776,13 +776,13 @@ Run().GetAwaiter().GetResult()`.Replace(
             }
         )
             .Replace(
-            "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        )
+                "SUSPEND",
+                if suspending {
+                    "await Task.Yield()"
+                } else {
+                    ""
+                }
+            )
         Assert.Equal("v nil air\nw\n0\n", CompileAndRun(source))
     }
 
@@ -1121,41 +1121,41 @@ async func Run() {
     Console.WriteLine(log)
 }
 Run().GetAwaiter().GetResult()`.Replace(
-            "ASYNC",
-            if suspending {
-                "async "
-            } else {
-                ""
-            }
-        ).Replace(
-            "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        ).Replace(
-            "AWAIT",
-            if suspending {
-                "await "
-            } else {
-                ""
-            }
-        ).Replace(
-            "CELLDECLARATION",
-            if native {
-                "struct Cell { var Stored int32 }"
-            } else {
-                "import TupleContract5023"
-            }
-        ).Replace(
-            "CELLINIT",
-            if native {
-                "Cell{Stored: n}"
-            } else {
-                "Cell(n)"
-            }
-        )
+                "ASYNC",
+                if suspending {
+                    "async "
+                } else {
+                    ""
+                }
+            ).Replace(
+                "SUSPEND",
+                if suspending {
+                    "await Task.Yield()"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "AWAIT",
+                if suspending {
+                    "await "
+                } else {
+                    ""
+                }
+            ).Replace(
+                "CELLDECLARATION",
+                if native {
+                    "struct Cell { var Stored int32 }"
+                } else {
+                    "import TupleContract5023"
+                }
+            ).Replace(
+                "CELLINIT",
+                if native {
+                    "Cell{Stored: n}"
+                } else {
+                    "Cell(n)"
+                }
+            )
         let executable = fixture.Compile(source, "TupleBorrow5023", true, "/r:" + contract)
         IlVerifier.Verify(executable, []string{contract})
         Assert.Equal("2\n2\nairr\n", fixture.Run(executable))
@@ -1177,11 +1177,11 @@ async func Run() {
 ACTIONS
 }
 Run().GetAwaiter().GetResult()`.Replace(
-            "DECLARATIONS",
-            if imported {
-                "import TupleOpaque5023"
-            } else {
-                `
+                "DECLARATIONS",
+                if imported {
+                    "import TupleOpaque5023"
+                } else {
+                    `
 struct Cell {
     var Stored int32
     prop Value int32 {
@@ -1208,15 +1208,15 @@ class Owner {
         }
     }
 }`
-            }
-        ).Replace(
-            "INITIALIZATION",
-            if imported {
-                "let owner = Owner()\nExternal.Current = owner"
-            } else {
-                "let owner = Owner{}\nfunc Pick() ref (Cell, int32) { return ref owner.Pick() }"
-            }
-        ).Replace("ACTIONS", actions)
+                }
+            ).Replace(
+                "INITIALIZATION",
+                if imported {
+                    "let owner = Owner()\nExternal.Current = owner"
+                } else {
+                    "let owner = Owner{}\nfunc Pick() ref (Cell, int32) { return ref owner.Pick() }"
+                }
+            ).Replace("ACTIONS", actions)
 
         private func CompileAndRun(source string) string {
             using let fixture = NativeSliceLanguageTests.Fixture()

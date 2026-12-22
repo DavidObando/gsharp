@@ -263,11 +263,9 @@ private func Run(h Holder, ext () -> void) int32 {
             let coreBytes = File.ReadAllBytes(coreAsm.Location)
             builder.Add(ReferenceImage(coreBytes, coreAsm.Location, isSearched: true))
             let runtimeAsm = System.Reflection.Assembly.Load("System.Runtime")
-            if !string.IsNullOrEmpty(runtimeAsm.Location) && File.Exists(runtimeAsm.Location) && !string.Equals(
-                runtimeAsm.Location,
-                coreAsm.Location,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !string.IsNullOrEmpty(runtimeAsm.Location) &&
+                File.Exists(runtimeAsm.Location) &&
+                !string.Equals(runtimeAsm.Location, coreAsm.Location, StringComparison.OrdinalIgnoreCase) {
                 builder.Add(
                     ReferenceImage(File.ReadAllBytes(runtimeAsm.Location), runtimeAsm.Location, isSearched: true)
                 )

@@ -206,11 +206,8 @@ public static class Consumer {
             )
             let equality = Assert.Single(
                 instructions,
-                (instruction IlInstruction) -> instruction.MetadataToken is int32 token && method.Module.ResolveMethod(
-                    token,
-                    nil,
-                    method.GetGenericArguments()
-                ) is {} target &&
+                (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
+                    method.Module.ResolveMethod(token, nil, method.GetGenericArguments()) is {} target &&
                     target.Name == "Equals"
             )
             Assert.Equal(
@@ -427,12 +424,12 @@ public static class Consumer {
             var leaf = assemblies[1].GetType(
                 "OrdinaryEquality.Leaf" +
                     (
-                    if generic {
-                        "`1"
-                    } else {
-                        ""
-                    }
-                )
+                        if generic {
+                            "`1"
+                        } else {
+                            ""
+                        }
+                    )
             ) ??
                 throw InvalidOperationException("Missing ordinary leaf.")
             if generic {
@@ -715,9 +712,9 @@ public static class Consumer {
                 return
             }
             let assemblies = EmittedFixture.LoadTogether(root, library)
-            var leaf = assemblies[1].GetTypes().Single(
-                (type Type) -> type.Name.StartsWith("Leaf`", StringComparison.Ordinal)
-            )
+            var leaf = assemblies[1]
+                .GetTypes()
+                .Single((type Type) -> type.Name.StartsWith("Leaf`", StringComparison.Ordinal))
             leaf = leaf.MakeGenericType(
                 if reordered {
                     []Type{typeof(string), typeof(int32)}
@@ -821,10 +818,10 @@ public func Check() bool {
                 .Load(library)
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
-                }
-            )
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    }
+                )
                 .Single((method MethodInfo) -> method.Name == "Check")
             Assert.Equal(true, check.Invoke(nil, nil))
         } finally {
@@ -856,7 +853,8 @@ public func Check() bool {
                 (handle ParameterHandle) -> metadata.GetParameter(handle).SequenceNumber == 1
             )
             let rowSize = metadata.GetTableRowSize(TableIndex.Param)
-            let offset = pe.PEHeaders.MetadataStartOffset + metadata.GetTableMetadataOffset(TableIndex.Param) +
+            let offset = pe.PEHeaders.MetadataStartOffset +
+                metadata.GetTableMetadataOffset(TableIndex.Param) +
                 ((MetadataTokens.GetRowNumber(parameterHandle) - 1) * rowSize) +
                 4
             let mutated = cast[[]uint8](original.Clone())
@@ -962,61 +960,69 @@ public func Check() bool {
             ).Invoke(nil, []object? {difference})
         }
 
-        private func EqualityRows(path string, expectedCount int32 = 3)[]string {
+        private func EqualityRows(path string, expectedCount int32 = 3) []string {
             using let stream = File.OpenRead(path)
             using let pe = PEReader(stream)
             let metadata = pe.GetMetadataReader()
             let rows = metadata
                 .TypeDefinitions
                 .SelectMany(
-                func (handle TypeDefinitionHandle) IEnumerable[MethodDefinitionHandle] {
-                    return metadata.GetTypeDefinition(handle).GetMethods()
-                }
-            )
+                    func(handle TypeDefinitionHandle) IEnumerable[MethodDefinitionHandle] {
+                        return metadata.GetTypeDefinition(handle).GetMethods()
+                    }
+                )
                 .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                 .Where((method MethodDefinition) -> metadata.GetString(method.Name) == "Equals")
                 .Select(
-                (method MethodDefinition) -> (
-                    method.Attributes.ToString() + "|" + Convert.ToHexString(metadata.GetBlobBytes(method.Signature)) +
-                        "|" +
-                        string.Join(
-                        ";",
-                        method.GetParameters().Select(
-                            (handle ParameterHandle) -> {
-                                let parameter = metadata.GetParameter(handle)
-                                return metadata.GetString(parameter.Name) + ":" + string.Join(
-                                    ",",
-                                    parameter.GetCustomAttributes().Select(
-                                        (attribute CustomAttributeHandle) -> Convert.ToHexString(
-                                            metadata.GetBlobBytes(metadata.GetCustomAttribute(attribute).Value)
-                                        )
-                                    )
+                    (method MethodDefinition) -> (
+                        method.Attributes.ToString() +
+                            "|" +
+                            Convert.ToHexString(metadata.GetBlobBytes(method.Signature)) +
+                            "|" +
+                            string.Join(
+                                ";",
+                                method.GetParameters().Select(
+                                    (handle ParameterHandle) -> {
+                                        let parameter = metadata.GetParameter(handle)
+                                        return metadata.GetString(parameter.Name) +
+                                            ":" +
+                                            string.Join(
+                                                ",",
+                                                parameter
+                                                    .GetCustomAttributes()
+                                                    .Select(
+                                                        (attribute CustomAttributeHandle) -> Convert.ToHexString(
+                                                            metadata.GetBlobBytes(
+                                                                metadata.GetCustomAttribute(attribute).Value
+                                                            )
+                                                        )
+                                                    )
+                                            )
+                                    }
                                 )
-                            }
-                        )
+                            )
                     )
                 )
-            )
                 .ToArray()
             Assert.Equal(expectedCount, rows.Length)
             let implementations = metadata
                 .TypeDefinitions
                 .SelectMany(
-                func (handle TypeDefinitionHandle) IEnumerable[MethodImplementationHandle] {
-                    return metadata.GetTypeDefinition(handle).GetMethodImplementations()
-                }
-            )
+                    func(handle TypeDefinitionHandle) IEnumerable[MethodImplementationHandle] {
+                        return metadata.GetTypeDefinition(handle).GetMethodImplementations()
+                    }
+                )
                 .Select((handle MethodImplementationHandle) -> metadata.GetMethodImplementation(handle))
                 .Where(
-                (implementation MethodImplementation) -> implementation
-                    .MethodDeclaration
-                    .Kind == HandleKind.MemberReference
-            )
-                .Select(
-                (implementation MethodImplementation) -> metadata.GetMemberReference(
-                    MemberReferenceHandle(implementation.MethodDeclaration)
+                    (implementation MethodImplementation) -> implementation
+                        .MethodDeclaration
+                        .Kind == HandleKind.MemberReference
                 )
-            )
+                .Select(
+                    (implementation MethodImplementation) -> metadata.GetMemberReference(
+                        MemberReferenceHandle(implementation.MethodDeclaration)
+                    )
+                )
                 .Where((member MemberReference) -> metadata.GetString(member.Name) == "Equals")
                 .ToArray()
             if expectedCount == 2 {
@@ -1056,7 +1062,7 @@ internal data class AnonymousType6_52711CDFEDA9EBD9(
     compilerSha256 string,
     core string,
     coreSha256 string,
-    argv[]string
+    argv []string
 ) { }
 
 internal data class AnonymousType6_72319ECD357A6A9B(
@@ -1071,7 +1077,7 @@ internal data class AnonymousType6_72319ECD357A6A9B(
 internal data class AnonymousType7_EE10BD759CCAF2CD(
     offset int32,
     stringIndexWidth int32,
-    changedOffsets[]int32,
+    changedOffsets []int32,
     originalSha256 string,
     mutatedSha256 string,
     mvid Guid,

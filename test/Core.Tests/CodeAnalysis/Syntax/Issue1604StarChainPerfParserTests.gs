@@ -24,10 +24,8 @@ open class Issue1604StarChainPerfParserTests {
         let violations = CompilerEventRecorder.GrowthViolations(
             "issue1604",
             (termCount int32) -> {
-                let source = "package p\nfunc F() int32 { return " + string.Join(
-                    " * ",
-                    Enumerable.Repeat("1", termCount)
-                ) +
+                let source = "package p\nfunc F() int32 { return " +
+                    string.Join(" * ", Enumerable.Repeat("1", termCount)) +
                     " }"
                 let tree = SyntaxTree.Parse(source)
                 Assert.Empty(tree.Diagnostics)

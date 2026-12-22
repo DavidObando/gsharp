@@ -12,7 +12,7 @@ if let known = person {
 }
 
 let ada = Developer("Ada", 2)
-let next = ada with{Years = 3}
+let next = ada with { Years = 3 }
 Console.WriteLine(label(next))
 Console.WriteLine(label(nil))
 Console.WriteLine(ada == Developer("Ada", 2))

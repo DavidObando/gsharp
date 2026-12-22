@@ -95,7 +95,7 @@ run()`
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",
@@ -103,7 +103,7 @@ run()`
             "StackUnexpectedArrayType"
         }
 
-        private func CompileAndRun(source string, ignoredIlVerifyCodes[]string) string {
+        private func CompileAndRun(source string, ignoredIlVerifyCodes []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1336_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

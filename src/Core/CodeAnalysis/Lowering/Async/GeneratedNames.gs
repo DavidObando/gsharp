@@ -50,9 +50,10 @@ shared class GeneratedNames {
     /// reused names across shadowing scopes (mirrors Roslyn's
     /// `<<name>>5__N` shape).
     /// @returns The mangled hoisted-field name.
-    func HoistedLocalField(localName string, ordinal int32) string -> "<" + localName + ">5__" + ordinal.ToString(
-        CultureInfo.InvariantCulture
-    )
+    func HoistedLocalField(localName string, ordinal int32) string -> "<" +
+        localName +
+        ">5__" +
+        ordinal.ToString(CultureInfo.InvariantCulture)
 
     /// Returns the name of the per-awaiter-type pooled field. One field is
     /// shared across every `await` whose awaiter has the same type;
@@ -69,9 +70,10 @@ shared class GeneratedNames {
     /// @param methodName The original async method's user-visible name.
     /// @param ordinal A per-containing-type monotonic ordinal.
     /// @returns The mangled state-machine type name.
-    func StateMachineTypeName(methodName string, ordinal int32) string -> "<" + methodName + ">d__" + ordinal.ToString(
-        CultureInfo.InvariantCulture
-    )
+    func StateMachineTypeName(methodName string, ordinal int32) string -> "<" +
+        methodName +
+        ">d__" +
+        ordinal.ToString(CultureInfo.InvariantCulture)
 
     /// Returns the name of a reusable hoisted temp introduced by the spiller
     /// (analogue of Roslyn's `<>7__wrapN`).
@@ -88,7 +90,7 @@ shared class GeneratedNames {
     /// (cref:AsyncCaptureWalker)'s prefix detection keeps hoisting
     /// them.
     /// @returns The mangled spill-temp field name.
-    func SpillTempField(ordinal int32, domain string = "") string -> SpillTempPrefix + domain + ordinal.ToString(
-        CultureInfo.InvariantCulture
-    )
+    func SpillTempField(ordinal int32, domain string = "") string -> SpillTempPrefix +
+        domain +
+        ordinal.ToString(CultureInfo.InvariantCulture)
 }

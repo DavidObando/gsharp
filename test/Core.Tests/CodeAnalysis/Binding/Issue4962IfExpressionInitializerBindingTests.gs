@@ -252,7 +252,7 @@ Console.WriteLine(r1 + r2 + r3)`)
             return EmittedOracle.Evaluate(source)
         }
 
-        private func ErrorIds(result EmittedOracleResult)[]string {
+        private func ErrorIds(result EmittedOracleResult) []string {
             return result
                 .Diagnostics
                 .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)

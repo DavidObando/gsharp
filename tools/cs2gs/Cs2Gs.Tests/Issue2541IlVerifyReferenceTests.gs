@@ -17,7 +17,9 @@ class Issue2541IlVerifyReferenceTests {
     async func Pipeline_SafeProjectReference_PassesIlVerify() {
         let compiler string? = FindCompiler()
         let repoRoot string? = GsharpTestProjectRunner.FindRepoRoot()
-        if compiler == nil || repoRoot == nil || GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot) == nil ||
+        if compiler == nil ||
+            repoRoot == nil ||
+            GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot) == nil ||
             !IlVerifyToolAvailable() {
             return
         }
@@ -38,10 +40,9 @@ class Issue2541IlVerifyReferenceTests {
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                app.AppId + " should pass ILVerify. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                app.AppId +
+                    " should pass ILVerify. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         Assert.All(result.Apps, (app AppResult) -> Assert.Equal("passed", app.Stages[2].Status))

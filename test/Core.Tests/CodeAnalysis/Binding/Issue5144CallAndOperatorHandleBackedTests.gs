@@ -2003,8 +2003,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             .Diagnostics
             .Where((d Diagnostic) -> d.IsError)
             .Select(
-            (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
-        )
+                (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
+            )
             .ToArray()
         Assert.True(round8Errors.Length == 0, string.Join("\n", round8Errors))
     }
@@ -2026,7 +2026,7 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             "}\n" +
             "public func CallMaybe(m Mapper[Widget, Local]?, w Widget) Local? -> m?(w)\n"
 
-        var handlesBytes[]uint8
+        var handlesBytes []uint8
         {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
             using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
@@ -2040,7 +2040,7 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             handlesBytes = EmitDeterministicBytes(source, resolver, "Round9CondDel5144")
         }
 
-        var mlcBytes[]uint8
+        var mlcBytes []uint8
         {
             using let _ = MetadataModel.Override(MetadataModelMode.Mlc)
             using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
@@ -2113,10 +2113,10 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             .Reflection
             .Metadata
             .SignatureHeader(
-            System.Reflection.Metadata.SignatureKind.Method,
-            System.Reflection.Metadata.SignatureCallingConvention.Unmanaged,
-            System.Reflection.Metadata.SignatureAttributes.None
-        )
+                System.Reflection.Metadata.SignatureKind.Method,
+                System.Reflection.Metadata.SignatureCallingConvention.Unmanaged,
+                System.Reflection.Metadata.SignatureAttributes.None
+            )
         let metaModReturn = ctx.GetModified(
             widgetMeta,
             ImmutableArray.Create(MetadataCustomModifier(callConvCdeclMeta, isRequired: false))
@@ -2189,8 +2189,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             .Diagnostics
             .Where((d Diagnostic) -> d.IsError)
             .Select(
-            (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
-        )
+                (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
+            )
             .ToArray()
         Assert.True(parseErrors.Length == 0, string.Join("\n", parseErrors))
         using let compilation = Compilation(references, ownsReferences: false, tree){
@@ -2200,7 +2200,7 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         return compilation.GetBoundProgram(default(System.Threading.CancellationToken))
     }
 
-    private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string)[]uint8 {
+    private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string) []uint8 {
         let tree = SyntaxTree.Parse(SourceText.From(source, "CallOpParity5144.gs"))
         using let compilation = Compilation(references, ownsReferences: false, tree){
             IsLibrary = true,

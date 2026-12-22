@@ -386,7 +386,7 @@ func F(a string?) {
     }
 
     shared {
-        private func Ids(tree SyntaxTree)[]string {
+        private func Ids(tree SyntaxTree) []string {
             return tree
                 .Diagnostics
                 .Select((d Diagnostic) -> "${d.Id}@${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1}")

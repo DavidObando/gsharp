@@ -155,9 +155,9 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             let elementType Type? = clr.GetElementType()
             return if elementType != nil &&
                 (
-                elementType == targetClrType ||
-                    (!elementType.IsGenericParameter && elementType.FullName == targetClrType.FullName)
-            ) {
+                    elementType == targetClrType ||
+                        (!elementType.IsGenericParameter && elementType.FullName == targetClrType.FullName)
+                ) {
                 if BaseType is ImportedTypeSymbol{TypeArguments: {Length: 1} symbolicArrayArgs} {
                     NullableFlagsBuilder.MergeDeclarationNullability(
                         symbolicArrayArgs[0],
@@ -477,10 +477,8 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             return total
         }
         if current is ConstructedMetadataTypeSymbol con {
-            if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                con.Definition,
-                "System.Nullable`1"
-            ) {
+            if con.TypeArguments.Length == 1 &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
                 return CountNullabilityWidthBounded(con.TypeArguments[0], maxCount, depth + 1, &memo)
             }
             var total = 1

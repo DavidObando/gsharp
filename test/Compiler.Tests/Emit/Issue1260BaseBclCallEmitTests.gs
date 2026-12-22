@@ -146,7 +146,7 @@ class MyMem : MemoryStream {
             let method = reader.GetMethodDefinition(disposeHandle!!)
             Assert.True(method.RelativeVirtualAddress != 0, "MyMem::Dispose must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // ECMA-335 opcodes: `call` = 0x28; `callvirt` = 0x6F. The base call
             // into the BCL base MUST be a non-virtual `call` (a `callvirt` would

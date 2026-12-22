@@ -43,10 +43,12 @@ class Issue4722SelfHostedTypeArgumentRemappingTests {
             .DescendantNodes()
             .OfType[MethodDeclarationSyntax]()
             .Where(
-            (method MethodDeclarationSyntax) -> (
-                method.Identifier.ValueText is "RemapToCompilation" or "RemapSourceDeclaration" or "RemapMemberOwner"
+                (method MethodDeclarationSyntax) -> (
+                    method.Identifier.ValueText is "RemapToCompilation" or
+                        "RemapSourceDeclaration" or
+                        "RemapMemberOwner"
+                )
             )
-        )
             .ToArray()
         Assert.Equal(3, methods.Length)
         let sourceTrees = Assert.Single(
@@ -67,15 +69,14 @@ namespace RootRemapping;
 public static class Remapper {
     public static ISymbol Remap(Compilation target, ISymbol symbol) =>
         RemapToCompilation(target, symbol);` + sourceTrees.ToFullString() + string.Join(
-            Environment.NewLine,
-            methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
-        ) +
-            "\n}"
+                Environment.NewLine,
+                methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
+            ) + "\n}"
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Concat(
-            []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(Compilation).Assembly.Location)}
-        )
+                []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(Compilation).Assembly.Location)}
+            )
             .ToArray()
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, source string){("ActualRemapping.cs", source)},
@@ -111,9 +112,8 @@ public static class Remapper {
                 "Actual production source SHA256=" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))
             )
             this.output.WriteLine(
-                "Actual extracted methods SHA256=" + Convert.ToHexString(
-                    SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(gs, ".cs")))
-                )
+                "Actual extracted methods SHA256=" +
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.ChangeExtension(gs, ".cs"))))
             )
             let translated = Path.Combine(directory, "RootRemappingTranslated.dll")
             let runtimeReferences = references
@@ -136,7 +136,7 @@ public static class Remapper {
                 let verify = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
                 verify.AddRange(
                     runtimeReferences.SelectMany(
-                        func (reference string) IEnumerable[string] {
+                        func(reference string) IEnumerable[string] {
                             return []string{"-r", reference}
                         }
                     )
@@ -217,9 +217,10 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
         )
         Assert.True(linkedTarget.BoundWithoutErrors, string.Join(Environment.NewLine, linkedTarget.ErrorDiagnostics))
         let input = Assert.IsAssignableFrom[INamedTypeSymbol](
-            Assert.Single(
-                native.Compilation.GetTypeByMetadataName("Consumer")!!.GetMembers("Value").OfType[IFieldSymbol]()
-            )
+            Assert
+                .Single(
+                    native.Compilation.GetTypeByMetadataName("Consumer")!!.GetMembers("Value").OfType[IFieldSymbol]()
+                )
                 .Type
         )
         let type Type? = remapper.GetType("RootRemapping.Remapper")
@@ -300,12 +301,13 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
             Assert.Equal(primary.Name, remappedPrimary.Name)
             let snapshot INamedTypeSymbol? = native.Compilation.GetTypeByMetadataName("Snapshot")
             let positional = Assert.Single(
-                Assert.Single(
-                    snapshot!!.InstanceConstructors,
-                    (constructor IMethodSymbol) -> constructor.Parameters.Any(
-                        (parameter IParameterSymbol) -> parameter.Name == "Value"
+                Assert
+                    .Single(
+                        snapshot!!.InstanceConstructors,
+                        (constructor IMethodSymbol) -> constructor.Parameters.Any(
+                            (parameter IParameterSymbol) -> parameter.Name == "Value"
+                        )
                     )
-                )
                     .Parameters
             )
             let remappedPositional = Assert.IsAssignableFrom[IParameterSymbol](

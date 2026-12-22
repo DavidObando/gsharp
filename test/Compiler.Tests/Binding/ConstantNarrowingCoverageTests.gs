@@ -108,10 +108,11 @@ func Main() {
             let result = Compile(source)
             Assert.True(
                 result.Success,
-                "Expected successful compilation; got: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> "[${d.Id}] ${d.Message}")
-                )
+                "Expected successful compilation; got: " +
+                    string.Join(
+                        "; ",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> "[${d.Id}] ${d.Message}")
+                    )
             )
         }
 

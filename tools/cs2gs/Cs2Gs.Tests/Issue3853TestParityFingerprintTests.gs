@@ -89,7 +89,7 @@ open class Issue3853TestParityFingerprintTests {
             duration
         )
 
-        private func Output(failingTests[]string, duration string) string {
+        private func Output(failingTests []string, duration string) string {
             let failures = string.Join(
                 Environment.NewLine,
                 Array.ConvertAll(failingTests, (test string) -> "  Failed $test [$duration]")

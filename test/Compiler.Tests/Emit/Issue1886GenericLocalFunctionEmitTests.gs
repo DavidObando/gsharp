@@ -522,9 +522,10 @@ stderr:
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> (handle, definition: reader.GetTypeDefinition(handle)))
                 .FirstOrDefault(
-                (pair(handle TypeDefinitionHandle, definition TypeDefinition)) -> reader.GetString(pair.Item2.Name)
-                    .StartsWith("<closure_Add_", StringComparison.Ordinal)
-            )
+                    (pair(handle TypeDefinitionHandle, definition TypeDefinition)) -> reader
+                        .GetString(pair.Item2.Name)
+                        .StartsWith("<closure_Add_", StringComparison.Ordinal)
+                )
             Assert.False(closure.Item1.IsNil)
             Assert.Empty(closure.Item2.GetGenericParameters())
             let invoke = closure

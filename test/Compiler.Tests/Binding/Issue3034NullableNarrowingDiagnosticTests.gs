@@ -416,7 +416,7 @@ func Run() {
             (diagnostic Diagnostic) -> diagnostic.Id == "GS0159"
         )
 
-        private func GetDiagnostics(source string, isLibrary bool = true)[]Diagnostic -> Compile(source, isLibrary)
+        private func GetDiagnostics(source string, isLibrary bool = true) []Diagnostic -> Compile(source, isLibrary)
             .Diagnostics
             .ToArray()
 

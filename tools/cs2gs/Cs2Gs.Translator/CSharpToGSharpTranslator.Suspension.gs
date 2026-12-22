@@ -29,14 +29,18 @@ partial class CSharpToGSharpTranslator {
         private func IsSuspendingCandidate(symbol IMethodSymbol?, node MethodDeclarationSyntax) bool {
             if !symbol!!.IsAsync ||
                 !IsValueTaskEnvelope(
-                TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
+                ) {
                 return false
             }
-            if symbol!!.GetAttributes().Any(
-                (attribute AttributeData) -> attribute.AttributeClass is {Name: "SuspendingAttribute"} attributeClass &&
-                    IsConcurrencyRuntimeNamespace(attributeClass.ContainingNamespace)
-            ) {
+            if symbol!!
+                .GetAttributes()
+                .Any(
+                    (attribute AttributeData) -> attribute.AttributeClass is {
+                        Name: "SuspendingAttribute"
+                    } attributeClass &&
+                        IsConcurrencyRuntimeNamespace(attributeClass.ContainingNamespace)
+                ) {
                 return true
             }
             // Issue #3907: the runtime-usage probe below is a heuristic for
@@ -78,16 +82,17 @@ partial class CSharpToGSharpTranslator {
         private func CanPreserveSuspendingExtensionSignature(
             symbol IMethodSymbol?,
             node MethodDeclarationSyntax
-        ) bool -> !this.IsSuspendingCandidate(symbol, node) || symbol!!.Parameters.Any(
-            (parameter IParameterSymbol) -> parameter.IsParams ||
-                (
-                TranslationContext.GetRawCSharpParameterType(
-                    parameter,
-                    RawRoslynTypeReason.InteropMetadata
-                ) is INamedTypeSymbol{Name: "Context"} contextType &&
-                    IsConcurrencyRuntimeNamespace(contextType.ContainingNamespace)
+        ) bool -> !this.IsSuspendingCandidate(symbol, node) ||
+            symbol!!.Parameters.Any(
+                (parameter IParameterSymbol) -> parameter.IsParams ||
+                    (
+                        TranslationContext.GetRawCSharpParameterType(
+                            parameter,
+                            RawRoslynTypeReason.InteropMetadata
+                        ) is INamedTypeSymbol{Name: "Context"} contextType &&
+                            IsConcurrencyRuntimeNamespace(contextType.ContainingNamespace)
+                    )
             )
-        )
 
         shared {
             private const ConcurrencyRuntimeNamespace string = "Gsharp.Concurrency"

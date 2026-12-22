@@ -97,22 +97,22 @@ func suppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) void;`
         private const Unmanaged uint8 = uint8(0x09)
         private const CModOpt uint8 = uint8(0x20)
 
-        private func IndexOfFnPtr(signature[]uint8) int32 {
+        private func IndexOfFnPtr(signature []uint8) int32 {
             let at = Array.IndexOf(signature, FnPtr)
             Assert.True(at >= 0, "expected an ELEMENT_TYPE_FNPTR byte in the P/Invoke signature")
             return at
         }
 
-        private func EmitAndReadPInvokeSignature(source string, functionName string)[]uint8 -> EmitAndInspect(
+        private func EmitAndReadPInvokeSignature(source string, functionName string) []uint8 -> EmitAndInspect(
             source,
             functionName,
-            (sig[]uint8, _ IReadOnlyList[string]) -> sig
+            (sig []uint8, _ IReadOnlyList[string]) -> sig
         )
 
         private func EmitAndReadPInvokeSignatureWithModopts(source string, functionName string)(
             Signature[]uint8,
             ModoptNames IReadOnlyList[string]
-        ) -> EmitAndInspect(source, functionName, (sig[]uint8, names IReadOnlyList[string]) -> (sig, names))
+        ) -> EmitAndInspect(source, functionName, (sig []uint8, names IReadOnlyList[string]) -> (sig, names))
 
         private func EmitAndInspect[T](
             source string,
@@ -150,7 +150,7 @@ func suppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) void;`
         /// model (pinned against csc), so decoding the bytes directly — rather
         /// than through a signature provider whose modifier collection order is
         /// unspecified — is the point of the test.
-        private func ReadModoptNamesInBlobOrder(md MetadataReader, signature[]uint8) IReadOnlyList[string] {
+        private func ReadModoptNamesInBlobOrder(md MetadataReader, signature []uint8) IReadOnlyList[string] {
             let names = List[string]()
             var i = Array.IndexOf(signature, FnPtr)
             if i < 0 {
@@ -168,7 +168,7 @@ func suppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) void;`
             return names
         }
 
-        private func DecodeCompressedInteger(blob[]uint8, offset int32, out length int32) int32 {
+        private func DecodeCompressedInteger(blob []uint8, offset int32, out length int32) int32 {
             let first = blob[offset]
             if (int32(first) & 0x80) == 0 {
                 length = 1

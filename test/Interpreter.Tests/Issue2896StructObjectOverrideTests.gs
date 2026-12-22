@@ -321,10 +321,11 @@ Console.WriteLine(boxedDefault.ToString())`
                 .ToArray()
             Assert.True(
                 errors.Length == 0,
-                "evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "evaluation failed:\n" +
+                    string.Join(
+                        "\n",
+                        errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                    )
             )
             return result.Output.ReplaceLineEndings(Environment.NewLine)
         }
@@ -359,46 +360,46 @@ struct StructWithoutOverrides` + "$suffix" + ` {
             return declarations +
                 "\n" +
                 BuildIssue3134TypeProbe(
-                surface,
-                "ClassWithOverrides",
-                "cwo",
-                "ClassWithOverrides" + suffix,
-                isClass: true,
-                secondNumber: 22
-            ) +
+                    surface,
+                    "ClassWithOverrides",
+                    "cwo",
+                    "ClassWithOverrides" + suffix,
+                    isClass: true,
+                    secondNumber: 22
+                ) +
                 BuildIssue3134TypeProbe(
-                surface,
-                "ClassWithoutOverrides",
-                "cno",
-                "ClassWithoutOverrides" + suffix,
-                isClass: true,
-                secondNumber: 11
-            ) +
+                    surface,
+                    "ClassWithoutOverrides",
+                    "cno",
+                    "ClassWithoutOverrides" + suffix,
+                    isClass: true,
+                    secondNumber: 11
+                ) +
                 BuildIssue3134TypeProbe(
-                surface,
-                "DataClass",
-                "data",
-                "DataClass" + suffix,
-                isClass: true,
-                secondNumber: 11,
-                usePrimaryConstructor: true
-            ) +
+                    surface,
+                    "DataClass",
+                    "data",
+                    "DataClass" + suffix,
+                    isClass: true,
+                    secondNumber: 11,
+                    usePrimaryConstructor: true
+                ) +
                 BuildIssue3134TypeProbe(
-                surface,
-                "StructWithOverrides",
-                "swo",
-                "StructWithOverrides" + suffix,
-                isClass: false,
-                secondNumber: 22
-            ) +
+                    surface,
+                    "StructWithOverrides",
+                    "swo",
+                    "StructWithOverrides" + suffix,
+                    isClass: false,
+                    secondNumber: 22
+                ) +
                 BuildIssue3134TypeProbe(
-                surface,
-                "StructWithoutOverrides",
-                "sno",
-                "StructWithoutOverrides" + suffix,
-                isClass: false,
-                secondNumber: 11
-            )
+                    surface,
+                    "StructWithoutOverrides",
+                    "sno",
+                    "StructWithoutOverrides" + suffix,
+                    isClass: false,
+                    secondNumber: 11
+                )
         }
 
         private func BuildIssue3134TypeProbe(
@@ -646,10 +647,13 @@ let other = String.Concat("wor", "ld")`)
             let cell = engine.Evaluate(source)
             Assert.False(
                 cell.HasError,
-                "interactive engine failed:\n" + string.Join(
-                    "\n",
-                    cell.Diagnostics.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "interactive engine failed:\n" +
+                    string.Join(
+                        "\n",
+                        cell.Diagnostics.Select(
+                            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString()
+                        )
+                    )
             )
             Assert.Equal(string.Empty, cell.StandardError)
             return cell.Output.ReplaceLineEndings(Environment.NewLine)

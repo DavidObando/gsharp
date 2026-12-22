@@ -50,9 +50,8 @@ class DeltaPolicy {
         /// The edit removes a diagnostic and the error count goes down. Not a default.
         let NetImprovement DeltaPolicy = DeltaPolicy(
             "NetImprovement",
-            (d DiagnosticDelta) -> !d.Removed.IsEmpty && d.Added.Count((x Diagnostic) -> x.IsError) < d.Removed.Count(
-                (x Diagnostic) -> x.IsError
-            )
+            (d DiagnosticDelta) -> !d.Removed.IsEmpty &&
+                d.Added.Count((x Diagnostic) -> x.IsError) < d.Removed.Count((x Diagnostic) -> x.IsError)
         )
 
         /// For a fix whose targets are all parse errors: the edit removes every target and adds no

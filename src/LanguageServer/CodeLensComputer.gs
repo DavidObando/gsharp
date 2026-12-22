@@ -19,9 +19,8 @@ shared class CodeLensComputer {
         content DocumentContent,
         uri string? = nil,
         ct CancellationToken = default(CancellationToken)
-    ) IReadOnlyList[CodeLens] -> ComputeReferenceLenses(content, uri, ct).Select(
-        (lens ReferenceCodeLens) -> CreateReferenceLens(lens.DeclarationRange, lens.ReferenceCount, uri)
-    )
+    ) IReadOnlyList[CodeLens] -> ComputeReferenceLenses(content, uri, ct)
+        .Select((lens ReferenceCodeLens) -> CreateReferenceLens(lens.DeclarationRange, lens.ReferenceCount, uri))
         .ToList()
 
     func ComputeReferenceLenses(
@@ -200,8 +199,8 @@ shared class CodeLensComputer {
             .FindReferences(compilation, symbol, ct)
             .Where((token SyntaxToken) -> !object.ReferenceEquals(token, identifier))
             .Select(
-            (token SyntaxToken) -> Location{Uri: GetDocumentUri(token, uri), Range: SemanticLookup.ToRange(token)}
-        )
+                (token SyntaxToken) -> Location{Uri: GetDocumentUri(token, uri), Range: SemanticLookup.ToRange(token)}
+            )
             .ToArray()
         lenses.Add(
             ReferenceCodeLens{

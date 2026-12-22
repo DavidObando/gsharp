@@ -84,9 +84,9 @@ enum Color {
         let color = assembly.GetTypes().Single((t Type) -> t.Name == "Color")
         let crimson FieldInfo? = color.GetField("Crimson", BindingFlags.Public | BindingFlags.Static)
         Assert.NotNull(crimson)
-        let data = crimson!!.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = crimson!!
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("use Red", arg.Value)
     }
@@ -100,9 +100,9 @@ import System
 enum Color { Red, Green }`
         let assembly = CompileToAssembly(source)
         let color = assembly.GetTypes().Single((t Type) -> t.Name == "Color")
-        let data = color.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = color
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("legacy enum", arg.Value)
     }

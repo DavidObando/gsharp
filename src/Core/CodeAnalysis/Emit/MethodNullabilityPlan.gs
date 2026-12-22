@@ -183,7 +183,7 @@ internal class MethodNullabilityPlan {
             var countOblivious = 0
             var countNotAnnotated = 0
             var countAnnotated = 0
-            let Tally = func (flags ImmutableArray[uint8]) {
+            let Tally = func(flags ImmutableArray[uint8]) {
                 if flags.IsDefaultOrEmpty {
                     return
                 }

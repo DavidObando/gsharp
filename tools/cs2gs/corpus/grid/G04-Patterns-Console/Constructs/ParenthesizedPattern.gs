@@ -6,7 +6,7 @@ import System
 
 shared class ParenthesizedPatternFixture {
     func Run() {
-        let values[]int32 = []int32{-3, 5, 42, 77}
+        let values []int32 = []int32{-3, 5, 42, 77}
         for v in values {
             let special = (v > 0 && v < 10) || v == 42
             Console.WriteLine("ParenthesizedPattern: $v is (> 0 and < 10) or 42 = $special")

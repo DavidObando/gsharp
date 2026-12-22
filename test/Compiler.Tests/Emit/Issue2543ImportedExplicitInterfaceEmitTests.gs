@@ -233,7 +233,7 @@ class Marker {}`
             )
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

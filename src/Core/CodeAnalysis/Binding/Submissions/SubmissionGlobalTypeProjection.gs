@@ -55,13 +55,13 @@ internal shared class SubmissionGlobalTypeProjection {
                 if TryGetChannelElement(clrFieldType, out var elementClr, out var direction) &&
                     direction == declaredChannel.Direction &&
                     TryProjectComponent(
-                    elementClr,
-                    declaredChannel.ElementType,
-                    references,
-                    consumerAssemblyName,
-                    hasExplicitConsumerAssemblyName,
-                    out var element
-                ) {
+                        elementClr,
+                        declaredChannel.ElementType,
+                        references,
+                        consumerAssemblyName,
+                        hasExplicitConsumerAssemblyName,
+                        out var element
+                    ) {
                     return ChannelTypeSymbol.Get(element, direction)
                 }
             }
@@ -69,13 +69,13 @@ internal shared class SubmissionGlobalTypeProjection {
                 if clrFieldType != nil &&
                     clrFieldType.IsSZArray == true &&
                     TryProjectComponent(
-                    clrFieldType.GetElementType(),
-                    declaredSlice.ElementType,
-                    references,
-                    consumerAssemblyName,
-                    hasExplicitConsumerAssemblyName,
-                    out var sliceElement
-                ) {
+                        clrFieldType.GetElementType(),
+                        declaredSlice.ElementType,
+                        references,
+                        consumerAssemblyName,
+                        hasExplicitConsumerAssemblyName,
+                        out var sliceElement
+                    ) {
                     return SliceTypeSymbol.Get(sliceElement)
                 }
             }
@@ -86,13 +86,13 @@ internal shared class SubmissionGlobalTypeProjection {
                 if clrFieldType != nil &&
                     clrFieldType.IsSZArray == true &&
                     TryProjectComponent(
-                    clrFieldType.GetElementType(),
-                    declaredArray.ElementType,
-                    references,
-                    consumerAssemblyName,
-                    hasExplicitConsumerAssemblyName,
-                    out var arrayElement
-                ) {
+                        clrFieldType.GetElementType(),
+                        declaredArray.ElementType,
+                        references,
+                        consumerAssemblyName,
+                        hasExplicitConsumerAssemblyName,
+                        out var arrayElement
+                    ) {
                     return ArrayTypeSymbol.Get(arrayElement, declaredArray.Length)
                 }
             }

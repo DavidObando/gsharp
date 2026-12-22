@@ -156,12 +156,12 @@ open class Issue4008TickResolutionTests {
         // The pre-existing guard is unchanged: quantization is not a licence to
         // accept a period Go itself panics on.
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Timers.Tick(TimeSpan.Zero)
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Timers.Tick(TimeSpan.FromMilliseconds(-1))
             }
         )

@@ -74,8 +74,9 @@ internal shared class PinningShapes {
             return false
         }
         for candidate in unsafeType.GetMethods(BindingFlags.Public | BindingFlags.Static) {
-            if candidate.Name == "AsPointer" && candidate.IsGenericMethodDefinition && candidate.GetGenericArguments()
-                .Length == 1 &&
+            if candidate.Name == "AsPointer" &&
+                candidate.IsGenericMethodDefinition &&
+                candidate.GetGenericArguments().Length == 1 &&
                 candidate.GetParameters().Length == 1 {
                 asPointer = candidate
                 return true
@@ -95,8 +96,9 @@ internal shared class PinningShapes {
             return false
         }
         for candidate in unsafeType.GetMethods(BindingFlags.Public | BindingFlags.Static) {
-            if candidate.Name == "NullRef" && candidate.IsGenericMethodDefinition && candidate.GetGenericArguments()
-                .Length == 1 &&
+            if candidate.Name == "NullRef" &&
+                candidate.IsGenericMethodDefinition &&
+                candidate.GetGenericArguments().Length == 1 &&
                 candidate.GetParameters().Length == 0 {
                 nullRef = candidate
                 return true

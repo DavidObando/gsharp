@@ -1030,12 +1030,12 @@ internal shared class MetadataOverrideSlots {
             MetadataAssignability.IsReferenceTypeForVariance(set, baseReturnCore, effectiveContext) &&
             MetadataAssignability.IsReferenceTypeForVariance(set, derivedReturnCore, effectiveContext) &&
             MetadataAssignability.IsAssignableTo(
-            set,
-            derivedReturnCore,
-            baseReturnCore,
-            effectiveContext,
-            allowNullableLift: false
-        ) {
+                set,
+                derivedReturnCore,
+                baseReturnCore,
+                effectiveContext,
+                allowNullableLift: false
+            ) {
             if checkCustomModifiers &&
                 !SameCovariantReturnModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
@@ -1261,12 +1261,8 @@ internal shared class MetadataOverrideSlots {
             for var level = hierarchy.Count - 1; level >= 0; level-- {
                 let currentType = hierarchy[level]
                 for row in GetMethodImplRows(set, currentType, context) {
-                    if object.ReferenceEquals(row.Declaration, slot) && MetadataAssignability.AreStructurallyEqual(
-                        set,
-                        row.DeclarationOwner,
-                        interfaceType,
-                        context
-                    ) &&
+                    if object.ReferenceEquals(row.Declaration, slot) &&
+                        MetadataAssignability.AreStructurallyEqual(set, row.DeclarationOwner, interfaceType, context) &&
                         (row.Body.Flags & MethodAttributes.Static) != 0 {
                         resolvedBody = row.Body
                         foundExplicit = true
@@ -1308,16 +1304,17 @@ internal shared class MetadataOverrideSlots {
                         )
                         if SignaturesMatchExact(set, slotSig, candSig, slotContext) &&
                             (
-                            slotArity == 0 || VerifyGenericOverrideConstraints(
-                                set,
-                                interfaceType,
-                                slot,
-                                currentType,
-                                candidate,
-                                canonicalArgs,
-                                slotContext
-                            ).Succeeded
-                        ) {
+                                slotArity == 0 ||
+                                    VerifyGenericOverrideConstraints(
+                                        set,
+                                        interfaceType,
+                                        slot,
+                                        currentType,
+                                        candidate,
+                                        canonicalArgs,
+                                        slotContext
+                                    ).Succeeded
+                            ) {
                             resolvedBody = candidate
                             break
                         }
@@ -1465,10 +1462,8 @@ internal shared class MetadataOverrideSlots {
         context CompilationImportContext?
     ) TypeSymbol? {
         for level in hierarchy {
-            if TryUnwrapDefinitionAndArgs(set, level, out var levelDef, out _, context) && object.ReferenceEquals(
-                levelDef,
-                ownerDef
-            ) {
+            if TryUnwrapDefinitionAndArgs(set, level, out var levelDef, out _, context) &&
+                object.ReferenceEquals(levelDef, ownerDef) {
                 return level
             }
         }
@@ -1670,11 +1665,9 @@ internal shared class MetadataOverrideSlots {
             var matchedRow int32 = -1
             for candidate in baseDef.Methods {
                 let flags = candidate.Flags
-                if (flags & MethodAttributes.Static) != 0 || (flags & MethodAttributes.Virtual) == 0 || !string.Equals(
-                    candidate.Name,
-                    method.Name,
-                    StringComparison.Ordinal
-                ) {
+                if (flags & MethodAttributes.Static) != 0 ||
+                    (flags & MethodAttributes.Virtual) == 0 ||
+                    !string.Equals(candidate.Name, method.Name, StringComparison.Ordinal) {
                     continue
                 }
                 if candidate.GenericParameters.Parameters.Length != methodArity {
@@ -1786,12 +1779,8 @@ internal shared class MetadataOverrideSlots {
                 continue
             }
             for row in GetMethodImplRows(set, iface, context) {
-                if object.ReferenceEquals(row.Declaration, ifaceMethod) && MetadataAssignability.AreStructurallyEqual(
-                    set,
-                    row.DeclarationOwner,
-                    targetInterface,
-                    context
-                ) {
+                if object.ReferenceEquals(row.Declaration, ifaceMethod) &&
+                    MetadataAssignability.AreStructurallyEqual(set, row.DeclarationOwner, targetInterface, context) {
                     candidates.Add((iface, row.Body, (row.Body.Flags & MethodAttributes.Abstract) != 0))
                 }
             }
@@ -1860,10 +1849,8 @@ internal shared class MetadataOverrideSlots {
         while queue.Count > 0 {
             let updatedPrimary = queue.Dequeue()
             for var i = 0; i < slots.Count; i++ {
-                if slots[i].DelegatedBodySlot is not{} linkedFrom || !object.ReferenceEquals(
-                    linkedFrom,
-                    updatedPrimary
-                ) {
+                if slots[i].DelegatedBodySlot is not{} linkedFrom ||
+                    !object.ReferenceEquals(linkedFrom, updatedPrimary) {
                     continue
                 }
                 slots[i] = (slots[i].PrimarySlot, newBody, linkedFrom)
@@ -2093,12 +2080,9 @@ internal shared class MetadataOverrideSlots {
             // A base reference-class bound (e.g. `where T : Stream`) already proves reference type, so derived `where T : class` is not stricter.
             let baseProvesReference = (baseAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
                 (
-                i < canonicalArgs.Length && MetadataAssignability.IsReferenceTypeForVariance(
-                    set,
-                    canonicalArgs[i],
-                    context
+                    i < canonicalArgs.Length &&
+                        MetadataAssignability.IsReferenceTypeForVariance(set, canonicalArgs[i], context)
                 )
-            )
             let baseGpHandle = FindMethodGenericParameterHandle(baseMethod, i)
             let derivedGpHandle = FindMethodGenericParameterHandle(derivedMethod, i)
             let baseProvesNotNull = MethodParameterProvesNotNull(
@@ -2325,11 +2309,12 @@ internal shared class MetadataOverrideSlots {
             if idx < rawConstraints.Length {
                 let bound = MetadataModifiers.Strip(rawConstraints[idx])
                 if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType {
-                    let rowState = MetadataNullability.ApplyPosition(
-                        set,
-                        TypeSymbol.Object,
-                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                    )
+                    let rowState = MetadataNullability
+                        .ApplyPosition(
+                            set,
+                            TypeSymbol.Object,
+                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                        )
                         .State
                     // For dependent type-parameter bounds (`where U : T`), skip explicitly nullable bounds (`where U : T?`),
                     // and otherwise follow the referenced parameter's own constraint evidence (cycle-guarded).
@@ -2345,15 +2330,15 @@ internal shared class MetadataOverrideSlots {
                                 let seen = visitedOrdinals ?? HashSet[int32](){ordinal}
                                 if seen.Add(depOrdinal) &&
                                     MethodParameterProvesNotNull(
-                                    set,
-                                    method,
-                                    FindMethodGenericParameterHandle(method, depOrdinal),
-                                    depOrdinal,
-                                    methodParams.Attributes[depOrdinal],
-                                    methodParams.Constraints[depOrdinal],
-                                    context,
-                                    seen
-                                ) {
+                                        set,
+                                        method,
+                                        FindMethodGenericParameterHandle(method, depOrdinal),
+                                        depOrdinal,
+                                        methodParams.Attributes[depOrdinal],
+                                        methodParams.Constraints[depOrdinal],
+                                        context,
+                                        seen
+                                    ) {
                                     return true
                                 }
                             }
@@ -2543,10 +2528,10 @@ internal shared class MetadataOverrideSlots {
                 context: context
             )
         }
-        if !isTopLevel && baseNode.ConsumesSlot && derivedNode.ConsumesSlot && !MetadataAssignability.IsValueType(
-            set,
-            baseNode.Type
-        ) &&
+        if !isTopLevel &&
+            baseNode.ConsumesSlot &&
+            derivedNode.ConsumesSlot &&
+            !MetadataAssignability.IsValueType(set, baseNode.Type) &&
             !MetadataAssignability.IsValueType(set, derivedNode.Type) &&
             baseNode.State != ClrNullabilityState.Oblivious &&
             derivedNode.State != ClrNullabilityState.Oblivious {
@@ -2565,12 +2550,9 @@ internal shared class MetadataOverrideSlots {
         let b = derivedNode.Type
         // For a dependent type-parameter bound (`where T : IBox<string?> where U : T`), traverse the referenced
         // parameter's preserved annotated bounds (cycle-guarded) instead of falling through to true.
-        if a is TypeParameterSymbol depTp && depTp.IsMethodTypeParameter && !MetadataAssignability.AreStructurallyEqual(
-            set,
-            a,
-            b,
-            context
-        ) {
+        if a is TypeParameterSymbol depTp &&
+            depTp.IsMethodTypeParameter &&
+            !MetadataAssignability.AreStructurallyEqual(set, a, b, context) {
             let depOrdinal = depTp.Ordinal
             let baseParams = baseMethod.GenericParameters
             if depOrdinal >= 0 && depOrdinal < baseParams.Parameters.Length {
@@ -2620,12 +2602,8 @@ internal shared class MetadataOverrideSlots {
             }
         }
         if a is ConstructedMetadataTypeSymbol ca && b is ConstructedMetadataTypeSymbol cb {
-            if ca.TypeArguments.Length == cb.TypeArguments.Length && MetadataAssignability.AreStructurallyEqual(
-                set,
-                ca.Definition,
-                cb.Definition,
-                context
-            ) {
+            if ca.TypeArguments.Length == cb.TypeArguments.Length &&
+                MetadataAssignability.AreStructurallyEqual(set, ca.Definition, cb.Definition, context) {
                 return CompareConstructedAnnotatedArguments(
                     set,
                     ca.Definition,
@@ -2669,13 +2647,17 @@ internal shared class MetadataOverrideSlots {
         if baseNode.Children.Length == 1 &&
             derivedNode.Children.Length == 1 &&
             (
-            (TryGetVectorElementType(a, out _) && TryGetVectorElementType(b, out _)) ||
-                (a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank) ||
-                (
-                MetadataAssignability.TryGetValueNullableUnderlying(set, a, out _) &&
-                    MetadataAssignability.TryGetValueNullableUnderlying(set, b, out _)
-            )
-        ) {
+                (TryGetVectorElementType(a, out _) && TryGetVectorElementType(b, out _)) ||
+                    (
+                        a is RectangularArrayTypeSymbol rra &&
+                            b is RectangularArrayTypeSymbol rrb &&
+                            rra.Rank == rrb.Rank
+                    ) ||
+                    (
+                        MetadataAssignability.TryGetValueNullableUnderlying(set, a, out _) &&
+                            MetadataAssignability.TryGetValueNullableUnderlying(set, b, out _)
+                    )
+            ) {
             return AnnotatedConstraintSatisfies(
                 set,
                 baseNode.Children[0],
@@ -2748,12 +2730,8 @@ internal shared class MetadataOverrideSlots {
         while queue.Count > 0 {
             let current = queue.Dequeue()
             for rel in GetDirectAnnotatedRelationships(set, current, context) {
-                if rel.Type is ConstructedMetadataTypeSymbol relCon && MetadataAssignability.AreStructurallyEqual(
-                    set,
-                    relCon.Definition,
-                    targetDefinition,
-                    context
-                ) {
+                if rel.Type is ConstructedMetadataTypeSymbol relCon &&
+                    MetadataAssignability.AreStructurallyEqual(set, relCon.Definition, targetDefinition, context) {
                     if CompareConstructedAnnotatedArguments(
                         set,
                         targetDefinition,
@@ -2924,16 +2902,14 @@ internal shared class MetadataOverrideSlots {
                 let bound = MetadataModifiers.Strip(rawConstraints[idx])
                 if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType &&
                     MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.Object &&
-                    !MetadataAssignability.IsInterfaceType(bound) && MetadataAssignability.IsReferenceTypeForVariance(
-                    set,
-                    bound,
-                    context
-                ) {
-                    let state = MetadataNullability.ApplyPosition(
-                        set,
-                        TypeSymbol.Object,
-                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                    )
+                    !MetadataAssignability.IsInterfaceType(bound) &&
+                    MetadataAssignability.IsReferenceTypeForVariance(set, bound, context) {
+                    let state = MetadataNullability
+                        .ApplyPosition(
+                            set,
+                            TypeSymbol.Object,
+                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                        )
                         .State
                     if state == ClrNullabilityState.Oblivious {
                         return true
@@ -2968,11 +2944,8 @@ internal shared class MetadataOverrideSlots {
         }
         let name = constructed.Definition.FullName
         let isKnownSzArrayIface = string.Equals(name, "System.Collections.Generic.IList`1", StringComparison.Ordinal) ||
-            string.Equals(name, "System.Collections.Generic.ICollection`1", StringComparison.Ordinal) || string.Equals(
-            name,
-            "System.Collections.Generic.IEnumerable`1",
-            StringComparison.Ordinal
-        ) ||
+            string.Equals(name, "System.Collections.Generic.ICollection`1", StringComparison.Ordinal) ||
+            string.Equals(name, "System.Collections.Generic.IEnumerable`1", StringComparison.Ordinal) ||
             string.Equals(name, "System.Collections.Generic.IReadOnlyList`1", StringComparison.Ordinal) ||
             string.Equals(name, "System.Collections.Generic.IReadOnlyCollection`1", StringComparison.Ordinal)
         if !isKnownSzArrayIface {

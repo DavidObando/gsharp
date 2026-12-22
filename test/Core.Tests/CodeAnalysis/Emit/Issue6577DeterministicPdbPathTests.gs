@@ -244,15 +244,15 @@ func Add(a int32, b int32) int32 {
             return (peStream.ToArray(), pdbStream.ToArray())
         }
 
-        private func ReadCodeViewPath(peBytes[]uint8) string {
+        private func ReadCodeViewPath(peBytes []uint8) string {
             using let reader = PEReader(MemoryStream(peBytes))
-            let entry = reader.ReadDebugDirectory().Single(
-                (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-            )
+            let entry = reader
+                .ReadDebugDirectory()
+                .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
             return reader.ReadCodeViewDebugDirectoryData(entry).Path
         }
 
-        private func ReadDocumentNames(pdbBytes[]uint8)[]string {
+        private func ReadDocumentNames(pdbBytes []uint8) []string {
             using let provider = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(pdbBytes))
             let reader = provider.GetMetadataReader()
             let names = List[string]()

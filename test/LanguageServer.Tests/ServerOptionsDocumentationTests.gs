@@ -14,7 +14,7 @@ import Xunit
 /// Issue #6529: the language server's option table matches the arguments table in `tooling/lsp.md`.
 class ServerOptionsDocumentationTests {
     shared {
-        private let PageForms[]string = DocumentationOptionTable.FirstColumnCode(
+        private let PageForms []string = DocumentationOptionTable.FirstColumnCode(
             "tooling/lsp.md",
             "## Starting the server"
         )

@@ -69,7 +69,8 @@ partial data class GitHubUrl(Owner string, Name string, PrNumber int32?) : IEqua
 
         // Culture-sensitive IgnoreCase, which the pre-#4301 cached-Regex rewrite
         // could not migrate: under tr-TR, `i` matches dotted `\u0130` but not `I`.
-        func HasCultureSemantics() bool -> TurkishI().IsMatch("İ") && !TurkishI().IsMatch("I") &&
+        func HasCultureSemantics() bool -> TurkishI().IsMatch("İ") &&
+            !TurkishI().IsMatch("I") &&
             InlineIgnoreCase().IsMatch("ABC")
 
         @GeneratedRegex("^i$$", RegexOptions.IgnoreCase, "tr-TR")
@@ -102,7 +103,8 @@ if !GitHubUrl.HasExpectedRegexSemantics() {
     throw InvalidOperationException("GeneratedRegex semantics changed.")
 }
 
-if !GitHubUrl.HasDefaultRegexSemantics() || !GitHubUrl.HasInvariantInlineIgnoreCaseSemantics() ||
+if !GitHubUrl.HasDefaultRegexSemantics() ||
+    !GitHubUrl.HasInvariantInlineIgnoreCaseSemantics() ||
     !GitHubUrl.HasCultureSemantics() {
     throw InvalidOperationException("GeneratedRegex default semantics changed.")
 }
@@ -111,10 +113,9 @@ let firstOwner = InstanceRegexOwner()
 let secondOwner = InstanceRegexOwner()
 let firstRegex = firstOwner.LowercaseWords()
 
-if !firstRegex.IsMatch("lowercase") || firstRegex.IsMatch("UPPERCASE") || !object.ReferenceEquals(
-    firstRegex,
-    firstOwner.LowercaseWords()
-) ||
+if !firstRegex.IsMatch("lowercase") ||
+    firstRegex.IsMatch("UPPERCASE") ||
+    !object.ReferenceEquals(firstRegex, firstOwner.LowercaseWords()) ||
     !object.ReferenceEquals(firstRegex, secondOwner.LowercaseWords()) {
     throw InvalidOperationException("GeneratedRegex instance lowering changed.")
 }

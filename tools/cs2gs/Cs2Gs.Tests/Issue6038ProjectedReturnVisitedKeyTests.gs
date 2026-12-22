@@ -140,7 +140,8 @@ public static class App
             using let _ = ObliviousNullabilityAnalyzer.UseCatalogScope(appContext)
             Assert.True(
                 ObliviousNullabilityAnalyzer.ReturnContractIsNullable(appCompilation, readSync),
-                "Expected ReadSync return contract to be nullable for narrowedFirst=" + narrowedFirst.ToString() +
+                "Expected ReadSync return contract to be nullable for narrowedFirst=" +
+                    narrowedFirst.ToString() +
                     ", shape=" +
                     shape
             )

@@ -94,28 +94,30 @@ internal shared class ByteStringTypes {
     }
 
     private func HasMethod(
-        methods[]MethodInfo,
+        methods []MethodInfo,
         name string,
         isStatic bool,
         returnType Type,
         parameterTypes ...Type
     ) bool -> methods
         .Any(
-        (method MethodInfo) -> method.Name == name &&
-            method.IsStatic == isStatic &&
-            !method.IsGenericMethod &&
-            method.ReturnType == returnType &&
-            method
-            .GetParameters()
-            .Select((parameter ParameterInfo) -> parameter.ParameterType)
-            .SequenceEqual(parameterTypes)
-    )
+            (method MethodInfo) -> method.Name == name &&
+                method.IsStatic == isStatic &&
+                !method.IsGenericMethod &&
+                method.ReturnType == returnType &&
+                method
+                    .GetParameters()
+                    .Select((parameter ParameterInfo) -> parameter.ParameterType)
+                    .SequenceEqual(parameterTypes)
+        )
 
-    internal func GetLiteralFactory(type Type) MethodInfo? -> type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+    internal func GetLiteralFactory(type Type) MethodInfo? -> type
+        .GetMethods(BindingFlags.Public | BindingFlags.Static)
         .FirstOrDefault(
-        (method MethodInfo) -> method.Name == "FromLiteral" &&
-            !method.IsGenericMethod &&
-            method.ReturnType == type &&
-            method.GetParameters().Length == 1 && method.GetParameters()[0].ParameterType.FullName == "System.String"
-    )
+            (method MethodInfo) -> method.Name == "FromLiteral" &&
+                !method.IsGenericMethod &&
+                method.ReturnType == type &&
+                method.GetParameters().Length == 1 &&
+                method.GetParameters()[0].ParameterType.FullName == "System.String"
+        )
 }

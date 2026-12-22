@@ -30,7 +30,7 @@ internal shared class MetadataTableDigest {
     /// @param peBytes The emitted assembly.
     /// @returns Table name to summary lines. `AssemblyRef` is listed in full; the rest as a row count and
     /// digest.
-    internal func Compute(peBytes[]uint8) SortedDictionary[string, []string] {
+    internal func Compute(peBytes []uint8) SortedDictionary[string, []string] {
         using let pe = PEReader(MemoryStream(peBytes, writable: false))
         let md = pe.GetMetadataReader()
         let tables = SortedDictionary[string, []string](StringComparer.Ordinal)
@@ -38,11 +38,11 @@ internal shared class MetadataTableDigest {
             .AssemblyReferences
             .Select((h AssemblyReferenceHandle) -> md.GetAssemblyReference(h))
             .Select(
-            (a AssemblyReference) -> (
-                "${md.GetString(a.Name)}, ${a.Version}, ${Hex(md.GetBlobBytes(a.PublicKeyOrToken))}, flags=${int32(a.Flags)}, " +
-                    "culture=${(if a.Culture.IsNil { string.Empty } else { md.GetString(a.Culture) })}, hash=${Hex(md.GetBlobBytes(a.HashValue))}"
+                (a AssemblyReference) -> (
+                    "${md.GetString(a.Name)}, ${a.Version}, ${Hex(md.GetBlobBytes(a.PublicKeyOrToken))}, flags=${int32(a.Flags)}, " +
+                        "culture=${(if a.Culture.IsNil { string.Empty } else { md.GetString(a.Culture) })}, hash=${Hex(md.GetBlobBytes(a.HashValue))}"
+                )
             )
-        )
             .ToArray()
         tables["TypeRef"] = Summarise(
             md.TypeReferences.Select(
@@ -124,32 +124,32 @@ internal shared class MetadataTableDigest {
                 .TypeDefinitions
                 .Where((h TypeDefinitionHandle) -> !md.GetTypeDefinition(h).GetLayout().IsDefault)
                 .Select(
-                (h TypeDefinitionHandle) -> {
-                    let layout = md.GetTypeDefinition(h).GetLayout()
-                    return "parent=${MetadataTableDigest.Token(h)}|${layout.PackingSize}|${layout.Size}"
-                }
-            )
+                    (h TypeDefinitionHandle) -> {
+                        let layout = md.GetTypeDefinition(h).GetLayout()
+                        return "parent=${MetadataTableDigest.Token(h)}|${layout.PackingSize}|${layout.Size}"
+                    }
+                )
         )
         tables["FieldLayout"] = Summarise(
             md
                 .FieldDefinitions
                 .Where((h FieldDefinitionHandle) -> md.GetFieldDefinition(h).GetOffset() >= 0)
                 .Select(
-                (
-                    h FieldDefinitionHandle
-                ) -> "parent=${MetadataTableDigest.Token(h)}|${md.GetFieldDefinition(h).GetOffset()}"
-            )
+                    (
+                        h FieldDefinitionHandle
+                    ) -> "parent=${MetadataTableDigest.Token(h)}|${md.GetFieldDefinition(h).GetOffset()}"
+                )
         )
         tables["ImplMap"] = Summarise(
             md
                 .MethodDefinitions
                 .Where((h MethodDefinitionHandle) -> !md.GetMethodDefinition(h).GetImport().Module.IsNil)
                 .Select(
-                (h MethodDefinitionHandle) -> {
-                    let methodImport = md.GetMethodDefinition(h).GetImport()
-                    return "parent=${MetadataTableDigest.Token(h)}|${int32(methodImport.Attributes)}|${md.GetString(methodImport.Name)}|${MetadataTableDigest.Token(methodImport.Module)}"
-                }
-            )
+                    (h MethodDefinitionHandle) -> {
+                        let methodImport = md.GetMethodDefinition(h).GetImport()
+                        return "parent=${MetadataTableDigest.Token(h)}|${int32(methodImport.Attributes)}|${md.GetString(methodImport.Name)}|${MetadataTableDigest.Token(methodImport.Module)}"
+                    }
+                )
         )
         tables[CustomAttribute] = Summarise(
             md.CustomAttributes.Select(
@@ -222,7 +222,7 @@ internal shared class MetadataTableDigest {
         return lines
     }
 
-    private func Summarise(rows IEnumerable[string])[]string {
+    private func Summarise(rows IEnumerable[string]) []string {
         let all = rows.ToArray()
         let hash = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", all)))
         return []string{"rows=${all.Length} sha256=${Convert.ToHexString(hash, 0, 8)}"}
@@ -253,5 +253,5 @@ internal shared class MetadataTableDigest {
         MetadataTokens.GetToken(handle).ToString("X8")
     }
 
-    private func Hex(bytes[]uint8) string -> Convert.ToHexString(bytes)
+    private func Hex(bytes []uint8) string -> Convert.ToHexString(bytes)
 }

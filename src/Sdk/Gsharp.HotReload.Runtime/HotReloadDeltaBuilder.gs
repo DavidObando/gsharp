@@ -34,7 +34,7 @@ internal class HotReloadDeltaBuilder {
     private let moduleName string
     private let metadataVersion string
     private let baselineMethods ImmutableArray[BaselineMethod]
-    private var previousImage[]uint8 = System.Array.Empty[uint8]()
+    private var previousImage []uint8 = System.Array.Empty[uint8]()
     private var standaloneSignatures Dictionary[string, int32]
     private var userStrings Dictionary[string, int32]
     private var standaloneSignatureCount int32
@@ -45,7 +45,7 @@ internal class HotReloadDeltaBuilder {
     private var generation int32
     private var previousEncId Guid
 
-    init(baselineImage[]uint8) {
+    init(baselineImage []uint8) {
         ArgumentNullException.ThrowIfNull(baselineImage, paramName: "baselineImage")
         this.previousImage = baselineImage
         using let stream = MemoryStream(baselineImage, writable: false)
@@ -65,7 +65,7 @@ internal class HotReloadDeltaBuilder {
         this.baselineMethods = ReadBaselineMethods(reader)
     }
 
-    func CreateUpdate(currentImage[]uint8) HotReloadDelta {
+    func CreateUpdate(currentImage []uint8) HotReloadDelta {
         ArgumentNullException.ThrowIfNull(currentImage, paramName: "currentImage")
         using let previousStream = MemoryStream(this.previousImage, writable: false)
         using let currentStream = MemoryStream(currentImage, writable: false)
@@ -173,9 +173,8 @@ internal class HotReloadDeltaBuilder {
         let metadataBuilder = BlobBuilder()
         let rootBuilder = MetadataRootBuilder(metadata, this.metadataVersion, suppressValidation: true)
         rootBuilder.Serialize(metadataBuilder, methodBodyStreamRva: 0, mappedFieldDataStreamRva: 0)
-        let nextUserStringHeapOffset = this.userStringHeapOffset + rootBuilder.Sizes.GetAlignedHeapSize(
-            HeapIndex.UserString
-        )
+        let nextUserStringHeapOffset = this.userStringHeapOffset +
+            rootBuilder.Sizes.GetAlignedHeapSize(HeapIndex.UserString)
         let nextStringHeapOffset = this.stringHeapOffset + rootBuilder.Sizes.HeapSizes[int32(HeapIndex.String)]
         let nextBlobHeapOffset = this.blobHeapOffset + rootBuilder.Sizes.GetAlignedHeapSize(HeapIndex.Blob)
         let nextGuidHeapOffset = rootBuilder.Sizes.HeapSizes[int32(HeapIndex.Guid)]
@@ -203,7 +202,7 @@ internal class HotReloadDeltaBuilder {
         Attributes MethodAttributes,
         ImplAttributes MethodImplAttributes,
         Name string,
-        Signature[]uint8,
+        Signature []uint8,
         DisplayName string
     ) : IEquatable[BaselineMethod] { }
 
@@ -219,7 +218,7 @@ internal class HotReloadDeltaBuilder {
         /// @param reader Metadata of the candidate image.
         /// @param methods Methods whose bodies the delta replaces.
         /// @returns TypeDef tokens in update order, without duplicates.
-        private func GetUpdatedTypes(reader MetadataReader, methods List[MethodDefinitionHandle])[]int32 {
+        private func GetUpdatedTypes(reader MetadataReader, methods List[MethodDefinitionHandle]) []int32 {
             let changedTypes = HashSet[TypeDefinitionHandle]()
             for methodHandle in methods {
                 var type = reader.GetMethodDefinition(methodHandle).GetDeclaringType()
@@ -319,10 +318,8 @@ internal class HotReloadDeltaBuilder {
                 }
             }
             for handle in previous.MethodDefinitions {
-                if !TryGetUserMethodKey(previous, handle, out var key) || !currentByKey.TryGetValue(
-                    key,
-                    out var currentHandle
-                ) {
+                if !TryGetUserMethodKey(previous, handle, out var key) ||
+                    !currentByKey.TryGetValue(key, out var currentHandle) {
                     continue
                 }
                 let wasSuspending = IsSuspending(previous, handle)
@@ -346,10 +343,8 @@ internal class HotReloadDeltaBuilder {
             let method = reader.GetMethodDefinition(handle)
             let type = reader.GetTypeDefinition(method.GetDeclaringType())
             let typeName = reader.GetString(type.Name)
-            if typeName.StartsWith("<", StringComparison.Ordinal) && typeName.Contains(
-                ">d__",
-                StringComparison.Ordinal
-            ) {
+            if typeName.StartsWith("<", StringComparison.Ordinal) &&
+                typeName.Contains(">d__", StringComparison.Ordinal) {
                 return false // a synthesized state machine
 
             }
@@ -464,7 +459,7 @@ internal class HotReloadDeltaBuilder {
                     return "GSHR1001: metadata shape changed ($table rows $previousCount -> $currentCount). Adding or removing types, methods, fields, properties, events, or metadata references requires restart."
                 }
             }
-            let Changed = func (equivalent bool, table string) string? {
+            let Changed = func(equivalent bool, table string) string? {
                 return if equivalent {
                     default(string?)
                 } else {
@@ -541,9 +536,8 @@ internal class HotReloadDeltaBuilder {
             for handle in left.TypeDefinitions {
                 let a = left.GetTypeDefinition(handle)
                 let b = right.GetTypeDefinition(handle)
-                if a.Attributes != b.Attributes || MetadataTokens.GetToken(a.BaseType) != MetadataTokens.GetToken(
-                    b.BaseType
-                ) ||
+                if a.Attributes != b.Attributes ||
+                    MetadataTokens.GetToken(a.BaseType) != MetadataTokens.GetToken(b.BaseType) ||
                     !EqualString(left, a.Name, right, b.Name) ||
                     !EqualString(left, a.Namespace, right, b.Namespace) ||
                     !EqualHandles(a.GetFields(), b.GetFields()) ||
@@ -645,7 +639,8 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.ConstantHandle(row)
                 let a = left.GetConstant(handle)
                 let b = right.GetConstant(handle)
-                if a.TypeCode != b.TypeCode || MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
+                if a.TypeCode != b.TypeCode ||
+                    MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
                     !EqualBlob(left, a.Value, right, b.Value) {
                     return false
                 }
@@ -657,9 +652,9 @@ internal class HotReloadDeltaBuilder {
             for handle in left.CustomAttributes {
                 let a = left.GetCustomAttribute(handle)
                 let b = right.GetCustomAttribute(handle)
-                if MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) || MetadataTokens.GetToken(
-                    a.Constructor
-                ) != MetadataTokens.GetToken(b.Constructor) || !EqualBlob(left, a.Value, right, b.Value) {
+                if MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
+                    MetadataTokens.GetToken(a.Constructor) != MetadataTokens.GetToken(b.Constructor) ||
+                    !EqualBlob(left, a.Value, right, b.Value) {
                     return false
                 }
             }
@@ -672,7 +667,8 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.DeclarativeSecurityAttributeHandle(row)
                 let a = left.GetDeclarativeSecurityAttribute(handle)
                 let b = right.GetDeclarativeSecurityAttribute(handle)
-                if a.Action != b.Action || MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
+                if a.Action != b.Action ||
+                    MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
                     !EqualBlob(left, a.PermissionSet, right, b.PermissionSet) {
                     return false
                 }
@@ -686,7 +682,8 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.EventDefinitionHandle(row)
                 let a = left.GetEventDefinition(handle)
                 let b = right.GetEventDefinition(handle)
-                if a.Attributes != b.Attributes || MetadataTokens.GetToken(a.Type) != MetadataTokens.GetToken(b.Type) ||
+                if a.Attributes != b.Attributes ||
+                    MetadataTokens.GetToken(a.Type) != MetadataTokens.GetToken(b.Type) ||
                     !EqualString(left, a.Name, right, b.Name) ||
                     !EquivalentEventAccessors(a.GetAccessors(), b.GetAccessors()) {
                     return false
@@ -718,11 +715,9 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.MethodImplementationHandle(row)
                 let a = left.GetMethodImplementation(handle)
                 let b = right.GetMethodImplementation(handle)
-                if MetadataTokens.GetToken(a.Type) != MetadataTokens.GetToken(b.Type) || MetadataTokens.GetToken(
-                    a.MethodBody
-                ) != MetadataTokens.GetToken(b.MethodBody) || MetadataTokens.GetToken(
-                    a.MethodDeclaration
-                ) != MetadataTokens.GetToken(b.MethodDeclaration) {
+                if MetadataTokens.GetToken(a.Type) != MetadataTokens.GetToken(b.Type) ||
+                    MetadataTokens.GetToken(a.MethodBody) != MetadataTokens.GetToken(b.MethodBody) ||
+                    MetadataTokens.GetToken(a.MethodDeclaration) != MetadataTokens.GetToken(b.MethodDeclaration) {
                     return false
                 }
             }
@@ -798,9 +793,8 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.ExportedTypeHandle(row)
                 let a = left.GetExportedType(handle)
                 let b = right.GetExportedType(handle)
-                if a.Attributes != b.Attributes || MetadataTokens.GetToken(a.Implementation) != MetadataTokens.GetToken(
-                    b.Implementation
-                ) ||
+                if a.Attributes != b.Attributes ||
+                    MetadataTokens.GetToken(a.Implementation) != MetadataTokens.GetToken(b.Implementation) ||
                     !EqualString(left, a.Name, right, b.Name) ||
                     !EqualString(left, a.Namespace, right, b.Namespace) {
                     return false
@@ -815,9 +809,10 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.ManifestResourceHandle(row)
                 let a = left.GetManifestResource(handle)
                 let b = right.GetManifestResource(handle)
-                if a.Attributes != b.Attributes || a.Offset != b.Offset || MetadataTokens.GetToken(
-                    a.Implementation
-                ) != MetadataTokens.GetToken(b.Implementation) || !EqualString(left, a.Name, right, b.Name) {
+                if a.Attributes != b.Attributes ||
+                    a.Offset != b.Offset ||
+                    MetadataTokens.GetToken(a.Implementation) != MetadataTokens.GetToken(b.Implementation) ||
+                    !EqualString(left, a.Name, right, b.Name) {
                     return false
                 }
             }
@@ -830,9 +825,9 @@ internal class HotReloadDeltaBuilder {
                 let handle = MetadataTokens.GenericParameterHandle(row)
                 let a = left.GetGenericParameter(handle)
                 let b = right.GetGenericParameter(handle)
-                if a.Attributes != b.Attributes || a.Index != b.Index || MetadataTokens.GetToken(
-                    a.Parent
-                ) != MetadataTokens.GetToken(b.Parent) ||
+                if a.Attributes != b.Attributes ||
+                    a.Index != b.Index ||
+                    MetadataTokens.GetToken(a.Parent) != MetadataTokens.GetToken(b.Parent) ||
                     !EqualString(left, a.Name, right, b.Name) ||
                     !EqualHandles(a.GetConstraints(), b.GetConstraints()) {
                     return false
@@ -885,9 +880,9 @@ internal class HotReloadDeltaBuilder {
         private func EquivalentEventAccessors(left EventAccessors, right EventAccessors) bool -> left.Adder.Equals(
             right.Adder
         ) &&
-            left.Remover.Equals(right.Remover) && left.Raiser.Equals(right.Raiser) && left.Others.SequenceEqual(
-            right.Others
-        )
+            left.Remover.Equals(right.Remover) &&
+            left.Raiser.Equals(right.Raiser) &&
+            left.Others.SequenceEqual(right.Others)
 
         private func EquivalentPropertyAccessors(left PropertyAccessors, right PropertyAccessors) bool -> left
             .Getter
@@ -948,13 +943,13 @@ internal class HotReloadDeltaBuilder {
             return result.ToImmutable()
         }
 
-        private func ReadRawMethodBody(peReader PEReader, relativeVirtualAddress int32)[]uint8 {
+        private func ReadRawMethodBody(peReader PEReader, relativeVirtualAddress int32) []uint8 {
             let body = peReader.GetMethodBody(relativeVirtualAddress)
             return peReader.GetSectionData(relativeVirtualAddress).GetContent(0, body.Size).ToArray()
         }
 
         private func PatchMethodBodyTokens(
-            body[]uint8,
+            body []uint8,
             reader MetadataReader,
             metadata MetadataBuilder,
             signatures Dictionary[string, int32],
@@ -1039,7 +1034,7 @@ internal class HotReloadDeltaBuilder {
             return mapped
         }
 
-        private func GetMethodHeaderSize(body[]uint8) int32 {
+        private func GetMethodHeaderSize(body []uint8) int32 {
             let format = int32(body[0]) & 0x3
             if format == 0x2 {
                 return 1
@@ -1051,7 +1046,7 @@ internal class HotReloadDeltaBuilder {
             return ((int32(flagsAndSize) >> 12) & 0xf) * 4
         }
 
-        private func GetMethodCodeSize(body[]uint8, headerSize int32) int32 -> if headerSize == 1 {
+        private func GetMethodCodeSize(body []uint8, headerSize int32) int32 -> if headerSize == 1 {
             int32(body[0]) >> 2
         } else {
             BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(4, 4))
@@ -1144,12 +1139,9 @@ internal class HotReloadDeltaBuilder {
             right StringHandle
         ) bool -> left.IsNil == right.IsNil &&
             (
-            left.IsNil || string.Equals(
-                leftReader.GetString(left),
-                rightReader.GetString(right),
-                StringComparison.Ordinal
+                left.IsNil ||
+                    string.Equals(leftReader.GetString(left), rightReader.GetString(right), StringComparison.Ordinal)
             )
-        )
 
         private func EqualBlob(
             leftReader MetadataReader,
@@ -1207,7 +1199,7 @@ internal class HotReloadDeltaBuilder {
             }
         }
 
-        private func ToKey(bytes[]uint8) string -> Convert.ToBase64String(bytes)
+        private func ToKey(bytes []uint8) string -> Convert.ToBase64String(bytes)
     }
 }
 
@@ -1216,9 +1208,9 @@ internal class HotReloadDelta {
 
     private init(
         status HotReloadDeltaStatus,
-        metadataDelta[]uint8,
-        ilDelta[]uint8,
-        pdbDelta[]uint8,
+        metadataDelta []uint8,
+        ilDelta []uint8,
+        pdbDelta []uint8,
         updatedMethods ImmutableArray[string],
         updatedTypes ImmutableArray[int32],
         diagnostic string?,
@@ -1238,15 +1230,15 @@ internal class HotReloadDelta {
         get;
     }
 
-    prop MetadataDelta[]uint8 {
+    prop MetadataDelta []uint8 {
         get;
     }
 
-    prop IlDelta[]uint8 {
+    prop IlDelta []uint8 {
         get;
     }
 
-    prop PdbDelta[]uint8 {
+    prop PdbDelta []uint8 {
         get;
     }
 
@@ -1269,12 +1261,12 @@ internal class HotReloadDelta {
 
     shared {
         func Ready(
-            metadataDelta[]uint8,
-            ilDelta[]uint8,
+            metadataDelta []uint8,
+            ilDelta []uint8,
             updatedMethods ImmutableArray[string],
             updatedTypes ImmutableArray[int32],
             commit() -> void,
-            pdbDelta[]?uint8 = nil
+            pdbDelta []?uint8 = nil
         ) HotReloadDelta -> HotReloadDelta(
             HotReloadDeltaStatus.Ready,
             metadataDelta,

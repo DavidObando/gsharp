@@ -202,7 +202,7 @@ internal shared class LayoutHostTypes {
         return nil
     }
 
-    private func BuildHostValueTupleType(elements[]Type, start int32, count int32) Type? {
+    private func BuildHostValueTupleType(elements []Type, start int32, count int32) Type? {
         try {
             if count <= 7 {
                 let openType = TupleTypeSymbol.GetOpenClrType(count)
@@ -459,16 +459,13 @@ internal shared class LayoutHostTypes {
     }
 
     private func TryMakeHostNullableType(underlyingHost Type) Type? {
-        if !underlyingHost.IsValueType || underlyingHost.IsByRefLike || ClrTypeUtilities.AreSame(
-            underlyingHost,
-            typeof(Void)
-        ) ||
+        if !underlyingHost.IsValueType ||
+            underlyingHost.IsByRefLike ||
+            ClrTypeUtilities.AreSame(underlyingHost, typeof(Void)) ||
             (
-            underlyingHost.IsGenericType && ClrTypeUtilities.AreSame(
-                underlyingHost.GetGenericTypeDefinition(),
-                typeof(Nullable[_])
-            )
-        ) {
+                underlyingHost.IsGenericType &&
+                    ClrTypeUtilities.AreSame(underlyingHost.GetGenericTypeDefinition(), typeof(Nullable[_]))
+            ) {
             return nil
         }
         try {

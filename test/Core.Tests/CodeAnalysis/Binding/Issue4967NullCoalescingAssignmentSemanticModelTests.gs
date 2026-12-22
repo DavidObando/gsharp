@@ -132,12 +132,12 @@ async func Test(a []S) {
         "v"
     }` +
                 (
-                if valuePosition {
-                    ")"
-                } else {
-                    ""
-                }
-            )
+                    if valuePosition {
+                        ")"
+                    } else {
+                        ""
+                    }
+                )
         )
         let tree = SyntaxTree.Parse(SourceText.From(source, "app.gs"))
         let error = Assert.Single(Compilation(tree).BoundProgram.Diagnostics, (d Diagnostic) -> d.IsError)

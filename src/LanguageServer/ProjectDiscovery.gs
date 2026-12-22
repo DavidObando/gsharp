@@ -223,7 +223,7 @@ shared class ProjectDiscovery {
         if !Directory.Exists(objDir) {
             return Array.Empty[string]()
         }
-        var candidates[]string
+        var candidates []string
         try {
             candidates = Directory.GetFiles(objDir, "*.g.gs", SearchOption.AllDirectories)
         } catch (DirectoryNotFoundException) {
@@ -335,7 +335,7 @@ shared class ProjectDiscovery {
             return (Array.Empty[string](), Array.Empty[string](), nil)
         }
         let rspName = ResolveAssemblyName(projectFilePath) + ".rsp"
-        var candidates[]string
+        var candidates []string
         try {
             candidates = Directory.GetFiles(objDir, rspName, SearchOption.AllDirectories)
         } catch (DirectoryNotFoundException) {
@@ -366,9 +366,9 @@ shared class ProjectDiscovery {
     private func IsDefaultCompileItemsDisabled(projectFilePath string) bool {
         try {
             let doc = XDocument.Load(projectFilePath)
-            let element XElement? = doc.Descendants().FirstOrDefault(
-                (e XElement) -> e.Name.LocalName == "EnableDefaultCompileItems"
-            )
+            let element XElement? = doc
+                .Descendants()
+                .FirstOrDefault((e XElement) -> e.Name.LocalName == "EnableDefaultCompileItems")
             return element != nil && string.Equals(element.Value, "false", StringComparison.OrdinalIgnoreCase)
         } catch (Exception) {
             return false
@@ -395,16 +395,13 @@ shared class ProjectDiscovery {
         let relativePath = Path.GetRelativePath(projectDir, filePath)
         let parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         return parts.Any(
-            (p string) -> string.Equals(p, "bin", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                p,
-                "obj",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (p string) -> string.Equals(p, "bin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "obj", StringComparison.OrdinalIgnoreCase)
         )
     }
 
     private func ParseSwitchValuesFromResponseFile(rspPath string, switchNames ...string) IReadOnlyList[string] {
-        var lines[]string
+        var lines []string
         try {
             lines = File.ReadAllLines(rspPath)
         } catch (IOException) {

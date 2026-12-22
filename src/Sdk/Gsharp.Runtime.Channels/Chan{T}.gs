@@ -42,7 +42,7 @@ partial class Chan[T] : Channel[T], ISelectable[T], ISendSelectableCore[T], IDis
     )
     private let capacity int32
     private let isUnbounded bool
-    private var buffer[]?T
+    private var buffer []?T
     private var head int32
     private var count int32
     private var closed bool
@@ -450,7 +450,7 @@ partial class Chan[T] : Channel[T], ISelectable[T], ISendSelectableCore[T], IDis
     /// @param destination Where to copy.
     /// @returns The number of elements copied.
     private func DrainBufferInto(destination Span[T]) int32 {
-        let ring[]?T = buffer
+        let ring []?T = buffer
         if ring == nil || count == 0 || destination.IsEmpty {
             return 0
         }

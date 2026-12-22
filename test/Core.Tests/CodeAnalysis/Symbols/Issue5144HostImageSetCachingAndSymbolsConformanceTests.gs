@@ -44,10 +44,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         }
         Assert.True(
             offenders.Count == 0,
-            "ADR-0209 PR 6i regression: found ${offenders.Count} `.ClrType` code reference(s):\n" + string.Join(
-                "\n",
-                offenders
-            )
+            "ADR-0209 PR 6i regression: found ${offenders.Count} `.ClrType` code reference(s):\n" +
+                string.Join("\n", offenders)
         )
     }
 
@@ -919,14 +917,16 @@ return 0;
                 .CSharp
                 .CSharpCompilation
                 .Create(
-                "Issue6543ProbeRunner",
-                []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(program)},
-                references,
-                Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.ConsoleApplication)
-            )
+                    "Issue6543ProbeRunner",
+                    []Microsoft
+                        .CodeAnalysis
+                        .SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(program)},
+                    references,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.ConsoleApplication)
+                )
             {
                 using let stream = File.Create(runnerDll)
                 let emitted = compilation.Emit(stream)
@@ -991,7 +991,7 @@ return 0;
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func CreateAndDisposeWithReferencesSet(paths[]string) WeakReference {
+        private func CreateAndDisposeWithReferencesSet(paths []string) WeakReference {
             using let resolver = ReferenceResolver.WithReferences(paths)
             let set = resolver.ImageSet!!
             Assert.NotEmpty(set.Modules)

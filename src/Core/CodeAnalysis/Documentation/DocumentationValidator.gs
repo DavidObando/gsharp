@@ -100,7 +100,8 @@ shared class DocumentationValidator {
         let entries = [trees.Length]TreeDocCacheEntry
         for var i = 0; i < trees.Length; i++ {
             let tree = trees[i]
-            if !editedSet.Contains(tree) && treeIndex.TryGetTreeDocCache(tree, warnOnMissingDocs, out var cached) &&
+            if !editedSet.Contains(tree) &&
+                treeIndex.TryGetTreeDocCache(tree, warnOnMissingDocs, out var cached) &&
                 cached != nil {
                 entries[i] = cached
                 continue
@@ -224,7 +225,8 @@ shared class DocumentationValidator {
                     continue
                 }
                 let structRank = treeIndex.GetStructOrdinal(type)
-                if type.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
+                if type.Declaration is {} decl &&
+                    object.ReferenceEquals(decl.SyntaxTree, tree) &&
                     type.Accessibility == Accessibility.Public &&
                     type.GetDocumentation() == nil {
                     let bag = DiagnosticBag()
@@ -270,7 +272,8 @@ shared class DocumentationValidator {
         }
         for var i = 0; i < properties.Length; i++ {
             let property = properties[i]
-            if property.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
+            if property.Declaration is {} decl &&
+                object.ReferenceEquals(decl.SyntaxTree, tree) &&
                 property.Accessibility == Accessibility.Public &&
                 property.GetDocumentation() == nil {
                 let bag = DiagnosticBag()
@@ -323,10 +326,10 @@ shared class DocumentationValidator {
             while next < tree.Text.Length && char.IsWhiteSpace(tree.Text[next]) {
                 next++
             }
-            if next < tree.Text.Length && tree.Text.GetLineIndex(next) == block.LastLine + 1 && !activeCode.IsActiveAt(
-                tree,
-                next
-            ) {
+            if next < tree.Text.Length &&
+                tree.Text.GetLineIndex(next) == block.LastLine +
+                1 &&
+                !activeCode.IsActiveAt(tree, next) {
                 continue
             }
             result.Add(block)

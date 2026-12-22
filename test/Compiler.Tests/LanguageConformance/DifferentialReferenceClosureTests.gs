@@ -109,9 +109,8 @@ open class DifferentialReferenceClosureTests {
         )
         // The subset must keep covering the shapes this defect family attacks,
         // or it would run green forever while the nightly does the real work.
-        let sources = AlwaysOnSamples.Select(
-            (sample string) -> File.ReadAllText(Path.Combine(samplesDirectory!!, sample))
-        )
+        let sources = AlwaysOnSamples
+            .Select((sample string) -> File.ReadAllText(Path.Combine(samplesDirectory!!, sample)))
             .ToArray()
         Assert.True(
             sources.Count((text string) -> text.Contains("for ", StringComparison.Ordinal)) >= 4,
@@ -149,7 +148,7 @@ open class DifferentialReferenceClosureTests {
         /// enumerable (the #3708 shape), imported delegates and events (#3697),
         /// attribute arguments (#3637), and imported generic instantiations.
         /// The remaining samples run nightly.
-        private let AlwaysOnSamples[]string = []string{
+        private let AlwaysOnSamples []string = []string{
             "CountWords.gs",
             "EventSubscription.gs",
             "ForIn.gs",

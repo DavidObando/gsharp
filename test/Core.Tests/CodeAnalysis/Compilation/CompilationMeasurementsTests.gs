@@ -55,10 +55,8 @@ class CompilationMeasurementsTests {
             using let secondJson = JsonDocument.Parse(File.ReadAllText(secondPath))
             let firstSpan = firstJson.RootElement.GetProperty("Phases")[0]
             let secondSpan = secondJson.RootElement.GetProperty("Phases")[0]
-            let firstEnd = firstSpan.GetProperty("StartMilliseconds").GetDouble() + firstSpan.GetProperty(
-                "ElapsedMilliseconds"
-            )
-                .GetDouble()
+            let firstEnd = firstSpan.GetProperty("StartMilliseconds").GetDouble() +
+                firstSpan.GetProperty("ElapsedMilliseconds").GetDouble()
             Assert.True(secondSpan.GetProperty("StartMilliseconds").GetDouble() >= firstEnd)
             Assert.True(secondJson.RootElement.GetProperty("RequestStartMilliseconds").GetDouble() >= firstEnd)
             Assert.Equal(
@@ -106,7 +104,8 @@ class CompilationMeasurementsTests {
         using let baseline = MemoryStream()
         Assert.True(
             Compilation(tree){IsLibrary = true, DebugInformation = DebugInformationOptions(){Deterministic = true}}
-                .Emit(baseline).Success
+                .Emit(baseline)
+                .Success
         )
         using let measurements = CompilationMeasurements.Start("test")
         using let measured = MemoryStream()
@@ -114,7 +113,8 @@ class CompilationMeasurementsTests {
         using let docs = MemoryStream()
         Assert.True(
             Compilation(tree){IsLibrary = true, DebugInformation = DebugInformationOptions(){Deterministic = true}}
-                .Emit(measured, nil, reference, docs).Success
+                .Emit(measured, nil, reference, docs)
+                .Success
         )
         Assert.Equal(baseline.ToArray(), measured.ToArray())
         let path = Path.Combine(AppContext.BaseDirectory, "measurements-" + Guid.NewGuid().ToString("N") + ".json")

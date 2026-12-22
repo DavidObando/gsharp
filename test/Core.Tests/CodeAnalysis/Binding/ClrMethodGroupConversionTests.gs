@@ -99,9 +99,9 @@ open class ClrMethodGroupConversionTests {
                 .Emit
                 .AssemblyBuilder
                 .DefineDynamicAssembly(
-                System.Reflection.AssemblyName("TypeBuilderDagTest"),
-                System.Reflection.Emit.AssemblyBuilderAccess.Run
-            )
+                    System.Reflection.AssemblyName("TypeBuilderDagTest"),
+                    System.Reflection.Emit.AssemblyBuilderAccess.Run
+                )
             let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
             let pairBuilder = modBuilder.DefineType("Pair`2")
             let _ = pairBuilder.DefineGenericParameters("A", "B")

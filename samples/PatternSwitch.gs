@@ -51,7 +51,7 @@ func name(a Animal) {
     }
 }
 
-func shape(xs[]int32) {
+func shape(xs []int32) {
     switch xs {
         case [1, _, 3] {
             Console.WriteLine("bookended-3")

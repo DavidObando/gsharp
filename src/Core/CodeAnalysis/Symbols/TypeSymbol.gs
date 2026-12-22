@@ -544,7 +544,7 @@ open partial class TypeSymbol : Symbol {
         func AnyTypeParameter(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
             let originalMatch = match
             var visitedDelegates HashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]? = nil
-            let AnyTypeParameter = func (type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
+            let AnyTypeParameter = func(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
                 if type == nil {
                     return false
                 }
@@ -669,7 +669,7 @@ open partial class TypeSymbol : Symbol {
                         if !visitedDelegates.Add((definition, boundParameters)) {
                             return false
                         }
-                        let MatchSignatureParameter = func (parameter TypeParameterSymbol) bool {
+                        let MatchSignatureParameter = func(parameter TypeParameterSymbol) bool {
                             let index = definition.TypeParameters.IndexOf(parameter)
                             return (index < 0 || index >= boundParameters) && originalMatch(parameter)
                         }
@@ -1046,14 +1046,14 @@ open partial class TypeSymbol : Symbol {
         /// @param type The type to inspect.
         /// @returns `true` when a reflection-recovered array appears at any depth.
         func ContainsMetadataRecoveredArray(type TypeSymbol?) bool {
-            let ClrTypeContainsArray = func (clr Type?) bool {
+            let ClrTypeContainsArray = func(clr Type?) bool {
                 if clr == nil {
                     return false
                 }
                 if clr.IsArray {
                     return true
                 }
-                var arguments[]Type
+                var arguments []Type
                 try {
                     if !clr.IsGenericType || clr.IsGenericTypeDefinition {
                         return false
@@ -1348,7 +1348,7 @@ open partial class TypeSymbol : Symbol {
         func AreRuntimeEquivalentIgnoringReferenceNullability(left TypeSymbol?, right TypeSymbol?) bool {
             var left = left
             var right = right
-            let AreSameConstructedUserTypeCore = func (
+            let AreSameConstructedUserTypeCore = func(
                 leftDefinition TypeSymbol,
                 leftArguments ImmutableArray[TypeSymbol],
                 rightDefinition TypeSymbol,
@@ -1357,10 +1357,10 @@ open partial class TypeSymbol : Symbol {
                 if (
                     !object.ReferenceEquals(leftDefinition, rightDefinition) &&
                         !(
-                        leftDefinition.ClrType != nil &&
-                            rightDefinition.ClrType != nil &&
-                            TypeIdentityComparer.Instance.Equals(leftDefinition.ClrType, rightDefinition.ClrType)
-                    )
+                            leftDefinition.ClrType != nil &&
+                                rightDefinition.ClrType != nil &&
+                                TypeIdentityComparer.Instance.Equals(leftDefinition.ClrType, rightDefinition.ClrType)
+                        )
                 ) ||
                     leftArguments.Length != rightArguments.Length {
                     return false
@@ -1396,10 +1396,9 @@ open partial class TypeSymbol : Symbol {
                 out var rightSequenceElement
             )
             if leftIsSequence || rightIsSequence {
-                return leftIsSequence && rightIsSequence && ClrTypeUtilities.AreSame(
-                    leftSequenceDefinition,
-                    rightSequenceDefinition
-                ) &&
+                return leftIsSequence &&
+                    rightIsSequence &&
+                    ClrTypeUtilities.AreSame(leftSequenceDefinition, rightSequenceDefinition) &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftSequenceElement, rightSequenceElement)
             }
             let leftIsMap = MapTypeSymbol.TryGetMapShape(left, out var leftKeyType, out var leftValueType)
@@ -1410,7 +1409,7 @@ open partial class TypeSymbol : Symbol {
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftKeyType, rightKeyType) &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftValueType, rightValueType)
             }
-            let TryGetNullableShape = func (symbol TypeSymbol, out underlying TypeSymbol?) bool {
+            let TryGetNullableShape = func(symbol TypeSymbol, out underlying TypeSymbol?) bool {
                 if symbol.TryGetStatedNullableUnderlying(out var stated) {
                     underlying = stated
                     return true
@@ -1418,10 +1417,10 @@ open partial class TypeSymbol : Symbol {
                 if symbol is ConstructedMetadataTypeSymbol con &&
                     con.TypeArguments.Length == 1 &&
                     con
-                    .Definition
-                    .Module
-                    .Set
-                    .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
+                        .Definition
+                        .Module
+                        .Set
+                        .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
                     underlying = con.TypeArguments[0]
                     return true
                 }
@@ -1435,10 +1434,8 @@ open partial class TypeSymbol : Symbol {
                     rightIsNullable &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftUnderlying, rightUnderlying)
             }
-            if (left is TupleTypeSymbol || right is TupleTypeSymbol) && TupleTypeSymbol.TryGetTupleShape(
-                left,
-                out var leftTupleElements
-            ) &&
+            if (left is TupleTypeSymbol || right is TupleTypeSymbol) &&
+                TupleTypeSymbol.TryGetTupleShape(left, out var leftTupleElements) &&
                 TupleTypeSymbol.TryGetTupleShape(right, out var rightTupleElements) {
                 if leftTupleElements.Length != rightTupleElements.Length {
                     return false
@@ -1514,9 +1511,8 @@ open partial class TypeSymbol : Symbol {
                     leftBuiltInMeta.Module.Set,
                     leftBuiltInMeta
                 )
-                if leftSpecial != SpecialType.None && leftSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(
-                    right
-                ) {
+                if leftSpecial != SpecialType.None &&
+                    leftSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(right) {
                     return true
                 }
             }
@@ -1534,14 +1530,13 @@ open partial class TypeSymbol : Symbol {
                 return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
                     leftCon.TypeArguments.Length == rightCon.TypeArguments.Length &&
                     leftCon
-                    .TypeArguments
-                    .Zip(rightCon.TypeArguments)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .TypeArguments
+                        .Zip(rightCon.TypeArguments)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             if left is MetadataArrayTypeSymbol leftMetaArr && right is MetadataArrayTypeSymbol rightMetaArr {
                 return leftMetaArr.IsVector == rightMetaArr.IsVector &&
@@ -1569,14 +1564,13 @@ open partial class TypeSymbol : Symbol {
                     rightMetaFp.ReturnType
                 ) &&
                     leftMetaFp
-                    .ParameterTypes
-                    .Zip(rightMetaFp.ParameterTypes)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .ParameterTypes
+                        .Zip(rightMetaFp.ParameterTypes)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             if left is ImportedTypeSymbol{OpenDefinition: not nil} leftImported &&
                 !leftImported.TypeArguments.IsDefaultOrEmpty &&
@@ -1585,14 +1579,13 @@ open partial class TypeSymbol : Symbol {
                 return ClrTypeUtilities.AreSame(leftImported.OpenDefinition, rightImported.OpenDefinition) &&
                     leftImported.TypeArguments.Length == rightImported.TypeArguments.Length &&
                     leftImported
-                    .TypeArguments
-                    .Zip(rightImported.TypeArguments)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .TypeArguments
+                        .Zip(rightImported.TypeArguments)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             // Issue #6395: `List[string]` binds to the closed metadata type, which has
             // no symbolic type arguments, and `List[string?]` binds to a symbolic
@@ -1621,18 +1614,17 @@ open partial class TypeSymbol : Symbol {
                     !ContainsTypeParameter(symbolic) &&
                     !ContainsSameCompilationUserType(symbolic) &&
                     !ContainsFunctionPointer(symbolic) &&
-                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) && MatchesClosedClrType(symbolic, closedClr)
+                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) &&
+                    MatchesClosedClrType(symbolic, closedClr)
             }
             if left is ImportedTypeSymbol &&
                 right is ImportedTypeSymbol &&
                 left.ClrType != nil &&
                 right.ClrType != nil &&
                 (
-                ManagedReferenceTypes.IsDefinition(left.ClrType, out _) || NativeSliceTypes.IsDefinition(
-                    left.ClrType,
-                    out _
-                )
-            ) &&
+                    ManagedReferenceTypes.IsDefinition(left.ClrType, out _) ||
+                        NativeSliceTypes.IsDefinition(left.ClrType, out _)
+                ) &&
                 !RequiresSymbolicProjection(left) &&
                 !RequiresSymbolicProjection(right) {
                 return ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
@@ -1666,11 +1658,10 @@ open partial class TypeSymbol : Symbol {
             if leftParts.Length > 0 || rightParts.Length > 0 {
                 if leftParts.Length != rightParts.Length ||
                     (
-                    left.ClrType != nil && right.ClrType != nil && !ClrTypeUtilities.AreSame(
-                        left.ClrType,
-                        right.ClrType
-                    )
-                ) {
+                        left.ClrType != nil &&
+                            right.ClrType != nil &&
+                            !ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
+                    ) {
                     return false
                 }
                 for var i = 0; i < leftParts.Length; i++ {
@@ -1704,11 +1695,12 @@ open partial class TypeSymbol : Symbol {
         private func MatchesClosedClrType(symbolicType TypeSymbol, clr Type) bool {
             let symbolic = symbolicType.StripReferenceNullability(deep: false)
             if symbolic.TryGetValueNullableUnderlying(out var underlying) {
-                return clr.IsConstructedGenericType && string.Equals(
-                    clr.GetGenericTypeDefinition().FullName,
-                    "System.Nullable`1",
-                    StringComparison.Ordinal
-                ) &&
+                return clr.IsConstructedGenericType &&
+                    string.Equals(
+                        clr.GetGenericTypeDefinition().FullName,
+                        "System.Nullable`1",
+                        StringComparison.Ordinal
+                    ) &&
                     MatchesClosedClrType(underlying, clr.GetGenericArguments()[0])
             }
             if symbolic is TupleTypeSymbol tuple {
@@ -1726,7 +1718,8 @@ open partial class TypeSymbol : Symbol {
                 } else {
                     nil
                 }
-                return definition != nil && ClrTypeUtilities.AreSame(definition, clr.GetGenericTypeDefinition()) &&
+                return definition != nil &&
+                    ClrTypeUtilities.AreSame(definition, clr.GetGenericTypeDefinition()) &&
                     MatchClosedClrArguments(components, clr.GetGenericArguments())
             }
             if clr.HasElementType && components.Length == 1 && symbolic.ClrType is {HasElementType: true} shape {
@@ -1763,9 +1756,12 @@ open partial class TypeSymbol : Symbol {
         private func MatchClosedClrTuple(elements ImmutableArray[TypeSymbol], start int32, clr Type) bool {
             if !clr.IsConstructedGenericType ||
                 !(
-                clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
-                    false
-            ) {
+                    clr
+                        .GetGenericTypeDefinition()
+                        .FullName
+                        ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                        false
+                ) {
                 return false
             }
             let arguments = clr.GetGenericArguments()
@@ -1784,7 +1780,7 @@ open partial class TypeSymbol : Symbol {
             return MatchClosedClrTuple(elements, start + 7, arguments[7])
         }
 
-        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr[]Type) bool {
+        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr []Type) bool {
             if symbolic.Length != clr.Length {
                 return false
             }
@@ -1948,9 +1944,8 @@ open partial class TypeSymbol : Symbol {
                 }
                 return true
             }
-            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
-                out var annotatedFlags
-            ) {
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                type.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
                 let substitutedBase = substitute(annotatedBase)
                 result = if object.ReferenceEquals(substitutedBase, annotatedBase) {
                     type
@@ -2051,10 +2046,8 @@ open partial class TypeSymbol : Symbol {
                 case map_ is MapTypeSymbol {
                     let mapKey = substitute(map_.KeyType)
                     let mapValue = substitute(map_.ValueType)
-                    result = if object.ReferenceEquals(mapKey, map_.KeyType) && object.ReferenceEquals(
-                        mapValue,
-                        map_.ValueType
-                    ) {
+                    result = if object.ReferenceEquals(mapKey, map_.KeyType) &&
+                        object.ReferenceEquals(mapValue, map_.ValueType) {
                         type
                     } else {
                         cast[TypeSymbol](MapTypeSymbol.Get(mapKey, mapValue))
@@ -2244,12 +2237,12 @@ open partial class TypeSymbol : Symbol {
             sink List[TypeParameterSymbol],
             onDelegateVisit((DelegateTypeSymbol) -> void)?
         ) {
-            let AddParameter = func (parameter TypeParameterSymbol) {
+            let AddParameter = func(parameter TypeParameterSymbol) {
                 if !sink.Contains(parameter) {
                     sink.Add(parameter)
                 }
             }
-            let CollectReferencedTypeParameters = func (
+            let CollectReferencedTypeParameters = func(
                 type TypeSymbol?,
                 visitParameter((TypeParameterSymbol) -> void)?,
                 signaturePath ImmutableHashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]
@@ -2385,7 +2378,7 @@ open partial class TypeSymbol : Symbol {
                         let visitedArguments = [del.TypeArguments.Length]bool
                         // Signature uses and unused-argument fallback share one slot walk.
                         // Mark before descending, retaining its first signature position.
-                        let VisitArgumentSlot = func (index int32) {
+                        let VisitArgumentSlot = func(index int32) {
                             if (visitedArguments[index]) {
                                 return
                             }
@@ -2398,7 +2391,7 @@ open partial class TypeSymbol : Symbol {
                             // constructing types. An argument uses its containing mapping;
                             // its declaration path also belongs to that containing context.
                             // A definition's free parameter does not inherit the mapping.
-                            let VisitSignatureParameter = func (parameter TypeParameterSymbol) {
+                            let VisitSignatureParameter = func(parameter TypeParameterSymbol) {
                                 let index = definition.TypeParameters.IndexOf(parameter)
                                 if index >= 0 && index < boundParameters {
                                     VisitArgumentSlot(index)

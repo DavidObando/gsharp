@@ -41,10 +41,8 @@ internal shared class TupleElementNameValidation {
                 )
                 continue
             }
-            if name.StartsWith("Item", StringComparison.Ordinal) && int32.TryParse(
-                name.Substring(4),
-                out var oneBased
-            ) &&
+            if name.StartsWith("Item", StringComparison.Ordinal) &&
+                int32.TryParse(name.Substring(4), out var oneBased) &&
                 oneBased >= 1 &&
                 oneBased != i +
                 1 {

@@ -167,10 +167,8 @@ namespace Demo
         CSharpToGSharpTranslator().TranslateDocument(document, context)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info && d.Message!!.Contains(
-                "outside the int32 range",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
+                d.Message!!.Contains("outside the int32 range", StringComparison.Ordinal)
         )
     }
 
@@ -190,10 +188,8 @@ namespace Demo
             )
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info && d.Message!!.Contains(
-                    "outside the int32 range",
-                    StringComparison.Ordinal
-                )
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
+                    d.Message!!.Contains("outside the int32 range", StringComparison.Ordinal)
             )
             let printed = GSharpPrinter.Print(unit)
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)

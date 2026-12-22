@@ -33,10 +33,8 @@ open class Issue1607UnboundedLookaheadPerfParserTests {
         let violations = CompilerEventRecorder.GrowthViolations(
             "issue1607-index",
             (statementCount int32) -> {
-                let source = "package p\nfunc F() {\n" + string.Join(
-                    "\n",
-                    Enumerable.Range(0, statementCount).Select((i int32) -> "a$i[$i")
-                ) +
+                let source = "package p\nfunc F() {\n" +
+                    string.Join("\n", Enumerable.Range(0, statementCount).Select((i int32) -> "a$i[$i")) +
                     "\n}"
                 Assert.NotEmpty(SyntaxTree.Parse(source).Diagnostics)
             },
@@ -52,7 +50,8 @@ open class Issue1607UnboundedLookaheadPerfParserTests {
         let violations = CompilerEventRecorder.GrowthViolations(
             "issue1607-if",
             (nestCount int32) -> {
-                let source = "package p\nlet x = {\n" + string.Join("\n", Enumerable.Repeat("if true {", nestCount)) +
+                let source = "package p\nlet x = {\n" +
+                    string.Join("\n", Enumerable.Repeat("if true {", nestCount)) +
                     "\n}"
                 SyntaxTree.Parse(source)
             },

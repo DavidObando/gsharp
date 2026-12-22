@@ -52,9 +52,11 @@ class Tagged {
             }
             let assembly = loadContext.LoadFromStream(stream)
             let tagged = assembly.GetTypes().Single((candidateType Type) -> candidateType.Name == "Tagged")
-            let attribute = tagged.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType == typeof(ImportedReservedNamedAttribute)
-            )
+            let attribute = tagged
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate.AttributeType == typeof(ImportedReservedNamedAttribute)
+                )
             Assert.Equal(
                 cast[[]object]([]string{"a", "b"}),
                 attribute

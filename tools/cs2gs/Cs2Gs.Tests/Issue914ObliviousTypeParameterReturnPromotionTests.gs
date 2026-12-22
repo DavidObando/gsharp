@@ -136,9 +136,8 @@ namespace Demo
                 "Cs2Gs.EnabledInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(

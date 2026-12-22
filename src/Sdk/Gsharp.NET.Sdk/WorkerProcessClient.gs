@@ -34,7 +34,7 @@ internal class WorkerProcessClient : IDisposable {
         path string,
         workerFlag string,
         directory string,
-        arguments[]string,
+        arguments []string,
         workerGrant int32,
         cancellation CancellationToken,
         stdout(string) -> void,

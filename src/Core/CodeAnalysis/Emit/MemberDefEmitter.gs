@@ -194,32 +194,32 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        prop.Attributes,
-                        AttributeTargetKind.Property,
-                        PseudoAttributeMetadataKind.Property
-                    )
-                ),
-                name: this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                    if prop.HasExplicitInterfaceClause {
-                        ExplicitInterfaceMetadataNaming.GetMetadataName(
-                            prop.Name,
-                            Invariant.Required(
-                                prop.ExplicitInterfaceClauseTarget,
-                                "an explicit property implementation has a target",
-                                expression: "prop.ExplicitInterfaceClauseTarget"
-                            )
+                    attributes: PropertyAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            prop.Attributes,
+                            AttributeTargetKind.Property,
+                            PseudoAttributeMetadataKind.Property
                         )
-                    } else {
-                        prop.Name
-                    }
-                ),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
-            )
+                    ),
+                    name: this
+                        .emitCtx
+                        .Metadata
+                        .GetOrAddString(
+                            if prop.HasExplicitInterfaceClause {
+                                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                                    prop.Name,
+                                    Invariant.Required(
+                                        prop.ExplicitInterfaceClauseTarget,
+                                        "an explicit property implementation has a target",
+                                        expression: "prop.ExplicitInterfaceClauseTarget"
+                                    )
+                                )
+                            } else {
+                                prop.Name
+                            }
+                        ),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
+                )
             if firstPropDef.IsNil {
                 firstPropDef = propDef
             }
@@ -444,9 +444,9 @@ internal class MemberDefEmitter {
         if prop.IsAutoProperty &&
             prop.BackingField != nil &&
             (
-            this.cache.StructFieldDefs.ContainsKey(prop.BackingField!!) ||
-                this.cache.DeclaredFieldDefs.ContainsKey(prop.BackingField!!)
-        ) {
+                this.cache.StructFieldDefs.ContainsKey(prop.BackingField!!) ||
+                    this.cache.DeclaredFieldDefs.ContainsKey(prop.BackingField!!)
+            ) {
             // Issue #989: inside a generic type's own accessor body (or when the
             // backing field lives on a constructed generic base) the backing-field
             // token must be a TypeSpec MemberRef, not the bare FieldDef.
@@ -628,13 +628,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(getterName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(getterName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
@@ -750,13 +750,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(setterName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(setterName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
@@ -781,12 +781,12 @@ internal class MemberDefEmitter {
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
             prop.Parameters.Length +
                 (
-                if isGetter {
-                    0
-                } else {
-                    1
-                }
-            ),
+                    if isGetter {
+                        0
+                    } else {
+                        1
+                    }
+                ),
             (r ReturnTypeEncoder) -> {
                 if isGetter {
                     this.EncodePropertyType(r, prop)
@@ -839,13 +839,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString("${(if isGetter { "get" } else { "set" })}_${prop.Name}"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: -1,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString("${(if isGetter { "get" } else { "set" })}_${prop.Name}"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: -1,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(
             accessor,
             accessorRows,
@@ -894,32 +894,32 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        prop.Attributes,
-                        AttributeTargetKind.Property,
-                        PseudoAttributeMetadataKind.Property
-                    )
-                ),
-                name: this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                    if prop.HasExplicitInterfaceClause {
-                        ExplicitInterfaceMetadataNaming.GetMetadataName(
-                            prop.Name,
-                            Invariant.Required(
-                                prop.ExplicitInterfaceClauseTarget,
-                                "an explicit property implementation has a target",
-                                expression: "prop.ExplicitInterfaceClauseTarget"
-                            )
+                    attributes: PropertyAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            prop.Attributes,
+                            AttributeTargetKind.Property,
+                            PseudoAttributeMetadataKind.Property
                         )
-                    } else {
-                        prop.Name
-                    }
-                ),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
-            )
+                    ),
+                    name: this
+                        .emitCtx
+                        .Metadata
+                        .GetOrAddString(
+                            if prop.HasExplicitInterfaceClause {
+                                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                                    prop.Name,
+                                    Invariant.Required(
+                                        prop.ExplicitInterfaceClauseTarget,
+                                        "an explicit property implementation has a target",
+                                        expression: "prop.ExplicitInterfaceClauseTarget"
+                                    )
+                                )
+                            } else {
+                                prop.Name
+                            }
+                        ),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
+                )
             if firstPropDef.IsNil {
                 firstPropDef = propDef
             }
@@ -970,14 +970,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let getterName = if prop.HasExplicitInterfaceClause {
-            "get_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
-                Invariant.Required(
-                    prop.ExplicitInterfaceClauseTarget,
-                    "an explicit property implementation has a target",
-                    expression: "prop.ExplicitInterfaceClauseTarget"
+            "get_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    prop.Name,
+                    Invariant.Required(
+                        prop.ExplicitInterfaceClauseTarget,
+                        "an explicit property implementation has a target",
+                        expression: "prop.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "get_${prop.Name}"
         }
@@ -986,13 +987,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(getterName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(getterName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, prop.GetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
@@ -1004,11 +1005,13 @@ internal class MemberDefEmitter {
             return computed
         }
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), prop.Type)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), prop.Type)
+            )
         let methodAttrs = (
             if prop.HasExplicitInterfaceClause {
                 MethodAttributes.Private
@@ -1017,14 +1020,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let setterName = if prop.HasExplicitInterfaceClause {
-            "set_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
-                Invariant.Required(
-                    prop.ExplicitInterfaceClauseTarget,
-                    "an explicit property implementation has a target",
-                    expression: "prop.ExplicitInterfaceClauseTarget"
+            "set_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    prop.Name,
+                    Invariant.Required(
+                        prop.ExplicitInterfaceClauseTarget,
+                        "an explicit property implementation has a target",
+                        expression: "prop.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "set_${prop.Name}"
         }
@@ -1033,13 +1037,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(setterName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(setterName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, prop.SetterSymbol, emitCompilerGenerated: prop.IsAutoProperty)
         return accessor
     }
@@ -1074,32 +1078,32 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        ev.Attributes,
-                        AttributeTargetKind.Event,
-                        PseudoAttributeMetadataKind.Event
-                    )
-                ),
-                name: this
-                    .emitCtx
-                    .Metadata
-                    .GetOrAddString(
-                    if ev.HasExplicitInterfaceClause {
-                        ExplicitInterfaceMetadataNaming.GetMetadataName(
-                            ev.Name,
-                            Invariant.Required(
-                                ev.ExplicitInterfaceClauseTarget,
-                                "an explicit event implementation has a target",
-                                expression: "ev.ExplicitInterfaceClauseTarget"
-                            )
+                    attributes: EventAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            ev.Attributes,
+                            AttributeTargetKind.Event,
+                            PseudoAttributeMetadataKind.Event
                         )
-                    } else {
-                        ev.Name
-                    }
-                ),
-                type: eventTypeHandle
-            )
+                    ),
+                    name: this
+                        .emitCtx
+                        .Metadata
+                        .GetOrAddString(
+                            if ev.HasExplicitInterfaceClause {
+                                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                                    ev.Name,
+                                    Invariant.Required(
+                                        ev.ExplicitInterfaceClauseTarget,
+                                        "an explicit event implementation has a target",
+                                        expression: "ev.ExplicitInterfaceClauseTarget"
+                                    )
+                                )
+                            } else {
+                                ev.Name
+                            }
+                        ),
+                    type: eventTypeHandle
+                )
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the EventDef (parity with the class/interface member path).
             this.emitUserAttributes(eventDef, ev, AttributeTargetKind.Event)
@@ -1149,11 +1153,13 @@ internal class MemberDefEmitter {
             }
         }
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+            )
         let methodAttrs = (
             if ev.HasExplicitInterfaceClause {
                 MethodAttributes.Private
@@ -1162,14 +1168,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let addName = if ev.HasExplicitInterfaceClause {
-            "add_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "add_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "add_${ev.Name}"
         }
@@ -1178,13 +1185,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(addName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(addName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, ev.AddMethodSymbol)
         return accessor
     }
@@ -1215,11 +1222,13 @@ internal class MemberDefEmitter {
             }
         }
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+            )
         let methodAttrs = (
             if ev.HasExplicitInterfaceClause {
                 MethodAttributes.Private
@@ -1228,14 +1237,15 @@ internal class MemberDefEmitter {
             }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let removeName = if ev.HasExplicitInterfaceClause {
-            "remove_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "remove_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "remove_${ev.Name}"
         }
@@ -1244,13 +1254,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(removeName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(removeName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, ev.RemoveMethodSymbol)
         return accessor
     }
@@ -1285,16 +1295,16 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        ev.Attributes,
-                        AttributeTargetKind.Event,
-                        PseudoAttributeMetadataKind.Event
-                    )
-                ),
-                name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
-                type: eventTypeHandle
-            )
+                    attributes: EventAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            ev.Attributes,
+                            AttributeTargetKind.Event,
+                            PseudoAttributeMetadataKind.Event
+                        )
+                    ),
+                    name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
+                    type: eventTypeHandle
+                )
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the EventDef (parity with the class/interface member path).
             this.emitUserAttributes(eventDef, ev, AttributeTargetKind.Event)
@@ -1365,12 +1375,12 @@ internal class MemberDefEmitter {
             if stripped is MetadataTypeSymbol mdEvent && mdEvent.TypeParameters.IsEmpty {
                 let symEmitter = this.getSymbolEmitter?.Invoke(mdEvent.Module.Set) ??
                     MetadataSymbolEmitter(
-                    this.emitCtx.Metadata,
-                    this.emitCtx.MetadataRows,
-                    this.cache,
-                    this.emitCtx.References.ImageSet ?? mdEvent.Module.Set,
-                    legacyModifierParity: true
-                )
+                        this.emitCtx.Metadata,
+                        this.emitCtx.MetadataRows,
+                        this.cache,
+                        this.emitCtx.References.ImageSet ?? mdEvent.Module.Set,
+                        legacyModifierParity: true
+                    )
                 return symEmitter.GetTypeReference(mdEvent)
             }
             return this.GetEventTypeSpecHandle(type)
@@ -1535,11 +1545,13 @@ internal class MemberDefEmitter {
             }
         }
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+            )
         // ADR-0149: an explicit-interface qualifier clause field-like event's
         // add_ accessor is always private in CLR metadata (mirrors the
         // property getter/setter fix above); a custom (non-field-like)
@@ -1568,14 +1580,15 @@ internal class MemberDefEmitter {
         // ADR-0149: a collision-free metadata name, mirroring
         // EmitPropertyGetter/Setter's getterName/setterName synthesis.
         let addName = if ev.HasExplicitInterfaceClause {
-            "add_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "add_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "add_${ev.Name}"
         }
@@ -1584,13 +1597,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(addName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(addName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, ev.AddMethodSymbol)
         return accessor
     }
@@ -1623,11 +1636,13 @@ internal class MemberDefEmitter {
             }
         }
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+            )
         // ADR-0149: see the matching visibility comment in EmitEventAddAccessor.
         var methodAttrs = (
             if ev.HasExplicitInterfaceClause {
@@ -1648,14 +1663,15 @@ internal class MemberDefEmitter {
         }
         // ADR-0149: see the matching comment in EmitEventAddAccessor.
         let removeName = if ev.HasExplicitInterfaceClause {
-            "remove_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "remove_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "remove_${ev.Name}"
         }
@@ -1664,13 +1680,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(removeName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(removeName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, ev.RemoveMethodSymbol)
         return accessor
     }
@@ -1746,14 +1762,15 @@ internal class MemberDefEmitter {
         }
         // ADR-0149: see the matching comment in EmitEventAddAccessor.
         let raiseName = if ev.HasExplicitInterfaceClause {
-            "raise_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                ev.Name,
-                Invariant.Required(
-                    ev.ExplicitInterfaceClauseTarget,
-                    "an explicit event implementation has a target",
-                    expression: "ev.ExplicitInterfaceClauseTarget"
+            "raise_" +
+                ExplicitInterfaceMetadataNaming.GetMetadataName(
+                    ev.Name,
+                    Invariant.Required(
+                        ev.ExplicitInterfaceClauseTarget,
+                        "an explicit event implementation has a target",
+                        expression: "ev.ExplicitInterfaceClauseTarget"
+                    )
                 )
-            )
         } else {
             "raise_${ev.Name}"
         }
@@ -1762,13 +1779,13 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
-            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-            name: this.emitCtx.Metadata.GetOrAddString(raiseName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: bodyOffset,
-            parameterList: accessorRows.First
-        )
+                attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                name: this.emitCtx.Metadata.GetOrAddString(raiseName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: bodyOffset,
+                parameterList: accessorRows.First
+            )
         this.StampAccessor(accessor, accessorRows, ev.RaiseMethodSymbol)
         return accessor
     }
@@ -1842,16 +1859,16 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        prop.Attributes,
-                        AttributeTargetKind.Property,
-                        PseudoAttributeMetadataKind.Property
-                    )
-                ),
-                name: this.emitCtx.Metadata.GetOrAddString(prop.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
-            )
+                    attributes: PropertyAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            prop.Attributes,
+                            AttributeTargetKind.Property,
+                            PseudoAttributeMetadataKind.Property
+                        )
+                    ),
+                    name: this.emitCtx.Metadata.GetOrAddString(prop.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
+                )
             if firstPropDef.IsNil {
                 firstPropDef = propDef
             }
@@ -1917,13 +1934,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
-                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-                name: this.emitCtx.Metadata.GetOrAddString("get_${prop.Name}"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-                bodyOffset: -1,
-                parameterList: accessorRows.First
-            )
+                    attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
+                    implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                    name: this.emitCtx.Metadata.GetOrAddString("get_${prop.Name}"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                    bodyOffset: -1,
+                    parameterList: accessorRows.First
+                )
             this.StampAccessor(emittedGetter, accessorRows, prop.GetterSymbol)
         }
         return emittedGetter
@@ -1971,13 +1988,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
-                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
-                name: this.emitCtx.Metadata.GetOrAddString("set_${prop.Name}"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-                bodyOffset: -1,
-                parameterList: accessorRows.First
-            )
+                    attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
+                    implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
+                    name: this.emitCtx.Metadata.GetOrAddString("set_${prop.Name}"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                    bodyOffset: -1,
+                    parameterList: accessorRows.First
+                )
             this.StampAccessor(emittedSetter, accessorRows, prop.SetterSymbol)
         }
         return emittedSetter
@@ -2006,24 +2023,26 @@ internal class MemberDefEmitter {
                 )
             } else {
                 let addSigBlob = BlobBuilder()
-                BlobEncoder(addSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                    1,
-                    (r ReturnTypeEncoder) -> r.Void(),
-                    (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-                )
+                BlobEncoder(addSigBlob)
+                    .MethodSignature(isInstanceMethod: true)
+                    .Parameters(
+                        1,
+                        (r ReturnTypeEncoder) -> r.Void(),
+                        (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+                    )
                 let addAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
                 let addRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
                 emittedAdd = this
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: this.WithPseudoMethodFlags(addAttrs, ev.Attributes),
-                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-                    name: this.emitCtx.Metadata.GetOrAddString("add_${ev.Name}"),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(addSigBlob),
-                    bodyOffset: -1,
-                    parameterList: addRows.First
-                )
+                        attributes: this.WithPseudoMethodFlags(addAttrs, ev.Attributes),
+                        implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                        name: this.emitCtx.Metadata.GetOrAddString("add_${ev.Name}"),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(addSigBlob),
+                        bodyOffset: -1,
+                        parameterList: addRows.First
+                    )
                 this.StampAccessor(emittedAdd, addRows, ev.AddMethodSymbol)
             }
             var emittedRemove MethodDefinitionHandle
@@ -2035,24 +2054,26 @@ internal class MemberDefEmitter {
                 )
             } else {
                 let removeSigBlob = BlobBuilder()
-                BlobEncoder(removeSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                    1,
-                    (r ReturnTypeEncoder) -> r.Void(),
-                    (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-                )
+                BlobEncoder(removeSigBlob)
+                    .MethodSignature(isInstanceMethod: true)
+                    .Parameters(
+                        1,
+                        (r ReturnTypeEncoder) -> r.Void(),
+                        (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+                    )
                 let removeAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
                 let removeRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
                 emittedRemove = this
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: this.WithPseudoMethodFlags(removeAttrs, ev.Attributes),
-                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-                    name: this.emitCtx.Metadata.GetOrAddString("remove_${ev.Name}"),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(removeSigBlob),
-                    bodyOffset: -1,
-                    parameterList: removeRows.First
-                )
+                        attributes: this.WithPseudoMethodFlags(removeAttrs, ev.Attributes),
+                        implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                        name: this.emitCtx.Metadata.GetOrAddString("remove_${ev.Name}"),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(removeSigBlob),
+                        bodyOffset: -1,
+                        parameterList: removeRows.First
+                    )
                 this.StampAccessor(emittedRemove, removeRows, ev.RemoveMethodSymbol)
             }
             // Emit EventDef row.
@@ -2061,16 +2082,16 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes(
-                    KnownAttributes.GetPseudoAttributeFlags(
-                        ev.Attributes,
-                        AttributeTargetKind.Event,
-                        PseudoAttributeMetadataKind.Event
-                    )
-                ),
-                name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
-                type: eventTypeHandle
-            )
+                    attributes: EventAttributes(
+                        KnownAttributes.GetPseudoAttributeFlags(
+                            ev.Attributes,
+                            AttributeTargetKind.Event,
+                            PseudoAttributeMetadataKind.Event
+                        )
+                    ),
+                    name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
+                    type: eventTypeHandle
+                )
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the EventDef (parity with the class/interface member path).
             this.emitUserAttributes(eventDef, ev, AttributeTargetKind.Event)
@@ -2113,13 +2134,13 @@ internal class MemberDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: this.WithPseudoMethodFlags(raiseAttrs, ev.Attributes),
-                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
-                    name: this.emitCtx.Metadata.GetOrAddString("raise_${ev.Name}"),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(raiseSigBlob),
-                    bodyOffset: -1,
-                    parameterList: raiseRows.First
-                )
+                        attributes: this.WithPseudoMethodFlags(raiseAttrs, ev.Attributes),
+                        implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
+                        name: this.emitCtx.Metadata.GetOrAddString("raise_${ev.Name}"),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(raiseSigBlob),
+                        bodyOffset: -1,
+                        parameterList: raiseRows.First
+                    )
                 this.StampAccessor(emittedRaise, raiseRows, ev.RaiseMethodSymbol)
                 this.emitCtx.Metadata.AddMethodSemantics(eventDef, MethodSemanticsAttributes.Raiser, emittedRaise)
             }
@@ -2148,11 +2169,8 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for ifaceEvent in defIface.Events {
-                        if ifaceEvent.Name == ev.Name && DeclarationBinder.InterfaceEventTypesEquivalent(
-                            iface,
-                            ifaceEvent,
-                            ev
-                        ) {
+                        if ifaceEvent.Name == ev.Name &&
+                            DeclarationBinder.InterfaceEventTypesEquivalent(iface, ifaceEvent, ev) {
                             return true
                         }
                     }
@@ -2182,20 +2200,18 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for clrEvent in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
-                        func (inherited Type) IEnumerable[EventInfo] {
+                        func(inherited Type) IEnumerable[EventInfo] {
                             return inherited.GetEvents(BindingFlags.Public | BindingFlags.Instance)
                         }
                     ) {
                         if clrEvent.Name == ev.Name &&
                             (
-                            evClr == nil ||
-                                (
-                                clrEvent.EventHandlerType is {} eventHandlerType && ClrTypeUtilities.AreSame(
-                                    evClr,
-                                    eventHandlerType
-                                )
-                            )
-                        ) {
+                                evClr == nil ||
+                                    (
+                                        clrEvent.EventHandlerType is {} eventHandlerType &&
+                                            ClrTypeUtilities.AreSame(evClr, eventHandlerType)
+                                    )
+                            ) {
                             return true
                         }
                     }
@@ -2272,7 +2288,7 @@ internal class MemberDefEmitter {
                         continue
                     }
                     for clrProp in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
-                        func (inherited Type) IEnumerable[PropertyInfo] {
+                        func(inherited Type) IEnumerable[PropertyInfo] {
                             return inherited.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                         }
                     ) {
@@ -2285,14 +2301,14 @@ internal class MemberDefEmitter {
                             (clrProp.GetMethod?.IsAbstract == true && !prop.HasGetter) ||
                             (clrProp.SetMethod?.IsAbstract == true && !prop.HasSetter) ||
                             !MemberLookup.PropertyMatchesClrInterfaceSignature(
-                            prop,
-                            Invariant.Required(
-                                ifaceSym,
-                                "a CLR interface entry has a type symbol",
-                                expression: "ifaceSym"
-                            ),
-                            clrProp
-                        ) {
+                                prop,
+                                Invariant.Required(
+                                    ifaceSym,
+                                    "a CLR interface entry has a type symbol",
+                                    expression: "ifaceSym"
+                                ),
+                                clrProp
+                            ) {
                             continue
                         }
                         return true
@@ -2320,11 +2336,11 @@ internal class MemberDefEmitter {
                 (requiresGetter && !property.HasGetter) ||
                 (requiresSetter && !property.HasSetter) ||
                 !DeclarationBinder.IsInterfacePropertyTypeCompatible(
-                property.Type,
-                interfaceProperty.Type,
-                property.HasSetter && interfaceProperty.HasSetter,
-                typeParameterMap
-            ) {
+                    property.Type,
+                    interfaceProperty.Type,
+                    property.HasSetter && interfaceProperty.HasSetter,
+                    typeParameterMap
+                ) {
                 return false
             }
             for var i = 0; i < property.Parameters.Length; i++ {
@@ -2333,10 +2349,10 @@ internal class MemberDefEmitter {
                     property.Parameters[i].RefKind
                 ) ||
                     !DeclarationBinder.ConformanceSignaturesEquivalent(
-                    interfaceProperty.Parameters[i].Type,
-                    property.Parameters[i].Type,
-                    typeParameterMap
-                ) {
+                        interfaceProperty.Parameters[i].Type,
+                        property.Parameters[i].Type,
+                        typeParameterMap
+                    ) {
                     return false
                 }
             }

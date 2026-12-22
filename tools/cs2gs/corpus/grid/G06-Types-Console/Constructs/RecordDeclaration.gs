@@ -17,18 +17,18 @@ shared class RecordDeclarationFixture {
     func Run() {
         let first = PointRecord(3, 4)
         let other = PointRecord(3, 9)
-        let updated = first with{Y = 9}
+        let updated = first with { Y = 9 }
         Console.WriteLine("RecordDeclaration: x=" + first.X.ToString() + " y=" + first.Y.ToString())
         Console.WriteLine("RecordDeclaration: other-y=" + other.Y.ToString())
         Console.WriteLine(
             "RecordDeclaration: not-equal=" +
                 (
-                if first != other {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if first != other {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine("RecordDeclaration: with-y=" + updated.Y.ToString() + " with-x=" + updated.X.ToString())
     }

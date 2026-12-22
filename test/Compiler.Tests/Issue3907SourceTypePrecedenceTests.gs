@@ -176,7 +176,7 @@ Main().GetAwaiter().GetResult()
     }
 
     shared {
-        private func CompileVerifyAndRunAs(source string, assemblyName string)[]string {
+        private func CompileVerifyAndRunAs(source string, assemblyName string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3907_precedence_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "Program.gs")
