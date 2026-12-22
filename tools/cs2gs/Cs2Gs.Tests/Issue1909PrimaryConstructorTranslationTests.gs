@@ -203,7 +203,7 @@ Printed:
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
-            Assert.Empty(context.Diagnostics)
+            Assert.All(context.Diagnostics, (d TranslationDiagnostic) -> Assert.Equal(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, d.DiagnosticId))
             return GSharpPrinter.Print(unit)
         }
 

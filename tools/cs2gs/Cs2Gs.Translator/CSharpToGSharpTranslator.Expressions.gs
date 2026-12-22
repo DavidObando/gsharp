@@ -13731,10 +13731,14 @@ partial class CSharpToGSharpTranslator {
                         conversion,
                         RawRoslynTypeReason.CSharpConversionClassification
                     )
+                    // A non-null operator input keeps its `!!`: the assertion lands on the input,
+                    // where C# would pass the null into the operator.
                     if !resultType.IsReferenceType ||
                         IsAnnotatedNullableReference(resultType) ||
                         conversion.DeclaringSyntaxReferences.Length == 0 ||
-                        this.ShouldPromoteToNullableReference(conversion) {
+                        this.ShouldPromoteToNullableReference(conversion) ||
+                        conversion.Parameters.Length != 1 ||
+                        !this.ConversionInputAcceptsNull(conversion.Parameters[0]) {
                         return false
                     }
                     continue
@@ -13757,6 +13761,16 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return true
+        }
+
+        private func ConversionInputAcceptsNull(parameter IParameterSymbol) bool {
+            let parameterType = TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
+            return parameterType.IsReferenceType && (
+                IsAnnotatedNullableReference(parameterType) || this.ShouldPromoteToNullableReference(parameter)
+            )
         }
 
         private func IsInitializerOfInferredLocal(
