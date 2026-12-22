@@ -1713,8 +1713,8 @@ public static class Program
     }
 }
 `)}, references, CSharpCompilationOptions(
-                    OutputKind.ConsoleApplication
-                ).WithNullableContextOptions(NullableContextOptions.Enable))
+                OutputKind.ConsoleApplication
+            ).WithNullableContextOptions(NullableContextOptions.Enable))
             let nativeExe = Path.Combine(tempDir, "NativeRefPick.dll")
             Assert.True(nativeCs.Emit(nativeExe).Success)
             File.WriteAllText(Path.Combine(tempDir, "NativeRefPick.runtimeconfig.json"), `{
@@ -1866,8 +1866,8 @@ public static class Program
     }
 }
 `)}, references, CSharpCompilationOptions(
-                    OutputKind.ConsoleApplication
-                ).WithNullableContextOptions(NullableContextOptions.Enable))
+                OutputKind.ConsoleApplication
+            ).WithNullableContextOptions(NullableContextOptions.Enable))
             let nativeExe = Path.Combine(tempDir, "NativeRefReturn.dll")
             Assert.True(nativeCs.Emit(nativeExe).Success)
             File.WriteAllText(Path.Combine(tempDir, "NativeRefReturn.runtimeconfig.json"), `{
@@ -2649,9 +2649,9 @@ func TransitiveBox[V Box[string], W V](box W) string -> Api.NeedsBox[string, W](
 let b = Box[string]("boxed")
 Console.WriteLine(DirectBox[Box[string]](b))
 Console.WriteLine(TransitiveBox[Box[string], Box[string]](b))`, []string{
-                    "boxed",
-                    "boxed"
-                }}, []object{"TransitiveWithErasedTypeParameterAndUserClass", `package P
+            "boxed",
+            "boxed"
+        }}, []object{"TransitiveWithErasedTypeParameterAndUserClass", `package P
 import System
 import System.Collections.Generic
 import ForwardingControl
@@ -2691,35 +2691,35 @@ import ForwardingControl
 func Bad[V IList[int32], W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
 `, "WrongSubstitutedElementType.gs(5,9,5,38): error GS0159: Cannot find function View."}, []object{
-                "UnconstrainedTransitiveParameter",
-                `import System.Collections.Generic
+            "UnconstrainedTransitiveParameter",
+            `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[V, W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
 `,
-                "UnconstrainedTransitiveParameter.gs(5,9,5,38): error GS0159: Cannot find function View."
-            }, []object{"InnerNullabilityMismatch", `import System.Collections.Generic
+            "UnconstrainedTransitiveParameter.gs(5,9,5,38): error GS0159: Cannot find function View."
+        }, []object{"InnerNullabilityMismatch", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[V IList[string?], W V](value string, items W) IEnumerable[string] ->
     Api.View[string, W](value, items)
 `, "InnerNullabilityMismatch.gs(5,9,5,38): error GS0159: Cannot find function View."}, []object{
-                "WrongSubstitutedBaseClassBound",
-                `import ForwardingControl
+            "WrongSubstitutedBaseClassBound",
+            `import ForwardingControl
 
 func Bad[V Box[int32], W V](box W) string ->
     Api.NeedsBox[string, W](box)
 `,
-                "WrongSubstitutedBaseClassBound.gs(4,9,4,33): error GS0159: Cannot find function NeedsBox."
-            }, []object{"ErasedMismatchedTypeParameter", `import System.Collections.Generic
+            "WrongSubstitutedBaseClassBound.gs(4,9,4,33): error GS0159: Cannot find function NeedsBox."
+        }, []object{"ErasedMismatchedTypeParameter", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[X, Y, V IList[X], W V](value Y, items W) IEnumerable[Y] ->
     Api.View[Y, W](value, items)
 `, "ErasedMismatchedTypeParameter.gs(5,9,5,33): error GS0159: Cannot find function View."}, []object{
-                "SelfReferentialErasedGuardPreserved",
-                `import System
+            "SelfReferentialErasedGuardPreserved",
+            `import System
 import ForwardingControl
 
 class GsEq : IEquatable[GsEq] {
@@ -2729,8 +2729,8 @@ class GsEq : IEquatable[GsEq] {
 func Bad[T GsEq]() string ->
     Api.NeedsEquatable[T]()
 `,
-                "SelfReferentialErasedGuardPreserved.gs(9,9,9,28): error GS0159: Cannot find function NeedsEquatable."
-            }, []object{"InvariantNestedTypeParameterEnabled", `import System.Collections.Generic
+            "SelfReferentialErasedGuardPreserved.gs(9,9,9,28): error GS0159: Cannot find function NeedsEquatable."
+        }, []object{"InvariantNestedTypeParameterEnabled", `import System.Collections.Generic
 import ForwardingControl
 
 func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->

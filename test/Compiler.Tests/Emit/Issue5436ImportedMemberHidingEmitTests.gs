@@ -69,7 +69,7 @@ field.Value = 43
 System.Console.WriteLine(field.Value)
 System.Console.WriteLine(Read.PropertyBase(field))
 `, "MemberHiding", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -102,7 +102,7 @@ public static class Factory {
         let dll = fixture.Compile(`import ReadOnlyGap5436
 System.Console.WriteLine(Factory.Make().Value)
 `, "ReadOnlyMemberRead", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -113,7 +113,7 @@ System.Console.WriteLine(Factory.Make().Value)
 let value = Derived()
 value.Value = 9
 `, "RejectedMemberWrite", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract

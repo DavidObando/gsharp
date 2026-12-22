@@ -2515,10 +2515,10 @@ internal partial class ExpressionBinder {
             binOp
                 .Op
                 .Kind is not(
-                BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) {
+                    BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) {
             recordAppliedBinaryLeft?(binOp, rightEntryAliases)
         }
         return operation

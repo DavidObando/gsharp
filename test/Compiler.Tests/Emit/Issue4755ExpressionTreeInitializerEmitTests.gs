@@ -335,10 +335,10 @@ public static class Oracle
             Expression.MemberInit(construction, Expression.Bind(typeof(Pair<int>).GetField("Extra"), extra.Body))));
     }
 }`)}, HostRuntime
-                    .Assemblies()
-                    .Select(
-                        (reference string) -> MetadataReference.CreateFromFile(reference)
-                    ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                .Assemblies()
+                .Select(
+                    (reference string) -> MetadataReference.CreateFromFile(reference)
+                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             let result = compilation.Emit(path)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             IlVerifier.Verify(path)

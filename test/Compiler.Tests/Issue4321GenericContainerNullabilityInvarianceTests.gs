@@ -936,39 +936,39 @@ func Main() {
     let a = Sink.Take(o)
     let b = TakeLocal(o)
 }`, []string{
-                    "(12,23,12,24): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'.",
-                    "(13,23,13,24): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
-                }), (
-                "imported-ctor-wrong-result",
-                `func Check(o Other) SinkBox -> SinkBox(o)`,
-                []string{
-                    "(9,40,9,41): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
-                }
-            ), (
-                "receiver-projected-generic-wrong-result",
-                `func Check(gs GenericSink[string?], o Other) int32 -> gs.Take(o)`,
-                []string{
-                    "(9,63,9,64): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
-                }
-            ), (
-                "widening-interface-list-add-wrong-result",
-                `func Check(xs List[List[string?]], o Other) { xs.Add(o) }`,
-                []string{
-                    "(9,54,9,55): error GS0154: Parameter 'item' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
-                }
-            ), ("imported-other-imported-and-local", `func TakeLocal(xs List[string?]) int32 -> xs.Count
+            "(12,23,12,24): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'.",
+            "(13,23,13,24): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
+        }), (
+            "imported-ctor-wrong-result",
+            `func Check(o Other) SinkBox -> SinkBox(o)`,
+            []string{
+                "(9,40,9,41): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
+            }
+        ), (
+            "receiver-projected-generic-wrong-result",
+            `func Check(gs GenericSink[string?], o Other) int32 -> gs.Take(o)`,
+            []string{
+                "(9,63,9,64): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
+            }
+        ), (
+            "widening-interface-list-add-wrong-result",
+            `func Check(xs List[List[string?]], o Other) { xs.Add(o) }`,
+            []string{
+                "(9,54,9,55): error GS0154: Parameter 'item' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
+            }
+        ), ("imported-other-imported-and-local", `func TakeLocal(xs List[string?]) int32 -> xs.Count
 func Check(io ImportedOther) int32 -> Sink.Take(io) + TakeLocal(io)`, []string{
-                    "(10,49,10,51): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'oplib.ImportedOther'.",
-                    "(10,65,10,67): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'oplib.ImportedOther'."
-                }), (
-                "oblivious-operator-rejected-at-nonnull",
-                `func Check(oo ObliviousOther) int32 -> Sink.TakeNonNull(oo)`,
-                []string{"(9,57,9,59): error GS0154:"}
-            ), (
-                "notnullifnotnull-operator-nullable-arg-rejected",
-                `func Check(s string?) string -> TagName.TakeTag(s)`,
-                []string{"(9,49,9,50): error GS0154:"}
-            )}
+            "(10,49,10,51): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'oplib.ImportedOther'.",
+            "(10,65,10,67): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'oplib.ImportedOther'."
+        }), (
+            "oblivious-operator-rejected-at-nonnull",
+            `func Check(oo ObliviousOther) int32 -> Sink.TakeNonNull(oo)`,
+            []string{"(9,57,9,59): error GS0154:"}
+        ), (
+            "notnullifnotnull-operator-nullable-arg-rejected",
+            `func Check(s string?) string -> TagName.TakeTag(s)`,
+            []string{"(9,49,9,50): error GS0154:"}
+        )}
         Assert.NotEmpty(rejectedCases)
         for (name, body, expectedSnippets) in rejectedCases {
             Assert.NotEmpty(expectedSnippets)

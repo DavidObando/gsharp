@@ -122,24 +122,24 @@ public static class Use {
 public static class Host {
     public static void Main() { System.Console.Write(Demo.Use.Read()); }
 }`, "True", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "let items = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "items[0] = [1]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, actualCli: true)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "let items = [1][]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "items[0] = [1]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, actualCli: true)
     }
 
     @Theory
@@ -163,29 +163,29 @@ public static class Use {
 public static class Host {
     public static void Main() { System.Console.Write(Demo.Use.Read()); }
 }`, "True", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "let items = [1][][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "items[0] = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "items[0][0] = [1]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, actualCli: true)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "let items = [1][][]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "items[0] = [1][]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "items[0][0] = [1]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, actualCli: true)
     }
 
     @Fact
@@ -218,8 +218,8 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "ABCDEnil|FGnode|stored|NRE", (
-                printed string
-            ) -> Assert.Contains("return items[0][0]!!.ToString()", printed, StringComparison.Ordinal), actualCli: true)
+            printed string
+        ) -> Assert.Contains("return items[0][0]!!.ToString()", printed, StringComparison.Ordinal), actualCli: true)
     }
 
     @Fact
@@ -255,33 +255,33 @@ public static class Use {
 public static class Host {
     public static void Main() { System.Console.Write(Demo.Use.Read()); }
 }`, "node|node|0|True", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "let leaves = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "let rows = [1][]?Node",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "var outer []?[]Node = [1][]Node",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "let nonnull = [1][]Node\n",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "let numbers = [1][]int32\n",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, actualCli: true)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "let leaves = [1][]Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "let rows = [1][]?Node",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "var outer []?[]Node = [1][]Node",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "let nonnull = [1][]Node\n",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "let numbers = [1][]int32\n",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, actualCli: true)
     }
 }

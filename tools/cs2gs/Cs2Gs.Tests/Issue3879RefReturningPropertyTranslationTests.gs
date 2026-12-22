@@ -186,7 +186,7 @@ Translated G#:
         public abstract ref int Property { get; }
     }
 }`), (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
+            d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
     }
 
     /// The interface form of the same concrete-only restriction.
@@ -199,7 +199,7 @@ Translated G#:
         ref int Property { get; }
     }
 }`), (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
+            d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
     }
 
     /// The abstract indexer form.
@@ -212,7 +212,7 @@ Translated G#:
         public abstract ref int this[int index] { get; }
     }
 }`), (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
+            d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
     }
 
     /// The interface indexer form.
@@ -225,7 +225,7 @@ Translated G#:
         ref int this[int index] { get; }
     }
 }`), (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
+            d.Message!!.Contains("abstract or declared on an interface", StringComparison.Ordinal))
     }
 
     /// Anti-vacuity for the four gaps above: a CONCRETE ref property and indexer

@@ -1940,11 +1940,11 @@ class LspServer : IDisposable {
         // Issue #4989: the expression's bound (flow) type over the symbol's declared one.
         let typeSymbol TypeSymbol? = BoundSemantics.GetExpressionType(compilation, token.Parent as ExpressionSyntax) ??
             switch symbol {
-            case ps is ParameterSymbol: ps.Type
-            case vs is VariableSymbol: vs.Type
-            case fs is FunctionSymbol: fs.Type
-            default: default(TypeSymbol?)
-        }
+                case ps is ParameterSymbol: ps.Type
+                case vs is VariableSymbol: vs.Type
+                case fs is FunctionSymbol: fs.Type
+                default: default(TypeSymbol?)
+            }
         // The type's declaration is the target, so a nullable or platform
         // wrapper (`Result?` from `c?.Make()`, a `Result?` local) is looked
         // through to the declared type.

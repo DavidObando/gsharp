@@ -269,13 +269,13 @@ namespace Incomplete6361 {
                 .Collections
                 .Generic
                 .List[string]{
-                "-target:library",
-                "-langversion:15",
-                "-nullable:enable",
-                "-deterministic",
-                "-nostdlib+",
-                "-out:\"" + outputPath + "\""
-            }
+                    "-target:library",
+                    "-langversion:15",
+                    "-nullable:enable",
+                    "-deterministic",
+                    "-nostdlib+",
+                    "-out:\"" + outputPath + "\""
+                }
             for refPath in Net11RefPaths {
                 lines.Add("-r:\"" + refPath + "\"")
             }

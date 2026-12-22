@@ -279,7 +279,7 @@ public open class Value { }
 public class NarrowValue : Value { }
 public abstract class Base { public abstract prop Item Value { get; } }
 public abstract class Middle : Base { public abstract override prop Item NarrowValue { get; } }`, "CovariantAbstract", false, "/refout:" +
-                reference)
+            reference)
         Verify(native.AssemblyPath)
         Verify(dll)
         let expected = ReadCovariantAbstractGetterShape(native.AssemblyPath)
@@ -788,12 +788,12 @@ public abstract class Base {
                         (handle ParameterHandle) -> metadata
                             .GetParameter(handle)
                             .SequenceNumber == (
-                            if accessorName == "get_Item" {
-                                0
-                            } else {
-                                2
-                            }
-                        )
+                                if accessorName == "get_Item" {
+                                    0
+                                } else {
+                                    2
+                                }
+                            )
                     )
                 )
                 Assert.Contains(
