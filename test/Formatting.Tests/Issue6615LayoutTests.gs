@@ -57,6 +57,34 @@ var greet Action = func() {
 `)
     }
 
+    // The condition of DeclarationBinder.Attributes.gs:366-369: a qualified call in a later operand
+    // stays together with its argument list, so the expression breaks at its operators.
+    @Fact
+    func Format_BreaksAtTheOperatorsBeforeTheArgumentsOfAQualifiedCall() {
+        AssertFormats(`func Check(slots []Slot) {
+    for slot in slots {
+        if slot.IsDeclared {
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(slotParam) && !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                return
+            }
+        }
+    }
+}
+`, `func Check(slots []Slot) {
+    for slot in slots {
+        if slot.IsDeclared {
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                RefCapabilities.UsesUpdatedEscapeRules(slotParam) &&
+                !RefCapabilities.HasUnscopedRef(slotParam) &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                return
+            }
+        }
+    }
+}
+`)
+    }
+
     @Fact
     func Format_NestsTheArgumentsOfACallThatContinuesACoalescingExpression() {
         AssertFormats(`func Name(a string?, b string) string {
