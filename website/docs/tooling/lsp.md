@@ -68,6 +68,27 @@ Use the extension and language server from the matching published release when f
 
 The server keeps the active document parsed in memory and, when it belongs to a discovered `.gsproj`, updates the project state on open/change/save. Diagnostics are served through the LSP **pull model**: the editor requests `textDocument/diagnostic` as the user types and on save, and the server runs the full pipeline — syntax, global-scope semantic analysis, and the binding pass — on every pull, so binding errors appear live rather than only on save. Each report carries a `resultId`; unchanged results return an `unchanged` report so the client reuses existing squiggles. The binding pass runs off the handler gate and supports cancellation, keeping interactive requests responsive, and cross-file edits in multi-file projects trigger a debounced `workspace/diagnostic/refresh`. Push-only clients (no pull-diagnostic capability) fall back to `textDocument/publishDiagnostics` on open/change/save.
 
+This exchange shows the pull model for a client that supports it:
+
+```mermaid
+sequenceDiagram
+    participant Editor
+    participant Server as Language server
+    Editor->>Server: didOpen, didChange, or didSave
+    Server->>Server: Update the document and project state
+    Editor->>Server: textDocument/diagnostic with the previous resultId
+    Server->>Server: Syntax, global-scope analysis, and binding pass
+    alt Diagnostics changed
+        Server-->>Editor: Full report with a new resultId
+    else Diagnostics unchanged
+        Server-->>Editor: Unchanged report
+    end
+    opt Cross-file edit in a multi-file project
+        Server->>Editor: workspace/diagnostic/refresh (debounced)
+        Editor->>Server: textDocument/diagnostic
+    end
+```
+
 ## Workspace and project awareness
 
 During `initialize`, the server attempts best-effort workspace discovery from the root path or root URI. It tracks `.gsproj`, `.gs`, and `.resx` file changes, registers source files with projects, and can fall back to an implicit project for single-file editing. When a `.resx` is created or changed inside a project, the server regenerates the adjacent `Resources.Designer.gs`-style codebehind through the shared resx generator; deleting a `.resx` leaves any existing designer file in place, matching Visual Studio behavior. Symbol operations use the active document or the current project compilation when available.
