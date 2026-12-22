@@ -61,43 +61,43 @@ class Holder BASE_TYPE {
     }
 }
 `.Replace(
-                "BASE_DECLARATION",
-                if mode == 2 {
-                    "open class SourceBase { suspend func Read(value int32) string -> \"selected\" }"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "BASE_TYPE",
-                if mode == 0 {
-                    ""
-                } else if mode == 1 {
-                    ": CompletionContracts.Api"
-                } else {
-                    ": SourceBase"
-                }
-            ).Replace(
-                "CALLER",
-                if asyncCaller {
-                    "async "
-                } else {
-                    ""
-                }
-            ).Replace(
-                "PARAMETER",
-                if mode == 0 {
-                    "api CompletionContracts.Api"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "RECEIVER",
-                if mode == 0 {
-                    "api"
-                } else {
-                    "base"
-                }
-            )
+                    "BASE_DECLARATION",
+                    if mode == 2 {
+                        "open class SourceBase { suspend func Read(value int32) string -> \"selected\" }"
+                    } else {
+                        ""
+                    }
+                ).Replace(
+                    "BASE_TYPE",
+                    if mode == 0 {
+                        ""
+                    } else if mode == 1 {
+                        ": CompletionContracts.Api"
+                    } else {
+                        ": SourceBase"
+                    }
+                ).Replace(
+                    "CALLER",
+                    if asyncCaller {
+                        "async "
+                    } else {
+                        ""
+                    }
+                ).Replace(
+                    "PARAMETER",
+                    if mode == 0 {
+                        "api CompletionContracts.Api"
+                    } else {
+                        ""
+                    }
+                ).Replace(
+                    "RECEIVER",
+                    if mode == 0 {
+                        "api"
+                    } else {
+                        "base"
+                    }
+                )
             let path = Path.Combine(root, "Consumer.gs")
             File.WriteAllText(path, source)
             let project = ProjectState(Path.Combine(root, "Consumer.gsproj"))
@@ -120,7 +120,8 @@ class Holder BASE_TYPE {
             if !asyncCaller {
                 Assert.Equal("Inferred", run.SuspendingKind.ToString())
             }
-            let expression = Assert.IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
+            let expression = Assert
+                .IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
                 .Initializer
             let plan = Assert.IsType[BoundBlockExpression](
                 compilation.GetSemanticModel(tree).GetBoundNode(expression!!)
@@ -214,41 +215,41 @@ class HolderOWNER_GENERIC {
     }
 }
 `.Replace(
-            "OWNER_GENERIC",
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "METHOD_GENERIC",
-            if generic {
-                "[U]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "CALL_GENERIC",
-            if generic {
-                "[bool]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "TARGET",
-            if generic {
-                "Holder[int32]"
-            } else {
-                "Holder"
-            }
-        ).Replace(
-            "CALLER",
-            if asyncCaller {
-                "async "
-            } else {
-                ""
-            }
-        )
+                "OWNER_GENERIC",
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "METHOD_GENERIC",
+                if generic {
+                    "[U]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "CALL_GENERIC",
+                if generic {
+                    "[bool]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "TARGET",
+                if generic {
+                    "Holder[int32]"
+                } else {
+                    "Holder"
+                }
+            ).Replace(
+                "CALLER",
+                if asyncCaller {
+                    "async "
+                } else {
+                    ""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -431,44 +432,44 @@ class Holder {
     SHARED_CLOSE
 }
 `.Replace(
-            "DECLARATION",
-            declarationText
-        ).Replace(
-            "SHARED_OPEN",
-            if sharedMember {
-                "shared {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "SHARED_CLOSE",
-            if sharedMember {
-                "}"
-            } else {
-                ""
-            }
-        ).Replace(
-            "EXPLICIT",
-            if sharedMember {
-                "Holder"
-            } else {
-                "this"
-            }
-        ).Replace(
-            "GUARD_OPEN",
-            if narrowed {
-                "if Address != nil {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "GUARD_CLOSE",
-            if narrowed {
-                "}"
-            } else {
-                ""
-            }
-        )
+                "DECLARATION",
+                declarationText
+            ).Replace(
+                "SHARED_OPEN",
+                if sharedMember {
+                    "shared {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "SHARED_CLOSE",
+                if sharedMember {
+                    "}"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "EXPLICIT",
+                if sharedMember {
+                    "Holder"
+                } else {
+                    "this"
+                }
+            ).Replace(
+                "GUARD_OPEN",
+                if narrowed {
+                    "if Address != nil {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "GUARD_CLOSE",
+                if narrowed {
+                    "}"
+                } else {
+                    ""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -520,19 +521,19 @@ class Holder {
                 }
             ) +
                 (
-                if narrowed {
-                    "?"
-                } else {
-                    ""
-                }
-            ) +
+                    if narrowed {
+                        "?"
+                    } else {
+                        ""
+                    }
+                ) +
                 (
-                if property {
-                    " { get; }"
-                } else {
-                    ""
-                }
-            )
+                    if property {
+                        " { get; }"
+                    } else {
+                        ""
+                    }
+                )
         )
         let uri = DocumentUri.From("file:///issue5035-implicit-field.gs")!!
         let definition = Assert.IsType[Location](
@@ -567,27 +568,27 @@ async func AuthoredCaller() {
         System.Threading.Tasks.ValueTask[RESULT_TYPE](RESULT))
 }
 `.Replace(
-            "RESULT_TYPE",
-            if chained {
-                "string"
-            } else {
-                "[]string"
-            }
-        ).Replace(
-            "RESULT",
-            if chained {
-                "\"result\""
-            } else {
-                "[]string{\"result\"}"
-            }
-        ).Replace(
-            "SUFFIX",
-            if chained {
-                ".ToString()[^1]"
-            } else {
-                "[^1]"
-            }
-        )
+                "RESULT_TYPE",
+                if chained {
+                    "string"
+                } else {
+                    "[]string"
+                }
+            ).Replace(
+                "RESULT",
+                if chained {
+                    "\"result\""
+                } else {
+                    "[]string{\"result\"}"
+                }
+            ).Replace(
+                "SUFFIX",
+                if chained {
+                    ".ToString()[^1]"
+                } else {
+                    "[^1]"
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -671,64 +672,65 @@ class HolderGENERIC {
     }
 }
 `.Replace(
-            "GENERIC",
-            if mode == 1 {
-                "[T]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "ELEMENT_TYPE",
-            if mode == 1 {
-                "[]T"
-            } else if mode == 2 {
-                "([]string)?"
-            } else {
-                "[]string"
-            }
-        ).Replace(
-            "ACCESSORS",
-            if mode == 2 {
-                "get;"
-            } else {
-                "get; set;"
-            }
-        ).Replace(
-            "EXTRA_PARAMETER",
-            if mode == 1 {
-                "other Holder[string], "
-            } else {
-                ""
-            }
-        ).Replace(
-            "TARGET",
-            if mode == 1 {
-                "other"
-            } else {
-                "this"
-            }
-        ).Replace(
-            "GUARD_OPEN",
-            if mode == 2 {
-                "if this.Items != nil {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "GUARD_CLOSE",
-            if mode == 2 {
-                "}"
-            } else {
-                ""
-            }
-        )
+                "GENERIC",
+                if mode == 1 {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "ELEMENT_TYPE",
+                if mode == 1 {
+                    "[]T"
+                } else if mode == 2 {
+                    "([]string)?"
+                } else {
+                    "[]string"
+                }
+            ).Replace(
+                "ACCESSORS",
+                if mode == 2 {
+                    "get;"
+                } else {
+                    "get; set;"
+                }
+            ).Replace(
+                "EXTRA_PARAMETER",
+                if mode == 1 {
+                    "other Holder[string], "
+                } else {
+                    ""
+                }
+            ).Replace(
+                "TARGET",
+                if mode == 1 {
+                    "other"
+                } else {
+                    "this"
+                }
+            ).Replace(
+                "GUARD_OPEN",
+                if mode == 2 {
+                    "if this.Items != nil {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "GUARD_CLOSE",
+                if mode == 2 {
+                    "}"
+                } else {
+                    ""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
         Assert.Empty(compilation.BoundProgram.Diagnostics)
         let model = compilation.GetSemanticModel(content.SyntaxTree)
         let owner = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
-        let initializer = Assert.IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
+        let initializer = Assert
+            .IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
             .Initializer
         let physical = Assert.IsType[BoundFieldAccessExpression](
             Assert.IsType[BoundIndexExpression](model.GetBoundNode(initializer!!)).Target
@@ -838,48 +840,48 @@ CALLER_MODIFIERfunc Run(ch chan[string]) {
     let indexed = Holder.Values(ch)SUFFIX
 }
 `.Replace(
-            "CALLEE_MODIFIER",
-            if caller == "inferred" {
-                ""
-            } else {
-                "suspend "
-            }
-        ).Replace(
-            "CALLER_MODIFIER",
-            if caller == "inferred" {
-                ""
-            } else {
-                caller + " "
-            }
-        ).Replace(
-            "RESULT_TYPE",
-            if chained {
-                "string"
-            } else {
-                "[]string"
-            }
-        ).Replace(
-            "DECOY",
-            if chained {
-                "\"wrong\""
-            } else {
-                "[]string{\"wrong\"}"
-            }
-        ).Replace(
-            "RESULT",
-            if chained {
-                "value"
-            } else {
-                "[]string{value}"
-            }
-        ).Replace(
-            "SUFFIX",
-            if chained {
-                ".ToString()[^1]"
-            } else {
-                "[^1]"
-            }
-        )
+                "CALLEE_MODIFIER",
+                if caller == "inferred" {
+                    ""
+                } else {
+                    "suspend "
+                }
+            ).Replace(
+                "CALLER_MODIFIER",
+                if caller == "inferred" {
+                    ""
+                } else {
+                    caller + " "
+                }
+            ).Replace(
+                "RESULT_TYPE",
+                if chained {
+                    "string"
+                } else {
+                    "[]string"
+                }
+            ).Replace(
+                "DECOY",
+                if chained {
+                    "\"wrong\""
+                } else {
+                    "[]string{\"wrong\"}"
+                }
+            ).Replace(
+                "RESULT",
+                if chained {
+                    "value"
+                } else {
+                    "[]string{value}"
+                }
+            ).Replace(
+                "SUFFIX",
+                if chained {
+                    ".ToString()[^1]"
+                } else {
+                    "[^1]"
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -996,7 +998,8 @@ class Holder {
         Assert.Empty(compilation.BoundProgram.Diagnostics)
         let owner = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
         let property = owner.StaticProperties.Single((p PropertySymbol) -> p.Name == "Value")
-        let expression = Assert.IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
+        let expression = Assert
+            .IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
             .Initializer
         let plan = Assert.IsType[BoundBlockExpression](
             compilation.GetSemanticModel(content.SyntaxTree).GetBoundNode(expression!!)
@@ -1166,7 +1169,8 @@ func Run[T StaticContracts.IDerivedTYPE_ARGUMENTS]() {
             let compilation = project.GetCompilation()
             Assert.Empty(compilation.GlobalScope.Diagnostics)
             Assert.Empty(compilation.BoundProgram.Diagnostics)
-            let expression = Assert.IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
+            let expression = Assert
+                .IsType[VariableDeclarationSyntax](TokenAt(content, source, "indexed =", 0).Parent)
                 .Initializer
             let block = Assert.IsType[BoundBlockExpression](
                 compilation.GetSemanticModel(tree).GetBoundNode(expression!!)
@@ -1188,13 +1192,13 @@ func Run[T StaticContracts.IDerivedTYPE_ARGUMENTS]() {
             } else {
                 Assert.NotEqual(original.ClrType, declaring.ClrType)
             }
-            let plainExpression = Assert.IsType[VariableDeclarationSyntax](
-                TokenAt(content, source, "plain =", 0).Parent
-            )
+            let plainExpression = Assert
+                .IsType[VariableDeclarationSyntax](TokenAt(content, source, "plain =", 0).Parent)
                 .Initializer
-            let expected = Assert.IsType[BoundImportedInstanceCallExpression](
-                compilation.GetSemanticModel(tree).GetBoundNode(plainExpression!!)
-            )
+            let expected = Assert
+                .IsType[BoundImportedInstanceCallExpression](
+                    compilation.GetSemanticModel(tree).GetBoundNode(plainExpression!!)
+                )
                 .Method
             Assert.Equal(expected, outer.Method)
             AssertImportedMemberMatches(
@@ -1237,13 +1241,13 @@ func Run() {
             }
         )
             .Replace(
-            "TYPE_ARGUMENTS",
-            if generic {
-                "[int32?]"
-            } else {
-                ""
-            }
-        )
+                "TYPE_ARGUMENTS",
+                if generic {
+                    "[int32?]"
+                } else {
+                    ""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -1708,9 +1712,10 @@ func Use(t Table) int32 {
         Assert.Single(secondIfaceMethod.Parameters)
         Assert.Equal(
             TypeSymbol.Int32,
-            Assert.IsAssignableFrom[ParameterSymbol](
-                SemanticLookup.ResolveSymbol(compilation, TokenAt(content, source, "x int32) string;", 0))
-            )
+            Assert
+                .IsAssignableFrom[ParameterSymbol](
+                    SemanticLookup.ResolveSymbol(compilation, TokenAt(content, source, "x int32) string;", 0))
+                )
                 .Type
         )
 
@@ -2719,27 +2724,27 @@ func Run() {
     let result = IStateTYPE_ARGUMENTS.Value.ToString()[^1]
 }
 `.Replace(
-            "TYPE_PARAMETERS",
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "TYPE_ARGUMENTS",
-            if generic {
-                "[int32?]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "MEMBER",
-            if property {
-                "prop Value string { get -> \"right\" }"
-            } else {
-                "var Value int32 = 1"
-            }
-        )
+                "TYPE_PARAMETERS",
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "TYPE_ARGUMENTS",
+                if generic {
+                    "[int32?]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "MEMBER",
+                if property {
+                    "prop Value string { get -> \"right\" }"
+                } else {
+                    "var Value int32 = 1"
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -2764,7 +2769,8 @@ func Run() {
             Assert.True(TypeMemberModel.TryGetPropertyWithOwner(owner, slot, out var canonical, out var declaredOwner))
             Assert.Same(slot, canonical)
             Assert.Same(owner, declaredOwner)
-            let plainRoot = Assert.IsType[VariableDeclarationSyntax](TokenAt(content, source, "plain =", 0).Parent)
+            let plainRoot = Assert
+                .IsType[VariableDeclarationSyntax](TokenAt(content, source, "plain =", 0).Parent)
                 .Initializer
             Assert.Same(slot.GetterSymbol, Assert.IsType[BoundCallExpression](model.GetBoundNode(plainRoot!!)).Function)
             expected = slot
@@ -2874,37 +2880,37 @@ func Run() {
         }
         let concrete = source
             .Replace(
-            "TYPE_PARAMETERS",
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        )
+                "TYPE_PARAMETERS",
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            )
             .Replace(
-            "TYPE_ARGUMENTS",
-            if generic {
-                "[int32?]"
-            } else {
-                ""
-            }
-        )
+                "TYPE_ARGUMENTS",
+                if generic {
+                    "[int32?]"
+                } else {
+                    ""
+                }
+            )
             .Replace(
-            "PROPERTY_TYPE",
-            if generic {
-                "T"
-            } else {
-                "string"
-            }
-        )
+                "PROPERTY_TYPE",
+                if generic {
+                    "T"
+                } else {
+                    "string"
+                }
+            )
             .Replace(
-            "PROPERTY_VALUE",
-            if generic {
-                "default(T)"
-            } else {
-                "\"value\""
-            }
-        )
+                "PROPERTY_VALUE",
+                if generic {
+                    "default(T)"
+                } else {
+                    "\"value\""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(concrete)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -2997,48 +3003,48 @@ func Run() {
     let result = IFactoryTYPE_ARGUMENTS.MakeMETHOD_ARGUMENTS(1EXTRA_ARGUMENT).ToString()[^1]
 }
 `.Replace(
-            "TYPE_PARAMETERS",
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "METHOD_PARAMETERS",
-            if generic {
-                "[U]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "EXTRA_PARAMETER",
-            if generic {
-                ", method U"
-            } else {
-                ""
-            }
-        ).Replace(
-            "TYPE_ARGUMENTS",
-            if generic {
-                "[int32?]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "METHOD_ARGUMENTS",
-            if generic {
-                "[string]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "EXTRA_ARGUMENT",
-            if generic {
-                ", \"method\""
-            } else {
-                ""
-            }
-        )
+                "TYPE_PARAMETERS",
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "METHOD_PARAMETERS",
+                if generic {
+                    "[U]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "EXTRA_PARAMETER",
+                if generic {
+                    ", method U"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "TYPE_ARGUMENTS",
+                if generic {
+                    "[int32?]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "METHOD_ARGUMENTS",
+                if generic {
+                    "[string]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "EXTRA_ARGUMENT",
+                if generic {
+                    ", \"method\""
+                } else {
+                    ""
+                }
+            )
         let content = LanguageServerTestHelpers.Content(source)
         let compilation = Compilation(content.SyntaxTree)
         Assert.Empty(compilation.GlobalScope.Diagnostics)
@@ -3057,9 +3063,9 @@ func Run() {
         let outerCall = Assert.IsType[BoundImportedInstanceCallExpression](sourceCapture.Initializer)
         let selected = Assert.IsType[BoundCallExpression](outerCall.Receiver)
         let owner = Assert.IsType[InterfaceSymbol](selected.StaticGenericInterfaceOwnerType)
-        let expected = TypeMemberModel.GetMethods(owner, "Make", MemberQuery.Static(MemberKinds.Method)).Single(
-            (method FunctionSymbol) -> object.ReferenceEquals(method.Parameters[0].Type, TypeSymbol.Int32)
-        )
+        let expected = TypeMemberModel
+            .GetMethods(owner, "Make", MemberQuery.Static(MemberKinds.Method))
+            .Single((method FunctionSymbol) -> object.ReferenceEquals(method.Parameters[0].Type, TypeSymbol.Int32))
         Assert.Same(expected, selected.Function)
         if generic {
             Assert.Same(
@@ -3464,19 +3470,19 @@ func Run(h Holder, Items []ELEMENT_TYPE, other Other) {
     let second = h.Items[ARGUMENT].ToString()
 }
 `.Replace(
-            "NATIVE_TYPE",
-            nativeType
-        ).Replace(
-            "ELEMENT_TYPE",
-            elementType
-        ).Replace(
-            "ARGUMENT",
-            if propertyArgument {
-                "other.Values[" + indexText + "]"
-            } else {
-                "Items[" + indexText + "]"
-            }
-        )
+                "NATIVE_TYPE",
+                nativeType
+            ).Replace(
+                "ELEMENT_TYPE",
+                elementType
+            ).Replace(
+                "ARGUMENT",
+                if propertyArgument {
+                    "other.Values[" + indexText + "]"
+                } else {
+                    "Items[" + indexText + "]"
+                }
+            )
         let root = Path.Combine(
             Directory.GetCurrentDirectory(),
             "out",
@@ -3744,9 +3750,9 @@ func Run(c C) int32 {
             text string
         ) TypeSymbol? -> BoundSemantics
             .GetExpressionType(
-            compilation,
-            TokenAt(content, source, text, 0).Parent as GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
-        )
+                compilation,
+                TokenAt(content, source, text, 0).Parent as GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
+            )
 
         private const IssueSource string = `package Repro
 

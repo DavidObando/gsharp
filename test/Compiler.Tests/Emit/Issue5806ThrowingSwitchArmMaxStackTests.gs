@@ -396,7 +396,7 @@ Console.WriteLine(result.ToString())`
         }
 
         private func AssertNoUnreachableStoreOrBranchAfterThrow(
-            instructions[]IlInstruction,
+            instructions []IlInstruction,
             exceptionRegions ImmutableArray[ExceptionRegion]
         ) {
             let handlerOffsets = HashSet[int32]()
@@ -531,7 +531,7 @@ Console.WriteLine(result.ToString())`
             reader MetadataReader,
             method MethodDefinition,
             exceptionRegions ImmutableArray[ExceptionRegion],
-            instructions[]IlInstruction
+            instructions []IlInstruction
         )(MaxStack int32, MinStack int32) {
             let provider = VoidMarkerProvider()
             let methodSig = method.DecodeSignature(provider, nil)
@@ -588,12 +588,12 @@ Console.WriteLine(result.ToString())`
                 }
                 let pop = sig.ParameterTypes.Length +
                     (
-                    if sig.Header.IsInstance {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if sig.Header.IsInstance {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 let push = if sig.ReturnType == 0 {
                     0
                 } else {

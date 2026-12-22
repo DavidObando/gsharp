@@ -538,16 +538,14 @@ public static class C
 `)
         Assert.True(
             diagnostics.Any(
-                (d TranslationDiagnostic) -> d.IsUnsupported && d.Message!!.Contains(
-                    "positional subpattern has no canonical G# form",
-                    StringComparison.Ordinal
-                ) &&
+                (d TranslationDiagnostic) -> d.IsUnsupported &&
+                    d.Message!!.Contains("positional subpattern has no canonical G# form", StringComparison.Ordinal) &&
                     d.Message!!.Contains(reason, StringComparison.Ordinal)
             ),
-            "Expected a loud positional-subpattern diagnostic mentioning '" + reason + "'. Got:\n" + string.Join(
-                Environment.NewLine,
-                diagnostics.Select((d TranslationDiagnostic) -> d.Message)
-            ) +
+            "Expected a loud positional-subpattern diagnostic mentioning '" +
+                reason +
+                "'. Got:\n" +
+                string.Join(Environment.NewLine, diagnostics.Select((d TranslationDiagnostic) -> d.Message)) +
                 `
 
 ` +

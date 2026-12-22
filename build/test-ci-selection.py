@@ -240,6 +240,23 @@ class DiffTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((root / "output").exists())
 
+    def test_plan_output_omits_reasons_so_wide_changes_fit_one_environment_variable(self):
+        paths = [f"src/Core/File{index:05}.gs" for index in range(5000)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "event.json").write_text(json.dumps({
+                "pull_request": {"base": {"sha": "base"}, "head": {"sha": "head"}}}))
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(root / "event.json"),
+                   "GITHUB_OUTPUT": str(root / "output"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+            with patch.dict(os.environ, env), patch.object(ci, "changed_paths", return_value=paths), \
+                    patch("sys.argv", ["ci-selection.py"]):
+                ci.main()
+            output = (root / "output").read_text()
+            self.assertLess(len(output.encode()), 128 * 1024)
+            plan = json.loads(output.removeprefix("plan="))
+            self.assertNotIn("reasons", plan)
+            self.assertIn("`src/Core/File04999.gs`", (root / "summary").read_text())
+
 
 class MatrixAndGraphTests(unittest.TestCase):
     def test_sdk_pack_targets_are_in_the_restore_graph(self):

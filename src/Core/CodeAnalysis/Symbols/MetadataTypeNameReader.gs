@@ -42,7 +42,7 @@ internal shared class MetadataTypeNameReader {
     /// caller must enumerate the assembly through reflection and discard the
     /// collections, whose contents are then incomplete.
     func TryReadNames(
-        image[]uint8,
+        image []uint8,
         defined List[string],
         forwarded List[KeyValuePair[string, string]],
         publicNested Dictionary[string, List[string]]
@@ -53,7 +53,7 @@ internal shared class MetadataTypeNameReader {
     /// malformed metadata (`malformed == true`, such as a cyclic `NestedClass` table) so
     /// callers never fall back to unbounded reflection on malformed metadata.
     func TryReadNames(
-        image[]uint8,
+        image []uint8,
         defined List[string],
         forwarded List[KeyValuePair[string, string]],
         publicNested Dictionary[string, List[string]],
@@ -91,7 +91,7 @@ internal shared class MetadataTypeNameReader {
     /// that reflection escapes directly from metadata (ADR-0209 section 5).
     /// Returns `false` and clears all output collections when the metadata is malformed.
     func TryReadAllNames(
-        image[]uint8,
+        image []uint8,
         defined List[string],
         forwarded List[KeyValuePair[string, string]],
         publicNested Dictionary[string, List[string]]
@@ -421,7 +421,7 @@ internal shared class MetadataTypeNameReader {
         reader MetadataReader,
         handle TypeDefinitionHandle,
         spellEscaped bool,
-        spelledByRow[]string?,
+        spelledByRow []string?,
         ref chain List[(Handle TypeDefinitionHandle, Name string)]?,
         ref visiting HashSet[TypeDefinitionHandle]?
     ) string? {

@@ -176,7 +176,8 @@ namespace Demo
         }
         let source = "namespace Demo { public class Node { } public static class Use { " +
             "public static string Chain(Node p, bool flag) { " +
-            body.ToString() + "object o = a64; return o.ToString() + a64.ToString(); } } }"
+            body.ToString() +
+            "object o = a64; return o.ToString() + a64.ToString(); } } }"
         let translation = Task.Run(() -> Translate(source).Printed)
         Assert.True(translation.Wait(TimeSpan.FromMinutes(2)), "The translation of a 64-link chain must finish.")
         Assert.Contains("let o object = a64\n", translation.Result)
@@ -489,7 +490,8 @@ namespace Demo
                     entryPath
                 )
                 Assert.True(
-                    compileExit == 0 && !compileOutput.Contains("error", StringComparison.OrdinalIgnoreCase) &&
+                    compileExit == 0 &&
+                        !compileOutput.Contains("error", StringComparison.OrdinalIgnoreCase) &&
                         !compileOutput.Contains("warning", StringComparison.OrdinalIgnoreCase),
                     "gsc must compile the translated snippet with no errors or warnings. Output:\n" + compileOutput + `
 

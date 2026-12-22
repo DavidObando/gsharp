@@ -250,9 +250,8 @@ namespace Demo
         private func AssertNoUnsupported(context TranslationContext, printed string) {
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                    "1723"
-                )
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                    d.Message!!.Contains("1723")
             )
             let roundTrip RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
             Assert.True(

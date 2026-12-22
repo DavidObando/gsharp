@@ -76,10 +76,9 @@ namespace Oahu.BooksDatabase
         let app = Assert.Single(result.Apps)
         Assert.True(
             app.Succeeded,
-            app.AppId + " should compile. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            app.AppId +
+                " should compile. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
         let output = ReadOutput(outputRoot, result.RunId, "corpus/Oahu.Core")
         Assert.Contains("Oahu.Aux.Extensions.JsonExtensions.Options", output, StringComparison.Ordinal)
@@ -109,10 +108,9 @@ namespace Oahu.BooksDatabase
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                app.AppId + " should compile. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                app.AppId +
+                    " should compile. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         let appOutput = ReadOutput(outputRoot, result.RunId, "test/App")

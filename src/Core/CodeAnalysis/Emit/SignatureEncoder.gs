@@ -137,7 +137,8 @@ internal class SignatureEncoder {
         // signature as `T`). For value types it lowers to `Nullable<T>`.
         if type is NullableTypeSymbol nullable {
             let inner = nullable.UnderlyingType
-            if inner is ImportedTypeSymbol symbolicValueType && symbolicValueType.OpenDefinition.IsValueTypeSafe() &&
+            if inner is ImportedTypeSymbol symbolicValueType &&
+                symbolicValueType.OpenDefinition.IsValueTypeSafe() &&
                 !symbolicValueType.TypeArguments.IsDefaultOrEmpty {
                 let nullableOpen = typeof(System.Nullable[_])
                 let genericNullable = encoder.GenericInstantiation(
@@ -302,9 +303,8 @@ internal class SignatureEncoder {
                     current = annotatedPrefix.BaseType
                     continue
                 }
-                if current is NullableTypeSymbol nullablePrefix && !ReflectionMetadataEmitter.IsValueTypeSymbol(
-                    nullablePrefix.UnderlyingType
-                ) {
+                if current is NullableTypeSymbol nullablePrefix &&
+                    !ReflectionMetadataEmitter.IsValueTypeSymbol(nullablePrefix.UnderlyingType) {
                     current = nullablePrefix.UnderlyingType
                     continue
                 }
@@ -358,9 +358,8 @@ internal class SignatureEncoder {
             if MetadataSymbolEmitter.ContainsLegacyImportedType(modifiedMd.Unmodified) {
                 this.EncodeTypeSymbol(encoder, modifiedMd.Unmodified)
             } else {
-                let ownerSet = modifiedMd.OwnerImageSet ?? MetadataSymbolEmitter.TryGetOwnerImageSet(
-                    modifiedMd.Unmodified
-                )
+                let ownerSet = modifiedMd.OwnerImageSet ??
+                    MetadataSymbolEmitter.TryGetOwnerImageSet(modifiedMd.Unmodified)
                 this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, modifiedMd, applyRemaps: true)
             }
             return
@@ -573,9 +572,8 @@ internal class SignatureEncoder {
                 let elementClr = MethodBodyEmitter.ResolveChannelElementClrType(chType.ElementType)
                 this.EncodeClrType(encoder, channelOpen.MakeGenericType(elementClr))
             }
-        } else if type is TupleTypeSymbol tupleWithNullClr && !MetadataTypeSymbolQueries.HasLegacyClrType(
-            tupleWithNullClr
-        ) {
+        } else if type is TupleTypeSymbol tupleWithNullClr &&
+            !MetadataTypeSymbolQueries.HasLegacyClrType(tupleWithNullClr) {
             // Issues #649/#2750: encode symbolic tuples recursively so arity
             // 8+ uses ValueTuple<T1,...,T7,TRest> without erasing elements.
             this.EncodeTupleType(encoder, tupleWithNullClr.ElementTypes, 0, tupleWithNullClr.Arity)
@@ -1110,12 +1108,12 @@ internal class SignatureEncoder {
         let args = [
             arity +
                 (
-                if isVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if isVoid {
+                        0
+                    } else {
+                        1
+                    }
+                )
         ]Type
         for var i = 0; i < arity; i++ {
             args[i] = this.ResolveDelegateArgClrType(fnType.ParameterTypes[i])
@@ -1158,9 +1156,8 @@ internal class SignatureEncoder {
             case imported is ImportedTypeSymbol: this.ResolveImportedDelegateArgClrType(imported)
             case slice is SliceTypeSymbol: this.ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
             case array is ArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(array.ElementType)?.MakeArrayType()
-            case rectangular is RectangularArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
-                rectangular.ElementType
-            )
+            case rectangular is RectangularArrayTypeSymbol: this
+                .ResolveEffectiveDelegateArgClrType(rectangular.ElementType)
                 ?.MakeArrayType(rectangular.Rank)
             case fn is FunctionTypeSymbol when MetadataTypeSymbolQueries.HasLegacyClrType(fn):
             this.ResolveDelegateClrType(fn)
@@ -1210,11 +1207,8 @@ internal class SignatureEncoder {
             return this.ResolveEffectiveDelegateArgClrType(underlying)
         }
         let underlyingClr = this.ResolveEffectiveDelegateArgClrType(underlying)
-        if underlyingClr != nil && NullableLifting.TryConstructNullable(
-            this.emitCtx.References,
-            underlyingClr,
-            out var nullableClr
-        ) {
+        if underlyingClr != nil &&
+            NullableLifting.TryConstructNullable(this.emitCtx.References, underlyingClr, out var nullableClr) {
             return nullableClr
         }
         return NullableLifting.GetEffectiveClrType(nullable)
@@ -1243,12 +1237,12 @@ internal class SignatureEncoder {
         let openHandle = this.outer.memberRefs.GetTypeReference(openDef)
         let typeArgCount = arity +
             (
-            if isVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if isVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         let gi = encoder.GenericInstantiation(openHandle, typeArgCount, isValueType: openDef.IsValueTypeSafe())
         for var i = 0; i < arity; i++ {
             this.EncodeTypeSymbol(gi.AddArgument(), fnType.ParameterTypes[i])
@@ -1393,11 +1387,12 @@ internal class SignatureEncoder {
             let openDef = hostType.GetGenericTypeDefinition()
             let openRef = if this.emitCtx.References.OwnsType(openDef) {
                 openDef
-            } else if openDef.FullName != nil && this.emitCtx.TryResolveType(
-                openDef.FullName!!,
-                requireExternalVisibility: false,
-                out var resolvedOpen
-            ) {
+            } else if openDef.FullName != nil &&
+                this.emitCtx.TryResolveType(
+                    openDef.FullName!!,
+                    requireExternalVisibility: false,
+                    out var resolvedOpen
+                ) {
                 resolvedOpen
             } else {
                 default(Type?)

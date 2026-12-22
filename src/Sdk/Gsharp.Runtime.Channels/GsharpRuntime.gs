@@ -68,12 +68,8 @@ shared class GsharpRuntime {
 
     private func ReadDuration(variable string, fallback TimeSpan) TimeSpan {
         let raw = Environment.GetEnvironmentVariable(variable)
-        if string.IsNullOrWhiteSpace(raw) || !float64.TryParse(
-            raw,
-            NumberStyles.Float,
-            CultureInfo.InvariantCulture,
-            out var milliseconds
-        ) ||
+        if string.IsNullOrWhiteSpace(raw) ||
+            !float64.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var milliseconds) ||
             milliseconds < float64(0.0) {
             return fallback
         }

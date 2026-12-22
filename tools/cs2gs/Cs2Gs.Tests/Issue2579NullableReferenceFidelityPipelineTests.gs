@@ -122,10 +122,8 @@ class Issue2579NullableReferenceFidelityPipelineTests {
         Assert.Contains("$$map[key!!]", emitted, StringComparison.Ordinal)
         Assert.True(
             app.Succeeded,
-            "Expected nullable-enabled warning boundaries to compile via gsc. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected nullable-enabled warning boundaries to compile via gsc. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

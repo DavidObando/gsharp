@@ -138,7 +138,7 @@ struct Holder[T] {
 
 Holder[string]{}.Take()`
 
-        private let ExpectedDiagnostics[]string = []string{
+        private let ExpectedDiagnostics []string = []string{
             "Cannot convert type 'glib.Outer[T].Color?' to 'glib.Outer[T].Color'. An explicit conversion exists (are you missing a cast?)",
             "Cannot convert type 'glib.Outer[T].Color' to 'int32'. An explicit conversion exists (are you missing a cast?)"
         }
@@ -296,7 +296,7 @@ stderr:
             return Normalize(result.StandardOutput)
         }
 
-        private func ExtractDiagnosticMessages(output string)[]string -> Regex
+        private func ExtractDiagnosticMessages(output string) []string -> Regex
             .Matches(output, "error GS0156: (?<message>[^\\r\\n]+)")
             .Select((match Match) -> match.Groups["message"].Value)
             .ToArray()

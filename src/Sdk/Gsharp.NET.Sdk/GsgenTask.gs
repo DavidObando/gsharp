@@ -37,9 +37,9 @@ open class GsgenTask : Task, ICancelableTask {
     prop GsgenToolFullPath string?
 
     /// Gets or sets the Compile item group (the user's .gs sources).
-    private var _compile[]?ITaskItem = Array.Empty[ITaskItem]()
+    private var _compile []?ITaskItem = Array.Empty[ITaskItem]()
 
-    prop Compile[]?ITaskItem {
+    prop Compile []?ITaskItem {
         get {
             return _compile
         }
@@ -55,9 +55,9 @@ open class GsgenTask : Task, ICancelableTask {
     /// than hand-written G#. gsgen translates these directly to G# — no stub
     /// projection or generator run — and folds the result into `@(Compile)`
     /// the same way as generator output.
-    private var _foreignCompile[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _foreignCompile []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop ForeignCompile[]ITaskItem {
+    prop ForeignCompile []ITaskItem {
         get {
             return _foreignCompile
         }
@@ -67,9 +67,9 @@ open class GsgenTask : Task, ICancelableTask {
     }
 
     /// Gets or sets the resolved metadata references (forwarded via /r:).
-    private var _references[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _references []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop References[]ITaskItem {
+    prop References []ITaskItem {
         get {
             return _references
         }
@@ -79,9 +79,9 @@ open class GsgenTask : Task, ICancelableTask {
     }
 
     /// Gets or sets the analyzer/generator assembly paths (forwarded via /analyzer:).
-    private var _analyzers[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _analyzers []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop Analyzers[]ITaskItem {
+    prop Analyzers []ITaskItem {
         get {
             return _analyzers
         }
@@ -95,9 +95,9 @@ open class GsgenTask : Task, ICancelableTask {
     /// `TargetPath` and `ManifestResourceName` metadata (when present)
     /// are appended as `;key=value` pairs so a file/options-driven generator
     /// (e.g. Avalonia's XAML name generator) recognizes them.
-    private var _additionalFiles[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _additionalFiles []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop AdditionalFiles[]ITaskItem {
+    prop AdditionalFiles []ITaskItem {
         get {
             return _additionalFiles
         }
@@ -109,9 +109,9 @@ open class GsgenTask : Task, ICancelableTask {
     /// Gets or sets the project-wide generator options (issue #2223) forwarded
     /// via /globaloption: as `build_property.*`. Each item's ItemSpec is the
     /// option name and its `Value` metadata the option value.
-    private var _globalOptions[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _globalOptions []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop GlobalOptions[]ITaskItem {
+    prop GlobalOptions []ITaskItem {
         get {
             return _globalOptions
         }
@@ -168,9 +168,9 @@ open class GsgenTask : Task, ICancelableTask {
         let outputDir = (this.OutputDir ?? string.Empty)
         let manifestPath = (this.ManifestPath ?? string.Empty)
         let responseFilePath = (this.ResponseFilePath ?? string.Empty)
-        if string.IsNullOrEmpty(gsgenToolFullPath) || string.IsNullOrEmpty(outputDir) || string.IsNullOrEmpty(
-            manifestPath
-        ) ||
+        if string.IsNullOrEmpty(gsgenToolFullPath) ||
+            string.IsNullOrEmpty(outputDir) ||
+            string.IsNullOrEmpty(manifestPath) ||
             string.IsNullOrEmpty(responseFilePath) {
             this.Log.LogError("GsgenTask requires GsgenToolFullPath, OutputDir, ManifestPath, and ResponseFilePath.")
             return false
@@ -227,10 +227,8 @@ open class GsgenTask : Task, ICancelableTask {
             }
             let full = Path.GetFullPath(path)
             let destination = Path.Combine(outputDir, Path.GetFileName(full))
-            if !comparer.Equals(Path.GetDirectoryName(full), stagingDirectory) || !full.EndsWith(
-                ".g.gs",
-                StringComparison.Ordinal
-            ) ||
+            if !comparer.Equals(Path.GetDirectoryName(full), stagingDirectory) ||
+                !full.EndsWith(".g.gs", StringComparison.Ordinal) ||
                 !keep.Add(Path.GetFullPath(destination)) {
                 throw IOException("Invalid generated-file entry in staged manifest: '$path'.")
             }
@@ -240,11 +238,8 @@ open class GsgenTask : Task, ICancelableTask {
         for var index = 0; index < staged.Count; index++ {
             let content = File.ReadAllText(staged[index])
             let destination = written[index]
-            if !File.Exists(destination) || !string.Equals(
-                File.ReadAllText(destination),
-                content,
-                StringComparison.Ordinal
-            ) {
+            if !File.Exists(destination) ||
+                !string.Equals(File.ReadAllText(destination), content, StringComparison.Ordinal) {
                 File.WriteAllText(destination, content)
             }
         }
@@ -268,7 +263,7 @@ open class GsgenTask : Task, ICancelableTask {
     }
 
     private func RunGenerator(
-        compile[]ITaskItem,
+        compile []ITaskItem,
         gsgenToolFullPath string,
         outputDir string,
         manifestPath string,

@@ -82,10 +82,8 @@ public static class Program
         Assert.DoesNotContain("base!!", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected imported base call to compile and preserve runtime behavior. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected imported base call to compile and preserve runtime behavior. Stages: " +
+                string.Join("; ", appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

@@ -1137,7 +1137,7 @@ namespace Demo
         // (which may have recorded imports/aliases) before the post-pass
         // removed it. The definition file must still come out exactly as it
         // does with pairs disabled (the pre-ADR-0192 output).
-        let files[](FileName string, Source string) = [](FileName string, Source string){
+        let files [](FileName string, Source string) = [](FileName string, Source string){
             ("Decl.cs", TimerDefinitionWithQualifiedSibling),
             ("Impl.cs", TimerImplementation)
         }
@@ -1202,7 +1202,7 @@ namespace Demo
         // System.Timers.Timer sibling), so M's parts spell differently and M
         // is demoted; K's parts agree and K stays a pair. Re-translating the
         // units for M must neither lose K nor leave M's alias behind.
-        let files[](FileName string, Source string) = [](FileName string, Source string){("Decl.cs", `
+        let files [](FileName string, Source string) = [](FileName string, Source string){("Decl.cs", `
 using System.Threading;
 
 namespace Demo
@@ -1352,11 +1352,11 @@ namespace Demo
             let documents = project
                 .Documents
                 .Where(
-                (document LoadedDocument) -> (
-                    retainedFilePaths == nil || retainedFilePaths.Contains(document.FilePath)
-                ) &&
-                    !GeneratedSourceDetection.IsUnderBuildOutputDirectory(document.FilePath, projectDirectory)
-            )
+                    (document LoadedDocument) -> (
+                        retainedFilePaths == nil || retainedFilePaths.Contains(document.FilePath)
+                    ) &&
+                        !GeneratedSourceDetection.IsUnderBuildOutputDirectory(document.FilePath, projectDirectory)
+                )
                 .ToList()
             // One translator for the whole project, as TranslateStage uses, and
             // the same translate/reconcile/re-translate loop.
@@ -1389,7 +1389,8 @@ namespace Demo
             let declaringStart = declaringFile.IndexOf(marker, StringComparison.Ordinal)
             Assert.True(declaringStart >= 0, declaringFile)
             let lineStart = declaringFile.LastIndexOf('\n', declaringStart) + 1
-            let header = declaringFile.Substring(lineStart, declaringFile.IndexOf(';', declaringStart) - lineStart)
+            let header = declaringFile
+                .Substring(lineStart, declaringFile.IndexOf(';', declaringStart) - lineStart)
                 .Trim()
             Assert.Contains(header + " {", implementingFile)
         }

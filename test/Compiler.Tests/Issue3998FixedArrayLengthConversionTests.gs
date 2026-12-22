@@ -126,7 +126,7 @@ open class Issue3998FixedArrayLengthConversionTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func ALegitimateArrayConversion_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateArrayConversion_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3998_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -150,7 +150,7 @@ open class Issue3998FixedArrayLengthConversionTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("InteropCases")
-    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines[]string) {
+    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3998_interop_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -752,16 +752,15 @@ func main2() {
 main2()`, []string{"3", "3"}}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",
@@ -775,10 +774,11 @@ main2()`, []string{"3", "3"}}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

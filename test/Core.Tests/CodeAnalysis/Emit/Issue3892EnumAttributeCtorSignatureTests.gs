@@ -254,26 +254,23 @@ class Tagged {
             .GetCustomAttributes()
             .Select(md.GetCustomAttribute)
             .Single(
-            (a CustomAttribute) -> {
-                if a.Constructor.Kind != HandleKind.MemberReference {
-                    return false
+                (a CustomAttribute) -> {
+                    if a.Constructor.Kind != HandleKind.MemberReference {
+                        return false
+                    }
+                    let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
+                    return cr.Parent.Kind == HandleKind.TypeReference &&
+                        md.GetString(md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name) == attributeTypeName
                 }
-                let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                    md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
-                ) == attributeTypeName
-            }
-        )
+            )
 
         private func EmitOrThrow(compilation Compilation) MemoryStream {
             let peStream = MemoryStream()
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             return peStream

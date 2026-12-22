@@ -116,10 +116,10 @@ open class Issue5144MetadataTypeSymbolTests {
                 .Immutable
                 .ImmutableArray
                 .Create(
-                ReferenceImage(runtime.Image, runtime.Path, true),
-                ReferenceImage(File.ReadAllBytes(coreLibPath), coreLibPath, true),
-                ReferenceImage(File.ReadAllBytes(uriPath), uriPath, true)
-            )
+                    ReferenceImage(runtime.Image, runtime.Path, true),
+                    ReferenceImage(File.ReadAllBytes(coreLibPath), coreLibPath, true),
+                    ReferenceImage(File.ReadAllBytes(uriPath), uriPath, true)
+                )
         )
         // The precondition: the reference assembly defines the name itself, so it is the table entry.
         Assert.Contains("System.ValueType", runtime.DefinedNames)
@@ -277,10 +277,10 @@ open class Issue5144MetadataTypeSymbolTests {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            System.Reflection.Metadata.BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                System.Reflection.Metadata.BlobBuilder()
+            )
             .Serialize(image)
         let set = ReferenceImageSet(
             System.Collections.Immutable.ImmutableArray.Create(ReferenceImage(image.ToArray(), nil, true))
@@ -336,10 +336,9 @@ open class Issue5144MetadataTypeSymbolTests {
             let packs = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")
             var best string? = nil
             for version in Directory.GetDirectories(packs).OrderBy((d string) -> d, StringComparer.Ordinal) {
-                for tfm in Directory.GetDirectories(Path.Combine(version, "ref")).OrderBy(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for tfm in Directory
+                    .GetDirectories(Path.Combine(version, "ref"))
+                    .OrderBy((d string) -> d, StringComparer.Ordinal) {
                     let candidate = Path.Combine(tfm, fileName)
                     if File.Exists(candidate) {
                         best = candidate
@@ -355,7 +354,7 @@ open class Issue5144MetadataTypeSymbolTests {
             return module.GetTypeSymbol(handle)
         }
 
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

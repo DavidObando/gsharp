@@ -28,10 +28,8 @@ open class Issue2546ImplicitUsingsTests {
         let project = await CSharpProjectLoader.LoadProjectAsync(projectPath)
         Assert.True(
             project.BoundWithoutErrors,
-            "Fixture should bind through its SDK-generated global usings: " + string.Join(
-                Environment.NewLine,
-                project.ErrorDiagnostics
-            )
+            "Fixture should bind through its SDK-generated global usings: " +
+                string.Join(Environment.NewLine, project.ErrorDiagnostics)
         )
         Assert.Contains(
             project.Compilation.SyntaxTrees,

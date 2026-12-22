@@ -73,10 +73,8 @@ public static class Repro
         Assert.Contains("LicenseResponse.Deserialize(response)", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected default --via-sdk/gsc compilation to bind inherited generic statics. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected default --via-sdk/gsc compilation to bind inherited generic statics. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

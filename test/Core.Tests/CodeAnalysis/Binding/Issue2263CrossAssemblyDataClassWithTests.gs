@@ -94,10 +94,9 @@ func Main() {
         let result = consumer.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Geometry.Runner")
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         let output = LoadInvokeCaptureStdout(peStream, libraryPath, "Issue2263-Runner")
-        let lines = output.ReplaceLineEndings(Environment.NewLine).Split(
-            Environment.NewLine,
-            StringSplitOptions.RemoveEmptyEntries
-        )
+        let lines = output
+            .ReplaceLineEndings(Environment.NewLine)
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         Assert.Equal([]string{"1", "2", "99", "2", "5", "9", "0"}, lines)
     }
 
@@ -177,10 +176,8 @@ func Main() {
         Assert.Equal(
             3,
             unguardedResult.Diagnostics.Count(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" && d.Message.Contains(
-                    "Length",
-                    StringComparison.Ordinal
-                )
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" &&
+                    d.Message.Contains("Length", StringComparison.Ordinal)
             )
         )
     }

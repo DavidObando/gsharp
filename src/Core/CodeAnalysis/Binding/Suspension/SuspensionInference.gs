@@ -81,10 +81,10 @@ internal shared class SuspensionInference {
         while changed {
             changed = false
             for function in ordered {
-                if function.IsSuspending || function.IsAsync || rejected.Contains(function) || object.ReferenceEquals(
-                    function,
-                    entryPoint
-                ) ||
+                if function.IsSuspending ||
+                    function.IsAsync ||
+                    rejected.Contains(function) ||
+                    object.ReferenceEquals(function, entryPoint) ||
                     IsBoundary(function, bodies[function]) {
                     continue
                 }
@@ -156,14 +156,14 @@ internal shared class SuspensionInference {
                     .FirstOrDefault((constructor ConstructorSymbol) -> constructor.IsSynthesizedFromPrimaryConstructor)
                     ?.Function ??
                     FunctionSymbol(
-                    ".ctor",
-                    type.PrimaryConstructorParameters,
-                    TypeSymbol.Void,
-                    declaration: nil,
-                    $package: nil,
-                    Accessibility.Public,
-                    receiverType: type
-                ){IsExpressionInitializer = true}
+                        ".ctor",
+                        type.PrimaryConstructorParameters,
+                        TypeSymbol.Void,
+                        declaration: nil,
+                        $package: nil,
+                        Accessibility.Public,
+                        receiverType: type
+                    ){IsExpressionInitializer = true}
                 primaryConstructor.AdoptDeclaredContextParameter(runtime.ContextType)
                 type.SetBaseConstructorInitializer(
                     RewriteBaseInitializer(
@@ -335,15 +335,16 @@ internal shared class SuspensionInference {
         }
         container.AdoptDeclaredContextParameter(runtime.ContextType)
         let builder = initializers.ToBuilder()
-        for (field, initializer) in initializers.OrderBy(
-            (pair KeyValuePair[FieldSymbol, BoundExpression]) -> pair
-                .Key
-                .DeclaringSyntaxNodes
-                .FirstOrDefault()
-                ?.Span
-                .Start ??
-                int32.MaxValue
-        )
+        for (field, initializer) in initializers
+            .OrderBy(
+                (pair KeyValuePair[FieldSymbol, BoundExpression]) -> pair
+                    .Key
+                    .DeclaringSyntaxNodes
+                    .FirstOrDefault()
+                    ?.Span
+                    .Start ??
+                    int32.MaxValue
+            )
             .ThenBy((pair KeyValuePair[FieldSymbol, BoundExpression]) -> pair.Key.Name, StringComparer.Ordinal) {
             builder[field] = SuspendingCallRewriter.RewriteInitializer(
                 initializer,
@@ -377,11 +378,11 @@ internal shared class SuspensionInference {
             return true
         }
         let name = function.Name
-        if name == ".ctor" || name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith(
-            "set_",
-            StringComparison.Ordinal
-        ) ||
-            name.StartsWith("op_", StringComparison.Ordinal) || name.StartsWith("add_", StringComparison.Ordinal) ||
+        if name == ".ctor" ||
+            name.StartsWith("get_", StringComparison.Ordinal) ||
+            name.StartsWith("set_", StringComparison.Ordinal) ||
+            name.StartsWith("op_", StringComparison.Ordinal) ||
+            name.StartsWith("add_", StringComparison.Ordinal) ||
             name.StartsWith("remove_", StringComparison.Ordinal) {
             return true
         }
@@ -419,15 +420,16 @@ internal shared class SuspensionInference {
             $package: nil,
             Accessibility.Private
         ){IsStatic = true, IsStaticInitializer = true, StaticOwnerType = owner, LexicalEnclosingType = owner}
-        return SuspendingCallRewriter.Rewrite(
-            BoundBlockStatement(nil, statements),
-            container,
-            containerIsRoot: false,
-            newlySuspending,
-            runtime,
-            diagnostics,
-            createMethodGroupAdapter
-        )
+        return SuspendingCallRewriter
+            .Rewrite(
+                BoundBlockStatement(nil, statements),
+                container,
+                containerIsRoot: false,
+                newlySuspending,
+                runtime,
+                diagnostics,
+                createMethodGroupAdapter
+            )
             .Statements
     }
 

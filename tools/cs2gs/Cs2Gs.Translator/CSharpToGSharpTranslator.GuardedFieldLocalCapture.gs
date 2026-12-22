@@ -75,24 +75,23 @@ partial class CSharpToGSharpTranslator {
             if regions.Count == 0 {
                 return
             }
-            let scope_ = this.state.CurrentBodyScope ?? ifStatement.Ancestors().FirstOrDefault(
-                (node Microsoft.CodeAnalysis.SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
-                    node is AccessorDeclarationSyntax ||
-                    node is LocalFunctionStatementSyntax ||
-                    node is AnonymousFunctionExpressionSyntax
-            ) ??
+            let scope_ = this.state.CurrentBodyScope ??
+                ifStatement
+                    .Ancestors()
+                    .FirstOrDefault(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                            node is AccessorDeclarationSyntax ||
+                            node is LocalFunctionStatementSyntax ||
+                            node is AnonymousFunctionExpressionSyntax
+                    ) ??
                 ifStatement.SyntaxTree.GetRoot()
             for symbol in provenNonNull {
                 // A redundant later guard on the SAME (still-unwritten) field
                 // needs no second capture: the earlier capture's
                 // AddFollowingStatements region already reached everything
                 // after THIS guard too.
-                if activeCaptures.TryGetValue(symbol, out var existingGuard) && !this.SymbolIsWrittenBetween(
-                    symbol,
-                    existingGuard,
-                    ifStatement,
-                    scope_
-                ) {
+                if activeCaptures.TryGetValue(symbol, out var existingGuard) &&
+                    !this.SymbolIsWrittenBetween(symbol, existingGuard, ifStatement, scope_) {
                     continue
                 }
                 if !this.TryDeriveCaptureLocalName(symbol, ifStatement, capturedNamesInScope, out var capturedName) {
@@ -237,7 +236,8 @@ partial class CSharpToGSharpTranslator {
             for identifier in condition.DescendantNodesAndSelf().OfType[IdentifierNameSyntax]() {
                 let symbol ISymbol? = this.context.GetSymbolInfo(identifier).Symbol
                 if (symbol is IFieldSymbol || symbol is IPropertySymbol) &&
-                    this.TryGetEmittedNullableFieldOrPropertySymbol(symbol) && seen.Add(symbol!!) {
+                    this.TryGetEmittedNullableFieldOrPropertySymbol(symbol) &&
+                    seen.Add(symbol!!) {
                     results.Add(symbol!!)
                 }
             }
@@ -283,9 +283,8 @@ partial class CSharpToGSharpTranslator {
             if !(declared != nil && declared.IsReferenceType == true) {
                 return false
             }
-            return NullabilityImportAdapter.IsDeclaredNullable(declared) || this.ShouldPromoteToNullableReference(
-                symbol
-            )
+            return NullabilityImportAdapter.IsDeclaredNullable(declared) ||
+                this.ShouldPromoteToNullableReference(symbol)
         }
 
         // True when `condition == true` proves `symbol` is null via a
@@ -304,13 +303,12 @@ partial class CSharpToGSharpTranslator {
             if this.IsSafeNullCheckOf(condition, symbol) {
                 return true
             }
-            return condition is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax binary && binary.IsKind(
-                Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression
-            ) &&
+            return condition is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax binary &&
+                binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression) &&
                 (
-                this.ConditionImpliesNullOnTrueViaOrChain(binary.Left, symbol) ||
-                    this.ConditionImpliesNullOnTrueViaOrChain(binary.Right, symbol)
-            )
+                    this.ConditionImpliesNullOnTrueViaOrChain(binary.Left, symbol) ||
+                        this.ConditionImpliesNullOnTrueViaOrChain(binary.Right, symbol)
+                )
         }
 
         // Issue #4262 follow-up: a RECEIVER-SAFE sibling of
@@ -386,19 +384,16 @@ partial class CSharpToGSharpTranslator {
                     ](memberAccess)
                     case identifier is IdentifierNameSyntax when identifier.Parent is not MemberAccessExpressionSyntax parentAccess ||
                         parentAccess.Name != identifier: cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
-                        identifier
-                    )
+                            identifier
+                        )
                     default: nil
                 }
-                if candidate == nil || !this.BindsToGuardSymbol(candidate, symbol) ||
+                if candidate == nil ||
+                    !this.BindsToGuardSymbol(candidate, symbol) ||
                     IsGuardCaptureWritePosition(candidate) ||
                     IsNameofArgument(candidate) ||
-                    this.SymbolIsWrittenBetween(symbol, $guard, candidate, $scope) || this.HasLoopCarriedWrite(
-                    candidate,
-                    symbol,
-                    $scope,
-                    $guard
-                ) {
+                    this.SymbolIsWrittenBetween(symbol, $guard, candidate, $scope) ||
+                    this.HasLoopCarriedWrite(candidate, symbol, $scope, $guard) {
                     continue
                 }
                 eligible.Add(candidate)
@@ -406,9 +401,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
-            private func LowercaseFirstLetter(name string) string -> if string.IsNullOrEmpty(name) || char.IsLower(
-                name[0]
-            ) {
+            private func LowercaseFirstLetter(name string) string -> if string.IsNullOrEmpty(name) ||
+                char.IsLower(name[0]) {
                 name
             } else {
                 char.ToLowerInvariant(name[0]) + name.Substring(1)
@@ -473,21 +467,19 @@ partial class CSharpToGSharpTranslator {
                     .AssignmentExpressionSyntax when assignment.Left == candidate: true
                 case prefix is PrefixUnaryExpressionSyntax when prefix.Operand == candidate &&
                     (
-                    prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) || prefix.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression
-                    )
-                ): true
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
+                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression)
+                    ): true
                 case postfix is PostfixUnaryExpressionSyntax when postfix.Operand == candidate &&
                     (
-                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) || postfix.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression
-                    )
-                ): true
+                        postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
+                            postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression)
+                    ): true
                 case argument is ArgumentSyntax when argument.Expression == candidate &&
                     (
-                    argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
-                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
-                ): true
+                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
+                            argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
+                    ): true
                 default: false
             }
 

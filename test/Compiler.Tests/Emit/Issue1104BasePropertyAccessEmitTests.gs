@@ -218,7 +218,7 @@ open class Deriv() : Base {
             let method = reader.GetMethodDefinition(derivGetter!!)
             Assert.True(method.RelativeVirtualAddress != 0, "Deriv::get_RenderSize must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // ECMA-335 opcodes: `call` = 0x28; `callvirt` = 0x6F. The override
             // getter body's only call is the base property read, which MUST be a
@@ -282,7 +282,7 @@ open class Deriv() : Base {
             let method = reader.GetMethodDefinition(derivGetter!!)
             Assert.True(method.RelativeVirtualAddress != 0, "Deriv::get_RenderSize must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // ECMA-335 opcodes: `call` = 0x28; `callvirt` = 0x6F. The override
             // getter body's only call is the bracketed base property read, which

@@ -108,7 +108,7 @@ class NullValue {}`
     }
 
     shared {
-        private func Compile(fixture CSharpFixture, source string)[]uint8 {
+        private func Compile(fixture CSharpFixture, source string) []uint8 {
             let sourcePath = Path.Combine(fixture.DirectoryPath, "PermissionCarrier.gs")
             let outputPath = Path.Combine(fixture.DirectoryPath, "Subject.dll")
             File.WriteAllText(sourcePath, source)

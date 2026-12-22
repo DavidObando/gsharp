@@ -508,7 +508,7 @@ public sealed class AmbiguousIndexer
             return (process.ExitCode, stdout + stderr)
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()

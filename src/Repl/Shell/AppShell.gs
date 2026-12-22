@@ -194,7 +194,7 @@ class AppShell : IAppShellNavigator {
         // theme's canvas color; otherwise they fall through to the terminal's own
         // background (usually black), clashing with the themed body underneath.
         let canvas = Tokens.Canvas
-        let Chrome = func (line IRenderable) IRenderable {
+        let Chrome = func(line IRenderable) IRenderable {
             return Backdrop(line, canvas, padLeft: 0, padRight: 0)
         }
         // Render the body first: it pumps any pending evaluation to completion (see

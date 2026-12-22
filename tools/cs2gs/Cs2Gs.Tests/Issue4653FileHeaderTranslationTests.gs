@@ -338,11 +338,9 @@ package ` + packages[unitIndex] + "\n", printed, StringComparison.Ordinal)
 
         private func Occurrences(text string, value string) int32 {
             var count = 0
-            for var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(
-                value,
-                at + value.Length,
-                StringComparison.Ordinal
-            ) {
+            for var at = text.IndexOf(value, StringComparison.Ordinal);
+                at >= 0;
+                at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

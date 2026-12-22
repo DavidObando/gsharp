@@ -410,7 +410,7 @@ internal sealed class GlobalScopeTreeIndex {
         internal func Build(globalScope BoundGlobalScope) GlobalScopeTreeIndex {
             using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
             let builders = Dictionary[SyntaxTree, BucketBuilder](ReferenceEqualityComparer.Instance)
-            let getBucket = func (tree SyntaxTree) BucketBuilder {
+            let getBucket = func(tree SyntaxTree) BucketBuilder {
                 if !builders.TryGetValue(tree, out var bucket) {
                     bucket = BucketBuilder()
                     builders.Add(tree, bucket)
@@ -638,7 +638,7 @@ internal sealed class GlobalScopeTreeIndex {
                         partialInterfacesByPartKey[key] = ifaceSym
                     }
                 }
-                let indexIfaceMethods = func (methods ImmutableArray[FunctionSymbol]) {
+                let indexIfaceMethods = func(methods ImmutableArray[FunctionSymbol]) {
                     if methods.IsDefaultOrEmpty {
                         return
                     }

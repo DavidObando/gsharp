@@ -21,7 +21,7 @@ internal interface IDocBlockCompiler {
     }
 
     /// RuntimeReferences are the G# runtime assemblies that every build references.
-    prop RuntimeReferences[]string {
+    prop RuntimeReferences []string {
         get;
     }
 
@@ -31,7 +31,7 @@ internal interface IDocBlockCompiler {
     }
 
     /// Run runs `gsc` with the arguments and returns its exit code and its whole output.
-    func Run(arguments[]string)(ExitCode int32, Output string);
+    func Run(arguments []string)(ExitCode int32, Output string);
 }
 
 /// DocBlockCompilers chooses the compiler for the documentation version under test
@@ -50,11 +50,11 @@ internal shared class DocBlockCompilers {
 internal class InTreeDocCompiler : IDocBlockCompiler {
     prop ToolsDirectory string -> Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Gsharp.Extensions"))
 
-    prop RuntimeReferences[]string -> []string{Path.Combine(ToolsDirectory, "Gsharp.Extensions.dll")}
+    prop RuntimeReferences []string -> []string{Path.Combine(ToolsDirectory, "Gsharp.Extensions.dll")}
 
     prop CoreAssembly string -> Assembly.Load("GSharp.Core").Location
 
-    func Run(arguments[]string)(ExitCode int32, Output string) {
+    func Run(arguments []string)(ExitCode int32, Output string) {
         Assert.True(
             File.Exists(RuntimeReferences[0]),
             "Expected checkout-built Gsharp.Extensions.dll at '${RuntimeReferences[0]}'."
@@ -82,7 +82,7 @@ internal class InTreeDocCompiler : IDocBlockCompiler {
 internal class ReleasedSdkDocCompiler(SdkDirectory string) : IDocBlockCompiler {
     prop ToolsDirectory string -> Path.Combine(SdkDirectory, "tools")
 
-    prop RuntimeReferences[]string -> []string{
+    prop RuntimeReferences []string -> []string{
         Path.Combine(ToolsDirectory, "extensions", "Gsharp.Extensions.dll"),
         Path.Combine(ToolsDirectory, "channels", "Gsharp.Runtime.Channels.dll"),
         Path.Combine(ToolsDirectory, "values", "Gsharp.Runtime.Values.dll")
@@ -90,7 +90,7 @@ internal class ReleasedSdkDocCompiler(SdkDirectory string) : IDocBlockCompiler {
 
     prop CoreAssembly string -> Path.Combine(ToolsDirectory, "compiler", "GSharp.Core.dll")
 
-    func Run(arguments[]string)(ExitCode int32, Output string) {
+    func Run(arguments []string)(ExitCode int32, Output string) {
         let compiler = Path.Combine(ToolsDirectory, "compiler", "gsc.dll")
         Assert.True(
             File.Exists(compiler),

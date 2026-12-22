@@ -151,7 +151,7 @@ open class SelectWaiterTests {
         let wait = w.WaitAsync().AsTask()
         ch.Close()
         await Assert.ThrowsAsync[ChannelClosedException](
-            func () Task {
+            func() Task {
                 return wait.WaitAsync(SelectWaiterTests.Timeout)
             }
         )
@@ -171,7 +171,7 @@ open class SelectWaiterTests {
         let wait = w.WaitAsync().AsTask()
         cts.Cancel()
         await Assert.ThrowsAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return wait.WaitAsync(SelectWaiterTests.Timeout)
             }
         )
@@ -233,7 +233,7 @@ open class SelectWaiterTests {
         let wait2 = w2.WaitAsync().AsTask()
         faulted.SetException(InvalidOperationException("boom"))
         let ex = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return wait2.WaitAsync(SelectWaiterTests.Timeout)
             }
         )

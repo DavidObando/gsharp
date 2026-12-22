@@ -167,17 +167,17 @@ open class Adr0227DiagnosticDeltaTests {
         let compilation = Compilation(tree)
         let before = compilation.GetDiagnostics()
         let target = before.Single((d Diagnostic) -> d.Id == "GS0273")
-        let declared = compilation.GetSemanticModel(tree).GetDeclaredSymbol(
-            tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First()
-        )
+        let declared = compilation
+            .GetSemanticModel(tree)
+            .GetDeclaredSymbol(tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First())
         CodeFixService(CodeFixRegistry()).ComputeDelta(compilation, Fix(tree, target, "null", "nil"))
         Assert.Equal(before, compilation.GetDiagnostics())
         Assert.Same(tree, Assert.Single(compilation.SyntaxTrees))
         Assert.Same(
             declared,
-            compilation.GetSemanticModel(tree).GetDeclaredSymbol(
-                tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First()
-            )
+            compilation
+                .GetSemanticModel(tree)
+                .GetDeclaredSymbol(tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First())
         )
     }
 
@@ -270,9 +270,9 @@ open class Adr0227DiagnosticDeltaTests {
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0273")
         let options = DeltaOptions()
         // A filter that always returns copies: the removed diagnostic is not the target object.
-        options.DiagnosticFilter = (d Diagnostic) -> d.WithSeverity(DiagnosticSeverity.Warning).WithSeverity(
-            DiagnosticSeverity.Error
-        )
+        options.DiagnosticFilter = (d Diagnostic) -> d
+            .WithSeverity(DiagnosticSeverity.Warning)
+            .WithSeverity(DiagnosticSeverity.Error)
         let delta = CodeFixService(CodeFixRegistry()).ComputeDelta(
             compilation,
             Fix(tree, target, "null", "nil"),

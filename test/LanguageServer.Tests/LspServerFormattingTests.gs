@@ -140,9 +140,10 @@ var x = 1
     }
 
     shared {
-        private func ApplyEdits(source string, edits[]GSharp.LanguageServer.Protocol.TextEdit) string {
+        private func ApplyEdits(source string, edits []GSharp.LanguageServer.Protocol.TextEdit) string {
             var source = source
-            for edit in edits.OrderByDescending((item GSharp.LanguageServer.Protocol.TextEdit) -> item.Range.Start.Line)
+            for edit in edits
+                .OrderByDescending((item GSharp.LanguageServer.Protocol.TextEdit) -> item.Range.Start.Line)
                 .ThenByDescending((item GSharp.LanguageServer.Protocol.TextEdit) -> item.Range.Start.Character) {
                 let start = ToOffset(source, edit.Range.Start)
                 let end = ToOffset(source, edit.Range.End)

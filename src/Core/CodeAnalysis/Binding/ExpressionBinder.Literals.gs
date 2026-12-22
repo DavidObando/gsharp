@@ -114,12 +114,10 @@ internal partial class ExpressionBinder {
         var typeSymbol TypeSymbol? = nil
         if typeClause.ReadOnlySpanModifier != nil &&
             (
-            typeClause.HasQualifier || typeClause.Identifier is not{} spanIdentifier || !binderCtx.CanUseSpanAlias(
-                $scope,
-                spanIdentifier,
-                getCurrentFunction()
-            )
-        ) {
+                typeClause.HasQualifier ||
+                    typeClause.Identifier is not{} spanIdentifier ||
+                    !binderCtx.CanUseSpanAlias($scope, spanIdentifier, getCurrentFunction())
+            ) {
             bindTypeClause(typeClause)
             return BoundErrorExpression(nil)
         }
@@ -343,15 +341,16 @@ internal partial class ExpressionBinder {
             return false
         }
         var candidate TypeSymbol? = lookupType(name)
-        if (candidate == nil || DeclaredGenericDefinitionArity(candidate) != arity) && binderCtx.TryLookupSourceType(
-            $scope,
-            name,
-            arity,
-            getCurrentFunction(),
-            out var arityCandidate,
-            out _,
-            allowUnclosedEnclosingTypeParameters: true
-        ) {
+        if (candidate == nil || DeclaredGenericDefinitionArity(candidate) != arity) &&
+            binderCtx.TryLookupSourceType(
+                $scope,
+                name,
+                arity,
+                getCurrentFunction(),
+                out var arityCandidate,
+                out _,
+                allowUnclosedEnclosingTypeParameters: true
+            ) {
             candidate = arityCandidate
         }
         if candidate == nil || DeclaredGenericDefinitionArity(candidate) != arity {
@@ -399,15 +398,16 @@ internal partial class ExpressionBinder {
                 continue
             }
             var current TypeSymbol? = lookupType(names[head])
-            if current == nil && binderCtx.TryLookupSourceType(
-                $scope,
-                names[head],
-                preferredArity: -1,
-                currentFunction,
-                out var unclosedHead,
-                out var ambiguousAcrossImportedPackages,
-                allowUnclosedEnclosingTypeParameters: true
-            ) &&
+            if current == nil &&
+                binderCtx.TryLookupSourceType(
+                    $scope,
+                    names[head],
+                    preferredArity: -1,
+                    currentFunction,
+                    out var unclosedHead,
+                    out var ambiguousAcrossImportedPackages,
+                    allowUnclosedEnclosingTypeParameters: true
+                ) &&
                 !ambiguousAcrossImportedPackages {
                 current = unclosedHead
             }
@@ -423,13 +423,14 @@ internal partial class ExpressionBinder {
                 var effectiveOwner StructSymbol? = current as StructSymbol
                 if !$scope.TryLookupNestedTypeAlias(container, names[i], preferredArity: -1, out nested) {
                     if !(
-                        effectiveOwner != nil && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                            effectiveOwner,
-                            names[i],
-                            preferredArity: -1,
-                            out nested,
-                            out var declaringContainer
-                        )
+                        effectiveOwner != nil &&
+                            $scope.TryLookupNestedTypeAliasIncludingInherited(
+                                effectiveOwner,
+                                names[i],
+                                preferredArity: -1,
+                                out nested,
+                                out var declaringContainer
+                            )
                     ) {
                         resolved = false
                         break
@@ -469,19 +470,22 @@ internal partial class ExpressionBinder {
         }
         return switch type {
             case structSymbol is StructSymbol when structSymbol.TypeArguments.IsDefaultOrEmpty &&
-                structSymbol.EnclosingTypeArguments.IsDefaultOrEmpty: !StructSymbol.CollectEnclosingTypeParameters(
                 structSymbol
-            )
-                .IsDefaultOrEmpty
+                    .EnclosingTypeArguments
+                    .IsDefaultOrEmpty: !StructSymbol
+                    .CollectEnclosingTypeParameters(structSymbol)
+                    .IsDefaultOrEmpty
             case interfaceSymbol is InterfaceSymbol when interfaceSymbol.TypeArguments.IsDefaultOrEmpty &&
-                interfaceSymbol.EnclosingTypeArguments.IsDefaultOrEmpty: !StructSymbol.CollectEnclosingTypeParameters(
                 interfaceSymbol
-            )
-                .IsDefaultOrEmpty
+                    .EnclosingTypeArguments
+                    .IsDefaultOrEmpty: !StructSymbol
+                    .CollectEnclosingTypeParameters(interfaceSymbol)
+                    .IsDefaultOrEmpty
             case enumSymbol is EnumSymbol when enumSymbol
                 .EnclosingTypeArguments
                 .IsDefaultOrEmpty: !StructSymbol
-                .CollectEnclosingTypeParameters(enumSymbol).IsDefaultOrEmpty
+                .CollectEnclosingTypeParameters(enumSymbol)
+                .IsDefaultOrEmpty
             default: false
         }
     }
@@ -515,7 +519,7 @@ internal partial class ExpressionBinder {
         return TryResolveOpenGenericDeclaredNestedType(names, arities, out type)
     }
 
-    private func GetTypeClauseSegmentNames(typeClause TypeClauseSyntax)[]string {
+    private func GetTypeClauseSegmentNames(typeClause TypeClauseSyntax) []string {
         if typeClause.Identifier == nil {
             return Array.Empty[string]()
         }
@@ -545,7 +549,7 @@ internal partial class ExpressionBinder {
     /// @param arities The per-segment requested arity, or -1 for a segment with no `_` placeholders.
     /// @param type The resolved type on success.
     /// @returns `true` when the whole chain resolved to declared types of the requested shapes.
-    private func TryResolveOpenGenericDeclaredNestedType(names[]string, arities[]int32, out type TypeSymbol?) bool {
+    private func TryResolveOpenGenericDeclaredNestedType(names []string, arities []int32, out type TypeSymbol?) bool {
         type = nil
         for var head = 0; head < names.Length; head++ {
             if head == 0 && (binderCtx.CurrentTypeParameters?.ContainsKey(names[0]) ?? false) {
@@ -569,14 +573,15 @@ internal partial class ExpressionBinder {
                 let container = (current as StructSymbol)?.Definition ?? current
                 if !$scope.TryLookupNestedTypeAlias(container, names[i], arities[i], out var nested) &&
                     !(
-                    container is StructSymbol containerStruct && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                        containerStruct,
-                        names[i],
-                        arities[i],
-                        out nested,
-                        out _
-                    )
-                ) {
+                        container is StructSymbol containerStruct &&
+                            $scope.TryLookupNestedTypeAliasIncludingInherited(
+                                containerStruct,
+                                names[i],
+                                arities[i],
+                                out nested,
+                                out _
+                            )
+                    ) {
                     resolved = false
                     break
                 }
@@ -596,10 +601,10 @@ internal partial class ExpressionBinder {
 
     private func TryGetNestedUnboundGenericReflectionSegments(
         typeClause TypeClauseSyntax,
-        out segments[]string,
+        out segments []string,
         out firstGenericSegment int32,
-        out names[]string,
-        out arities[]int32
+        out names []string,
+        out arities []int32
     ) bool {
         segments = Array.Empty[string]()
         names = Array.Empty[string]()
@@ -624,13 +629,14 @@ internal partial class ExpressionBinder {
             if args == nil {
                 continue
             }
-            if args.Count == 0 || args.Any(
-                (arg TypeClauseSyntax) -> arg.Identifier?.Text != "_" ||
-                    arg.HasQualifier ||
-                    arg.HasTypeArguments ||
-                    arg.IsArray ||
-                    arg.IsNullable
-            ) {
+            if args.Count == 0 ||
+                args.Any(
+                    (arg TypeClauseSyntax) -> arg.Identifier?.Text != "_" ||
+                        arg.HasQualifier ||
+                        arg.HasTypeArguments ||
+                        arg.IsArray ||
+                        arg.IsNullable
+                ) {
                 return false
             }
             firstGenericSegment = if firstGenericSegment < 0 {
@@ -648,7 +654,7 @@ internal partial class ExpressionBinder {
     }
 
     private func ResolveNestedUnboundGenericType(
-        segments[]string,
+        segments []string,
         firstGenericSegment int32,
         out reflectionName string,
         out isAmbiguous bool
@@ -961,10 +967,8 @@ internal partial class ExpressionBinder {
                         TupleTypeSymbol.ResolveNilElements(bound.Type)
                     )
                 }
-                if bound.Type is StructSymbol{IsRefStruct: true} structType && structType.TryGetMethod(
-                    "ToString",
-                    out _
-                ) {
+                if bound.Type is StructSymbol{IsRefStruct: true} structType &&
+                    structType.TryGetMethod("ToString", out _) {
                     let diagMark = Diagnostics.Count
                     let toString = BindAccessorCall(
                         bound,
@@ -986,14 +990,15 @@ internal partial class ExpressionBinder {
                 )
                 let usesIncrementalHandler = customHandler != nil ||
                     (
-                    $scope.References is {} interpolationRefs && DefaultInterpolatedStringHandlerShape.TryResolve(
-                        interpolationRefs,
-                        out _,
-                        out _,
-                        $scope.ConsumerAssemblyName,
-                        $scope.HasExplicitConsumerAssemblyName
+                        $scope.References is {} interpolationRefs &&
+                            DefaultInterpolatedStringHandlerShape.TryResolve(
+                                interpolationRefs,
+                                out _,
+                                out _,
+                                $scope.ConsumerAssemblyName,
+                                $scope.HasExplicitConsumerAssemblyName
+                            )
                     )
-                )
                 if usesIncrementalHandler {
                     ApplySubExpressionNarrowingEffects(
                         segmentExpression,
@@ -1065,7 +1070,8 @@ internal partial class ExpressionBinder {
         }
         let receiverClr Type? = if closesReceiver {
             NullableTypeSymbol.GetEffectiveClrType(
-                Invariant.Required(group.Receiver, "a closed method group has a receiver", expression: "group.Receiver")
+                Invariant
+                    .Required(group.Receiver, "a closed method group has a receiver", expression: "group.Receiver")
                     .Type
             )
         } else {
@@ -1165,7 +1171,7 @@ internal partial class ExpressionBinder {
     private func TryGetSymbolicClrMethodGroupType(
         group BoundClrMethodGroupExpression,
         targetParameterTypes ImmutableArray[TypeSymbol],
-        delegateParameters[]Type,
+        delegateParameters []Type,
         @NotNullWhen(true) out naturalType FunctionTypeSymbol?
     ) bool {
         naturalType = nil
@@ -1191,7 +1197,7 @@ internal partial class ExpressionBinder {
         } else {
             default(TypeSymbol?)
         }
-        let BuildSymbolicMethodGroupInputs = func () ImmutableArray[TypeSymbol] {
+        let BuildSymbolicMethodGroupInputs = func() ImmutableArray[TypeSymbol] {
             let builder = ImmutableArray.CreateBuilder[TypeSymbol](delegateParameters.Length + offset)
             if closesExtensionReceiver {
                 builder.Add(group.Receiver!!.Type)
@@ -1222,11 +1228,12 @@ internal partial class ExpressionBinder {
             let resolutionArguments = [delegateParameters.Length + offset]Type
             if closesExtensionReceiver {
                 let receiverClr Type? = NullableTypeSymbol.GetEffectiveClrType(
-                    Invariant.Required(
-                        group.Receiver,
-                        "an extension method group has a receiver",
-                        expression: "group.Receiver"
-                    )
+                    Invariant
+                        .Required(
+                            group.Receiver,
+                            "an extension method group has a receiver",
+                            expression: "group.Receiver"
+                        )
                         .Type
                 )
                 if receiverClr == nil {
@@ -1269,15 +1276,15 @@ internal partial class ExpressionBinder {
                         candidateSymbolicArgs ImmutableArray[TypeSymbol?]
                     ) -> if candidateParam.Member is MethodInfo closedCandidate &&
                         !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
-                        closedCandidate,
-                        argIndex,
-                        candidateSymbolicArgs,
-                        declaringOwnerType,
-                        closesExtensionReceiver,
-                        group.Receiver?.Type,
-                        targetParameterTypes,
-                        deferUnresolvedInferenceTypes: true
-                    ) {
+                            closedCandidate,
+                            argIndex,
+                            candidateSymbolicArgs,
+                            declaringOwnerType,
+                            closesExtensionReceiver,
+                            group.Receiver?.Type,
+                            targetParameterTypes,
+                            deferUnresolvedInferenceTypes: true
+                        ) {
                         cast[ClrOverloadResolution.ImplicitConversionKind?](
                             ClrOverloadResolution.ImplicitConversionKind.None
                         )
@@ -1474,7 +1481,7 @@ internal partial class ExpressionBinder {
             return false
         }
         var selected FunctionSymbol? = nil
-        var selectedParameters[]?TypeSymbol = nil
+        var selectedParameters []?TypeSymbol = nil
         var selectedReturn TypeSymbol? = nil
         for candidate in group.Candidates {
             let offset = if candidate.IsExtension && group.Receiver != nil {
@@ -1536,7 +1543,7 @@ internal partial class ExpressionBinder {
     ) bool {
         naturalType = nil
         var selected FunctionSymbol? = nil
-        var selectedParameters[]?TypeSymbol = nil
+        var selectedParameters []?TypeSymbol = nil
         var selectedReturn TypeSymbol? = nil
         for var pass = 0; pass < 2 && selected == nil; pass++ {
             let allowVariance = pass == 1
@@ -1570,12 +1577,12 @@ internal partial class ExpressionBinder {
                     let expectedParameter = expectedParameterTypes[i]
                     if candidateParameter.RefKind != RefKind.None ||
                         (
-                        !DeclarationBinder.TypeSignaturesEquivalent(expectedParameter, closedParameter) &&
-                            (
-                            !allowVariance || !Conversion.ClassifyNonStructural(expectedParameter, closedParameter)
-                                .IsImplicit
-                        )
-                    ) {
+                            !DeclarationBinder.TypeSignaturesEquivalent(expectedParameter, closedParameter) &&
+                                (
+                                    !allowVariance ||
+                                        !Conversion.ClassifyNonStructural(expectedParameter, closedParameter).IsImplicit
+                                )
+                        ) {
                         compatible = false
                         break
                     }
@@ -1637,16 +1644,16 @@ internal partial class ExpressionBinder {
         declaringTypeSymbol TypeSymbol? = nil
     ) ImmutableArray[TypeSymbol] -> this
         .RefineSymbolicArgsForMethodGroups(
-        resolved,
-        arguments,
-        symbolicArgs,
-        receiverArgCount,
-        isExpanded,
-        argumentNames,
-        parameterMapping,
-        out _,
-        declaringTypeSymbol
-    )
+            resolved,
+            arguments,
+            symbolicArgs,
+            receiverArgCount,
+            isExpanded,
+            argumentNames,
+            parameterMapping,
+            out _,
+            declaringTypeSymbol
+        )
 
     /// Issue #4133 (hot-core translation guard finding): overload that also
     /// reports which slots were refined from a bare method group, so a
@@ -1688,13 +1695,14 @@ internal partial class ExpressionBinder {
         }
         let openParameters = openMethod.GetParameters()
         var effectiveParameterMapping = parameterMapping
-        if effectiveParameterMapping.IsDefault && ClrOverloadResolution.TryBuildNamedArgumentReordering(
-            openMethod,
-            symbolicArgs.Length,
-            argumentNames,
-            isExpanded,
-            out var namedMapping
-        ) {
+        if effectiveParameterMapping.IsDefault &&
+            ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                openMethod,
+                symbolicArgs.Length,
+                argumentNames,
+                isExpanded,
+                out var namedMapping
+            ) {
             effectiveParameterMapping = ImmutableArray.Create(namedMapping)
         }
         // Infer partial method type arguments WITHOUT the `RequiresSymbolicProjection`
@@ -1711,9 +1719,9 @@ internal partial class ExpressionBinder {
                 }
             )
             if !effectiveParameterMapping.IsDefault {
-                if isExpanded && openParameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
-                    openParameters[^1]
-                ) {
+                if isExpanded &&
+                    openParameters.Length > 0 &&
+                    ClrOverloadResolution.IsParamsArrayParameter(openParameters[^1]) {
                     let openParamsIndex = openParameters.Length - 1
                     var expandedCount = 0
                     for var s = 0; s < symbolicArgs.Length && s < effectiveParameterMapping.Length; s++ {
@@ -1831,10 +1839,8 @@ internal partial class ExpressionBinder {
                     default(TypeSymbol?)
                 }
             }
-            if symbolicTarget != nil && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                symbolicTarget,
-                out var targetFunctionType
-            ) {
+            if symbolicTarget != nil &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolicTarget, out var targetFunctionType) {
                 targetParameterTypes = targetFunctionType.ParameterTypes
             }
             if !ClrLoadContext.TryGetDelegateSignature(parameterType, out var delegateParameters, out _) {
@@ -1891,7 +1897,7 @@ internal partial class ExpressionBinder {
         syntax InterpolatedStringExpressionSyntax,
         targetType TypeSymbol?
     ) BoundExpression {
-        let bindCore = func () BoundExpression {
+        let bindCore = func() BoundExpression {
             if !TryBuildInterpolationFormat(syntax, out var composite, out var holeValues) {
                 return BoundErrorExpression(nil)
             }
@@ -1942,7 +1948,7 @@ internal partial class ExpressionBinder {
     private func RebindFormattableInterpolationArguments(
         arguments ImmutableArray[BoundExpression],
         argumentSyntax GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax],
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
         receiverArgCount int32 = 0,
         isExpanded bool = false
@@ -1970,9 +1976,9 @@ internal partial class ExpressionBinder {
                 argSyntax = parenthesized.Expression
             }
             var targetType = parameters[paramIndex].ParameterType
-            if isExpanded && paramIndex == paramsIndex && ClrOverloadResolution.IsParamsArrayParameter(
-                parameters[paramIndex]
-            ) &&
+            if isExpanded &&
+                paramIndex == paramsIndex &&
+                ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
                 targetType.GetElementType() is {} elementType {
                 targetType = elementType
             }
@@ -2091,10 +2097,8 @@ internal partial class ExpressionBinder {
         // double, ...) plus `object`, so it works uniformly without emitter
         // changes for value-type instance dispatch.
         let convertType = typeof(Convert)
-        let method MethodInfo? = convertType.GetMethod("ToString", []Type{clrType}) ?? convertType.GetMethod(
-            "ToString",
-            []Type{typeof(object)}
-        )
+        let method MethodInfo? = convertType.GetMethod("ToString", []Type{clrType}) ??
+            convertType.GetMethod("ToString", []Type{typeof(object)})
         if method == nil {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type ?? TypeSymbol.Error, TypeSymbol.String)
             return BoundErrorExpression.WithFailedOperands(expression)
@@ -2193,12 +2197,14 @@ internal partial class ExpressionBinder {
             shape[i] = (memberNames[i], memberValues[i].Type)
         }
         let packageName = this.function?.Package?.Name ?? string.Empty
-        let anonymousType = $scope.GetAnonymousTypeCache().GetOrCreate(
-            shape,
-            packageName,
-            useFields: syntax.IsData,
-            mapClrType: $scope.References?.MapClrTypeToReferences
-        )
+        let anonymousType = $scope
+            .GetAnonymousTypeCache()
+            .GetOrCreate(
+                shape,
+                packageName,
+                useFields: syntax.IsData,
+                mapClrType: $scope.References?.MapClrTypeToReferences
+            )
         if syntax.IsData {
             // ADR-0146 / issue #2243: a `data object { ... }` synthesizes a
             // fields-based value type (data-class style). Emit it as a
@@ -2379,13 +2385,14 @@ internal partial class ExpressionBinder {
             let resolvedStruct StructSymbol? = resolvedType as StructSymbol
             var importedCandidate ImportedClassSymbol? = nil
             var importedAmbiguity ImportedTypeAmbiguity? = nil
-            let hasImportedCandidate = !typeNameAmbiguous && $scope.TryLookupImportedClassByArity(
-                typeName,
-                preferredArity,
-                declaration: nil,
-                out importedCandidate,
-                out importedAmbiguity
-            )
+            let hasImportedCandidate = !typeNameAmbiguous &&
+                $scope.TryLookupImportedClassByArity(
+                    typeName,
+                    preferredArity,
+                    declaration: nil,
+                    out importedCandidate,
+                    out importedAmbiguity
+                )
             // Issue #3466: a nested source type may retain the bare (name,
             // arity) key for references from its containing type. Outside that
             // lexical scope, an explicit alias or same-named top-level CLR
@@ -2397,13 +2404,13 @@ internal partial class ExpressionBinder {
                 importedCandidate != nil &&
                 (syntax.TypeArgumentList == nil || importedCandidate.ClassType.IsGenericTypeDefinition) &&
                 binderCtx.ImportedTypeOverridesSourceType(
-                $scope,
-                typeName,
-                resolvedStruct,
-                preferredArity,
-                getCurrentFunction(),
-                importedCandidate.ClassType
-            )
+                    $scope,
+                    typeName,
+                    resolvedStruct,
+                    preferredArity,
+                    getCurrentFunction(),
+                    importedCandidate.ClassType
+                )
             if !foundAlias || resolvedStruct == nil || importedTypeTakesPrecedence {
                 if importedAmbiguity != nil {
                     Diagnostics.ReportAmbiguousImportedTypeReference(
@@ -2528,10 +2535,8 @@ internal partial class ExpressionBinder {
                             resolveTypeOnly
                         )
                     }
-                    if !hasSymbolicArgument && $scope.TryCreateSemanticAggregate(
-                        closedImportedType,
-                        out var importedAggregate
-                    ) {
+                    if !hasSymbolicArgument &&
+                        $scope.TryCreateSemanticAggregate(closedImportedType, out var importedAggregate) {
                         return BindStructLiteralExpression(syntax, importedAggregate, resolveTypeOnly: resolveTypeOnly)
                     }
                     return BindImportedTypeLiteralExpression(
@@ -2551,10 +2556,10 @@ internal partial class ExpressionBinder {
                 } else if !typeNameAmbiguous &&
                     syntax.TypeArgumentList is {} rejectedImportedTypeArguments &&
                     TryFindImportedClassExpectedArity(
-                    typeName,
-                    rejectedImportedTypeArguments.Arguments.Count,
-                    out var importedExpectedArity
-                ) {
+                        typeName,
+                        rejectedImportedTypeArguments.Arguments.Count,
+                        out var importedExpectedArity
+                    ) {
                     return RejectStructLiteralInvalidTypeArguments(
                         syntax,
                         syntax,
@@ -2669,10 +2674,10 @@ internal partial class ExpressionBinder {
                 let inferenceHasOrderedSteps = syntax.Elements.Any(
                     (el SyntaxNode) -> el is StructLiteralContentElementSyntax ||
                         (
-                        el is FieldInitializerSyntax fi &&
-                            fi.Value is CollectionInitializerExpressionSyntax and
-                            {Target: nil}
-                    )
+                            el is FieldInitializerSyntax fi &&
+                                fi.Value is CollectionInitializerExpressionSyntax and
+                                {Target: nil}
+                        )
                 )
                 let primaryInferenceInits = List[
                     (
@@ -2722,13 +2727,14 @@ internal partial class ExpressionBinder {
                         out var fieldDeclaringType
                     )
                     var property PropertySymbol? = nil
-                    if !hasField && !TypeMemberModel.TryGetProperty(structSymbol, fieldName, out property) &&
+                    if !hasField &&
+                        !TypeMemberModel.TryGetProperty(structSymbol, fieldName, out property) &&
                         !TypeMemberModel.TryGetInheritedDataPositionalProperty(
-                        structSymbol,
-                        fieldName,
-                        out property,
-                        out _
-                    ) {
+                            structSymbol,
+                            fieldName,
+                            out property,
+                            out _
+                        ) {
                         continue
                     }
                     if initSyntax.Value is CollectionInitializerExpressionSyntax and {Target: nil} {
@@ -2811,9 +2817,10 @@ internal partial class ExpressionBinder {
                         )
                     )
                     let inferenceLitTemp = LocalVariableSymbol(
-                        "$$inf_implit" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                            CultureInfo.InvariantCulture
-                        ),
+                        "$$inf_implit" +
+                            Interlocked
+                                .Increment(&binderCtx.SyntheticLocalCounter)
+                                .ToString(CultureInfo.InvariantCulture),
                         isReadOnly: false,
                         initialStructSymbol
                     )
@@ -2936,9 +2943,9 @@ internal partial class ExpressionBinder {
             }
         } else if syntax.TypeArgumentList != nil &&
             !(
-            MemberLookupHandleQueries.TryGetLegacyClrType(initialStructSymbol, out var initialStructClr) &&
-                initialStructClr.IsConstructedGenericType
-        ) {
+                MemberLookupHandleQueries.TryGetLegacyClrType(initialStructSymbol, out var initialStructClr) &&
+                    initialStructClr.IsConstructedGenericType
+            ) {
             // A same-named generic type gets GS0148 with its arity (#6203). A qualified literal
             // (`Outer.Inner[...]{}`) comes with its definition; a simple name asks the lookup that bound it.
             let typeArgumentCount = syntax.TypeArgumentList!!.Arguments.Count
@@ -2971,10 +2978,8 @@ internal partial class ExpressionBinder {
         }
         // Issue #5425: an imported data class uses the CLR constructor path.
         // Validate type arguments above first, so that every spelling gets the same arity check.
-        if structSymbol!!.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(
-            structSymbol,
-            out var importedClass
-        ) &&
+        if structSymbol!!.IsClass &&
+            MemberLookupHandleQueries.TryGetLegacyClrType(structSymbol, out var importedClass) &&
             ImportedAssemblySemantics.TryGetTypeSemantics(importedClass, out _) {
             return BindImportedTypeLiteralExpression(syntax, importedClass, resolveTypeOnly: resolveTypeOnly)
         }
@@ -3031,11 +3036,12 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(syntax)
         }
-        let orderedInitializers List[StructLiteralOrderedStep]? = if hasContentElement || syntax.Initializers.Any(
-            (initializer FieldInitializerSyntax) -> (
-                initializer.Value is CollectionInitializerExpressionSyntax and {Target: nil}
-            )
-        ) {
+        let orderedInitializers List[StructLiteralOrderedStep]? = if hasContentElement ||
+            syntax.Initializers.Any(
+                (initializer FieldInitializerSyntax) -> (
+                    initializer.Value is CollectionInitializerExpressionSyntax and {Target: nil}
+                )
+            ) {
             List[StructLiteralOrderedStep]()
         } else {
             default(List[StructLiteralOrderedStep]?)
@@ -3096,11 +3102,11 @@ internal partial class ExpressionBinder {
                     out propertyDeclaringType
                 ) &&
                     !TypeMemberModel.TryGetInheritedDataPositionalProperty(
-                    structSymbol!!,
-                    fieldName,
-                    out property,
-                    out propertyDeclaringType
-                ) {
+                        structSymbol!!,
+                        fieldName,
+                        out property,
+                        out propertyDeclaringType
+                    ) {
                     let literalReceiverSpan = TextSpan.FromBounds(
                         syntax.Span.Start,
                         syntax.TypeArgumentList?.Span.End ?? syntax.TypeIdentifier.Span.End
@@ -3132,10 +3138,12 @@ internal partial class ExpressionBinder {
             } else {
                 (
                     if usesGetter {
-                        Invariant.Required(property, "a resolved property has a symbol", expression: "property")
+                        Invariant
+                            .Required(property, "a resolved property has a symbol", expression: "property")
                             .GetterAccessibility
                     } else {
-                        Invariant.Required(property, "a resolved property has a symbol", expression: "property")
+                        Invariant
+                            .Required(property, "a resolved property has a symbol", expression: "property")
                             .SetterAccessibility
                     }
                 )
@@ -3160,22 +3168,23 @@ internal partial class ExpressionBinder {
             }
             if (!((callsDataConstructor || callsPrimary) && consumesPrimaryArgument) || usesGetter) &&
                 !AccessibilityChecker.IsAccessible(
-                memberAccessibility,
-                Invariant.Required(
-                    memberDeclaringType,
-                    "a resolved member has a declaring type",
-                    expression: "memberDeclaringType"
-                ),
-                this.function
-            ) {
-                Diagnostics.ReportMemberInaccessible(
-                    initSyntax.FieldIdentifier.Location,
-                    fieldName,
+                    memberAccessibility,
                     Invariant.Required(
                         memberDeclaringType,
                         "a resolved member has a declaring type",
                         expression: "memberDeclaringType"
-                    )
+                    ),
+                    this.function
+                ) {
+                Diagnostics.ReportMemberInaccessible(
+                    initSyntax.FieldIdentifier.Location,
+                    fieldName,
+                    Invariant
+                        .Required(
+                            memberDeclaringType,
+                            "a resolved member has a declaring type",
+                            expression: "memberDeclaringType"
+                        )
                         .Name,
                     memberAccessibility
                 )
@@ -3227,12 +3236,9 @@ internal partial class ExpressionBinder {
             }
             // A get-only property (no `set` and no `init` accessor) cannot be
             // assigned in a composite literal — keep it diagnosed.
-            if !hasField && !((callsDataConstructor || callsPrimary) && consumesPrimaryArgument) && !Invariant.Required(
-                property,
-                "a resolved property is present",
-                expression: "property"
-            )
-                .HasSetter {
+            if !hasField &&
+                !((callsDataConstructor || callsPrimary) && consumesPrimaryArgument) &&
+                !Invariant.Required(property, "a resolved property is present", expression: "property").HasSetter {
                 Diagnostics.ReportCannotAssign(initSyntax.FieldIdentifier.Location, fieldName)
                 continue
             }
@@ -3241,9 +3247,11 @@ internal partial class ExpressionBinder {
                 continue
             }
             if orderedInitializers != nil {
-                if !callsPrimary && !structSymbol!!.IsClass && structSymbol!!.PrimaryConstructorParameters.Any(
-                    (parameter ParameterSymbol) -> parameter.Name == fieldName
-                ) {
+                if !callsPrimary &&
+                    !structSymbol!!.IsClass &&
+                    structSymbol!!.PrimaryConstructorParameters.Any(
+                        (parameter ParameterSymbol) -> parameter.Name == fieldName
+                    ) {
                     let primaryValue = BindExpression(initSyntax.Value, memberType)
                     ApplySubExpressionNarrowingEffects(initSyntax.Value, primaryValue)
                     inits.Add(
@@ -3436,26 +3444,26 @@ internal partial class ExpressionBinder {
         var argumentStatements ImmutableArray[BoundStatement].Builder? = nil
         let stagedMemberNames = HashSet[string](StringComparer.Ordinal)
         if orderedInitializers == nil && callsPrimary {
-            inits = BoundStructLiteralExpression.PreparePrimaryArguments(syntax, structSymbol!!, inits.ToImmutable())
+            inits = BoundStructLiteralExpression
+                .PreparePrimaryArguments(syntax, structSymbol!!, inits.ToImmutable())
                 .ToBuilder()
             for var i = 0; i < inits.Count; i++ {
                 let initializer = inits[i]
-                if callsDataConstructor && BoundStructLiteralExpression.GetPrimaryMember(
-                    structSymbol!!,
-                    initializer.MemberName
-                ) == nil {
+                if callsDataConstructor &&
+                    BoundStructLiteralExpression.GetPrimaryMember(structSymbol!!, initializer.MemberName) == nil {
                     continue
                 }
                 argumentStatements ??= ImmutableArray.CreateBuilder[BoundStatement]()
-                let argumentName = "$$literalarg" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                    CultureInfo.InvariantCulture
-                )
-                let memberType = initializer.Field?.Type ?? Invariant.Required(
-                    initializer.Property,
-                    "a positional initializer targets a field or property",
-                    expression: "initializer.Property"
-                )
-                    .Type
+                let argumentName = "$$literalarg" +
+                    Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
+                let memberType = initializer.Field?.Type ??
+                    Invariant
+                        .Required(
+                            initializer.Property,
+                            "a positional initializer targets a field or property",
+                            expression: "initializer.Property"
+                        )
+                        .Type
                 let argumentType = if initializer.Value.Type == TypeSymbol.Never {
                     memberType
                 } else {
@@ -3489,10 +3497,11 @@ internal partial class ExpressionBinder {
                 if step.MemberSyntax is not{} member {
                     continue
                 }
-                if callsDataConstructor && BoundStructLiteralExpression.GetPrimaryMember(
-                    structSymbol!!,
-                    member.FieldIdentifier.ValueText
-                ) == nil {
+                if callsDataConstructor &&
+                    BoundStructLiteralExpression.GetPrimaryMember(
+                        structSymbol!!,
+                        member.FieldIdentifier.ValueText
+                    ) == nil {
                     continue
                 }
                 if !scalarPrefix {
@@ -3516,9 +3525,8 @@ internal partial class ExpressionBinder {
                 )
                 let expression = BindExpression(member.Value, memberType)
                 ApplySubExpressionNarrowingEffects(member.Value, expression)
-                let name = "$$literalarg" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                    CultureInfo.InvariantCulture
-                )
+                let name = "$$literalarg" +
+                    Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
                 let argumentType = if expression.Type == TypeSymbol.Never {
                     memberType
                 } else {
@@ -3570,9 +3578,8 @@ internal partial class ExpressionBinder {
         // statement lowering for every explicit initializer so scalar
         // assignments and Add(...) calls stay interleaved in lexical
         // (source) order after the primary inputs construct the receiver.
-        let litTempName = "$$implit" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let litTempName = "$$implit" +
+            Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         // ADR-0180: a content spread lowers through BindCollectionSpreadStatements,
         // which reassigns the receiver local (its Add may return an updated
         // value, e.g. for a value-type collection) — so the local can no
@@ -3832,12 +3839,12 @@ internal partial class ExpressionBinder {
             enclosingTypeArguments: default(ImmutableArray[TypeSymbol]),
             resolvedTarget: resultTypeOverride ??
                 (
-                if $scope.TryCreateSemanticAggregate(clrType, out var aggregate) {
-                    cast[TypeSymbol](aggregate)
-                } else {
-                    TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
-                }
-            )
+                    if $scope.TryCreateSemanticAggregate(clrType, out var aggregate) {
+                        cast[TypeSymbol](aggregate)
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
+                    }
+                )
         )
     } else if clrType.IsValueType {
         BindImportedValueTypeLiteralExpression(syntax, clrType, resultTypeOverride)
@@ -3846,10 +3853,8 @@ internal partial class ExpressionBinder {
         BindImportedDataClassLiteral(
             syntax,
             clrType,
-            resultTypeOverride as ImportedTypeSymbol ?? ImportedTypeSymbol.GetWithoutNullability(
-                clrType,
-                NullabilityFreeReason.ResolvedTypeName
-            ),
+            resultTypeOverride as ImportedTypeSymbol ??
+                ImportedTypeSymbol.GetWithoutNullability(clrType, NullabilityFreeReason.ResolvedTypeName),
             dataClass,
             resolveTypeOnly: false
         )
@@ -3916,9 +3921,8 @@ internal partial class ExpressionBinder {
             // Read the constructor input, not its associated property's erased CLR type.
             let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(resultType, constructor, index)
             let value = BindExpression(initializer.Value, parameterType)
-            let name = "$$literalarg" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                CultureInfo.InvariantCulture
-            )
+            let name = "$$literalarg" +
+                Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
             let local = LocalVariableSymbol(name, isReadOnly: true, parameterType)
             $scope.TryDeclareVariable(local)
             statements.Add(BoundVariableDeclaration(initializer, local, value))
@@ -4028,10 +4032,8 @@ internal partial class ExpressionBinder {
             }
             return BoundErrorExpression(nil)
         }
-        let resultType = resultTypeOverride ?? TypeSymbol.FromClrTypeWithoutNullability(
-            clrType,
-            NullabilityFreeReason.TypeStructure
-        )
+        let resultType = resultTypeOverride ??
+            TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         let construction BoundExpression = BoundClrConstructorCallExpression(
             syntax,
             clrType,
@@ -4059,10 +4061,8 @@ internal partial class ExpressionBinder {
         clrType Type,
         resultTypeOverride TypeSymbol? = nil
     ) BoundExpression {
-        let resultType = resultTypeOverride ?? TypeSymbol.FromClrTypeWithoutNullability(
-            clrType,
-            NullabilityFreeReason.TypeStructure
-        )
+        let resultType = resultTypeOverride ??
+            TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         var constructor ConstructorInfo? = FindPublicParameterlessConstructor(clrType, CanAccessInternalsOf(clrType))
         let arguments = ImmutableArray.CreateBuilder[BoundExpression]()
         let argumentStatements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -4110,9 +4110,8 @@ internal partial class ExpressionBinder {
                 let type = MemberLookup.GetClrMethodParameterTypeSymbol(resultType, constructor!!, index)
                 let value = BindExpression(member.Value, type)
                 let temporary = LocalVariableSymbol(
-                    "$$literalarg" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                        CultureInfo.InvariantCulture
-                    ),
+                    "$$literalarg" +
+                        Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture),
                     isReadOnly: true,
                     type
                 )
@@ -4214,9 +4213,8 @@ internal partial class ExpressionBinder {
             }
             return BoundErrorExpression(nil)
         }
-        let tempName = "$$implit" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let tempName = "$$implit" +
+            Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         // ADR-0180: a content spread's lowering reassigns the receiver local
         // (BindCollectionSpreadStatements), so it can no longer be readonly
         // once any content element/spread is present — mirroring the primary
@@ -4376,10 +4374,8 @@ internal partial class ExpressionBinder {
             return zero
         }
         // Imported declaration initializers are not mandatory collection zero values.
-        if ImportedAssemblySemantics.TryGetMagicCollectionFields(clrType, out var kinds) && kinds.TryGetValue(
-            field.Name,
-            out var kind
-        ) {
+        if ImportedAssemblySemantics.TryGetMagicCollectionFields(clrType, out var kinds) &&
+            kinds.TryGetValue(field.Name, out var kind) {
             let zero = MagicCollectionZeroValue.TrySynthesizeEmptyInstanceFromMarker(
                 clrType.GetField(field.Name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
                 kind,
@@ -4470,9 +4466,8 @@ internal partial class ExpressionBinder {
         if ReportUnsupportedStructLiteralContentElements(syntax, tp) {
             return BoundErrorExpression(nil)
         }
-        let tempName = "$$implit" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let tempName = "$$implit" +
+            Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, tp)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -4536,12 +4531,13 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if tp.InterfaceConstraint is InterfaceSymbol interfaceConstraint && TypeMemberModel.TryGetPropertyWithOwner(
-                interfaceConstraint,
-                memberName,
-                out var ifacePropCandidate,
-                out var ifaceOwner
-            ) {
+            if tp.InterfaceConstraint is InterfaceSymbol interfaceConstraint &&
+                TypeMemberModel.TryGetPropertyWithOwner(
+                    interfaceConstraint,
+                    memberName,
+                    out var ifacePropCandidate,
+                    out var ifaceOwner
+                ) {
                 let ifaceProp = ifacePropCandidate
                 if !ifaceProp.HasSetter {
                     Diagnostics.ReportCannotAssign(initSyntax.FieldIdentifier.Location, memberName)
@@ -4589,11 +4585,11 @@ internal partial class ExpressionBinder {
             }
             if tp.ClrInterfaceConstraint is TypeSymbol clrInterfaceConstraint &&
                 MemberLookupHandleQueries.TryGetReflectionType(
-                clrInterfaceConstraint,
-                $scope.References,
-                out var clrInterface,
-                allowSymbolicErasure: true
-            ) &&
+                    clrInterfaceConstraint,
+                    $scope.References,
+                    out var clrInterface,
+                    allowSymbolicErasure: true
+                ) &&
                 clrInterface.IsInterface {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     clrInterface,
@@ -4694,29 +4690,27 @@ internal partial class ExpressionBinder {
             }
             let targetElementLambda = elementTargetType != nil &&
                 (
-                IsNestedLambdaExpression(e) || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                    elementTargetType,
-                    out _
+                    IsNestedLambdaExpression(e) ||
+                        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementTargetType, out _)
                 )
-            )
             let elementTargetIsTuple = elementTargetType != nil &&
                 (
-                elementTargetType is TupleTypeSymbol ||
-                    (
-                    elementTargetType.TryGetStatedNullableUnderlying(out var elemNullableUnderlying) &&
-                        elemNullableUnderlying is TupleTypeSymbol
-                ) ||
-                    (
-                    elementTargetType.TryGetPlatformUnderlying(out var elemPlatformUnderlying) &&
-                        elemPlatformUnderlying is TupleTypeSymbol
+                    elementTargetType is TupleTypeSymbol ||
+                        (
+                            elementTargetType.TryGetStatedNullableUnderlying(out var elemNullableUnderlying) &&
+                                elemNullableUnderlying is TupleTypeSymbol
+                        ) ||
+                        (
+                            elementTargetType.TryGetPlatformUnderlying(out var elemPlatformUnderlying) &&
+                                elemPlatformUnderlying is TupleTypeSymbol
+                        )
                 )
-            )
             var be = if elementTargetType != nil &&
                 (
-                unwrappedElementSyntax is TupleLiteralExpressionSyntax ||
-                    (unwrappedElementSyntax is BlockExpressionSyntax && elementTargetIsTuple) ||
-                    targetElementLambda
-            ) {
+                    unwrappedElementSyntax is TupleLiteralExpressionSyntax ||
+                        (unwrappedElementSyntax is BlockExpressionSyntax && elementTargetIsTuple) ||
+                        targetElementLambda
+                ) {
                 BindExpression(e, elementTargetType)
             } else {
                 BindExpression(e)
@@ -4729,13 +4723,14 @@ internal partial class ExpressionBinder {
                 elementTargetType != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementTargetType, out _) {
                 be = conversions.BindConversion(e.Location, targetedRefLiteral, elementTargetType)
-            } else if be is BoundFunctionLiteralExpression refLiteral && TypeSymbol.MaterializeNeverFunctionReturns(
-                refLiteral.FunctionType
-            ) is FunctionTypeSymbol materializedFunctionType &&
+            } else if be is BoundFunctionLiteralExpression refLiteral &&
+                TypeSymbol.MaterializeNeverFunctionReturns(
+                    refLiteral.FunctionType
+                ) is FunctionTypeSymbol materializedFunctionType &&
                 $scope.TryGetSynthesizedRefDelegateForLiteral(
-                refLiteral.Function,
-                materializedFunctionType.ReturnType
-            ) is {} refDelegateType {
+                    refLiteral.Function,
+                    materializedFunctionType.ReturnType
+                ) is {} refDelegateType {
                 be = conversions.BindConversion(e.Location, be, refDelegateType)
             }
             let capturedRead = conversions.CaptureNarrowedValue(be, e)
@@ -4758,11 +4753,8 @@ internal partial class ExpressionBinder {
         if anyName {
             ValidateTupleElementNames(
                 names,
-                (i int32) -> Invariant.Required(
-                    nameTokens[i],
-                    "a named element recorded its token",
-                    expression: "nameTokens[i]"
-                )
+                (i int32) -> Invariant
+                    .Required(nameTokens[i], "a named element recorded its token", expression: "nameTokens[i]")
                     .Location
             )
         }
@@ -4804,7 +4796,7 @@ internal partial class ExpressionBinder {
     /// @param isExpanded Whether trailing source arguments target a params-array element.
     /// @returns The arguments, with handler-targeted interpolations rewritten.
     private func ApplyInterpolatedStringHandlers(
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         arguments ImmutableArray[BoundExpression],
         receiver BoundExpression?,
         location TextLocation,
@@ -4832,7 +4824,7 @@ internal partial class ExpressionBinder {
     /// through [`updatedReceiver`](paramref). Callers wrap the call in a
     /// (cref:BoundBlockExpression) when the prelude is non-empty.
     private func ApplyInterpolatedStringHandlers(
-        parameters[]?ParameterInfo,
+        parameters []?ParameterInfo,
         arguments ImmutableArray[BoundExpression],
         receiver BoundExpression?,
         location TextLocation,
@@ -4872,13 +4864,17 @@ internal partial class ExpressionBinder {
             }
             let parameter = parameters[paramIndex]
             var parameterType = parameter.ParameterType
-            if isExpanded && paramIndex == parameters.Length - 1 && parameter.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> string.Equals(
-                    attribute.AttributeType.FullName,
-                    "System.ParamArrayAttribute",
-                    StringComparison.Ordinal
-                )
-            ) &&
+            if isExpanded &&
+                paramIndex == parameters.Length - 1 &&
+                parameter
+                    .GetCustomAttributesData()
+                    .Any(
+                        (attribute CustomAttributeData) -> string.Equals(
+                            attribute.AttributeType.FullName,
+                            "System.ParamArrayAttribute",
+                            StringComparison.Ordinal
+                        )
+                    ) &&
                 parameterType.IsArray {
                 parameterType = Invariant.Required(
                     parameterType.GetElementType(),
@@ -5171,9 +5167,8 @@ internal partial class ExpressionBinder {
         elementType TypeSymbol
     ) BoundExpression {
         let construction = CreateSpreadListConstruction(syntax, elementType, out var listType)
-        let tempName = "$$spreadbuilder" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let tempName = "$$spreadbuilder" +
+            Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let temp = LocalVariableSymbol(tempName, isReadOnly: false, listType)
         $scope.TryDeclareVariable(temp)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -5438,7 +5433,7 @@ internal partial class ExpressionBinder {
         /// @param names The raw per-segment names, outermost first.
         /// @param headIndex The index of the segment that named [`head`](paramref).
         /// @returns Whether the skipped prefix names the declaring package.
-        private func PrefixMatchesDeclaringPackage(head TypeSymbol, names[]string, headIndex int32) bool {
+        private func PrefixMatchesDeclaringPackage(head TypeSymbol, names []string, headIndex int32) bool {
             if headIndex == 0 {
                 return true
             }
@@ -5453,10 +5448,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             let prefix = string.Join(".", names.Take(headIndex))
-            return string.Equals(prefix, declaringPackage, StringComparison.Ordinal) || declaringPackage.EndsWith(
-                "." + prefix,
-                StringComparison.Ordinal
-            )
+            return string.Equals(prefix, declaringPackage, StringComparison.Ordinal) ||
+                declaringPackage.EndsWith("." + prefix, StringComparison.Ordinal)
         }
 
         /// Issue #1989: consecutive-arity-miss streak that stops the upward
@@ -5583,7 +5576,7 @@ internal partial class ExpressionBinder {
             count int32,
             receiverArgCount int32 = 0
         ) IReadOnlyList[bool]? {
-            var flags[]?bool = nil
+            var flags []?bool = nil
             let limit = Math.Min(count - receiverArgCount, argumentSyntax.Count)
             for var i = 0; i < limit; i++ {
                 // Issue #377 sub-item 5: an interpolated string passed as a named
@@ -5658,9 +5651,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             for argument in symbolicArguments {
-                if !CallBindingHandleQueries.HasConcreteClrBacking(argument) || TypeSymbol.RequiresSymbolicProjection(
-                    argument
-                ) {
+                if !CallBindingHandleQueries.HasConcreteClrBacking(argument) ||
+                    TypeSymbol.RequiresSymbolicProjection(argument) {
                     return false
                 }
             }
@@ -5672,10 +5664,8 @@ internal partial class ExpressionBinder {
                 clrType,
                 ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, includeInternal)
             ) {
-                if constructor.GetParameters().Length == 0 && ClrMemberVisibility.IsVisible(
-                    constructor,
-                    includeInternal
-                ) {
+                if constructor.GetParameters().Length == 0 &&
+                    ClrMemberVisibility.IsVisible(constructor, includeInternal) {
                     return constructor
                 }
             }

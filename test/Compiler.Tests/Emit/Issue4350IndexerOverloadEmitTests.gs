@@ -413,11 +413,11 @@ Console.WriteLine(t[none, 2])`
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where((p PropertyInfo) -> p.Name == "Item")
             .Select(
-            (p PropertyInfo) -> string.Join(
-                ",",
-                p.GetIndexParameters().Select((i ParameterInfo) -> i.ParameterType.Name)
+                (p PropertyInfo) -> string.Join(
+                    ",",
+                    p.GetIndexParameters().Select((i ParameterInfo) -> i.ParameterType.Name)
+                )
             )
-        )
             .OrderBy((s string) -> s, StringComparer.Ordinal)
             .ToArray()
         Assert.Equal([]string{"Int32", "Int32,Int32", "String"}, tableIndexers)

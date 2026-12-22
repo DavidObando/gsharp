@@ -603,7 +603,7 @@ namespace Demo
         public string Make(ExtLib ext) => ext.Combine("hello");
     }
 }`)
-        let CountForgiveness = func (printed string) int32 {
+        let CountForgiveness = func(printed string) int32 {
             return printed.Split("!!").Length - 1
         }
         // ADR-0186 step 6 (PR 0): both shapes still agree. Neither needs a
@@ -739,9 +739,8 @@ public static class ExtLibExtensions
                 "Cs2Gs.Issue2429.ObliviousExternalInitializerInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -775,9 +774,8 @@ public class ExtLib
                 "Cs2Gs.Issue2429.AnnotatedTargetInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -809,9 +807,8 @@ public class AnnotatedLib
                 "Cs2Gs.Issue2429.AnnotatedExternalReturnInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -843,9 +840,8 @@ public class ExtLib
                 "Cs2Gs.Issue2429.EnabledCallingObliviousInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -911,10 +907,8 @@ public class ExtLib
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             Assert.Equal(NullableContextOptions.Disable, project.Compilation.Options.NullableContextOptions)
             return project

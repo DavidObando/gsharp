@@ -101,11 +101,14 @@ internal shared class Consumer {
         "BodyLocalFallbackReason",
         BindingFlags.Instance | BindingFlags.NonPublic
     )!!
-        .GetValue(delta)?.ToString() ?? "(none)"
+        .GetValue(delta)
+        ?.ToString() ??
+        "(none)"
 
     private func Keys(diagnostics ImmutableArray[Diagnostic]) string -> string.Join(
         "|",
-        diagnostics.Select((d Diagnostic) -> "${d.Id}@${d.Location.Span.Start}:${d.Location.Span.Length}:${d.Message}")
+        diagnostics
+            .Select((d Diagnostic) -> "${d.Id}@${d.Location.Span.Start}:${d.Location.Span.Length}:${d.Message}")
             .OrderBy((k string) -> k, StringComparer.Ordinal)
     )
 }

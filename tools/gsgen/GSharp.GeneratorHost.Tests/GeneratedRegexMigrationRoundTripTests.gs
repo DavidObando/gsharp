@@ -65,7 +65,8 @@ open partial class GeneratedRegexImplementingPartTests {
                 Activator.CreateInstance(p),
                 nil
             )!!
-                .GetType().FullName,
+                .GetType()
+                .FullName,
             StringComparison.Ordinal
         )
     }

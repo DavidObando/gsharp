@@ -174,12 +174,12 @@ internal shared class ConditionalReturnNarrowing {
         }
         let count = 1 +
             (
-            if delegateParameterTypes.IsDefault {
-                0
-            } else {
-                delegateParameterTypes.Length
-            }
-        )
+                if delegateParameterTypes.IsDefault {
+                    0
+                } else {
+                    delegateParameterTypes.Length
+                }
+            )
         let builder = ImmutableArray.CreateBuilder[TypeSymbol](count)
         builder.Add(receiverType)
         if !delegateParameterTypes.IsDefaultOrEmpty {
@@ -249,9 +249,8 @@ internal shared class ConditionalReturnNarrowing {
         if StatementBinder.IsNilLiteral(argument) {
             return false
         }
-        while argument is BoundConversionExpression conversion && conversion.Type.TryGetStatedNullableUnderlying(
-            out var widenedUnderlying
-        ) &&
+        while argument is BoundConversionExpression conversion &&
+            conversion.Type.TryGetStatedNullableUnderlying(out var widenedUnderlying) &&
             conversion.Expression.Type != nil &&
             widenedUnderlying == conversion.Expression.Type {
             argument = conversion.Expression

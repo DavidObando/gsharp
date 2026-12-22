@@ -95,9 +95,9 @@ open class DocumentationIdProviderTests {
 
     @Fact
     func Method_GenericWithMethodTypeParameters() {
-        let method = typeof(Array).GetMethods().First(
-            (m MethodInfo) -> m.Name == "Resize" && m.IsGenericMethodDefinition
-        )
+        let method = typeof(Array)
+            .GetMethods()
+            .First((m MethodInfo) -> m.Name == "Resize" && m.IsGenericMethodDefinition)
         Assert.Equal(
             "M:System.Array.Resize``1(``0[]@,System.Int32)",
             DocumentationIdProvider.GetDocumentationId(method)
@@ -124,9 +124,9 @@ open class DocumentationIdProviderTests {
 
     @Fact
     func Method_ConversionOperator_AppendsReturnType() {
-        let op = typeof(DateTimeOffset).GetMethods().First(
-            (m MethodInfo) -> m.Name == "op_Implicit" && m.GetParameters()[0].ParameterType == typeof(DateTime)
-        )
+        let op = typeof(DateTimeOffset)
+            .GetMethods()
+            .First((m MethodInfo) -> m.Name == "op_Implicit" && m.GetParameters()[0].ParameterType == typeof(DateTime))
         Assert.Equal(
             "M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset",
             DocumentationIdProvider.GetDocumentationId(op)
@@ -135,9 +135,8 @@ open class DocumentationIdProviderTests {
 
     @Fact
     func Method_MultidimensionalArrayParameter() {
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples")
             .GetMethod("TakesGrid")
         Assert.Equal(
             "M:GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples.TakesGrid(System.Int32[0:,0:])",
@@ -147,9 +146,8 @@ open class DocumentationIdProviderTests {
 
     @Fact
     func Method_NullableValueTypeParameter_UsesNullableBraces() {
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples")
             .GetMethod("TakesNullable")
         Assert.Equal(
             "M:GSharp.Core.Tests.CodeAnalysis.Documentation.DocIdSamples.TakesNullable(System.Nullable{System.Int32})",
@@ -163,9 +161,11 @@ open class DocumentationIdProviderTests {
         // Roslyn mangles the interface portion of the name with '#'/'{'/'}'/'@' and references
         // the interface's type arguments by their declaring-type parameter names (TKey, TValue),
         // while the parameter signature still uses positional `0/`1. Verbatim from System.Collections.xml.
-        let method = typeof(Dictionary[_, _]).GetMethods(BindingFlags.NonPublic | BindingFlags.Instance).First(
-            (m MethodInfo) -> m.Name.Contains("ICollection") && m.Name.EndsWith(".Add", StringComparison.Ordinal)
-        )
+        let method = typeof(Dictionary[_, _])
+            .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
+            .First(
+                (m MethodInfo) -> m.Name.Contains("ICollection") && m.Name.EndsWith(".Add", StringComparison.Ordinal)
+            )
         Assert.Equal(
             "M:System.Collections.Generic.Dictionary`2.System#Collections#Generic#ICollection{System#Collections#Generic#KeyValuePair{TKey@TValue}}#Add(System.Collections.Generic.KeyValuePair{`0,`1})",
             DocumentationIdProvider.GetDocumentationId(method)

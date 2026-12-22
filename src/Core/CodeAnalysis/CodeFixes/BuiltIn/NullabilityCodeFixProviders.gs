@@ -241,7 +241,8 @@ internal class NullableValueCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
         }
-        if string.IsNullOrEmpty(sourceType) || string.IsNullOrEmpty(targetType) ||
+        if string.IsNullOrEmpty(sourceType) ||
+            string.IsNullOrEmpty(targetType) ||
             sourceType[0] == '[' ||
             !sourceType.EndsWith("?", StringComparison.Ordinal) {
             return false
@@ -437,13 +438,13 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         let shortView = "$viewName[$elemDisplay]$outerSuffix"
         let fullView = if HasSystemCollectionsGenericImport(declTree) &&
             !IsTypeNameShadowed(
-            viewName,
-            declTree,
-            declModel,
-            context.Compilation,
-            typeToReplace.Span.Start,
-            context.CancellationToken
-        ) {
+                viewName,
+                declTree,
+                declModel,
+                context.Compilation,
+                typeToReplace.Span.Start,
+                context.CancellationToken
+            ) {
             shortView
         } else {
             "System.Collections.Generic.$shortView"
@@ -625,7 +626,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             let slotType = slot.Parameters[i].Type
             let candidateType = candidate.Parameters[i].Type
             if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(slotType, candidateType) &&
-                !TypeSymbol.ContainsTypeParameter(slotType) && !TypeSymbol.ContainsTypeParameter(candidateType) {
+                !TypeSymbol.ContainsTypeParameter(slotType) &&
+                !TypeSymbol.ContainsTypeParameter(candidateType) {
                 return false
             }
         }
@@ -651,11 +653,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 }
                 case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.ValueText ==
                 parameter.Name {
-                    let sym = model.GetSymbolInfo(indexAssign.TargetIdentifier, ct).Symbol ?? model.GetSymbolInfo(
-                        indexAssign,
-                        ct
-                    )
-                        .Symbol
+                    let sym = model.GetSymbolInfo(indexAssign.TargetIdentifier, ct).Symbol ??
+                        model.GetSymbolInfo(indexAssign, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false
                     }
@@ -678,10 +677,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 continue
             }
             // Skip right-hand member identifiers (`other.items`).
-            if nameNode.Parent is AccessorExpressionSyntax memberAccessor && object.ReferenceEquals(
-                memberAccessor.RightPart,
-                nameNode
-            ) {
+            if nameNode.Parent is AccessorExpressionSyntax memberAccessor &&
+                object.ReferenceEquals(memberAccessor.RightPart, nameNode) {
                 continue
             }
             let symbol = model.GetSymbolInfo(nameNode, ct).Symbol
@@ -722,16 +719,16 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             }
             return false
         }
-        if allowIndexing && parent is IndexExpressionSyntax indexExpr && object.ReferenceEquals(
-            indexExpr.Target,
-            current
-        ) {
+        if allowIndexing &&
+            parent is IndexExpressionSyntax indexExpr &&
+            object.ReferenceEquals(indexExpr.Target, current) {
             return indexExpr.Indices.Count == 1 &&
                 IsSupportedReadOnlyListIndex(indexExpr.Indices[0], model, ct) &&
                 !IsWriteTarget(indexExpr) &&
                 !IsAddressOrByRefUse(indexExpr)
         }
-        if parent is ForRangeStatementSyntax forRange && object.ReferenceEquals(forRange.Collection, current) &&
+        if parent is ForRangeStatementSyntax forRange &&
+            object.ReferenceEquals(forRange.Collection, current) &&
             forRange.SecondIdentifier == nil {
             return true
         }
@@ -740,9 +737,9 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         }
         if parent is BinaryExpressionSyntax binary &&
             (
-            binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
-                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
-        ) {
+                binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                    binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
+            ) {
             let other = if object.ReferenceEquals(binary.Left, current) {
                 binary.Right
             } else {
@@ -824,10 +821,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             case unary is UnaryExpressionSyntax: unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
             case RefArgumentExpressionSyntax: true
             case ConditionalRefArgumentExpressionSyntax: true
-            case varDecl is VariableDeclarationSyntax: varDecl.HasRefKindModifier && object.ReferenceEquals(
-                varDecl.Initializer,
-                current
-            )
+            case varDecl is VariableDeclarationSyntax: varDecl.HasRefKindModifier &&
+                object.ReferenceEquals(varDecl.Initializer, current)
             case ret is ReturnStatementSyntax: (ret.IsRefReturn || IsEnclosingCallableRefReturn(ret)) &&
                 object.ReferenceEquals(ret.Expression, current)
             case fixedStmt is FixedStatementSyntax: object.ReferenceEquals(fixedStmt.PinnedSource, current)

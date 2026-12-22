@@ -165,20 +165,20 @@ namespace Demo
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                []GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree{
-                    GSharp
+                    resolver,
+                    []GSharp
                         .Core
                         .CodeAnalysis
                         .Syntax
-                        .SyntaxTree
-                        .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
-                }
-            )
+                        .SyntaxTree{
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+                    }
+                )
             compilation.IsLibrary = true
             {
                 using let peStream = File.Create(gsDll)
@@ -386,20 +386,20 @@ namespace Demo
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                []GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree{
-                    GSharp
+                    resolver,
+                    []GSharp
                         .Core
                         .CodeAnalysis
                         .Syntax
-                        .SyntaxTree
-                        .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
-                }
-            )
+                        .SyntaxTree{
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+                    }
+                )
             compilation.IsLibrary = true
             {
                 using let peStream = File.Create(gsDll)
@@ -585,26 +585,28 @@ namespace Demo
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                []GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree{
-                    GSharp
+                    resolver,
+                    []GSharp
                         .Core
                         .CodeAnalysis
                         .Syntax
-                        .SyntaxTree
-                        .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[sharedPath])),
-                    GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Syntax
-                        .SyntaxTree
-                        .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[Path.Combine(root, "AppB.cs")]))
-                }
-            )
+                        .SyntaxTree{
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[sharedPath])),
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(
+                                GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[Path.Combine(root, "AppB.cs")])
+                            )
+                    }
+                )
             compilationB.IsLibrary = true
             {
                 using let peStream = File.Create(gsDllB)

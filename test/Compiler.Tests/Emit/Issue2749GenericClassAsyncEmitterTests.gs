@@ -97,7 +97,7 @@ nested
 `)
         }
 
-        private func Case(name string, body string, expected string)[]object -> []object{name, `package issue2749
+        private func Case(name string, body string, expected string) []object -> []object{name, `package issue2749
 import System
 import System.Collections.Generic
 import System.Threading.Tasks

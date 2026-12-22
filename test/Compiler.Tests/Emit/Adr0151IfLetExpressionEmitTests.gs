@@ -257,7 +257,7 @@ import System.Threading
 
 Thread.Sleep(60_000)`
         let ex = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return CompileAndRun(source, timeoutMilliseconds: 200)
             }
         )
@@ -298,7 +298,7 @@ if Environment.GetEnvironmentVariable("GS_ADR0151_DESCENDANT") == "1" {
 }`
         try {
             let ex = Assert.ThrowsAny[Exception](
-                func () object? {
+                func() object? {
                     return CompileAndRun(source, timeoutMilliseconds: 300)
                 }
             )

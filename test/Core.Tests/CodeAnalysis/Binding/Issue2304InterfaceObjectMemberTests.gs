@@ -173,10 +173,9 @@ func Main() {
                 } finally {
                     Console.SetOut(stdout)
                 }
-                let lines = captured.ToString().Split(
-                    []string{Environment.NewLine, "\n"},
-                    StringSplitOptions.RemoveEmptyEntries
-                )
+                let lines = captured
+                    .ToString()
+                    .Split([]string{Environment.NewLine, "\n"}, StringSplitOptions.RemoveEmptyEntries)
                 Assert.Contains("Entity", lines[0])
                 Assert.Equal("True", lines[1])
                 Assert.Equal("True", lines[2])
@@ -202,10 +201,8 @@ func Main() {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

@@ -130,7 +130,7 @@ open class Issue4070ImportedGenericMethodClassBoundTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("NowBinding")
-    func AClassBoundForwardsAnImportedInterfaceAtAGenericMethod(name string, source string, expectedLines[]string) {
+    func AClassBoundForwardsAnImportedInterfaceAtAGenericMethod(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4070_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -1234,7 +1234,7 @@ class Fwd[` + "$parameters" + `] : SchemeConstrained[T` + "$links" + `] {
 Console.WriteLine(Fwd[` + "$arguments" + `]().Tag)`)
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
@@ -1280,15 +1280,19 @@ Console.WriteLine(Fwd[` + "$arguments" + `]().Tag)`)
                 metadata.GetOrAddString("List`1")
             )
             let baseTypeSpecBlob = BlobBuilder()
-            let gi = BlobEncoder(baseTypeSpecBlob).TypeSpecificationSignature().GenericInstantiation(
-                listTypeRef,
-                1,
-                isValueType: false
-            )
-            gi.AddArgument().Array(
-                (element SignatureTypeEncoder) -> element.Int32(),
-                (shape ArrayShapeEncoder) -> shape.Shape(1, ImmutableArray[int32].Empty, ImmutableArray[int32].Empty)
-            )
+            let gi = BlobEncoder(baseTypeSpecBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(listTypeRef, 1, isValueType: false)
+            gi
+                .AddArgument()
+                .Array(
+                    (element SignatureTypeEncoder) -> element.Int32(),
+                    (shape ArrayShapeEncoder) -> shape.Shape(
+                        1,
+                        ImmutableArray[int32].Empty,
+                        ImmutableArray[int32].Empty
+                    )
+                )
             let baseTypeSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(baseTypeSpecBlob))
             metadata.AddTypeDefinition(
                 TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
@@ -1311,9 +1315,8 @@ Console.WriteLine(Fwd[` + "$arguments" + `]().Tag)`)
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib2",
@@ -1327,10 +1330,11 @@ Console.WriteLine(Fwd[` + "$arguments" + `]().Tag)`)
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

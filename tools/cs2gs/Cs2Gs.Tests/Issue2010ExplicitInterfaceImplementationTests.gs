@@ -90,10 +90,8 @@ namespace Corpus.Issue2010
         Assert.Contains("welcome", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }
@@ -145,10 +143,8 @@ namespace Corpus.Issue2010
         Assert.Contains("hello-explicit", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }
@@ -217,10 +213,8 @@ namespace Corpus.Issue2010
         Assert.Contains("from-b", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
     }
 

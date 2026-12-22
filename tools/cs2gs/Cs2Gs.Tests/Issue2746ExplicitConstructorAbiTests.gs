@@ -182,8 +182,8 @@ public sealed class FieldBackedPolicy
         private func AssertClassShape(
             unit CompilationUnit,
             className string,
-            parameterNames[]string,
-            propertyNames[]string
+            parameterNames []string,
+            propertyNames []string
         ) {
             let type = unit.Members.OfType[TypeDeclaration]().Single((t TypeDeclaration) -> t.Name == className)
             Assert.True(type.PrimaryConstructorParameters == nil || type.PrimaryConstructorParameters.Count == 0)
@@ -201,10 +201,8 @@ public sealed class FieldBackedPolicy
             let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Oahu.Cli.cs", Source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

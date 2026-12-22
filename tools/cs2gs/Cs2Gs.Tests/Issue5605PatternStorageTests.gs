@@ -91,19 +91,18 @@ public static class P {
             .DescendantNodes()
             .OfType[AssignmentExpressionSyntax]()
             .Select(
-            (assignment AssignmentExpressionSyntax) -> assignment
-                .Left
-                .DescendantNodes()
-                .OfType[IdentifierNameSyntax]()
-                .First((identifier IdentifierNameSyntax) -> identifier.Identifier.ValueText == "p")
-        )
+                (assignment AssignmentExpressionSyntax) -> assignment
+                    .Left
+                    .DescendantNodes()
+                    .OfType[IdentifierNameSyntax]()
+                    .First((identifier IdentifierNameSyntax) -> identifier.Identifier.ValueText == "p")
+            )
             .ToArray()
         Assert.Equal(2, targets.Length)
         let consumer = Assert.IsAssignableFrom[MethodInfo](
-            visitor.GetType().GetMethod(
-                "ScrutineeStorageIsNullableInGSharp",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )
+            visitor
+                .GetType()
+                .GetMethod("ScrutineeStorageIsNullableInGSharp", BindingFlags.Instance | BindingFlags.NonPublic)
         )
         Assert.Equal(true, consumer.Invoke(visitor, []object? {targets[0]}))
         Assert.Equal(false, consumer.Invoke(visitor, []object? {targets[1]}))
@@ -114,10 +113,9 @@ public static class P {
         let local = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetSymbolInfo(targets[1]).Symbol)
         Assert.True(state.EmittedLocalStorageAcceptsNil.Remove(local))
         let bridge = Assert.IsAssignableFrom[MethodInfo](
-            visitor.GetType().GetMethod(
-                "BridgeDeconstructedElementStore",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )
+            visitor
+                .GetType()
+                .GetMethod("BridgeDeconstructedElementStore", BindingFlags.Instance | BindingFlags.NonPublic)
         )
         let value = IdentifierExpression("element")
         Assert.Same(value, bridge.Invoke(visitor, []object? {targets[1], value}))
@@ -159,10 +157,9 @@ public static class P {
             .OfType[IdentifierNameSyntax]()
             .First((identifier IdentifierNameSyntax) -> identifier.Identifier.ValueText == "p")
         let consumer = Assert.IsAssignableFrom[MethodInfo](
-            visitor.GetType().GetMethod(
-                "ScrutineeStorageIsNullableInGSharp",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )
+            visitor
+                .GetType()
+                .GetMethod("ScrutineeStorageIsNullableInGSharp", BindingFlags.Instance | BindingFlags.NonPublic)
         )
         Assert.Equal(true, consumer.Invoke(visitor, []object? {target}))
     }
@@ -222,12 +219,12 @@ public static class P {
             let arguments = constructor
                 .GetParameters()
                 .Select(
-                (parameter ParameterInfo) -> if parameter.HasDefaultValue {
-                    parameter.DefaultValue
-                } else {
-                    nil
-                }
-            )
+                    (parameter ParameterInfo) -> if parameter.HasDefaultValue {
+                        parameter.DefaultValue
+                    } else {
+                        nil
+                    }
+                )
                 .ToArray()
             arguments[0] = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             arguments[1] = CSharpTypeMapper()

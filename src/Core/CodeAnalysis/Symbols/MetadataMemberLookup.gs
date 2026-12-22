@@ -143,10 +143,10 @@ internal class MetadataMemberIndex {
     }
 
     /// Tells whether the type declares any member with [`name`](paramref).
-    internal func HasMemberNamed(name string) bool -> methodsByName.ContainsKey(name) || fieldsByName.ContainsKey(
-        name
-    ) ||
-        propertiesByName.ContainsKey(name) || eventsByName.ContainsKey(name)
+    internal func HasMemberNamed(name string) bool -> methodsByName.ContainsKey(name) ||
+        fieldsByName.ContainsKey(name) ||
+        propertiesByName.ContainsKey(name) ||
+        eventsByName.ContainsKey(name)
 
     shared {
         /// Builds the declared member index of [`owner`](paramref) in metadata table order.
@@ -171,10 +171,8 @@ internal class MetadataMemberIndex {
                     } else {
                         staticConstructorsBuilder.Add(method)
                     }
-                } else if (method.Flags & MethodAttributes.SpecialName) != 0 && method.Name.StartsWith(
-                    "op_",
-                    StringComparison.Ordinal
-                ) {
+                } else if (method.Flags & MethodAttributes.SpecialName) != 0 &&
+                    method.Name.StartsWith("op_", StringComparison.Ordinal) {
                     operatorsBuilder.Add(method)
                 }
             }
@@ -588,10 +586,10 @@ internal shared class MetadataAccessibility {
                 )
                 let isAsmMeta = !isIvt &&
                     IsResolvedAttribute(
-                    attributeType,
-                    MetadataAttributes.ReflectionNamespace,
-                    MetadataAttributes.AssemblyMetadataName
-                )
+                        attributeType,
+                        MetadataAttributes.ReflectionNamespace,
+                        MetadataAttributes.AssemblyMetadataName
+                    )
                 if !isIvt && !isAsmMeta {
                     continue
                 }
@@ -667,11 +665,8 @@ internal shared class MetadataAccessibility {
     ) bool -> attributeType != nil &&
         MetadataMemberLookup.StripModifiers(attributeType) is MetadataTypeSymbol def &&
         def.EnclosingType == nil &&
-        string.Equals(def.Namespace, namespaceName, StringComparison.Ordinal) && string.Equals(
-        def.Name,
-        typeName,
-        StringComparison.Ordinal
-    )
+        string.Equals(def.Namespace, namespaceName, StringComparison.Ordinal) &&
+        string.Equals(def.Name, typeName, StringComparison.Ordinal)
 
     /// Tells whether [`module`](paramref) grants internal access to [`consumerAssemblyName`](paramref).
     internal func GrantsInternalAccessTo(
@@ -876,11 +871,8 @@ internal shared class MetadataMemberLookup {
             return nil
         }
         let set = type.Module.Set
-        if set.IsWellKnown(type.Module, type.Handle, SpecialType.Delegate) || set.IsWellKnown(
-            type.Module,
-            type.Handle,
-            SpecialType.MulticastDelegate
-        ) {
+        if set.IsWellKnown(type.Module, type.Handle, SpecialType.Delegate) ||
+            set.IsWellKnown(type.Module, type.Handle, SpecialType.MulticastDelegate) {
             return nil
         }
         var match MetadataMethodSymbol? = nil
@@ -1291,10 +1283,9 @@ internal class MetadataExtensionMethodIndex {
                     if isInherited && accessor == nil {
                         continue
                     }
-                    if isInherited && accessor != nil && priorByAccessorName.TryGetValue(
-                        accessor.Name,
-                        out var moreDerived
-                    ) {
+                    if isInherited &&
+                        accessor != nil &&
+                        priorByAccessorName.TryGetValue(accessor.Name, out var moreDerived) {
                         if !TryCheckPropertySuppressed(moreDerived, prop, accessor, out var isSuppressed) {
                             CollectFallbackPropertyScopeNames(chain, names)
                             return
@@ -1388,10 +1379,9 @@ internal class MetadataExtensionMethodIndex {
                     if level > 0 && (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Private {
                         continue
                     }
-                    if level > 0 && (method.Flags & MethodAttributes.Virtual) != 0 && overridesByName.TryGetValue(
-                        method.Name,
-                        out var moreDerivedOverrides
-                    ) {
+                    if level > 0 &&
+                        (method.Flags & MethodAttributes.Virtual) != 0 &&
+                        overridesByName.TryGetValue(method.Name, out var moreDerivedOverrides) {
                         if !TryCheckMethodOverridden(moreDerivedOverrides, method, out var isOverridden) {
                             CollectFallbackMethodScopeNames(chain, names)
                             return
@@ -1686,9 +1676,8 @@ internal class MetadataExtensionHolderIndex {
                     // missing or malformed distant ancestor retains a holder whose immediate base resolves.
                     try {
                         let immediateBase = symbol.BaseDefinition
-                        if (immediateBase != nil && !immediateBase.IsResolved) || MetadataTypeKeys.ContainsMissing(
-                            symbol.BaseType
-                        ) ||
+                        if (immediateBase != nil && !immediateBase.IsResolved) ||
+                            MetadataTypeKeys.ContainsMissing(symbol.BaseType) ||
                             IsImmediateBaseValueType(symbol, immediateBase) {
                             continue
                         }

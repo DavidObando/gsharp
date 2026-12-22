@@ -40,7 +40,7 @@ open class Issue3784NilUsingResourceTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func NilUsingResource_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NilUsingResource_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3784_").FullName
         try {
             let srcPath = Path.Combine(tempDir, "Program.gs")

@@ -73,10 +73,13 @@ internal shared class WorkerServer {
             for var i = 0; i < count; i++ {
                 environment.Add(payload.ReadString(), payload.ReadString())
             }
-            if version != WorkerProtocol.Version || requestedIdentity != identity || grant < 1 || !Path.IsPathRooted(
-                directory
-            ) ||
-                !Directory.Exists(directory) || stream.Position != stream.Length || fence.Length != 41 {
+            if version != WorkerProtocol.Version ||
+                requestedIdentity != identity ||
+                grant < 1 ||
+                !Path.IsPathRooted(directory) ||
+                !Directory.Exists(directory) ||
+                stream.Position != stream.Length ||
+                fence.Length != 41 {
                 output.Write(WorkerProtocol.Rejected)
                 output.Write("Worker version, directory, or resource grant is invalid.")
                 output.Flush()
@@ -170,10 +173,9 @@ internal shared class WorkerServer {
         }
         for line in text.Split('\n') {
             let columns = line.Split([]char{' ', '\t'}, StringSplitOptions.RemoveEmptyEntries)
-            if columns.Length == 2 && int32.TryParse(columns[0], out var pid) && int32.TryParse(
-                columns[1],
-                out var group
-            ) &&
+            if columns.Length == 2 &&
+                int32.TryParse(columns[0], out var pid) &&
+                int32.TryParse(columns[1], out var group) &&
                 group == Environment.ProcessId &&
                 pid != Environment.ProcessId &&
                 pid != query.Id {
@@ -264,7 +266,7 @@ internal shared class WorkerServer {
     private func RunRequest(
         output BinaryWriter,
         directory string,
-        arguments[]string,
+        arguments []string,
         environment Dictionary[string, string],
         grant int32,
         compile([]string) -> int32,
@@ -327,16 +329,14 @@ internal shared class WorkerServer {
                 retained >= WorkerProtocol.MaxRetainedBytes ||
                 workingSet >= WorkerProtocol.MaxWorkingSetBytes ||
                 !reusable ||
-                !object.Equals(CultureInfo.DefaultThreadCurrentCulture, oldDefaultCulture) || !object.Equals(
-                CultureInfo.DefaultThreadCurrentUICulture,
-                oldDefaultUiCulture
-            ) ||
-                !object.ReferenceEquals(Console.In, oldInput) || !object.ReferenceEquals(Console.Out, oldOutput) ||
-                !object.ReferenceEquals(Console.Error, oldError) || !object.ReferenceEquals(
-                Console.InputEncoding,
-                oldInputEncoding
-            ) ||
-                !object.ReferenceEquals(Console.OutputEncoding, oldOutputEncoding) || HasLiveDescendants()
+                !object.Equals(CultureInfo.DefaultThreadCurrentCulture, oldDefaultCulture) ||
+                !object.Equals(CultureInfo.DefaultThreadCurrentUICulture, oldDefaultUiCulture) ||
+                !object.ReferenceEquals(Console.In, oldInput) ||
+                !object.ReferenceEquals(Console.Out, oldOutput) ||
+                !object.ReferenceEquals(Console.Error, oldError) ||
+                !object.ReferenceEquals(Console.InputEncoding, oldInputEncoding) ||
+                !object.ReferenceEquals(Console.OutputEncoding, oldOutputEncoding) ||
+                HasLiveDescendants()
             RestoreConsoleEncoding(oldInputEncoding, oldOutputEncoding)
             encodingRestored = true
             let marker = Encoding.UTF8.GetBytes(fence)
@@ -376,7 +376,7 @@ internal shared class WorkerServer {
         }
     }
 
-    private func InvokeCompileIsolated(compile([]string) -> int32, arguments[]string) int32 {
+    private func InvokeCompileIsolated(compile([]string) -> int32, arguments []string) int32 {
         let savedSyncContext = SynchronizationContext.Current
         let wasFlowSuppressed = ExecutionContext.IsFlowSuppressed()
         var exitCode = 0

@@ -225,9 +225,9 @@ True
                 .Replace("prop (IGet[int32]) Value int32 ->", "prop (IGet[int32]) Value int32? ->")
                 .Replace("prop Value T -> default(T)", "prop Value T? -> default(T)")
                 .Replace(
-                "class TextImplicit : IGet[string]",
-                "sealed interface IReferenceGet[T class?] { shared { prop Value T? { get; } } }\nclass TextImplicit : IReferenceGet[string]"
-            )
+                    "class TextImplicit : IGet[string]",
+                    "sealed interface IReferenceGet[T class?] { shared { prop Value T? { get; } } }\nclass TextImplicit : IReferenceGet[string]"
+                )
                 .Replace("sealed interface ISet[T]", "sealed interface ISet[T class?]")
                 .Replace("sealed interface ISliceGet[T]", "sealed interface ISliceGet[T struct]")
                 .Replace("sealed interface IArrayGet[T]", "sealed interface IArrayGet[T struct]")
@@ -237,17 +237,17 @@ True
                 .Replace("prop Value []int32 -> []int32{1}", "prop Value []int32? -> []int32?{1}")
                 .Replace("prop Value [3]int32 -> [3]int32{1, 2, 3}", "prop Value [3]int32? -> [3]int32?{1, 2, 3}")
                 .Replace(
-                "prop Value map[string,int32] -> map[string,int32]",
-                "prop Value map[string,int32?] -> map[string,int32?]"
-            )
+                    "prop Value map[string,int32] -> map[string,int32]",
+                    "prop Value map[string,int32?] -> map[string,int32?]"
+                )
                 .Replace(
-                "prop Value func(int32) int32 -> func(value int32) int32 { return value + 1 }",
-                "prop Value func(int32?) int32 -> func(value int32?) int32 { return (value ?? 0) + 1 }"
-            )
+                    "prop Value func(int32) int32 -> func(value int32) int32 { return value + 1 }",
+                    "prop Value func(int32?) int32 -> func(value int32?) int32 { return (value ?? 0) + 1 }"
+                )
                 .Replace(
-                "prop Value func(int32) int32 -> func(value int32) int32 { return value + 2 }",
-                "prop Value func(int32) int32? -> func(value int32) int32? { return value + 2 }"
-            )
+                    "prop Value func(int32) int32 -> func(value int32) int32 { return value + 2 }",
+                    "prop Value func(int32) int32? -> func(value int32) int32? { return value + 2 }"
+                )
             let libraryPath = CompileGSharp(supported, directory, "Issue2945Matrix.dll", target: "library")
             let _ = EmittedFixture.Load(libraryPath).GetTypes()
             let consumerPath = CompileCSharpConsumer(consumer, libraryPath, directory)
@@ -282,10 +282,9 @@ func Main() {
         let directory = CreateWorkDirectory()
         try {
             Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(source, []string{"T"}, 1)
-            let supported = source.Replace("sealed interface I[T]", "sealed interface I[T struct]").Replace(
-                "prop Value int32 -> 1",
-                "prop Value int32? -> 1"
-            )
+            let supported = source
+                .Replace("sealed interface I[T]", "sealed interface I[T struct]")
+                .Replace("prop Value int32 -> 1", "prop Value int32? -> 1")
             let outputPath = CompileGSharp(supported, directory, "Issue2945GSharp.dll", target: "exe")
             let _ = EmittedFixture.Load(outputPath).GetTypes()
             Assert.Equal("ok\n", RunChild(outputPath, directory))
@@ -485,7 +484,8 @@ stderr:
             return directory
         }
 
-        private func CountOccurrences(text string, value string) int32 -> text.Split(value, StringSplitOptions.None)
+        private func CountOccurrences(text string, value string) int32 -> text
+            .Split(value, StringSplitOptions.None)
             .Length - 1
     }
 }

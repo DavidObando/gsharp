@@ -207,7 +207,7 @@ class ImportedClassSymbol : Symbol {
         @NotNullWhen(true) out function ImportedFunctionSymbol?,
         out parameterMapping ImmutableArray[int32],
         out isAmbiguous bool,
-        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
         argumentNames IReadOnlyList[string]? = nil
@@ -253,7 +253,7 @@ class ImportedClassSymbol : Symbol {
         out parameterMapping ImmutableArray[int32],
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
-        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
         argumentNames IReadOnlyList[string]? = nil
@@ -318,7 +318,7 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
         out isExpanded bool,
-        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
         argumentNames IReadOnlyList[string]? = nil,
@@ -359,7 +359,7 @@ class ImportedClassSymbol : Symbol {
         out missingAssemblyReference MissingAssemblyReferenceInfo?,
         out missingArgumentHierarchyType Type?,
         out missingConstraintMethod MethodInfo?,
-        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
         argumentNames IReadOnlyList[string]? = nil,
@@ -394,7 +394,7 @@ class ImportedClassSymbol : Symbol {
         }
         CallCandidateRecorder.RecordMethods(nameMatches, SymbolicReceiver)
         let argTypes = [arguments.Length]Type?
-        let CheckUserClassInterface = func (source Type, target Type) bool {
+        let CheckUserClassInterface = func(source Type, target Type) bool {
             return IsUserClassAssignableToInterface(arguments, argTypes, source, target)
         }
         var hasUserClassArg = false
@@ -402,8 +402,8 @@ class ImportedClassSymbol : Symbol {
         // The sentinel is not a real argument type, so it must be withheld from
         // CLR type inference; the type argument comes from the symbolic vector
         // instead (see the `deferredInferenceArgs` hand-off to Resolve below).
-        var symbolicByRefArgs[]?bool = nil
-        var deferredInferenceArgs[]?bool = nil
+        var symbolicByRefArgs []?bool = nil
+        var deferredInferenceArgs []?bool = nil
         for var i = 0; i < arguments.Length; i++ {
             if TypeSymbol.ContainsNullLiteralType(arguments[i].Type) {
                 deferredInferenceArgs ??= [arguments.Length]bool
@@ -455,10 +455,10 @@ class ImportedClassSymbol : Symbol {
             // erased to the placeholder and has no reference-context CLR type.
             if arguments[i] is BoundAddressOfExpression{Operand: {Type: var byRefPointee}} &&
                 (
-                (byRefPointee is EnumSymbol or StructSymbol and {IsClass: false}) ||
-                    byRefPointee is TypeParameterSymbol &&
-                    byRefPointee.HasValueTypeConstraint == true
-            ) &&
+                    (byRefPointee is EnumSymbol or StructSymbol and {IsClass: false}) ||
+                        byRefPointee is TypeParameterSymbol &&
+                        byRefPointee.HasValueTypeConstraint == true
+                ) &&
                 !MetadataTypeSymbolQueries.HasLegacyClrType(byRefPointee) {
                 argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
                 continue
@@ -594,10 +594,9 @@ class ImportedClassSymbol : Symbol {
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
                 return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
-                    ConstructedReceiver ?? SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        ClassType,
-                        NullabilityFreeReason.TypeStructure
-                    ),
+                    ConstructedReceiver ??
+                        SymbolicReceiver ??
+                        TypeSymbol.FromClrTypeWithoutNullability(ClassType, NullabilityFreeReason.TypeStructure),
                     closed,
                     recovered
                 )
@@ -617,7 +616,7 @@ class ImportedClassSymbol : Symbol {
             delegateArgumentCheck: ExpressionBinder.MakeDelegateArgumentCheck(arguments),
             methodGroupInference: ExpressionBinder.MakeMethodGroupInference(
                 arguments,
-                func (type TypeSymbol) Type? {
+                func(type TypeSymbol) Type? {
                     return Invariant.Required(
                         ProjectMethodGroupType(type, References),
                         "an imported method-group type must be projectable",
@@ -648,10 +647,8 @@ class ImportedClassSymbol : Symbol {
                     "a resolved overload has a selected method",
                     expression: "result.Best"
                 )
-                if !typeArgSymbols.IsDefaultOrEmpty && ClrOverloadResolution.TryGetGenericMethodParameterReturnPosition(
-                    bestMethod,
-                    out var position
-                ) &&
+                if !typeArgSymbols.IsDefaultOrEmpty &&
+                    ClrOverloadResolution.TryGetGenericMethodParameterReturnPosition(bestMethod, out var position) &&
                     position >= 0 &&
                     position < typeArgSymbols.Length {
                     // #4451: the explicit-argument rule, as in
@@ -732,7 +729,7 @@ class ImportedClassSymbol : Symbol {
         arguments ImmutableArray[BoundExpression],
         @NotNullWhen(true) out function ImportedFunctionSymbol?,
         out isAmbiguous bool,
-        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil
     ) bool -> TryLookupFunction(
@@ -912,10 +909,8 @@ class ImportedClassSymbol : Symbol {
             if callArgCount < 0 {
                 return true
             }
-            let canAccessInternals = (t Type?) -> t != nil && References?.CanAccessInternalMembers(
-                t.Assembly,
-                EffectiveConsumerAssemblyName
-            ) == true
+            let canAccessInternals = (t Type?) -> t != nil &&
+                References?.CanAccessInternalMembers(t.Assembly, EffectiveConsumerAssemblyName) == true
             if MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
                 type,
                 name,
@@ -955,14 +950,15 @@ class ImportedClassSymbol : Symbol {
             let nested Type? = type.GetNestedType(name, BindingFlags.Public | BindingFlags.NonPublic)
             return nested != nil &&
                 (
-                nested.IsNestedPublic ||
-                    (
-                    (nested.IsNestedAssembly || nested.IsNestedFamORAssem) && References?.CanAccessInternalMembers(
-                        nested.Assembly,
-                        EffectiveConsumerAssemblyName
-                    ) == true
+                    nested.IsNestedPublic ||
+                        (
+                            (nested.IsNestedAssembly || nested.IsNestedFamORAssem) &&
+                                References?.CanAccessInternalMembers(
+                                    nested.Assembly,
+                                    EffectiveConsumerAssemblyName
+                                ) == true
+                        )
                 )
-            )
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
             return false
         }
@@ -975,9 +971,9 @@ class ImportedClassSymbol : Symbol {
         ) == true
         return ClrMemberVisibility.IsVisible(method, includeInternal) ||
             (
-            ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal) &&
-                IsFamilyAccessible(method.DeclaringType)
-        )
+                ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal) &&
+                    IsFamilyAccessible(method.DeclaringType)
+            )
     }
 
     private func IsVisibleToCurrentCompilation(field FieldInfo) bool {
@@ -987,8 +983,9 @@ class ImportedClassSymbol : Symbol {
         ) == true
         return ClrMemberVisibility.IsVisible(field, includeInternal) ||
             (
-            ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) && IsFamilyAccessible(field.DeclaringType)
-        )
+                ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) &&
+                    IsFamilyAccessible(field.DeclaringType)
+            )
     }
 
     private func IsVisibleToCurrentCompilation(property PropertyInfo) bool {
@@ -1102,18 +1099,18 @@ class ImportedClassSymbol : Symbol {
             let unwrapped = pointee.StripTopLevelReferenceNullability()
             return !MetadataTypeSymbolQueries.HasLegacyClrType(unwrapped) &&
                 (
-                unwrapped is StructSymbol &&
-                    unwrapped.IsClass == true ||
-                    unwrapped is InterfaceSymbol ||
-                    unwrapped is DelegateTypeSymbol
-            )
+                    unwrapped is StructSymbol &&
+                        unwrapped.IsClass == true ||
+                        unwrapped is InterfaceSymbol ||
+                        unwrapped is DelegateTypeSymbol
+                )
         }
 
         /// Issue #658: checks whether a user-defined G# class argument implements
         /// the specified CLR target interface.
         private func IsUserClassAssignableToInterface(
             boundArguments ImmutableArray[BoundExpression],
-            argTypes[]Type?,
+            argTypes []Type?,
             source Type,
             target Type
         ) bool {

@@ -220,7 +220,7 @@ func Main() { }`
             return (pe.ToArray(), pdb.ToArray())
         }
 
-        private func ReadCompilationOptions(pdbBytes[]uint8) Dictionary[string, string] {
+        private func ReadCompilationOptions(pdbBytes []uint8) Dictionary[string, string] {
             let result = Dictionary[string, string](StringComparer.Ordinal)
             let compilationOptionsGuid = Guid("B5FEEC05-8CD0-4A83-96DA-466284BB4BD8")
             using let provider = MetadataReaderProvider.FromPortablePdbImage(
@@ -285,7 +285,7 @@ namespace System.Runtime.CompilerServices
 }`, assemblyName: "FakeRuntimeAsyncNamesake")
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             let candidates = List[string]()
             let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
             if !string.IsNullOrEmpty(dotnetRoot) {
@@ -306,10 +306,9 @@ namespace System.Runtime.CompilerServices
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "11.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net11.0")
                     if Directory.Exists(refDir) {
                         return Directory.GetFiles(refDir, "*.dll")
@@ -344,10 +343,9 @@ namespace System.Runtime.CompilerServices
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "10.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "10.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net10.0")
                     if Directory.Exists(refDir) {
                         return Directory.GetFiles(refDir, "*.dll")

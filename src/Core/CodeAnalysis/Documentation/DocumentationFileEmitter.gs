@@ -19,10 +19,8 @@ internal shared class DocumentationFileEmitter {
     func Emit(xmlStream Stream, assemblyName string?, program BoundProgram) {
         ArgumentNullException.ThrowIfNull(xmlStream, paramName: "xmlStream")
         ArgumentNullException.ThrowIfNull(program, paramName: "program")
-        let members = CollectMembers(program).OrderBy(
-            (entry MemberDocumentation) -> entry.DocId,
-            StringComparer.Ordinal
-        )
+        let members = CollectMembers(program)
+            .OrderBy((entry MemberDocumentation) -> entry.DocId, StringComparer.Ordinal)
             .ToArray()
         using let streamWriter = StreamWriter(xmlStream, UTF8Encoding(false), 1024, leaveOpen: true){NewLine = "\n"}
         streamWriter.WriteLine("<?xml version=\"1.0\"?>")

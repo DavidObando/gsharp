@@ -41,10 +41,9 @@ Console.WriteLine(MutateText[List[object]](values))`
         Assert.Equal(
             "2${Environment.NewLine}3:zero${Environment.NewLine}",
             CompileVerifyAndRun(
-                Source.Replace("T ICollection[object]", "T ICollection[object] class?").Replace(
-                    "T IList[object]",
-                    "T IList[object] class?"
-                )
+                Source
+                    .Replace("T ICollection[object]", "T ICollection[object] class?")
+                    .Replace("T IList[object]", "T IList[object] class?")
             )
         )
     }

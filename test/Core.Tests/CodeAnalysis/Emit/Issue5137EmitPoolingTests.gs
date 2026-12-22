@@ -46,7 +46,7 @@ class Issue5137EmitPoolingTests {
 
     @Fact
     func MaxStack_OneByteChunksAndThreeWaySplitsEqualArrayScan() {
-        for stream in SampleStreams().Where((s[]uint8) -> s.Length <= 48) {
+        for stream in SampleStreams().Where((s []uint8) -> s.Length <= 48) {
             let expected = Outcome(() -> MaxStackTracker.ComputeMaxStack(stream))
             let singles = BlobBuilder()
             for value in stream {
@@ -243,27 +243,27 @@ class Issue5137EmitPoolingTests {
         let tasks = Enumerable
             .Range(0, workers)
             .Select(
-            (worker int32) ->
-            Task.Run(
-                () -> {
-                    for var i = 0; i < 2000; i++ {
-                        let lease = pool.Rent()
-                        if lease.Item.HeldCount != 0 {
-                            Interlocked.Increment(&failures)
+                (worker int32) ->
+                Task.Run(
+                    () -> {
+                        for var i = 0; i < 2000; i++ {
+                            let lease = pool.Rent()
+                            if lease.Item.HeldCount != 0 {
+                                Interlocked.Increment(&failures)
+                            }
+                            if !inUse.TryAdd(lease.Item, worker) {
+                                Interlocked.Increment(&failures)
+                            }
+                            Fill(lease.Item)
+                            if i % 7 == 0 {
+                                Thread.Yield()
+                            }
+                            inUse.TryRemove(lease.Item, out var _)
+                            lease.Release()
                         }
-                        if !inUse.TryAdd(lease.Item, worker) {
-                            Interlocked.Increment(&failures)
-                        }
-                        Fill(lease.Item)
-                        if i % 7 == 0 {
-                            Thread.Yield()
-                        }
-                        inUse.TryRemove(lease.Item, out var _)
-                        lease.Release()
                     }
-                }
+                )
             )
-        )
             .ToArray()
         Task.WaitAll(tasks)
         Assert.Equal(0, failures)
@@ -282,44 +282,44 @@ class Issue5137EmitPoolingTests {
         let tasks = Enumerable
             .Range(0, 8)
             .Select(
-            (worker int32) ->
-            Task.Run(
-                () -> {
-                    let random = Random(5137 + worker)
-                    let stale = List[ScratchLease[SessionScratch]]()
-                    for var i = 0; i < 3000; i++ {
-                        let lease = pool.Rent()
-                        Interlocked.Increment(&rents)
-                        let item = lease.Item
-                        if item.HeldCount != 0 || !owners.TryAdd(item, worker) {
-                            Interlocked.Increment(&failures)
-                        }
-                        Fill(item)
-                        let sentinel = item.HeldCount
-                        if random.Next(20) == 0 {
-                            for var k = 0; k < SessionScratch.MaxRetainedEntries + 1; k++ {
-                                item.LocalTypes.Add(TypeSymbol.Int32)
-                            }
-                        }
-                        // Replay an old, already released lease while this item is borrowed.
-                        if stale.Count > 0 && random.Next(3) == 0 {
-                            stale[random.Next(stale.Count)].Release()
-                            if item.HeldCount < sentinel {
+                (worker int32) ->
+                Task.Run(
+                    () -> {
+                        let random = Random(5137 + worker)
+                        let stale = List[ScratchLease[SessionScratch]]()
+                        for var i = 0; i < 3000; i++ {
+                            let lease = pool.Rent()
+                            Interlocked.Increment(&rents)
+                            let item = lease.Item
+                            if item.HeldCount != 0 || !owners.TryAdd(item, worker) {
                                 Interlocked.Increment(&failures)
                             }
-                        }
-                        owners.TryRemove(item, out var _)
-                        lease.Release()
-                        if random.Next(2) == 0 {
+                            Fill(item)
+                            let sentinel = item.HeldCount
+                            if random.Next(20) == 0 {
+                                for var k = 0; k < SessionScratch.MaxRetainedEntries + 1; k++ {
+                                    item.LocalTypes.Add(TypeSymbol.Int32)
+                                }
+                            }
+                            // Replay an old, already released lease while this item is borrowed.
+                            if stale.Count > 0 && random.Next(3) == 0 {
+                                stale[random.Next(stale.Count)].Release()
+                                if item.HeldCount < sentinel {
+                                    Interlocked.Increment(&failures)
+                                }
+                            }
+                            owners.TryRemove(item, out var _)
                             lease.Release()
-                        }
-                        if stale.Count < 16 {
-                            stale.Add(lease)
+                            if random.Next(2) == 0 {
+                                lease.Release()
+                            }
+                            if stale.Count < 16 {
+                                stale.Add(lease)
+                            }
                         }
                     }
-                }
+                )
             )
-        )
             .ToArray()
         Task.WaitAll(tasks)
         Assert.Equal(0, failures)
@@ -365,7 +365,7 @@ class Issue5137EmitPoolingTests {
 
     @Fact
     func Emit_OutputBytesAreIdenticalAcrossRepeatedAndParallelEmits() {
-        var expected[]uint8 = Array.Empty[uint8]()
+        var expected []uint8 = Array.Empty[uint8]()
         for workers in[]int32{1, 1, 4, 2, 1} {
             let (bytes, _) = EmitBytes(RichSource(), workers)
             if expected.Length == 0 {
@@ -391,7 +391,7 @@ class Issue5137EmitPoolingTests {
         Assert.Empty(planner.AssignmentValueSpills)
     }
 
-    private data struct Body(Il[]uint8, Locals[]uint8, MaxStack int32)
+    private data struct Body(Il []uint8, Locals []uint8, MaxStack int32)
 
     private data struct Counters(SessionCreated int64, SessionReused int64, PlannerReused int64, StreamedScans int64)
 
@@ -417,7 +417,7 @@ class Issue5137EmitPoolingTests {
             }
         }
 
-        private func Chunked(stream[]uint8, split int32) BlobBuilder {
+        private func Chunked(stream []uint8, split int32) BlobBuilder {
             let first = BlobBuilder()
             first.WriteBytes(stream, 0, split)
             let second = BlobBuilder()
@@ -450,7 +450,7 @@ class Issue5137EmitPoolingTests {
             return (pe.ToArray(), counters)
         }
 
-        private func ReadBodies(image[]uint8) Dictionary[string, Body] {
+        private func ReadBodies(image []uint8) Dictionary[string, Body] {
             let result = Dictionary[string, Body]()
             using let pe = PEReader(ImmutableArray.Create(image))
             let md = pe.GetMetadataReader()
@@ -510,13 +510,16 @@ func Larger(x int32, y int32) int32 {
 }
 `
 
-        private func PlainSource() string -> "package Pooling\nimport System\n" + string.Concat(
-            Enumerable.Range(0, 12).Select(
-                (
-                    index int32
-                ) -> "func P$index(x int32) int32 {\nvar t = x\nConsole.WriteLine(t)\nreturn t + $index\n}\n"
+        private func PlainSource() string -> "package Pooling\nimport System\n" +
+            string.Concat(
+                Enumerable
+                    .Range(0, 12)
+                    .Select(
+                        (
+                            index int32
+                        ) -> "func P$index(x int32) int32 {\nvar t = x\nConsole.WriteLine(t)\nreturn t + $index\n}\n"
+                    )
             )
-        )
 
         private func RichSource() string -> `package Pooling
 import System
@@ -572,7 +575,7 @@ func Run() int32 {
 }
 `
 
-        private func Raw(values[]int32)[]uint8 {
+        private func Raw(values []int32) []uint8 {
             let result = GC.AllocateArray[uint8](values.Length)
             for var i = 0; i < values.Length; i++ {
                 result[i] = uint8(values[i])

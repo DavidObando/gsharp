@@ -148,10 +148,8 @@ func constantTimeCompare(a string, b string) int32 {
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "compilation should succeed: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((d Diagnostic) -> d.Message)
-            )
+            "compilation should succeed: " +
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.Message))
         )
         peStream.Position = 0
         let loadContext = AssemblyLoadContext(

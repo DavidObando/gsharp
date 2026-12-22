@@ -31,17 +31,17 @@ open class LspServerConcurrencyTests {
         // client cancelled via $/cancelRequest) must abort instead of computing to
         // completion and tying up a thread.
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return server.HoverAsync(HoverParams{TextDocument: id, Position: Position(2, 9)}, cancelled)
             }
         )
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return server.SemanticTokensFullAsync(SemanticTokensParams{TextDocument: id}, cancelled)
             }
         )
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return server.DocumentSymbolAsync(DocumentSymbolParams{TextDocument: id}, cancelled)
             }
         )

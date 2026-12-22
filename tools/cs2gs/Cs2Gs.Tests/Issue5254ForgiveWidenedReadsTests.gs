@@ -352,9 +352,8 @@ public static class K {
                 "GsgenBackTranslate",
                 [](SyntaxTree){tree},
                 CSharpProjectLoader.RuntimeReferences(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             let model = compilation.GetSemanticModel(tree)
@@ -377,15 +376,18 @@ public static class K {
                     }
                 ) +
                     ": translated G# must bind. Errors:\n" +
-                    string.Join("\n", result!!.Errors) + `
+                    string.Join("\n", result!!.Errors) +
+                    `
 
 Printed:
-` + printed
+` +
+                    printed
             )
             return printed
         }
 
-        private func Count(value string, substring string) int32 -> value.Split(substring, StringSplitOptions.None)
+        private func Count(value string, substring string) int32 -> value
+            .Split(substring, StringSplitOptions.None)
             .Length - 1
     }
 }

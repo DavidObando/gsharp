@@ -1004,16 +1004,14 @@ class Outer {
             return CompileLoadInvokeCaptureStdout([]SyntaxTree{tree}, contextName)
         }
 
-        private func CompileLoadInvokeCaptureStdout(trees[]SyntaxTree, contextName string) string {
+        private func CompileLoadInvokeCaptureStdout(trees []SyntaxTree, contextName string) string {
             using let peStream = MemoryStream()
             let compilation = Compilation(trees)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

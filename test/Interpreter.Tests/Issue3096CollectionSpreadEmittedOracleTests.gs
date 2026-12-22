@@ -176,10 +176,11 @@ Ordered.Use(Argument())`
                 .ToArray()
             Assert.True(
                 errors.Length == 0,
-                "evaluation failed:\n" + string.Join(
-                    "\n",
-                    errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "evaluation failed:\n" +
+                    string.Join(
+                        "\n",
+                        errors.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                    )
             )
             return result.Output.ReplaceLineEndings(Environment.NewLine)
         }

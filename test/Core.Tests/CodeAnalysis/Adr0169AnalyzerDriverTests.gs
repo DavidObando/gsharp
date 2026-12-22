@@ -111,7 +111,7 @@ open class Adr0169AnalyzerDriverTests {
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.ThrowsAny[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return GSharpAnalyzerDriver.Run(
                     compilation,
                     ImmutableArray.Create[GSharpDiagnosticAnalyzer](SyntaxProbeAnalyzer()),

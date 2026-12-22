@@ -87,9 +87,9 @@ public func NewItem() Item -> Item(37)`)
             )
             AssertCallVectors(fail, "Mix", loaded[0], elementType)
             if owner != 0 {
-                let leaf = Assert.Single(assembly.GetTypes(), (type Type) -> type.Name == "Leaf`1").MakeGenericType(
-                    itemType
-                )
+                let leaf = Assert
+                    .Single(assembly.GetTypes(), (type Type) -> type.Name == "Leaf`1")
+                    .MakeGenericType(itemType)
                 var declaringOwner Type? = leaf.BaseType
                 while declaringOwner!!.GetGenericTypeDefinition().Name != "ReturnOwner`2" {
                     declaringOwner = declaringOwner!!.BaseType
@@ -263,12 +263,12 @@ class Leaf[T] : ReorderedReturnOwner[T, string] {}
                 .Read(method.GetMethodBody()!!.GetILAsByteArray())
                 .Where((instruction IlInstruction) -> (instruction.MetadataToken != nil))
                 .Select(
-                (instruction IlInstruction) -> method.Module.ResolveMethod(
-                    instruction.MetadataToken.GetValueOrDefault(),
-                    nil,
-                    method.GetGenericArguments()
+                    (instruction IlInstruction) -> method.Module.ResolveMethod(
+                        instruction.MetadataToken.GetValueOrDefault(),
+                        nil,
+                        method.GetGenericArguments()
+                    )
                 )
-            )
                 .OfType[MethodInfo]()
                 .Where((call MethodInfo) -> call.Name == name)
             let call = Assert.Single(calls)

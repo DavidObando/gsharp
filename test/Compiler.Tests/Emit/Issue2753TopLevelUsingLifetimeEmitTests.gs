@@ -225,9 +225,9 @@ inner.Ping()`
                     .MethodDefinitions
                     .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                     .Single(
-                    (method MethodDefinition) -> metadata.GetString(method.Name) == "<Main>$$Async" &&
-                        (int32(method.ImplAttributes) & 0x2000) != 0
-                )
+                        (method MethodDefinition) -> metadata.GetString(method.Name) == "<Main>$$Async" &&
+                            (int32(method.ImplAttributes) & 0x2000) != 0
+                    )
                 let body = pe.GetMethodBody(asyncMain.RelativeVirtualAddress)
                 let cleanupRegions = body
                     .ExceptionRegions
@@ -243,13 +243,15 @@ inner.Ping()`
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))
                 .Where(
-                (type TypeDefinition) -> metadata.GetString(type.Name).Contains("<Main>$$", StringComparison.Ordinal)
-            )
+                    (type TypeDefinition) -> metadata
+                        .GetString(type.Name)
+                        .Contains("<Main>$$", StringComparison.Ordinal)
+                )
                 .SelectMany(
-                func (type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
-                    return type.GetMethods()
-                }
-            )
+                    func(type TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                        return type.GetMethods()
+                    }
+                )
                 .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                 .Single((method MethodDefinition) -> metadata.GetString(method.Name) == "MoveNext")
             let body = pe.GetMethodBody(moveNext.RelativeVirtualAddress)

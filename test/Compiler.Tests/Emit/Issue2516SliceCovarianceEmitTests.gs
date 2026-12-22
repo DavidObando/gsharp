@@ -299,10 +299,8 @@ public static class Consumer
                     let emitResult = consumerCompilation.Emit(stream)
                     Assert.True(
                         emitResult.Success,
-                        "C# consumer failed to compile against the G# library:\n" + string.Join(
-                            "\n",
-                            emitResult.Diagnostics
-                        )
+                        "C# consumer failed to compile against the G# library:\n" +
+                            string.Join("\n", emitResult.Diagnostics)
                     )
                 }
                 let loadContext = AssemblyLoadContext("Issue2516Interop", isCollectible: true)
@@ -414,7 +412,7 @@ public static class Consumer
             }
         }
 
-        private func RunCompiler(arguments[]string, out diagnostics string) int32 {
+        private func RunCompiler(arguments []string, out diagnostics string) int32 {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

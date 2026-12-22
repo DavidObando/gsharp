@@ -389,7 +389,13 @@ test('tutorial source and output match the canonical showcase fixture', () => {
       const output = readFileSync(path.join(site, `../samples/${sample}.golden`), 'utf8').replace(/\r\n/g, '\n').trim();
       for (const page of pages) {
         const tutorial = readFileSync(path.join(site, directory, page), 'utf8').replace(/\r\n/g, '\n');
-        assert.ok(tutorial.includes(source), `${directory}/${page}: source must match ${sample}`);
+        // A released snapshot keeps the layout of its release: it must match the sample
+        // except for white space, which gsfmt can change after the release.
+        const compact = (text) => text.replace(/\s+/g, '');
+        assert.ok(
+          directory === 'docs' ? tutorial.includes(source) : compact(tutorial).includes(compact(source)),
+          `${directory}/${page}: source must match ${sample}`,
+        );
         assert.ok(
           tutorial.includes(`\`\`\`text\n${output}\n\`\`\``),
           `${directory}/${page}: expected output`,

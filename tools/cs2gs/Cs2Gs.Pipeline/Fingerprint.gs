@@ -184,7 +184,7 @@ shared class Fingerprint {
         // token, so protect it: replace identifiers except the exact token `lit`.
         text = IdentifierPattern.Replace(
             text,
-            func (m Match) string {
+            func(m Match) string {
                 return if m.Value == "lit" {
                     "lit"
                 } else {

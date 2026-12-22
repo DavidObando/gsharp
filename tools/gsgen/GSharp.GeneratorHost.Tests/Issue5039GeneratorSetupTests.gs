@@ -114,10 +114,11 @@ open class Issue5039GeneratorSetupTests : IDisposable {
     func GeneratedTranslation_SourceCensusSkipsMetadataTypes_AndPreservesHomonymsAndNullableAliases() {
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace(
-                "public string Greeting =>",
-                "public global::System.Uri? Address => null; public string Greeting =>"
-            )
+            GeneratorSource
+                .Replace(
+                    "public string Greeting =>",
+                    "public global::System.Uri? Address => null; public string Greeting =>"
+                )
                 .Replace("__VERSION__", "census"),
             generator,
             "Generator"
@@ -262,10 +263,9 @@ class Container {
         let stamp = File.GetLastWriteTimeUtc(manifest)
         Collect()
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "bad").Replace(
-                "DiagnosticSeverity.Warning",
-                "DiagnosticSeverity.Error"
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "bad")
+                .Replace("DiagnosticSeverity.Warning", "DiagnosticSeverity.Error"),
             generator,
             "Generator"
         )
@@ -338,12 +338,12 @@ class Container {
         let pack = Directory
             .GetDirectories(packs, "11.*")
             .OrderByDescending(
-            (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
-                version
-            } else {
-                Version(0, 0)
-            }
-        )
+                (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
+                    version
+                } else {
+                    Version(0, 0)
+                }
+            )
             .First()
         let analyzerDirectory = Path.Combine(pack, "analyzers", "dotnet", "cs")
         let paths = []string{
@@ -361,12 +361,12 @@ class Container {
         let corePack = Directory
             .GetDirectories(corePacks, "11.*")
             .OrderByDescending(
-            (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
-                version
-            } else {
-                Version(0, 0)
-            }
-        )
+                (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
+                    version
+                } else {
+                    Version(0, 0)
+                }
+            )
             .First()
         let references = Directory
             .GetFiles(Path.Combine(corePack, "ref", "net11.0"), "*.dll")
@@ -383,9 +383,8 @@ func Test(app IEndpointRouteBuilder) {
 }`
         let tree = GsSyntaxTree.Parse(GsSourceText.From(source, "Input.gs"))
         using let compilation = GsCompilation(resolver, tree){IsLibrary = true}
-        let roslynReferences = references.Select(
-            (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-        )
+        let roslynReferences = references
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             .ToArray()
         let result = GeneratorHostRunner.RunDiscovered(compilation, roslynReferences, discovery)
         Assert.Empty(result.Failures)
@@ -504,10 +503,8 @@ func Test(app IEndpointRouteBuilder) {
         }
         Assert.Contains(
             generated,
-            (text string) -> text.Contains("prop Second ", StringComparison.Ordinal) && text.Contains(
-                secondValue,
-                StringComparison.Ordinal
-            )
+            (text string) -> text.Contains("prop Second ", StringComparison.Ordinal) &&
+                text.Contains(secondValue, StringComparison.Ordinal)
         )
     }
 
@@ -581,10 +578,12 @@ func Test(app IEndpointRouteBuilder) {
         Assert.False(failed.Retire)
 
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "v2").Replace(
-                "var inputs =",
-                "System.Console.OutputEncoding = System.Text.Encoding.UTF8; System.Console.WriteLine(\"generator console output\"); System.Console.WriteLine(new string('x', 16383) + \"😀\"); System.Console.Write(\"flush\"); System.Console.Out.Flush(); System.Console.WriteLine(\"-continued\"); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "v2")
+                .Replace(
+                    "var inputs =",
+                    "System.Console.OutputEncoding = System.Text.Encoding.UTF8; System.Console.WriteLine(\"generator console output\"); System.Console.WriteLine(new string('x', 16383) + \"😀\"); System.Console.Write(\"flush\"); System.Console.Out.Flush(); System.Console.WriteLine(\"-continued\"); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -603,10 +602,12 @@ func Test(app IEndpointRouteBuilder) {
     func Worker_AnalyzerRetainingItsLoadContext_RetiresAfterReturningCompleteOutput() {
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "retained").Replace(
-                "var inputs =",
-                "System.AppDomain.CurrentDomain.ProcessExit += (s, e) => System.GC.KeepAlive(this); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "retained")
+                .Replace(
+                    "var inputs =",
+                    "System.AppDomain.CurrentDomain.ProcessExit += (s, e) => System.GC.KeepAlive(this); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -652,10 +653,12 @@ func Test(app IEndpointRouteBuilder) {
         Assert.True(first.Retire, "A generator that mutates Console state must not poison a reused process.")
         Assert.True(worker.WaitForExit())
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "next").Replace(
-                "var inputs =",
-                "System.Console.WriteLine(\"next stdout\"); System.Console.Error.WriteLine(\"next stderr\"); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "next")
+                .Replace(
+                    "var inputs =",
+                    "System.Console.WriteLine(\"next stdout\"); System.Console.Error.WriteLine(\"next stderr\"); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -672,10 +675,12 @@ func Test(app IEndpointRouteBuilder) {
     func Worker_FinalizerOutput_StaysFramed_InTheRequestEnvironmentAndDirectory() {
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "cleanup").Replace(
-                "public void Initialize",
-                "~ProbeGenerator() { System.Console.WriteLine(\"cleanup|\" + System.Environment.CurrentDirectory + \"|\" + System.Environment.GetEnvironmentVariable(\"GSHARP_TEST_SCOPE_5039\")); System.Console.Error.WriteLine(\"cleanup-error\"); } public void Initialize"
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "cleanup")
+                .Replace(
+                    "public void Initialize",
+                    "~ProbeGenerator() { System.Console.WriteLine(\"cleanup|\" + System.Environment.CurrentDirectory + \"|\" + System.Environment.GetEnvironmentVariable(\"GSHARP_TEST_SCOPE_5039\")); System.Console.Error.WriteLine(\"cleanup-error\"); } public void Initialize"
+                ),
             generator,
             "Generator"
         )
@@ -691,10 +696,12 @@ func Test(app IEndpointRouteBuilder) {
     func Worker_CancellationDuringGeneratorExecution_AllowsAFreshHostToRestart() {
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "before").Replace(
-                "var inputs =",
-                "System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "before")
+                .Replace(
+                    "var inputs =",
+                    "System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -719,10 +726,12 @@ func Test(app IEndpointRouteBuilder) {
     func Worker_OwnerDisconnectDuringGeneratorExecution_StopsTheHost() {
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "owner").Replace(
-                "var inputs =",
-                "System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "owner")
+                .Replace(
+                    "var inputs =",
+                    "System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -741,11 +750,14 @@ func Test(app IEndpointRouteBuilder) {
         )
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "helper").Replace(
-                "var inputs =",
-                "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
-                    SymbolDisplay.FormatLiteral(helper, true) + " } })) { child.WaitForExit(); } var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "helper")
+                .Replace(
+                    "var inputs =",
+                    "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
+                        SymbolDisplay.FormatLiteral(helper, true) +
+                        " } })) { child.WaitForExit(); } var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -767,13 +779,16 @@ func Test(app IEndpointRouteBuilder) {
         let pidFile = Path.Combine(directory, "helper.pid")
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "retire").Replace(
-                "var inputs =",
-                "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
-                    SymbolDisplay.FormatLiteral(helper, true) +
-                    " } })) { System.IO.File.WriteAllText(" +
-                    SymbolDisplay.FormatLiteral(pidFile, true) + ", child.Id.ToString()); } var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "retire")
+                .Replace(
+                    "var inputs =",
+                    "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
+                        SymbolDisplay.FormatLiteral(helper, true) +
+                        " } })) { System.IO.File.WriteAllText(" +
+                        SymbolDisplay.FormatLiteral(pidFile, true) +
+                        ", child.Id.ToString()); } var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -802,14 +817,16 @@ func Test(app IEndpointRouteBuilder) {
         let pidFile = Path.Combine(directory, "helper.pid")
         let generator = Path.Combine(directory, "Generator.dll")
         CompileDll(
-            GeneratorSource.Replace("__VERSION__", "blocked").Replace(
-                "var inputs =",
-                "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
-                    SymbolDisplay.FormatLiteral(helper, true) +
-                    " } })) { System.IO.File.WriteAllText(" +
-                    SymbolDisplay.FormatLiteral(pidFile, true) +
-                    ", child.Id.ToString()); } System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
-            ),
+            GeneratorSource
+                .Replace("__VERSION__", "blocked")
+                .Replace(
+                    "var inputs =",
+                    "using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(\"dotnet\") { UseShellExecute = false, ArgumentList = { " +
+                        SymbolDisplay.FormatLiteral(helper, true) +
+                        " } })) { System.IO.File.WriteAllText(" +
+                        SymbolDisplay.FormatLiteral(pidFile, true) +
+                        ", child.Id.ToString()); } System.IO.File.WriteAllText(\"started\", \"yes\"); System.Threading.Thread.Sleep(60000); var inputs ="
+                ),
             generator,
             "Generator"
         )
@@ -936,7 +953,7 @@ func Test(app IEndpointRouteBuilder) {
 
         prop ProcessId int32 -> process.Id
 
-        func Begin(arguments[]string) {
+        func Begin(arguments []string) {
             let environment = Dictionary[string, string](StringComparer.Ordinal)
             for entry DictionaryEntry in Environment.GetEnvironmentVariables() {
                 environment.Add(cast[string](entry.Key), cast[string](entry.Value))
@@ -949,7 +966,7 @@ func Test(app IEndpointRouteBuilder) {
             Assert.Equal(WorkerProtocol.Accepted, Reader.ReadByte())
         }
 
-        func Run(arguments[]string, allowStderr bool = false)(
+        func Run(arguments []string, allowStderr bool = false)(
             ExitCode int32,
             Stdout string,
             Retire bool,
@@ -1020,7 +1037,7 @@ func Test(app IEndpointRouteBuilder) {
         return args
     }
 
-    private func GeneratedFiles()[]string {
+    private func GeneratedFiles() []string {
         let output = Path.Combine(directory, "output")
         return if Directory.Exists(output) {
             Directory.GetFiles(output, "*.g.gs")
@@ -1044,7 +1061,7 @@ func Test(app IEndpointRouteBuilder) {
     }
 
     shared {
-        private prop References[]string -> (
+        private prop References []string -> (
             AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty
         ).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
 
@@ -1055,9 +1072,8 @@ func Test(app IEndpointRouteBuilder) {
             dependency string? = nil,
             outputKind OutputKind = OutputKind.DynamicallyLinkedLibrary
         ) {
-            let references = References.Select(
-                (reference string) -> cast[MetadataReference](MetadataReference.CreateFromFile(reference))
-            )
+            let references = References
+                .Select((reference string) -> cast[MetadataReference](MetadataReference.CreateFromFile(reference)))
                 .ToList()
             if dependency != nil {
                 references.Add(MetadataReference.CreateFromFile(dependency))
@@ -1095,10 +1111,9 @@ func Test(app IEndpointRouteBuilder) {
             let full = Path.GetFullPath(path)
             let root = Path.GetPathRoot(full)!!
             var current = root
-            for segment in full.Substring(root.Length).Split(
-                Path.DirectorySeparatorChar,
-                StringSplitOptions.RemoveEmptyEntries
-            ) {
+            for segment in full
+                .Substring(root.Length)
+                .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries) {
                 current = Path.Combine(current, segment)
                 current = Directory.ResolveLinkTarget(current, returnFinalTarget: true)?.FullName ?? current
             }

@@ -118,7 +118,7 @@ Console.WriteLine(f.Invoke())
             let entryHandle = MetadataTokens.MethodDefinitionHandle(token & 0x00FFFFFF)
             let entryDef = md.GetMethodDefinition(entryHandle)
             let body = peReader.GetMethodBody(entryDef.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             Assert.True(
                 ContainsOpcode(ilBytes!!, ILOpCode.Box),
@@ -132,7 +132,7 @@ Console.WriteLine(f.Invoke())
         // because we only care about presence, not position. Mirrors the
         // ECMA-335 §III.1.2.1 prefix rules: a 0xFE byte introduces a 2-byte
         // opcode; otherwise a single byte is the opcode itself.
-        private func ContainsOpcode(il[]?uint8, opcode ILOpCode) bool {
+        private func ContainsOpcode(il []?uint8, opcode ILOpCode) bool {
             let target = uint16(opcode)
             for var i = 0; i < il!!.Length; {
                 var cur uint16

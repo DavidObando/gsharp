@@ -56,9 +56,8 @@ class CodeFixRegistry {
     /// Gets the providers that fix [`diagnosticId`](paramref), in registry order.
     /// @param diagnosticId A diagnostic ID.
     /// @returns The providers.
-    func GetProviders(diagnosticId string) ImmutableArray[GSharpCodeFixProvider] -> Providers.Where(
-        (p GSharpCodeFixProvider) -> p.FixableDiagnosticIds.Contains(diagnosticId, StringComparer.Ordinal)
-    )
+    func GetProviders(diagnosticId string) ImmutableArray[GSharpCodeFixProvider] -> Providers
+        .Where((p GSharpCodeFixProvider) -> p.FixableDiagnosticIds.Contains(diagnosticId, StringComparer.Ordinal))
         .ToImmutableArray()
 
     shared {

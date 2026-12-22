@@ -76,7 +76,7 @@ public class Facts {
     }
 
     shared {
-        private func ArrayArgument(argument CustomAttributeTypedArgument)[]int32 {
+        private func ArrayArgument(argument CustomAttributeTypedArgument) []int32 {
             let elements = Assert.IsAssignableFrom[ReadOnlyCollection[CustomAttributeTypedArgument]](argument.Value)
             return elements.Select((e CustomAttributeTypedArgument) -> int32(e.Value)).ToArray()
         }
@@ -86,9 +86,9 @@ public class Facts {
             let facts = assembly.GetTypes().Single((t Type) -> t.Name == "Facts")
             let method MethodInfo? = facts.GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance)
             Assert.NotNull(method)
-            let data = method!!.GetCustomAttributesData().Single(
-                (d CustomAttributeData) -> d.AttributeType.Name == "InlineDataAttribute"
-            )
+            let data = method!!
+                .GetCustomAttributesData()
+                .Single((d CustomAttributeData) -> d.AttributeType.Name == "InlineDataAttribute")
             // xUnit's InlineDataAttribute takes a single `params object[]`, so the
             // whole argument list arrives as one array-typed constructor argument.
             return Assert.IsAssignableFrom[ReadOnlyCollection[CustomAttributeTypedArgument]](

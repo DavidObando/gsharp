@@ -176,10 +176,10 @@ open class LspServerParityContractTests {
     shared {
         private func NotifyWatchedFileAsync(server LspServer, path string, changeType FileChangeType) Task -> server
             .DidChangeWatchedFilesAsync(
-            DidChangeWatchedFilesParams{
-                Changes: List[FileEvent]{FileEvent{Uri: DocumentUri.FromFileSystemPath(path)!!, Type: changeType}}
-            }
-        )
+                DidChangeWatchedFilesParams{
+                    Changes: List[FileEvent]{FileEvent{Uri: DocumentUri.FromFileSystemPath(path)!!, Type: changeType}}
+                }
+            )
 
         private func CreateDirectory() string {
             let path = Path.Combine(Path.GetTempPath(), "gsharp-lsp-parity-" + Guid.NewGuid().ToString("N"))

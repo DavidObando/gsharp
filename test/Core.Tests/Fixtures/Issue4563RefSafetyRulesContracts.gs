@@ -98,12 +98,12 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
             .ManifestModule
             .GetCustomAttributesData()
             .Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.RefSafetyRulesAttribute" &&
-                attribute.ConstructorArguments.Count == 1 &&
-                attribute.ConstructorArguments[0].Value is 11
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.RefSafetyRulesAttribute" &&
+                    attribute.ConstructorArguments.Count == 1 &&
+                    attribute.ConstructorArguments[0].Value is 11
+            )
 
         private func RenameLookalikeRefSafetyRulesAttribute(path string) {
             let source = Encoding.UTF8.GetBytes("RefSafetxRulesAttribute")

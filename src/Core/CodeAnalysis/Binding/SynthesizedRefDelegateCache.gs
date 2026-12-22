@@ -90,12 +90,12 @@ internal class SynthesizedRefDelegateCache {
             shapeKeyBuilder
                 .Append("CG:")
                 .Append(
-                if isVoid {
-                    'V'
-                } else {
-                    'R'
-                }
-            )
+                    if isVoid {
+                        'V'
+                    } else {
+                        'R'
+                    }
+                )
                 .Append(':')
             for var i = 0; i < parameters.Length; i++ {
                 if i > 0 {
@@ -107,12 +107,12 @@ internal class SynthesizedRefDelegateCache {
             if !openDefByShape.TryGetValue(openKey, out var openDef) {
                 let tpCount = parameters.Length +
                     (
-                    if isVoid {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                        if isVoid {
+                            0
+                        } else {
+                            1
+                        }
+                    )
                 let tps = ImmutableArray.CreateBuilder[TypeParameterSymbol](tpCount)
                 for var i = 0; i < parameters.Length; i++ {
                     tps.Add(TypeParameterSymbol("T$i", i, TypeParameterConstraint.Any, TypeParameterVariance.None))
@@ -156,12 +156,12 @@ internal class SynthesizedRefDelegateCache {
             let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](
                 parameters.Length +
                     (
-                    if isVoid {
-                        0
-                    } else {
-                        1
-                    }
-                )
+                        if isVoid {
+                            0
+                        } else {
+                            1
+                        }
+                    )
             )
             for parameter in parameters {
                 argBuilder.Add(parameter.Type)
@@ -262,7 +262,7 @@ internal class SynthesizedRefDelegateCache {
             parameters ImmutableArray[ParameterSymbol],
             returnType TypeSymbol
         ) bool {
-            let IsValidGenericSlot = func (t TypeSymbol) bool {
+            let IsValidGenericSlot = func(t TypeSymbol) bool {
                 return !TypeSymbol.IsByRefLike(t) &&
                     !(t is PointerTypeSymbol or FunctionPointerTypeSymbol or ByRefTypeSymbol)
             }

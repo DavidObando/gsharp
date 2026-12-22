@@ -69,7 +69,7 @@ open class Issue4591TupleOverNonRuntimeElementTests {
     func TupleOverANonRuntimeElement_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// The neighbours that always worked keep working, and print what they
@@ -82,7 +82,7 @@ open class Issue4591TupleOverNonRuntimeElementTests {
     func AGreenNeighbour_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     shared {
@@ -306,7 +306,7 @@ let xs = [](int32, Version){(1, Version(1, 2))}
 Console.WriteLine(Picker.Count[(int32, Version)](xs))`, []string{"1"}}
         }
 
-        private func CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+        private func CompileVerifyAndRun(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4591_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -332,9 +332,8 @@ Console.WriteLine(Picker.Count[(int32, Version)](xs))`, []string{"1"}}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib",
@@ -348,10 +347,11 @@ Console.WriteLine(Picker.Count[(int32, Version)](xs))`, []string{"1"}}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

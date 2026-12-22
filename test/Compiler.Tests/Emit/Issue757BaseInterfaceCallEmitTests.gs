@@ -153,7 +153,7 @@ class C : IA, IB {
             let method = reader.GetMethodDefinition(cTag!!)
             Assert.True(method.RelativeVirtualAddress != 0, "C::Tag must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // ECMA-335 opcodes: `call` = 0x28 (single byte); `callvirt`
             // = 0x6F. The override body must contain `call` to a method

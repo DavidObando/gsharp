@@ -180,10 +180,10 @@ func Test() int32 {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                func (tree SyntaxTree) IEnumerable[Diagnostic] {
-                    return tree.Diagnostics
-                }
-            )
+                    func(tree SyntaxTree) IEnumerable[Diagnostic] {
+                        return tree.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .ToImmutableArray()

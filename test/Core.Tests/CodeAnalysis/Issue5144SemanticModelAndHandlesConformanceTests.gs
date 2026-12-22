@@ -665,7 +665,7 @@ open class Issue5144SemanticModelAndHandlesConformanceTests {
             return sb.ToString().Trim()
         }
 
-        private func EmitDeterministicBytes(source string, resolver ReferenceResolver, assemblyName string)[]uint8 {
+        private func EmitDeterministicBytes(source string, resolver ReferenceResolver, assemblyName string) []uint8 {
             let tree = SyntaxTree.Parse(SourceText.From(source, "$assemblyName.gs"))
             using let compilation = Compilation(resolver, ownsReferences: false, tree)
             using let stream = MemoryStream()
@@ -683,7 +683,7 @@ open class Issue5144SemanticModelAndHandlesConformanceTests {
             return stream.ToArray()
         }
 
-        private func EmitStandaloneDeterministicBytes(source string, assemblyName string)[]uint8 {
+        private func EmitStandaloneDeterministicBytes(source string, assemblyName string) []uint8 {
             let tree = SyntaxTree.Parse(SourceText.From(source, "$assemblyName.gs"))
             using let compilation = Compilation(tree)
             using let stream = MemoryStream()

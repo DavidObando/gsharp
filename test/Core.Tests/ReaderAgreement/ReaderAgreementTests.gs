@@ -47,11 +47,16 @@ abstract class ReaderAgreementTestBase {
         for entry in ReaderAgreementAllowlist.Entries {
             this.output.WriteLine(
                 "  ${string.Join("+", entry.Readers)} [${entry.Tag ?? "any position"}] (${entry.Issue}): " +
-                    excused.Count(
-                    (d ReaderAgreementHarness.Disagreement) -> (entry.Tag == nil || d.Tags.Contains(entry.Tag)) &&
-                        d.Results.Any((r ReaderAgreementHarness.ReaderResult) -> entry.Readers.Contains(r.Reader))
-                )
-                    .ToString()
+                    excused
+                        .Count(
+                            (d ReaderAgreementHarness.Disagreement) -> (
+                                entry.Tag == nil || d.Tags.Contains(entry.Tag)
+                            ) &&
+                                d.Results.Any(
+                                    (r ReaderAgreementHarness.ReaderResult) -> entry.Readers.Contains(r.Reader)
+                                )
+                        )
+                        .ToString()
             )
         }
         if unexcused.Count > 0 {
@@ -246,7 +251,8 @@ class CscFixtureReaderAgreementTests : ReaderAgreementTestBase, IDisposable {
             (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                 Array.Empty[string]()
         )
-            .Where(File.Exists).Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .Where(File.Exists)
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
         let compilation = CSharpCompilation.Create(
             CscFixtureReaderAgreementTests.AssemblyName,
             []SyntaxTree{CSharpSyntaxTree.ParseText(Source, CSharpParseOptions(LanguageVersion.Latest))},
@@ -424,7 +430,7 @@ class ReaderAgreementHarnessGuardTests : IDisposable {
         Assert.True(harness.EnumerationErrorCount > 0, "an unresolvable constraint must count as an enumeration error")
     }
 
-    private func Emit(assemblyName string, source string, extraReferences[]string) string {
+    private func Emit(assemblyName string, source string, extraReferences []string) string {
         let references = (
             (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                 Array.Empty[string]()

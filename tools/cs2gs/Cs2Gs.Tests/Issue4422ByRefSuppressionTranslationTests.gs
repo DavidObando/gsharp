@@ -328,9 +328,8 @@ public class Runner {
         Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
-                "GS0612"
-            ) == true
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message?.Contains("GS0612") == true
         )
     }
 
@@ -599,10 +598,8 @@ public class Runner
             let result = compilation.Emit(stream)
             Assert.True(
                 result.Success,
-                "Translated G# must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Select((d Diagnostic) -> d.ToString())
-                ) +
+                "Translated G# must compile:\n" +
+                    string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString())) +
                     `
 
 Printed:

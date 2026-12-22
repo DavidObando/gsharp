@@ -240,9 +240,9 @@ open class Issue5144MemberSymbolTests {
         // The comparison applies the same rule to the context: a resolver with the namesake first has no disagreement.
         using let resolver = HandleResolver([]string{namesake.AssemblyPath})
         Assert.Empty(
-            MetadataModelComparison.CompareFixture(resolver, resolver.ImageSet!!).Where(
-                (d ModelDisagreement) -> d.Question == "Q1.well-known"
-            )
+            MetadataModelComparison
+                .CompareFixture(resolver, resolver.ImageSet!!)
+                .Where((d ModelDisagreement) -> d.Question == "Q1.well-known")
         )
         let decoded = set.FindModule("TypedFirst5144")!!.Decoder.GetPrimitiveType(PrimitiveTypeCode.TypedReference)
         Assert.Equal("System.Private.CoreLib!System.TypedReference", MetadataTypeKeys.Of(decoded))
@@ -336,14 +336,14 @@ open class Issue5144MemberSymbolTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
 
         // Writes an assembly with one type: a static property with one declared parameter and a static getter with the same
         // parameter, and an event with add, remove and raise methods. Method rows: 1 get_Item, 2 add, 3 remove, 4 fire.
-        private func BuildShapes()[]uint8 {
+        private func BuildShapes() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -392,21 +392,17 @@ open class Issue5144MemberSymbolTests {
             let getterSignature = BlobBuilder()
             var getterReturn ReturnTypeEncoder = default(ReturnTypeEncoder)
             var getterParameters ParametersEncoder = default(ParametersEncoder)
-            BlobEncoder(getterSignature).MethodSignature(SignatureCallingConvention.Default, 0, false).Parameters(
-                1,
-                out getterReturn,
-                out getterParameters
-            )
+            BlobEncoder(getterSignature)
+                .MethodSignature(SignatureCallingConvention.Default, 0, false)
+                .Parameters(1, out getterReturn, out getterParameters)
             getterReturn.Type().Int32()
             getterParameters.AddParameter().Type().Int32()
             let accessorSignature = BlobBuilder()
             var accessorReturn ReturnTypeEncoder = default(ReturnTypeEncoder)
             var accessorParameters ParametersEncoder = default(ParametersEncoder)
-            BlobEncoder(accessorSignature).MethodSignature(SignatureCallingConvention.Default, 0, true).Parameters(
-                1,
-                out accessorReturn,
-                out accessorParameters
-            )
+            BlobEncoder(accessorSignature)
+                .MethodSignature(SignatureCallingConvention.Default, 0, true)
+                .Parameters(1, out accessorReturn, out accessorParameters)
             accessorReturn.Void()
             accessorParameters.AddParameter().Type().Object()
             let getter = metadata.AddMethodDefinition(
@@ -444,11 +440,9 @@ open class Issue5144MemberSymbolTests {
             let propertySignature = BlobBuilder()
             var propertyReturn ReturnTypeEncoder = default(ReturnTypeEncoder)
             var propertyParameters ParametersEncoder = default(ParametersEncoder)
-            BlobEncoder(propertySignature).PropertySignature(false).Parameters(
-                1,
-                out propertyReturn,
-                out propertyParameters
-            )
+            BlobEncoder(propertySignature)
+                .PropertySignature(false)
+                .Parameters(1, out propertyReturn, out propertyParameters)
             propertyReturn.Type().Int32()
             propertyParameters.AddParameter().Type().Int32()
             let property = metadata.AddProperty(

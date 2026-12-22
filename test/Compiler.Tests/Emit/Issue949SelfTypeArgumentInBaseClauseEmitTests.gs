@@ -118,9 +118,11 @@ class Node[T] : IEquatable[Node[T]] {
             using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let asm = mlc.LoadFromAssemblyPath(dllPath)
             let node = asm.GetType("Probe.Node`1") ?? throw InvalidOperationException("Probe.Node`1 not found")
-            let equatable Type? = node.GetInterfaces().SingleOrDefault(
-                (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition().FullName == "System.IEquatable`1"
-            )
+            let equatable Type? = node
+                .GetInterfaces()
+                .SingleOrDefault(
+                    (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition().FullName == "System.IEquatable`1"
+                )
             Assert.NotNull(equatable)
             // The interface argument must be the constructed Node<T>, i.e. its
             // generic definition is Probe.Node`1.
@@ -352,7 +354,7 @@ stderr:
             }
         }
 
-        private func RunCompiler(args[]string, out stdout string, out stderr string) int32 {
+        private func RunCompiler(args []string, out stdout string, out stderr string) int32 {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

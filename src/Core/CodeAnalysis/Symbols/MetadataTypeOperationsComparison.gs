@@ -70,7 +70,7 @@ internal shared class MetadataTypeOperationsComparison {
         if !symbol.IsBaseChainComplete || HasMissingDirectInterfaces(symbol) {
             return
         }
-        var expectedIfaces[]Type
+        var expectedIfaces []Type
         try {
             // Probe raw GetInterfaces first so a missing dependency fails cleanly before SafeGetInterfaces swallows it.
             let rawIfaces = clrType.GetInterfaces()
@@ -260,9 +260,10 @@ internal shared class MetadataTypeOperationsComparison {
     // NullableTypeSymbol canonicalizes System.Nullable<T> across all core libraries in the set, so its base resolves
     // through WellKnown.Get(SpecialType.ValueType) even when the tested definition came from a secondary core library.
     private func AreSameCoreLibValueType(set ReferenceImageSet, expected Type?, actual TypeSymbol?) bool ->
-    expected != nil && actual != nil && expected.FullName == "System.ValueType" && MetadataTypeKeys.IsCoreLibrary(
-        expected.Assembly
-    ) &&
+    expected != nil &&
+        actual != nil &&
+        expected.FullName == "System.ValueType" &&
+        MetadataTypeKeys.IsCoreLibrary(expected.Assembly) &&
         MetadataTypeSubstitution.TryGetSpecialType(set, actual) == SpecialType.ValueType
 
     private func CompareSubstitutedInterfaces(
@@ -394,9 +395,9 @@ internal shared class MetadataTypeOperationsComparison {
             } else {
                 "System.Void"
             }
-            let expectedParams = clrMethod.GetParameters().Select(
-                (p ParameterInfo) -> MetadataTypeKeys.Of(p.ParameterType)
-            )
+            let expectedParams = clrMethod
+                .GetParameters()
+                .Select((p ParameterInfo) -> MetadataTypeKeys.Of(p.ParameterType))
             let expected = expectedReturn + "(" + string.Join(";", expectedParams) + ")"
             let actualParams = actualSig.Parameters.Select((p MetadataParameter) -> MetadataTypeKeys.Of(p.Type))
             let actual = MetadataTypeKeys.Of(actualSig.ReturnType) + "(" + string.Join(";", actualParams) + ")"
@@ -644,7 +645,7 @@ internal shared class MetadataTypeOperationsComparison {
 
     // Reflection-side Q13 constraint oracle matching CLR rules (since MetadataLoadContext.MakeGenericType does not
     // enforce generic constraints). Returns `nil` when a metadata load failure prevents reading the oracle.
-    private func TryEvaluateTypeConstraintsOracle(definition Type, typeArgs[]Type) bool? {
+    private func TryEvaluateTypeConstraintsOracle(definition Type, typeArgs []Type) bool? {
         try {
             let parameters = definition.GetGenericArguments()
             if parameters.Length != typeArgs.Length {
@@ -708,7 +709,7 @@ internal shared class MetadataTypeOperationsComparison {
         }
     }
 
-    private func SubstituteClrConstraint(constraint Type, parameters[]Type, typeArgs[]Type) Type {
+    private func SubstituteClrConstraint(constraint Type, parameters []Type, typeArgs []Type) Type {
         if constraint.IsGenericParameter {
             for var i = 0; i < parameters.Length; i++ {
                 if constraint.DeclaringMethod == nil &&
@@ -782,7 +783,7 @@ internal shared class MetadataTypeOperationsComparison {
         return false
     }
 
-    private func SortDistinctKeys(types[]Type) string -> string.Join(
+    private func SortDistinctKeys(types []Type) string -> string.Join(
         ",",
         types
             .Select((t Type) -> MetadataTypeKeys.OfSignature(t))

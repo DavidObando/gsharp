@@ -48,7 +48,7 @@ run()`
     }
 
     shared {
-        private let PointerIlVerifyIgnored[]string = []string{"StackUnexpected", "UnmanagedPointer"}
+        private let PointerIlVerifyIgnored []string = []string{"StackUnexpected", "UnmanagedPointer"}
 
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1988_").FullName

@@ -193,9 +193,13 @@ open class Issue6203NotGenericTypeArgumentsTests {
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length
-            return "Generic function '" + name + "' requires " + expectedCount.ToString() +
+            return "Generic function '" +
+                name +
+                "' requires " +
+                expectedCount.ToString() +
                 " type arguments but was given " +
-                givenCount.ToString() + "."
+                givenCount.ToString() +
+                "."
         }
 
         private let ShelfLibrary string = `package Q
@@ -214,7 +218,7 @@ class Shelf {
 `
 
         private func AssertCrossPackageError(
-            libraries[]string,
+            libraries []string,
             declarations string,
             statement string,
             id string,
@@ -229,7 +233,8 @@ class Shelf {
                         .Append(tree)
                         .ToArray()
                 )
-                    .GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    .GetDiagnostics()
+                    .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             )
             Assert.Equal(id, error.Id)
             Assert.Equal("r.gs", error.Location.FileName)

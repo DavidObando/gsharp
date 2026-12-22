@@ -47,7 +47,8 @@ open class DiagnosticIdUniquenessTests {
             }
             let text = File.ReadAllText(file)
             let root = CSharpSyntaxTree.ParseText(text, path: file).GetCompilationUnitRoot()
-            for creation in root.DescendantNodes()
+            for creation in root
+                .DescendantNodes()
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax]() {
                 if GetSimpleName(creation.Type) == "Diagnostic" && creation.ArgumentList != nil {
                     RecordLiteralCallSite(creation.ArgumentList, creation, file, repoRoot, text, idToShapes)
@@ -59,11 +60,11 @@ open class DiagnosticIdUniquenessTests {
             .Where((kv KeyValuePair[string, Dictionary[string, string]]) -> kv.Value.Count > 1)
             .OrderBy((kv KeyValuePair[string, Dictionary[string, string]]) -> kv.Key, StringComparer.Ordinal)
             .Select(
-            (kv KeyValuePair[string, Dictionary[string, string]]) -> (
-                ("${kv.Key}" + ` is used from ` + "${kv.Value.Count}" + ` distinct shapes:
+                (kv KeyValuePair[string, Dictionary[string, string]]) -> (
+                    ("${kv.Key}" + ` is used from ` + "${kv.Value.Count}" + ` distinct shapes:
 `) + string.Join("\n", kv.Value.Select((t KeyValuePair[string, string]) -> "    ${t.Value}: ${t.Key}"))
+                )
             )
-        )
             .ToArray()
         Assert.True(collisions.Length == 0, `Duplicate diagnostic IDs found (each GS#### must map to exactly one message shape):
 
@@ -74,9 +75,9 @@ open class DiagnosticIdUniquenessTests {
 
     @Fact
     func Every_Report_Uses_A_Descriptor_And_Every_Descriptor_Is_Used() {
-        let descriptorNames = GetDescriptorFields().Select((field FieldInfo) -> field.Name).ToHashSet(
-            StringComparer.Ordinal
-        )
+        let descriptorNames = GetDescriptorFields()
+            .Select((field FieldInfo) -> field.Name)
+            .ToHashSet(StringComparer.Ordinal)
         let referencedDescriptors = HashSet[string](StringComparer.Ordinal)
         // Issue #4656: the tree's own language, and an empty scan throws.
         for file in TestSource.SourceFilesMatching(
@@ -107,20 +108,20 @@ open class DiagnosticIdUniquenessTests {
                 .DescendantNodes()
                 .OfType[MethodDeclarationSyntax]()
                 .Where(
-                (method MethodDeclarationSyntax) -> method
-                    .Identifier
-                    .ValueText
-                    .StartsWith("Report", StringComparison.Ordinal)
-            ) {
+                    (method MethodDeclarationSyntax) -> method
+                        .Identifier
+                        .ValueText
+                        .StartsWith("Report", StringComparison.Ordinal)
+                ) {
                 let routesToDiagnostic = method
                     .DescendantNodes()
                     .OfType[InvocationExpressionSyntax]()
                     .Any(
-                    (invocation InvocationExpressionSyntax) -> GetSimpleName(invocation.Expression).StartsWith(
-                        "Report",
-                        StringComparison.Ordinal
+                        (invocation InvocationExpressionSyntax) -> GetSimpleName(invocation.Expression).StartsWith(
+                            "Report",
+                            StringComparison.Ordinal
+                        )
                     )
-                )
                 Assert.True(
                     routesToDiagnostic,
                     "${method.Identifier.ValueText} does not route to a diagnostic descriptor."
@@ -135,10 +136,10 @@ open class DiagnosticIdUniquenessTests {
                     .DescendantNodes()
                     .OfType[AccessorExpressionSyntax]()
                     .Where(
-                    (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(
-                        access.LeftPart
-                    ) == "DiagnosticDescriptors"
-                ) {
+                        (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(
+                            access.LeftPart
+                        ) == "DiagnosticDescriptors"
+                    ) {
                     let descriptorName = GSharpSourceSyntax.SimpleName(access.RightPart)
                     if descriptorNames.Contains(descriptorName) {
                         referencedDescriptors.Add(descriptorName)
@@ -151,8 +152,8 @@ open class DiagnosticIdUniquenessTests {
                 .DescendantNodes()
                 .OfType[MemberAccessExpressionSyntax]()
                 .Where(
-                (access MemberAccessExpressionSyntax) -> access.Expression.ToString() == "DiagnosticDescriptors"
-            ) {
+                    (access MemberAccessExpressionSyntax) -> access.Expression.ToString() == "DiagnosticDescriptors"
+                ) {
                 if descriptorNames.Contains(access.Name.Identifier.ValueText) {
                     referencedDescriptors.Add(access.Name.Identifier.ValueText)
                 }
@@ -180,16 +181,15 @@ open class DiagnosticIdUniquenessTests {
 
     @Fact
     func Every_Diagnostic_Is_Documented_In_Both_References_With_Matching_Severity() {
-        let expectedSeverities = GetDescriptorFields().Select(
-            (field FieldInfo) -> cast[GSharp.Core.CodeAnalysis.DiagnosticDescriptor](field.GetValue(nil))
-        )
+        let expectedSeverities = GetDescriptorFields()
+            .Select((field FieldInfo) -> cast[GSharp.Core.CodeAnalysis.DiagnosticDescriptor](field.GetValue(nil)))
             .ToDictionary(
-            func (descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) string {
-                return descriptor.Id
-            },
-            (descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) -> descriptor.Severity.ToString(),
-            StringComparer.Ordinal
-        )
+                func(descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) string {
+                    return descriptor.Id
+                },
+                (descriptor GSharp.Core.CodeAnalysis.DiagnosticDescriptor) -> descriptor.Severity.ToString(),
+                StringComparer.Ordinal
+            )
         // These diagnostics intentionally live outside DiagnosticDescriptors.
         // Add an entry only for a directly emitted, retired, or reserved ID.
         let documentedNonDescriptorSeverities = Dictionary[string, string](StringComparer.Ordinal){
@@ -218,6 +218,7 @@ open class DiagnosticIdUniquenessTests {
             ["GS9208"] = "Error",
             ["GS9209"] = "Error",
             ["GS9210"] = "Error",
+            ["GS9211"] = "Info",
             ["GS9998"] = "Error",
             ["GS9999"] = "Error"
         }
@@ -241,7 +242,7 @@ open class DiagnosticIdUniquenessTests {
     }
 
     shared {
-        private func GetDescriptorFields()[]FieldInfo {
+        private func GetDescriptorFields() []FieldInfo {
             let fields = typeof(DiagnosticDescriptors)
                 .GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
                 .Where((field FieldInfo) -> field.FieldType == typeof(GSharp.Core.CodeAnalysis.DiagnosticDescriptor))
@@ -261,16 +262,14 @@ open class DiagnosticIdUniquenessTests {
             let referencePath = Path.GetRelativePath(FindRepoRoot(), path)
             let documentedRows = Regex
                 .Matches(
-                File.ReadAllText(path),
-                "^\\|\\s*(GS\\d{4})\\s*\\|\\s*([^|]+?)\\s*\\|(.*?)\\|\\s*$$",
-                RegexOptions.Multiline
-            )
+                    File.ReadAllText(path),
+                    "^\\|\\s*(GS\\d{4})\\s*\\|\\s*([^|]+?)\\s*\\|(.*?)\\|\\s*$$",
+                    RegexOptions.Multiline
+                )
                 .Cast[Match]()
                 .ToArray()
-            let documentedSeverityGroups = documentedRows.GroupBy(
-                (match Match) -> match.Groups[1].Value,
-                StringComparer.Ordinal
-            )
+            let documentedSeverityGroups = documentedRows
+                .GroupBy((match Match) -> match.Groups[1].Value, StringComparer.Ordinal)
                 .ToArray()
             let duplicateRows = documentedSeverityGroups
                 .Where((group IGrouping[string, Match]) -> group.Count() != 1)
@@ -280,18 +279,18 @@ open class DiagnosticIdUniquenessTests {
 `) + string.Join("\n", duplicateRows))
             let conflictingSeverities = documentedSeverityGroups
                 .Select(
-                (group IGrouping[string, Match]) -> (
-                    Id: group.Key,
-                    Severities: group.Select(NormalizeDocumentedSeverity).Distinct(StringComparer.Ordinal).ToArray()
+                    (group IGrouping[string, Match]) -> (
+                        Id: group.Key,
+                        Severities: group.Select(NormalizeDocumentedSeverity).Distinct(StringComparer.Ordinal).ToArray()
+                    )
                 )
-            )
                 .Where((item(Id string, Severities[]string)) -> item.Item2.Length > 1)
                 .Select((item(Id string, Severities[]string)) -> "${item.Item1}: ${string.Join(", ", item.Item2)}")
                 .ToArray()
             Assert.True(conflictingSeverities.Length == 0, ("$referencePath" + ` documents diagnostics with conflicting severities:
 `) + string.Join("\n", conflictingSeverities))
             let documentedSeverities = documentedSeverityGroups.ToDictionary(
-                func (group IGrouping[string, Match]) string {
+                func(group IGrouping[string, Match]) string {
                     return group.Key
                 },
                 (group IGrouping[string, Match]) -> NormalizeDocumentedSeverity(group.First()),
@@ -320,7 +319,7 @@ open class DiagnosticIdUniquenessTests {
 `) + (`Severity mismatches in ` + "$referencePath" + `:
 ` + "${string.Join("\n", mismatched)}"))
             return documentedSeverityGroups.ToDictionary(
-                func (group IGrouping[string, Match]) string {
+                func(group IGrouping[string, Match]) string {
                     return group.Key
                 },
                 (group IGrouping[string, Match]) -> NormalizeDocumentedRow(group.Single()),
@@ -366,11 +365,11 @@ open class DiagnosticIdUniquenessTests {
                 .Select((argument ArgumentSyntax) -> argument.Expression)
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax]()
                 .FirstOrDefault(
-                (literal Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax) -> literal.IsKind(
-                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.StringLiteralExpression
-                ) &&
-                    IsGsId(literal.Token.ValueText)
-            )
+                    (literal Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax) -> literal.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.StringLiteralExpression
+                    ) &&
+                        IsGsId(literal.Token.ValueText)
+                )
             if idLiteral == nil {
                 return
             }
@@ -398,10 +397,8 @@ open class DiagnosticIdUniquenessTests {
             }
         }
 
-        private func IsGsId(value string?) bool -> value!!.Length == 6 && value!!.StartsWith(
-            "GS",
-            StringComparison.Ordinal
-        ) &&
+        private func IsGsId(value string?) bool -> value!!.Length == 6 &&
+            value!!.StartsWith("GS", StringComparison.Ordinal) &&
             value!![2 ..].All(char.IsDigit)
 
         private func GetSimpleName(expression Microsoft.CodeAnalysis.SyntaxNode) string -> switch expression {
@@ -412,12 +409,9 @@ open class DiagnosticIdUniquenessTests {
         }
 
         private func GetEnclosingMemberName(node Microsoft.CodeAnalysis.SyntaxNode) string {
-            for var current Microsoft
-                .CodeAnalysis
-                .SyntaxNode? = node.Parent;
+            for var current Microsoft.CodeAnalysis.SyntaxNode? = node.Parent;
                 current != nil;
-                current = current!!
-                .Parent {
+                current = current!!.Parent {
                 switch current {
                     case method is MethodDeclarationSyntax {
                         return method.Identifier.ValueText
@@ -454,10 +448,10 @@ open class DiagnosticIdUniquenessTests {
                 let id string? = call
                     .Arguments
                     .Select(
-                    (argument GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax) -> GSharpSourceSyntax.StringLiteral(
-                        argument
+                        (argument GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax) -> GSharpSourceSyntax.StringLiteral(
+                            argument
+                        )
                     )
-                )
                     .FirstOrDefault((value string) -> value != nil && IsGsId(value))
                 if id == nil {
                     continue
@@ -492,11 +486,11 @@ open class DiagnosticIdUniquenessTests {
                     .Ancestors()
                     .OfType[FunctionDeclarationSyntax]()
                     .FirstOrDefault(
-                    (function FunctionDeclarationSyntax) -> function
-                        .Identifier
-                        .Text
-                        .StartsWith("Report", StringComparison.Ordinal)
-                )
+                        (function FunctionDeclarationSyntax) -> function
+                            .Identifier
+                            .Text
+                            .StartsWith("Report", StringComparison.Ordinal)
+                    )
                 Assert.True(reportFunction != nil, "$file: $name is called outside a Report* function")
                 Assert.Equal(reportFunction!!.Identifier.Text["Report".Length ..], descriptorName)
                 referencedDescriptors.Add(descriptorName)
@@ -505,20 +499,19 @@ open class DiagnosticIdUniquenessTests {
                 .DescendantNodes()
                 .OfType[FunctionDeclarationSyntax]()
                 .Where(
-                (function FunctionDeclarationSyntax) -> function
-                    .Identifier
-                    .Text
-                    .StartsWith("Report", StringComparison.Ordinal)
-            ) {
+                    (function FunctionDeclarationSyntax) -> function
+                        .Identifier
+                        .Text
+                        .StartsWith("Report", StringComparison.Ordinal)
+                ) {
                 let routesToDiagnostic = function
                     .DescendantNodes()
                     .OfType[CallExpressionSyntax]()
                     .Any(
-                    (call CallExpressionSyntax) -> GSharpSourceSyntax.SimpleName(call).StartsWith(
-                        "Report",
-                        StringComparison.Ordinal
+                        (call CallExpressionSyntax) -> GSharpSourceSyntax
+                            .SimpleName(call)
+                            .StartsWith("Report", StringComparison.Ordinal)
                     )
-                )
                 Assert.True(
                     routesToDiagnostic,
                     "${function.Identifier.Text} does not route to a diagnostic descriptor."

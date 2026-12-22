@@ -201,7 +201,7 @@ func Read(values []int32) int32 {
 
 Console.WriteLine(Read([]int32{ 1, 2, 3 }))`
         let exception = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return CompileAndRun(Source)
             }
         )
@@ -241,10 +241,8 @@ Console.WriteLine(Read([]int32{ 1, 2, 3 }))`
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
             )
             peStream.Position = 0
             let context = AssemblyLoadContext(contextName, isCollectible: true)

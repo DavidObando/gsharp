@@ -119,17 +119,17 @@ class Issue4765AbstractPropertyEmitTests {
         let translatedFiles = compilation
             .SyntaxTrees
             .Select(
-            (tree SyntaxTree) -> {
-                let document = LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree))
-                let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
-                let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-                Assert.DoesNotContain(
-                    context.Diagnostics,
-                    (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                )
-                return text
-            }
-        )
+                (tree SyntaxTree) -> {
+                    let document = LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree))
+                    let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
+                    let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+                    Assert.DoesNotContain(
+                        context.Diagnostics,
+                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                    )
+                    return text
+                }
+            )
             .ToArray()
         let translated = string.Join("\n", translatedFiles)
         this.output.WriteLine(translated)
@@ -137,12 +137,12 @@ class Issue4765AbstractPropertyEmitTests {
         let extraSources = translatedFiles
             .Skip(1)
             .Select(
-            (text string, index int32) -> {
-                let path = Path.Combine(fixture.Directory, "Part" + index.ToString() + ".gs")
-                File.WriteAllText(path, text)
-                return path
-            }
-        )
+                (text string, index int32) -> {
+                    let path = Path.Combine(fixture.Directory, "Part" + index.ToString() + ".gs")
+                    File.WriteAllText(path, text)
+                    return path
+                }
+            )
             .ToArray()
         let dll = fixture.Compile(
             translatedFiles[0],
@@ -160,23 +160,23 @@ class Issue4765AbstractPropertyEmitTests {
             baseline,
             "AbstractProperties.R" +
                 (
-                if generic {
-                    "`1"
-                } else {
-                    ""
-                }
-            )
+                    if generic {
+                        "`1"
+                    } else {
+                        ""
+                    }
+                )
         )
         let actualBase = RequiredType(
             actual,
             "AbstractProperties.R" +
                 (
-                if generic {
-                    "`1"
-                } else {
-                    ""
-                }
-            )
+                    if generic {
+                        "`1"
+                    } else {
+                        ""
+                    }
+                )
         )
         Assert.Empty(
             actualBase.GetFields(
@@ -495,9 +495,9 @@ public class Driver {
         let compilation = CSharpCompilation.Create(
             "GetterBaseline",
             []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
-            ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            ),
+            ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> MetadataReference.CreateFromFile(path)),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         )
         let tree = Assert.Single(compilation.SyntaxTrees)
@@ -785,7 +785,8 @@ public abstract class Base {
                 let contractParameter = metadata.GetParameter(
                     Assert.Single(
                         accessor.GetParameters(),
-                        (handle ParameterHandle) -> metadata.GetParameter(handle)
+                        (handle ParameterHandle) -> metadata
+                            .GetParameter(handle)
                             .SequenceNumber == (
                             if accessorName == "get_Item" {
                                 0
@@ -1068,7 +1069,8 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             let getter = metadata.GetMethodDefinition(getterHandle)
             let implementation = Assert.Single(
                 owner.GetMethodImplementations(),
-                (handle MethodImplementationHandle) -> metadata.GetMethodImplementation(handle)
+                (handle MethodImplementationHandle) -> metadata
+                    .GetMethodImplementation(handle)
                     .MethodBody == getterHandle
             )
             let declaration = metadata.GetMethodImplementation(implementation).MethodDeclaration

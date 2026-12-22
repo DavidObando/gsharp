@@ -131,7 +131,8 @@ namespace Consumer
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)
@@ -206,7 +207,8 @@ func UseAdd(a Meters, b Meters) Meters {
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)
@@ -275,7 +277,8 @@ func Predicate() Expression[Func[Meters, Meters, bool]] {
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)
@@ -363,7 +366,8 @@ namespace Consumer
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)

@@ -223,12 +223,10 @@ enum Kind {
                 Task.Run(
                     () -> {
                         barrier.SignalAndWait()
-                        return NativeProtocolMetadata.IsProtocol(proto) && !NativeProtocolMetadata.IsProtocol(
-                            importedDisposable
-                        ) &&
-                            !NativeProtocolMetadata.IsProtocol(metaDisp) && !NativeProtocolMetadata.IsProtocol(
-                            importedString
-                        )
+                        return NativeProtocolMetadata.IsProtocol(proto) &&
+                            !NativeProtocolMetadata.IsProtocol(importedDisposable) &&
+                            !NativeProtocolMetadata.IsProtocol(metaDisp) &&
+                            !NativeProtocolMetadata.IsProtocol(importedString)
                     }
                 )
             )
@@ -313,17 +311,14 @@ enum Kind {
                         barrier.SignalAndWait()
                         var ok = true
                         for var j = 0; j < wellKnown.Length; j++ {
-                            ok = ok && resolver.TryResolveType(wellKnown[j], out var t) && object.ReferenceEquals(
-                                t,
-                                resolvedFirst[j]
-                            )
+                            ok = ok &&
+                                resolver.TryResolveType(wellKnown[j], out var t) &&
+                                object.ReferenceEquals(t, resolvedFirst[j])
                         }
-                        ok = ok && resolver.TryResolveType("Vis5144.InternalType", "AllowedConsumer", out var a) &&
-                            object.ReferenceEquals(a, ivtType) && !resolver.TryResolveType(
-                            "Vis5144.InternalType",
-                            "OtherConsumer",
-                            out _
-                        ) &&
+                        ok = ok &&
+                            resolver.TryResolveType("Vis5144.InternalType", "AllowedConsumer", out var a) &&
+                            object.ReferenceEquals(a, ivtType) &&
+                            !resolver.TryResolveType("Vis5144.InternalType", "OtherConsumer", out _) &&
                             !resolver.TryResolveType("System.NonExistent5144Type", out _)
                         return ok
                     }
@@ -437,7 +432,8 @@ interface ITop {
                             s2.Length == 1 &&
                             overlay.TryGetEnumTypeParameters(innerEnum, out var e1) &&
                             e1.Length == 1 &&
-                            overlay.TryGetInterfaceTypeParameters(innerIface, out var i1) && i1.Length == 1
+                            overlay.TryGetInterfaceTypeParameters(innerIface, out var i1) &&
+                            i1.Length == 1
                     }
                 )
             )
@@ -475,7 +471,7 @@ interface ITop {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func PopulateClrNullabilityCachesAndDrop(assemblyPath string)[]WeakReference {
+        private func PopulateClrNullabilityCachesAndDrop(assemblyPath string) []WeakReference {
             using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
             let name = Path.GetFileNameWithoutExtension(assemblyPath)
             let assembly = resolver.Assemblies.First((candidate Assembly) -> candidate.GetName().Name == name)
@@ -513,7 +509,7 @@ interface ITop {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func PopulateProtocolCachesAndDrop(assemblyPath string)[]WeakReference {
+        private func PopulateProtocolCachesAndDrop(assemblyPath string) []WeakReference {
             using let mlcResolver = ReferenceResolver.WithReferences([]string{assemblyPath})
             let dispClr = mlcResolver.GetCoreType("System.IDisposable")
             let dispSym = ImportedTypeSymbol.GetWithoutNullability(dispClr, NullabilityFreeReason.TypeStructure)
@@ -534,7 +530,7 @@ interface ITop {
             }
         }
 
-        private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {
+        private func CollectUntilDead(references []WeakReference, maxAttempts int32) {
             for var attempt = 0; attempt < maxAttempts; attempt++ {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
                 GC.WaitForPendingFinalizers()
@@ -545,7 +541,7 @@ interface ITop {
             }
         }
 
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

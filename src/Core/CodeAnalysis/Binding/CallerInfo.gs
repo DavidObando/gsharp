@@ -127,10 +127,8 @@ internal shared class CallerInfo {
     /// G#'s right-associative `AccessorExpressionSyntax` chain to recover the
     /// full receiver text.
     internal func ResolveExtensionReceiverText(callSyntax CallExpressionSyntax?, receiver BoundExpression?) string? {
-        if callSyntax?.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-            accessor.RightPart,
-            callSyntax
-        ) {
+        if callSyntax?.Parent is AccessorExpressionSyntax accessor &&
+            object.ReferenceEquals(accessor.RightPart, callSyntax) {
             return GetChainedReceiverText(accessor.LeftPart, accessor)
         }
         return if receiver?.Syntax is {} receiverSyntax {
@@ -155,10 +153,8 @@ internal shared class CallerInfo {
             }
             if node is IndexExpressionSyntax indexExpr {
                 var chainAnchor SyntaxNode = indexExpr
-                if chainAnchor.Parent is MemberIndexAssignmentExpressionSyntax memberAssign && object.ReferenceEquals(
-                    memberAssign.Target,
-                    chainAnchor
-                ) {
+                if chainAnchor.Parent is MemberIndexAssignmentExpressionSyntax memberAssign &&
+                    object.ReferenceEquals(memberAssign.Target, chainAnchor) {
                     chainAnchor = memberAssign
                 } else if chainAnchor.Parent is CompoundIndexAssignmentExpressionSyntax compoundAssign &&
                     object.ReferenceEquals(compoundAssign.Target, chainAnchor) {
@@ -203,7 +199,7 @@ internal shared class CallerInfo {
         location TextLocation,
         enclosingFunction FunctionSymbol?,
         parameters ImmutableArray[ParameterSymbol],
-        parameterSyntax[]ExpressionSyntax?,
+        parameterSyntax []ExpressionSyntax?,
         parameterOffset int32 = 0,
         receiverText string? = nil,
         receiverCallSyntax CallExpressionSyntax? = nil,
@@ -212,11 +208,9 @@ internal shared class CallerInfo {
         location,
         enclosingFunction,
         (targetName string) -> {
-            if parameterOffset == 1 && parameters.Length > 0 && string.Equals(
-                parameters[0].Name,
-                targetName,
-                StringComparison.Ordinal
-            ) {
+            if parameterOffset == 1 &&
+                parameters.Length > 0 &&
+                string.Equals(parameters[0].Name, targetName, StringComparison.Ordinal) {
                 return receiverText ?? ResolveExtensionReceiverText(receiverCallSyntax, receiverExpression)
             }
             for var i = parameterOffset; i < parameters.Length; i++ {
@@ -269,7 +263,7 @@ internal shared class CallerInfo {
     internal func ForClrCall(
         location TextLocation,
         enclosingFunction FunctionSymbol?,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         sourceArguments SeparatedSyntaxList[ExpressionSyntax],
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
         receiverArgCount int32 = 0,
@@ -323,7 +317,7 @@ internal shared class CallerInfo {
     internal func ForPositionalClrCall(
         location TextLocation,
         enclosingFunction FunctionSymbol?,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
         suppliedCount int32,
         receiverText string? = nil,
@@ -335,11 +329,9 @@ internal shared class CallerInfo {
             default(((string) -> string?)?)
         } else {
             (targetName string) -> {
-                if (receiverText != nil || resolveReceiverText != nil) && parameters.Length > 0 && string.Equals(
-                    parameters[0].Name,
-                    targetName,
-                    StringComparison.Ordinal
-                ) {
+                if (receiverText != nil || resolveReceiverText != nil) &&
+                    parameters.Length > 0 &&
+                    string.Equals(parameters[0].Name, targetName, StringComparison.Ordinal) {
                     if (receiverText ?? resolveReceiverText?()) is {} resolved {
                         return resolved
                     }
@@ -391,10 +383,8 @@ internal shared class CallerInfo {
     /// Maps a field symbol name (including auto-property backing fields) to its
     /// source-level caller member name.
     internal func GetFieldInitializerMemberName(fieldName string) string {
-        if fieldName.StartsWith("<", StringComparison.Ordinal) && fieldName.EndsWith(
-            BackingFieldSuffix,
-            StringComparison.Ordinal
-        ) &&
+        if fieldName.StartsWith("<", StringComparison.Ordinal) &&
+            fieldName.EndsWith(BackingFieldSuffix, StringComparison.Ordinal) &&
             fieldName.Length > BackingFieldSuffix.Length +
             1 {
             return fieldName.Substring(1, fieldName.Length - BackingFieldSuffix.Length - 1)
@@ -422,23 +412,20 @@ internal shared class CallerInfo {
         if attributes.HasCallerFilePath &&
             callerInfo.Location.Text != nil &&
             TryCreateStringArgument(
-            SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
-            targetType
-        ) is {} filePathArgument {
+                SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
+                targetType
+            ) is {} filePathArgument {
             return filePathArgument
         }
         if attributes.HasCallerMemberName &&
             TryCreateStringArgument(
-            GetCallerMemberName(callerInfo.EnclosingFunction),
-            targetType
-        ) is {} memberArgument {
+                GetCallerMemberName(callerInfo.EnclosingFunction),
+                targetType
+            ) is {} memberArgument {
             return memberArgument
         }
-        if attributes.CallerArgumentExpressionParameterName is {} targetParameterName && !string.Equals(
-            targetParameterName,
-            omittedParameterName,
-            StringComparison.Ordinal
-        ) &&
+        if attributes.CallerArgumentExpressionParameterName is {} targetParameterName &&
+            !string.Equals(targetParameterName, omittedParameterName, StringComparison.Ordinal) &&
             callerInfo.ResolveArgumentText?(targetParameterName) is {} expressionText &&
             TryCreateStringArgument(expressionText, targetType) is {} exprArgument {
             return exprArgument
@@ -477,9 +464,9 @@ internal shared class CallerInfo {
     }
 
     private func CanConvertCallerInfo(sourceType TypeSymbol, targetType TypeSymbol) bool {
-        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || NativeProtocolMetadata.IsProtocol(
-            targetType.UnwrapAnyNullability()
-        ) {
+        if targetType == TypeSymbol.Error ||
+            targetType == TypeSymbol.Void ||
+            NativeProtocolMetadata.IsProtocol(targetType.UnwrapAnyNullability()) {
             return false
         }
         let conversion = Conversion.Classify(sourceType, targetType)
@@ -499,13 +486,14 @@ internal shared class CallerInfo {
             }
             return BoundConversionExpression(nil, targetType, BoundLiteralExpression(nil, text, TypeSymbol.String))
         }
-        if IsReadOnlyCharSpan(targetType) && ClrOperatorResolution.TryResolveConversionForTypes(
-            TypeSymbol.String,
-            targetType,
-            allowExplicit: false,
-            out var convMethod,
-            out _
-        ) &&
+        if IsReadOnlyCharSpan(targetType) &&
+            ClrOperatorResolution.TryResolveConversionForTypes(
+                TypeSymbol.String,
+                targetType,
+                allowExplicit: false,
+                out var convMethod,
+                out _
+            ) &&
             BoundClrConversionCallExpression.CanApplyImplicitClrConversion(TypeSymbol.String, targetType, convMethod) {
             return BoundClrConversionCallExpression(
                 nil,
@@ -549,18 +537,15 @@ internal shared class CallerInfo {
         }
         let maxIntLiteral = BoundLiteralExpression(nil, int32.MaxValue, TypeSymbol.Int32)
         let intLiteral = BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
-        if targetType != TypeSymbol.Error && targetType != TypeSymbol.Void && ExpressionBinder.TryAdaptConstantInteger(
-            maxIntLiteral,
-            targetType,
-            out _,
-            out _
-        ) &&
+        if targetType != TypeSymbol.Error &&
+            targetType != TypeSymbol.Void &&
+            ExpressionBinder.TryAdaptConstantInteger(maxIntLiteral, targetType, out _, out _) &&
             ExpressionBinder.TryAdaptConstantInteger(
-            intLiteral,
-            targetType,
-            out var adaptedValue,
-            out var integerType
-        ) {
+                intLiteral,
+                targetType,
+                out var adaptedValue,
+                out var integerType
+            ) {
             let adapted = BoundLiteralExpression(nil, adaptedValue, integerType)
             return if object.ReferenceEquals(integerType, targetType) {
                 cast[BoundExpression](adapted)

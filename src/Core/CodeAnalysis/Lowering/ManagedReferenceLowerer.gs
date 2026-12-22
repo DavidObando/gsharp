@@ -115,10 +115,12 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                     "a CLR indexer has a runtime declaring type",
                     expression: "index.Indexer.DeclaringType"
                 )
-                let method = runtimeType.GetMethods().Single(
-                    (m MethodInfo) -> m.Name == name &&
-                        ParametersMatch(m.GetParameters(), index.Indexer.GetIndexParameters())
-                )
+                let method = runtimeType
+                    .GetMethods()
+                    .Single(
+                        (m MethodInfo) -> m.Name == name &&
+                            ParametersMatch(m.GetParameters(), index.Indexer.GetIndexParameters())
+                    )
                 return BoundImportedInstanceCallExpression(pointer.Syntax, index.Target, method, type, index.Arguments)
             }
             case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
@@ -264,9 +266,9 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
             isOpen: false,
             isOverride: true
         ){
-            ExternalOverriddenMethod = OverrideBase(type).GetMethods().Single(
-                (m MethodInfo) -> m.Name == "GetLocation"
-            ),
+            ExternalOverriddenMethod = OverrideBase(type)
+                .GetMethods()
+                .Single((m MethodInfo) -> m.Name == "GetLocation"),
             ExternalOverrideContainingType = type
         }
         let identityThis = BoundVariableExpression(
@@ -377,9 +379,9 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
     ) BoundExpression -> BoundImportedInstanceCallExpression(
         nil,
         receiver,
-        RequiredClr(receiver.Type).GetMethods().Single(
-            (m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0
-        ),
+        RequiredClr(receiver.Type)
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0),
         type,
         ImmutableArray[BoundExpression].Empty
     )
@@ -418,7 +420,8 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 return program
             }
             let finalFunctions = functions?.ToImmutable() ?? program.Functions
-            let statement = if program.EntryPoint is {} entry && program.Functions.TryGetValue(entry, out var body) &&
+            let statement = if program.EntryPoint is {} entry &&
+                program.Functions.TryGetValue(entry, out var body) &&
                 object.ReferenceEquals(body, program.Statement) {
                 finalFunctions[entry]
             } else {
@@ -453,12 +456,14 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
             }
         }
 
-        private func ParametersMatch(left[]ParameterInfo, right[]ParameterInfo) bool -> left.Length == right.Length &&
-            left.Zip(right).All(
-            (pair(First ParameterInfo, Second ParameterInfo)) -> ClrTypeUtilities.AreSame(
-                pair.First.ParameterType,
-                pair.Second.ParameterType
-            )
-        )
+        private func ParametersMatch(left []ParameterInfo, right []ParameterInfo) bool -> left.Length == right.Length &&
+            left
+                .Zip(right)
+                .All(
+                    (pair(First ParameterInfo, Second ParameterInfo)) -> ClrTypeUtilities.AreSame(
+                        pair.First.ParameterType,
+                        pair.Second.ParameterType
+                    )
+                )
     }
 }

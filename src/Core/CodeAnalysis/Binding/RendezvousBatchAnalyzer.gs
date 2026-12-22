@@ -42,9 +42,9 @@ internal shared class RendezvousBatchAnalyzer {
             // remembers which locals it applies to.
             if node.Initializer is BoundClrConstructorCallExpression construction &&
                 BindingAuxHandleQueries.IsBoundClrConstructorForGenericDefinition(
-                construction,
-                RendezvousBatchAnalyzer.ChanTypeName
-            ) &&
+                    construction,
+                    RendezvousBatchAnalyzer.ChanTypeName
+                ) &&
                 construction.Arguments.Length == 1 &&
                 (construction.Arguments[0] is BoundLiteralExpression and {Value: 0}) {
                 rendezvous.Add(node.Variable)
@@ -106,12 +106,12 @@ internal shared class RendezvousBatchAnalyzer {
         shared {
             private func IsBatchDeclaringType(declaring Type?) bool -> declaring != nil &&
                 (
-                (
-                    declaring.IsGenericType && declaring.GetGenericTypeDefinition()
-                        .FullName == RendezvousBatchAnalyzer.ChanTypeName
-                ) ||
-                    declaring.FullName == RendezvousBatchAnalyzer.BatchExtensionsTypeName
-            )
+                    (
+                        declaring.IsGenericType &&
+                            declaring.GetGenericTypeDefinition().FullName == RendezvousBatchAnalyzer.ChanTypeName
+                    ) ||
+                        declaring.FullName == RendezvousBatchAnalyzer.BatchExtensionsTypeName
+                )
 
             // The operand may be wrapped in the `in chan[T]` / `out chan[T]` view
             // conversion, which carries no syntax of its own.

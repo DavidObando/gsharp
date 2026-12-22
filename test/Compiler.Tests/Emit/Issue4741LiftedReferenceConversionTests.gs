@@ -752,13 +752,12 @@ func Run() string {
             Assert.True(validCompilation.Exit == 0, validCompilation.Diagnostics)
             IlVerifier.Verify(validAssemblyPath, []string{fixturePath})
             let validAssembly = EmittedFixture.Load(validAssemblyPath)
-            let validProgram = validAssembly.GetTypes().Single(
-                (type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil
-            )
-            let actual object? = validProgram.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(
-                nil,
-                nil
-            )
+            let validProgram = validAssembly
+                .GetTypes()
+                .Single((type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil)
+            let actual object? = validProgram
+                .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                ?.Invoke(nil, nil)
             Assert.Equal("14,14,14,14,True,19,True,12,12,True,12,12,True", actual)
             let invalidBody = switch sink {
                 case "shared-object-initializer": `class Theme {
@@ -964,9 +963,9 @@ public func Run() string {
             IlVerifier.Verify(consumerAssemblyPath, []string{libraryAssemblyPath})
             let loaded = EmittedFixture.LoadTogether(libraryAssemblyPath, consumerAssemblyPath)
             let consumerAssembly = loaded[1]
-            let program = consumerAssembly.GetTypes().Single(
-                (type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil
-            )
+            let program = consumerAssembly
+                .GetTypes()
+                .Single((type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil)
             let actual object? = program.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(nil, nil)
             Assert.Equal("1,2,3,30,4,5,6,40,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21", actual)
         } finally {
@@ -1122,10 +1121,9 @@ public static class Oracle {
                 EmitCSharp(fixtureSource, fixturePath)
                 let oracle = EmittedFixture.Load(fixturePath).GetType("Fixture4741.Oracle", throwOnError: true) ??
                     throw InvalidOperationException("Roslyn oracle type missing.")
-                let expected object? = oracle.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(
-                    nil,
-                    nil
-                )
+                let expected object? = oracle
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                    ?.Invoke(nil, nil)
                 Assert.Equal(expectedOutput, expected)
                 let source = (`package Test4741
 import System
@@ -1181,13 +1179,12 @@ func Run() string {
                 }
                 Assert.True(compilation.Exit == 0, compilation.Diagnostics)
                 let assembly = EmittedFixture.Load(assemblyPath)
-                let program = assembly.GetTypes().Single(
-                    (type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil
-                )
-                let actual object? = program.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(
-                    nil,
-                    nil
-                )
+                let program = assembly
+                    .GetTypes()
+                    .Single((type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil)
+                let actual object? = program
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                    ?.Invoke(nil, nil)
                 Assert.Equal(expected, actual)
                 IlVerifier.Verify(assemblyPath, []string{fixturePath})
             } finally {
@@ -1309,10 +1306,9 @@ public static class Oracle {
                 EmitCSharp(fixtureSource, fixturePath)
                 let oracle = EmittedFixture.Load(fixturePath).GetType("Fixture4741.Oracle", throwOnError: true) ??
                     throw InvalidOperationException("Roslyn oracle type missing.")
-                let expected object? = oracle.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(
-                    nil,
-                    nil
-                )
+                let expected object? = oracle
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                    ?.Invoke(nil, nil)
                 Assert.Equal(expectedOutput, expected)
                 let source = (`package Test4737
 import System
@@ -1341,13 +1337,12 @@ func Run() string {
                 }
                 Assert.True(compilation.Exit == 0, compilation.Diagnostics)
                 let assembly = EmittedFixture.Load(assemblyPath)
-                let program = assembly.GetTypes().Single(
-                    (type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil
-                )
-                let actual object? = program.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)?.Invoke(
-                    nil,
-                    nil
-                )
+                let program = assembly
+                    .GetTypes()
+                    .Single((type Type) -> type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static) != nil)
+                let actual object? = program
+                    .GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                    ?.Invoke(nil, nil)
                 Assert.Equal(expected, actual)
                 IlVerifier.Verify(assemblyPath, []string{fixturePath})
             } finally {
@@ -1381,9 +1376,9 @@ func Run() string {
         private func EmitCSharp(source string, path string) {
             let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ??
                 throw InvalidOperationException("Framework references missing.")
-            let references = tpa.Split(Path.PathSeparator).Select(
-                (reference string) -> MetadataReference.CreateFromFile(reference)
-            )
+            let references = tpa
+                .Split(Path.PathSeparator)
+                .Select((reference string) -> MetadataReference.CreateFromFile(reference))
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(path),
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},

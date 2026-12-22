@@ -12,26 +12,26 @@ package GSharp.Samples.DelegateCallSyntax
 import System
 
 // Generic Func delegate invoked via call syntax.
-var increment Func[int32, int32] = func (x int32) int32 {
+var increment Func[int32, int32] = func(x int32) int32 {
     return x + 1
 }
 Console.WriteLine(increment(41))
 
 // Two-argument Func delegate invoked via call syntax.
-var add Func[int32, int32, int32] = func (a int32, b int32) int32 {
+var add Func[int32, int32, int32] = func(a int32, b int32) int32 {
     return a + b
 }
 Console.WriteLine(add(20, 22))
 
 // Predicate delegate invoked via call syntax.
-var isBig Predicate[int32] = func (x int32) bool {
+var isBig Predicate[int32] = func(x int32) bool {
     return x > 2
 }
 Console.WriteLine(isBig(5))
 Console.WriteLine(isBig(1))
 
 // Parameterless Action delegate invoked via call syntax.
-var greet Action = func () {
+var greet Action = func() {
     Console.WriteLine("hello from Action")
 }
 greet()

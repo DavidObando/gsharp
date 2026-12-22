@@ -49,9 +49,9 @@ class Issue6231PipelineCapabilitiesTests {
                     .Compilation
                     .GetDiagnostics()
                     .Where(
-                    (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
-                    Microsoft.CodeAnalysis.DiagnosticSeverity.Error
-                )
+                        (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
+                        Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                    )
             )
             let resolvedCompiler = WriteCompiler(root, "resolved", supported)
             let options = PipelineOptions{
@@ -75,9 +75,9 @@ class Issue6231PipelineCapabilitiesTests {
             if supported {
                 let emitted = string.Join(
                     "\n",
-                    Directory.GetFiles(context.ProjectOutputDir, "*.gs", SearchOption.AllDirectories).Select(
-                        (path string) -> File.ReadAllText(path)
-                    )
+                    Directory
+                        .GetFiles(context.ProjectOutputDir, "*.gs", SearchOption.AllDirectories)
+                        .Select((path string) -> File.ReadAllText(path))
                 )
                 Assert.Matches("@file:\\s*DefineSymbol", emitted)
             } else {
@@ -283,7 +283,7 @@ class Issue6231PipelineCapabilitiesTests {
             return packagePath
         }
 
-        private func CompilerImage(supported bool)[]uint8 {
+        private func CompilerImage(supported bool) []uint8 {
             let visibility = if supported {
                 "public"
             } else {

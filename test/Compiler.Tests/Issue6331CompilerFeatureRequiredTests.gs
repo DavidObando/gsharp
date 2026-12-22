@@ -470,21 +470,21 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
         let unrelated = "let value = 1"
         let beforeText = "package P\nfunc Use() { " +
             (
-            if removeConstruction {
-                construction
-            } else {
-                unrelated
-            }
-        ) +
+                if removeConstruction {
+                    construction
+                } else {
+                    unrelated
+                }
+            ) +
             " }"
         let afterText = "package P\nfunc Use() { " +
             (
-            if removeConstruction {
-                unrelated
-            } else {
-                construction
-            }
-        ) +
+                if removeConstruction {
+                    unrelated
+                } else {
+                    construction
+                }
+            ) +
             " }"
         let before = SyntaxTree.Parse(SourceText.From(beforeText, "body.gs"))
         let after = SyntaxTree.Parse(SourceText.From(afterText, "body.gs"))
@@ -778,9 +778,9 @@ Console.WriteLine(Wrapper().Item.Value)`
         )
         Assert.NotEqual(0, featureCode)
         Assert.True(
-            featureOutput.Contains("(2,23,2,") && featureOutput.Contains("GS0644") && featureOutput.Contains(
-                "FutureMember"
-            ),
+            featureOutput.Contains("(2,23,2,") &&
+                featureOutput.Contains("GS0644") &&
+                featureOutput.Contains("FutureMember"),
             featureOutput
         )
     }
@@ -797,9 +797,9 @@ Console.WriteLine(Wrapper().Item.Value)`
         )
         Assert.NotEqual(0, obsoleteCode)
         Assert.True(
-            obsoleteOutput.Contains("(2,23,2,") && obsoleteOutput.Contains("GS0204") && obsoleteOutput.Contains(
-                "genuine obsolete"
-            ),
+            obsoleteOutput.Contains("(2,23,2,") &&
+                obsoleteOutput.Contains("GS0204") &&
+                obsoleteOutput.Contains("genuine obsolete"),
             obsoleteOutput
         )
     }
@@ -1434,11 +1434,11 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
-            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetHeapMetadataOffset(
-                HeapIndex.String
-            ) +
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
+            let offset = section.PointerToRawData +
+                rva - section.VirtualAddress +
+                reader.GetHeapMetadataOffset(HeapIndex.String) +
                 MetadataTokens.GetHeapOffset(reader.GetPropertyDefinition(property).Name)
             let nameBytes = Encoding.UTF8.GetBytes(newName)
             Array.Copy(nameBytes, 0, bytes, offset, nameBytes.Length)
@@ -1460,12 +1460,13 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
-            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-                TableIndex.MethodDef
-            ) +
-                (MetadataTokens.GetRowNumber(setter) - 1) * reader.GetTableRowSize(TableIndex.MethodDef) + 6
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
+            let offset = section.PointerToRawData +
+                rva - section.VirtualAddress +
+                reader.GetTableMetadataOffset(TableIndex.MethodDef) +
+                (MetadataTokens.GetRowNumber(setter) - 1) * reader.GetTableRowSize(TableIndex.MethodDef) +
+                6
             bytes[offset] = cast[uint8]((cast[int32](bytes[offset]) & 0xF8) | 1)
             File.WriteAllBytes(path, bytes)
         }
@@ -1482,9 +1483,10 @@ namespace FeatureLib6331 {
             let constructor = reader.MemberReferences.Single(
                 (handle MemberReferenceHandle) -> {
                     let member = reader.GetMemberReference(handle)
-                    return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                        reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
-                    ) == "CompilerFeatureRequiredAttribute" &&
+                    return member.Parent.Kind == HandleKind.TypeReference &&
+                        reader.GetString(
+                            reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
+                        ) == "CompilerFeatureRequiredAttribute" &&
                         reader.GetString(member.Name) == ".ctor"
                 }
             )
@@ -1493,13 +1495,13 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
-            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-                TableIndex.MemberRef
-            ) +
+            let offset = section.PointerToRawData +
+                rva - section.VirtualAddress +
+                reader.GetTableMetadataOffset(TableIndex.MemberRef) +
                 (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
             let parent = (MetadataTokens.GetRowNumber(replacement) << 3) | 1
             bytes[offset] = uint8(parent & 255)
@@ -1519,9 +1521,8 @@ namespace FeatureLib6331 {
             let constructor = reader.MemberReferences.Single(
                 (handle MemberReferenceHandle) -> {
                     let member = reader.GetMemberReference(handle)
-                    return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
-                        reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
-                    ) ==
+                    return member.Parent.Kind == HandleKind.TypeReference &&
+                        reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
                     "FeatureMarkerAttribute" && reader.GetString(member.Name) == ".ctor"
                 }
             )
@@ -1530,13 +1531,13 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
-            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
-                TableIndex.MemberRef
-            ) +
+            let offset = section.PointerToRawData +
+                rva - section.VirtualAddress +
+                reader.GetTableMetadataOffset(TableIndex.MemberRef) +
                 (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
             let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1
             bytes[offset] = uint8(parent & 255)

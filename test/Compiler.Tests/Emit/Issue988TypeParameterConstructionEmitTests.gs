@@ -195,7 +195,7 @@ stderr:
             }
         }
 
-        private func RunCompiler(args[]string)(Exit int32, Output string) {
+        private func RunCompiler(args []string)(Exit int32, Output string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

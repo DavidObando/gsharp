@@ -5,7 +5,7 @@ package Corpus.Grid07
 import System
 
 open class SlotRack {
-    private let _slots[]int32
+    private let _slots []int32
 
     init(size int32) {
         _slots = [size]int32

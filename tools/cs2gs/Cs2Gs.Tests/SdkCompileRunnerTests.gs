@@ -1268,10 +1268,8 @@ public sealed class ProbeTests
             "Release",
             "/out/nuget.config"
         )
-        let expectedRestorePackages = "-p:RestorePackagesPath=" + Path.Combine(
-            Path.GetFullPath(runRoot),
-            ".nuget-packages"
-        )
+        let expectedRestorePackages = "-p:RestorePackagesPath=" +
+            Path.Combine(Path.GetFullPath(runRoot), ".nuget-packages")
         Assert.Contains(expectedRestorePackages, firstArgs)
         Assert.Contains(expectedRestorePackages, secondArgs)
         Assert.Contains("-p:Cs2GsArtifactRoot=" + firstApp, firstArgs)

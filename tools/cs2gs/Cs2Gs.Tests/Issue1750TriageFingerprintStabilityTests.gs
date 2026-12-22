@@ -107,7 +107,7 @@ open class Issue1750TriageFingerprintStabilityTests {
     @Fact
     func CompileError_LongLineDifferingOnlyInIdentifierLength_DedupsToSameFingerprint() {
         let builder = TriageBuilder("run_1", "2026-06-21T20:00:00Z", "0.2.0+abc", "corpus/Sample")
-        let LongLine = func (padLength int32) string {
+        let LongLine = func(padLength int32) string {
             return "let a = f(" + String('x', padLength) + ") + 1;"
         }
         let emittedA = EmittedGsFile(

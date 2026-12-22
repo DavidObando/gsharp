@@ -119,14 +119,13 @@ open class Issue3988NullableArgumentAtOpenGSharpParameterTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func TheRemediesAndTheUngatedShapes_CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+    func TheRemediesAndTheUngatedShapes_CompileVerifyAndRun(name string, source string, expectedLines []string) {
         var supportedSource = source
         if name == "control-an-unconstrained-nullable-type-parameter-is-not-gated" {
             Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(source, []string{"T"}, 1)
-            supportedSource = source.Replace("func fAnyT[T](v T?)", "func fAnyT[T](v T)").Replace(
-                "fAnyT[int32](7)",
-                "fAnyT[int32?](7)"
-            )
+            supportedSource = source
+                .Replace("func fAnyT[T](v T?)", "func fAnyT[T](v T)")
+                .Replace("fAnyT[int32](7)", "fAnyT[int32?](7)")
         }
         let tempDir = Directory.CreateTempSubdirectory("gs_3988_").FullName
         try {

@@ -85,10 +85,9 @@ public static class C
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
             Assert.True(
                 result!!.Success,
-                "Translated G# must bind. Errors:" + Environment.NewLine + string.Join(
-                    Environment.NewLine,
-                    result!!.Errors
-                ) +
+                "Translated G# must bind. Errors:" +
+                    Environment.NewLine +
+                    string.Join(Environment.NewLine, result!!.Errors) +
                     Environment.NewLine +
                     Environment.NewLine +
                     "Printed:" +

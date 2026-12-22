@@ -16,5 +16,5 @@ internal shared class ProgramOutput {
     func Text(output string) string -> output.ReplaceLineEndings("\n")
 
     /// Text returns UTF-8 output bytes as text with every newline as "\n". O(n) time in the output.
-    func Text(output[]uint8) string -> Text(Encoding.UTF8.GetString(output))
+    func Text(output []uint8) string -> Text(Encoding.UTF8.GetString(output))
 }

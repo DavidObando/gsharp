@@ -183,9 +183,8 @@ namespace Cs2GsAnalyzerRefTestGenerators
 }
 `
             let tree = CSharpSyntaxTree.ParseText(Source, CSharpParseOptions(LanguageVersion.Latest))
-            let references = RuntimeReferencePaths().Select(
-                (p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p))
-            )
+            let references = RuntimeReferencePaths()
+                .Select((p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Cs2GsAnalyzerRefTestGenerators",
@@ -210,7 +209,7 @@ namespace Cs2GsAnalyzerRefTestGenerators
             return path
         }
 
-        private func RuntimeReferencePaths()[]string {
+        private func RuntimeReferencePaths() []string {
             let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
             let paths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly).ToList()
             paths.Add(typeof(IIncrementalGenerator).Assembly.Location)

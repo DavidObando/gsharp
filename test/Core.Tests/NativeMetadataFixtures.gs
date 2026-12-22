@@ -19,7 +19,7 @@ internal shared class NativeMetadataFixtures {
     )
 
     private let CachedAssembly Lazy[Assembly] = Lazy[Assembly](() -> EmittedFixture.Load(Image))
-    internal prop Image[]uint8 -> CachedImage.Value
+    internal prop Image []uint8 -> CachedImage.Value
 
     internal func Compile() CSharpFixture {
         using let stream = typeof(NativeMetadataFixtures).Assembly.GetManifestResourceStream(

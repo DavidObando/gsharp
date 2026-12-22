@@ -19,7 +19,7 @@ class Issue2893ConstructorAccessibilityEmitTests {
     @Fact
     func NonPublicExplicitConstructors_EmitDeclaredAccessibility() {
         Verify(
-            (types[]Type) -> {
+            (types []Type) -> {
                 AssertConstructorVisibility(types, "Issue2893.InternalCtor", MethodAttributes.Assembly, typeof(int32))
                 AssertConstructorVisibility(types, "Issue2893.ProtectedCtor", MethodAttributes.Family, typeof(int32))
                 AssertConstructorVisibility(types, "Issue2893.PrivateCtor", MethodAttributes.Private, typeof(int32))
@@ -51,14 +51,13 @@ class Issue2893ConstructorAccessibilityEmitTests {
     @Fact
     func PublicDefaultAndStaticConstructors_RemainUnchanged() {
         Verify(
-            (types[]Type) -> {
+            (types []Type) -> {
                 AssertConstructorVisibility(types, "Issue2893.PublicCtor", MethodAttributes.Public, typeof(int32))
                 AssertConstructorVisibility(types, "Issue2893.DefaultCtor", MethodAttributes.Public, typeof(int32))
                 AssertConstructorVisibility(types, "Issue2893.SynthesizedDefault", MethodAttributes.Public)
                 AssertConstructorVisibility(types, "Issue2893.PrimaryCtor", MethodAttributes.Public, typeof(int32))
-                let staticInitializer ConstructorInfo? = types.Single(
-                    (type Type) -> type.FullName == "Issue2893.StaticInitializer"
-                )
+                let staticInitializer ConstructorInfo? = types
+                    .Single((type Type) -> type.FullName == "Issue2893.StaticInitializer")
                     .TypeInitializer
                 Assert.NotNull(staticInitializer)
                 Assert.Equal(
@@ -196,7 +195,7 @@ stderr:
         }
 
         private func AssertConstructorVisibility(
-            types[]Type,
+            types []Type,
             typeName string,
             expected MethodAttributes,
             parameterTypes ...Type
