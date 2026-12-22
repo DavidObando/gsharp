@@ -232,10 +232,10 @@ public struct Box<T> {
     public Box(CARRIER Items) { this.Items = Items; }
 }
 `).Replace(
-                        "MARKER",
-                        marker,
-                        StringComparison.Ordinal
-                    ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
+                    "MARKER",
+                    marker,
+                    StringComparison.Ordinal
+                ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly {
@@ -358,7 +358,7 @@ System.Console.WriteLine(System.Object.ReferenceEquals(Nullable{}.Items, nil))
 System.Console.WriteLine(Scalar{}.Value)
 System.Console.WriteLine(Scalar().Value)
 `, "MarkerlessControls", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 controlsReference
             } else {
                 controlsContract
@@ -789,15 +789,15 @@ Console.WriteLine(Counter.Count)`
 2
 2
 ` + (
-                    if kind == "data struct" {
-                        `0
+            if kind == "data struct" {
+                `0
 0
 2
 `
-                    } else {
-                        string.Empty
-                    }
-                ), fixture.Run(dll))
+            } else {
+                string.Empty
+            }
+        ), fixture.Run(dll))
     }
 
     @Theory
@@ -1153,7 +1153,7 @@ func Main() {
     let nullableEmpty Empty[string?] = Empty[string?]{}
     Console.WriteLine(nullableEmpty.Echo(nil) == nil)
 }`, "GenericLiteral", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -1314,7 +1314,7 @@ Console.WriteLine(overridden.Seen)
 let call = Box[int32](11)
 Console.WriteLine(call.Seen)
 `, "SpreadPrimary", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -1332,7 +1332,7 @@ System.Console.WriteLine(nullable.Seen == nil)
 let point = Project[Point](Source[Point](Point{X: 5}))
 System.Console.WriteLine(point.Seen.X)
 `, "GenericSpreadPrimary", true, "/r:" +
-                if referenceAssembly {
+            if referenceAssembly {
                 reference
             } else {
                 contract
@@ -1604,14 +1604,14 @@ System.Console.WriteLine(nullable.Items == nil)
 let call = BOX[int32](7)
 System.Console.WriteLine(System.Object.ReferenceEquals(call.Items, nil))
 `).Replace(
-                    "BOX",
-                    box,
-                    StringComparison.Ordinal
-                ).Replace(
-                    "SUPPLIED",
-                    supplied,
-                    StringComparison.Ordinal
-                ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
+                "BOX",
+                box,
+                StringComparison.Ordinal
+            ).Replace(
+                "SUPPLIED",
+                supplied,
+                StringComparison.Ordinal
+            ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
         IlVerifier.Verify(controls, additionalReferences: []string{contract})
         Assert.Equal("7\n0\nTrue\nTrue\n", fixture.Run(controls))
         let negativeReference = System.IO.Path.Combine(fixture.Directory, "SpreadRejected.ref.dll")
@@ -1849,10 +1849,10 @@ public class Box<T> {
     public Box(CARRIER Items) { this.Items = Items; }
 }
 `).Replace(
-                        "MARKER",
-                        marker,
-                        StringComparison.Ordinal
-                    ).Replace(
+                    "MARKER",
+                    marker,
+                    StringComparison.Ordinal
+                ).Replace(
                     "CARRIER",
                     if rectangular {
                         "int[,]"
@@ -2093,16 +2093,16 @@ System.Console.WriteLine(call.Items.Count)
         }
         let source = "import ReferenceCollection5419\nstruct Point { public var Value int32 }\n" +
             if inGenericFunction {
-            "func Make[U]() {\n    let value = " +
-                name +
-                "[" +
-                element +
-                "]{}\n    System.Console.WriteLine(" +
-                count +
-                ")\n}\nMake[Point]()\n"
-        } else {
-            "let value = " + name + "[" + element + "]{}\nSystem.Console.WriteLine(" + count + ")\n"
-        }
+                "func Make[U]() {\n    let value = " +
+                    name +
+                    "[" +
+                    element +
+                    "]{}\n    System.Console.WriteLine(" +
+                    count +
+                    ")\n}\nMake[Point]()\n"
+            } else {
+                "let value = " + name + "[" + element + "]{}\nSystem.Console.WriteLine(" + count + ")\n"
+            }
         let referenceDirectory = System.IO.Path.Combine(fixture.Directory, "ref")
         System.IO.Directory.CreateDirectory(referenceDirectory)
         let reference = System.IO.Path.Combine(referenceDirectory, "MissingReferenceShape.dll")

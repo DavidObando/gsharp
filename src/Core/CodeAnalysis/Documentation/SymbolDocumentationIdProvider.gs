@@ -561,10 +561,10 @@ internal shared class SymbolDocumentationIdProvider {
         for var current TypeSymbol? = GetSourceDefinition(type);
             current != nil;
             current = if GetContainingSourceType(current!!) is {} containing {
-            GetSourceDefinition(containing)
-        } else {
-            default(TypeSymbol?)
-        } {
+                GetSourceDefinition(containing)
+            } else {
+                default(TypeSymbol?)
+            } {
             chain.Insert(0, current)
         }
         return chain

@@ -46,15 +46,19 @@ internal shared class RefCapabilities {
     // CLR getters can retain ref-returning storage even when their bound type is the element type.
     internal func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) ||
         switch expression {
-        case call is BoundFunctionPointerInvocationExpression: call.FunctionPointerType.ReturnRefKind != RefKind.None
-        case call is BoundImportedCallExpression: GetReturnRefKind(call.Function.Method) != RefKind.None
-        case call is BoundImportedInstanceCallExpression: GetReturnRefKind(call.Method) != RefKind.None
-        case call is BoundClrStaticCallExpression: GetReturnRefKind(call.Method) != RefKind.None
-        case BoundBaseClassCallExpression{Property: {} property}: property.ReturnRefKind != RefKind.None
-        case index is BoundClrIndexExpression: GetReturnRefKind(index.Indexer) != RefKind.None
-        case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(property) != RefKind.None
-        default: false
-    }
+            case call is BoundFunctionPointerInvocationExpression: call
+                .FunctionPointerType
+                .ReturnRefKind != RefKind.None
+            case call is BoundImportedCallExpression: GetReturnRefKind(call.Function.Method) != RefKind.None
+            case call is BoundImportedInstanceCallExpression: GetReturnRefKind(call.Method) != RefKind.None
+            case call is BoundClrStaticCallExpression: GetReturnRefKind(call.Method) != RefKind.None
+            case BoundBaseClassCallExpression{Property: {} property}: property.ReturnRefKind != RefKind.None
+            case index is BoundClrIndexExpression: GetReturnRefKind(index.Indexer) != RefKind.None
+            case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
+                property
+            ) != RefKind.None
+            default: false
+        }
 
     internal func IsBorrowedLocation(
         expression BoundExpression,
@@ -62,72 +66,74 @@ internal shared class RefCapabilities {
         captureReferenceOwners bool = true
     ) bool -> IsRefReturningAccess(expression) ||
         switch expression {
-        case call is BoundImportedInstanceCallExpression: ManagedReferenceOrigins.IsHandleBorrow(call) ||
-            call.Type is ByRefTypeSymbol
-        case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind != RefKind.None &&
-            IsBorrowedLocation(call.Receiver, knownLocations, captureReferenceOwners)
-        case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind != RefKind.None
-        case call is BoundBaseClassCallExpression: (
-            call.Method?.ReturnRefKind ?? call.Property?.ReturnRefKind
-        ) != RefKind.None
-        case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind != RefKind.None &&
-            property.Receiver != nil &&
-            IsBorrowedLocation(property.Receiver, knownLocations, captureReferenceOwners)
-        case block is BoundBlockExpression: IsBorrowedLocation(block.Expression, knownLocations, captureReferenceOwners)
-        case address is BoundAddressOfExpression: IsBorrowedLocation(
-            address.Operand,
-            knownLocations,
-            captureReferenceOwners
-        )
-        case dereference is BoundDereferenceExpression: IsBorrowedLocation(
-            dereference.Operand,
-            knownLocations,
-            captureReferenceOwners
-        )
-        case tuple is BoundTupleElementAccessExpression: IsBorrowedLocation(
-            tuple.Receiver,
-            knownLocations,
-            captureReferenceOwners
-        )
-        case conditional is BoundConditionalAddressExpression: IsBorrowedLocation(
-            conditional.WhenTrueOperand,
-            knownLocations,
-            captureReferenceOwners
-        ) ||
-            IsBorrowedLocation(conditional.WhenFalseOperand, knownLocations, captureReferenceOwners)
-        case BoundFieldAccessExpression{Receiver: {} receiver}: (
-            !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-        ) &&
-            IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-        case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo}: (
-            !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
-        ) &&
-            IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
-        case index is BoundIndexExpression when index.IsArrayBackedElementAccess: !captureReferenceOwners &&
-            IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
-        case index is BoundClrIndexExpression when GetReturnRefKind(index.Indexer) != RefKind.None: IsBorrowedLocation(
-            index.Target,
-            knownLocations,
-            captureReferenceOwners
-        )
-        case BoundClrPropertyAccessExpression{
-            Receiver: {} receiver,
-            Member: PropertyInfo property
-        } when GetReturnRefKind(property) != RefKind.None: IsBorrowedLocation(
-            receiver,
-            knownLocations,
-            captureReferenceOwners
-        )
-        case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
-            (
-                variable.Variable is LocalVariableSymbol{
-                    RefKind: not RefKind.None,
-                    ManagedReferenceOrigin: {} origin
-                } &&
-                    IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
+            case call is BoundImportedInstanceCallExpression: ManagedReferenceOrigins.IsHandleBorrow(call) ||
+                call.Type is ByRefTypeSymbol
+            case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind != RefKind.None &&
+                IsBorrowedLocation(call.Receiver, knownLocations, captureReferenceOwners)
+            case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind != RefKind.None
+            case call is BoundBaseClassCallExpression: (
+                call.Method?.ReturnRefKind ?? call.Property?.ReturnRefKind
+            ) != RefKind.None
+            case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind != RefKind.None &&
+                property.Receiver != nil &&
+                IsBorrowedLocation(property.Receiver, knownLocations, captureReferenceOwners)
+            case block is BoundBlockExpression: IsBorrowedLocation(
+                block.Expression,
+                knownLocations,
+                captureReferenceOwners
             )
-        default: expression.Type is ByRefTypeSymbol
-    }
+            case address is BoundAddressOfExpression: IsBorrowedLocation(
+                address.Operand,
+                knownLocations,
+                captureReferenceOwners
+            )
+            case dereference is BoundDereferenceExpression: IsBorrowedLocation(
+                dereference.Operand,
+                knownLocations,
+                captureReferenceOwners
+            )
+            case tuple is BoundTupleElementAccessExpression: IsBorrowedLocation(
+                tuple.Receiver,
+                knownLocations,
+                captureReferenceOwners
+            )
+            case conditional is BoundConditionalAddressExpression: IsBorrowedLocation(
+                conditional.WhenTrueOperand,
+                knownLocations,
+                captureReferenceOwners
+            ) ||
+                IsBorrowedLocation(conditional.WhenFalseOperand, knownLocations, captureReferenceOwners)
+            case BoundFieldAccessExpression{Receiver: {} receiver}: (
+                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
+            ) &&
+                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
+            case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo}: (
+                !captureReferenceOwners || !Binder.IsReferenceTypeForConstraint(receiver.Type)
+            ) &&
+                IsBorrowedLocation(receiver, knownLocations, captureReferenceOwners)
+            case index is BoundIndexExpression when index.IsArrayBackedElementAccess: !captureReferenceOwners &&
+                IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
+            case index is BoundClrIndexExpression when GetReturnRefKind(
+                index.Indexer
+            ) != RefKind.None: IsBorrowedLocation(index.Target, knownLocations, captureReferenceOwners)
+            case BoundClrPropertyAccessExpression{
+                Receiver: {} receiver,
+                Member: PropertyInfo property
+            } when GetReturnRefKind(property) != RefKind.None: IsBorrowedLocation(
+                receiver,
+                knownLocations,
+                captureReferenceOwners
+            )
+            case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
+                (
+                    variable.Variable is LocalVariableSymbol{
+                        RefKind: not RefKind.None,
+                        ManagedReferenceOrigin: {} origin
+                    } &&
+                        IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
+                )
+            default: expression.Type is ByRefTypeSymbol
+        }
 
     /// Issue #4224 (root cause #4) / #4265: decomposes a native ref-returning
     /// call or property read into the pieces the caller-side ref-safe-scope

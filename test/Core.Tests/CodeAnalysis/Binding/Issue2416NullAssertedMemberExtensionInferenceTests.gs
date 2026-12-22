@@ -248,7 +248,7 @@ func Chained(h Holder?) bool { return h!!.Value.IsNullOrEmpty() }`)
 import System.Collections.Generic
 func (e ICollection[T]?) IsNullOrEmpty[T]() bool { return e == nil || e!!.Count == 0 }
 func (e IReadOnlyCollection[T]?) IsNullOrEmpty[T]() bool { return e == nil || e!!.Count == 0 }`, ChapterModelSource +
-                "\nfunc Chained(source ChapterInfo?) bool { return source!!.Chapters.IsNullOrEmpty() }")
+            "\nfunc Chained(source ChapterInfo?) bool { return source!!.Chapters.IsNullOrEmpty() }")
         Assert.Contains(diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0266")
     }
 

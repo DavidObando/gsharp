@@ -877,12 +877,12 @@ func Use() int32 -> Run(ref State.Box.Item)`
                 (node GsCallExpressionSyntax) -> node
                     .Identifier
                     .ValueText == (
-                    if kind == "loop" {
-                        "Touch"
-                    } else {
-                        "Abs"
-                    }
-                )
+                        if kind == "loop" {
+                            "Touch"
+                        } else {
+                            "Abs"
+                        }
+                    )
             )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
@@ -1117,12 +1117,12 @@ func Wrapper(b Box) int32 -> Calls.Touch(b)
 func Run(ref s string?, b Box) int32 {
     if s == nil { return 0 }
     ` + (
-                if transitive {
-                    "Wrapper(b)"
-                } else {
-                    "Calls.Touch(b)"
-                }
-            ) + `
+            if transitive {
+                "Wrapper(b)"
+            } else {
+                "Calls.Touch(b)"
+            }
+        ) + `
     return s.Length
 }`
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))

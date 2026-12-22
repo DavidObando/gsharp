@@ -196,30 +196,30 @@ func Main() { let outer = Outer{} }`))
 open class MiddlePARAM : BasePARENT
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
 Child(7)`.Replace(
-                    "TYPE",
-                    if generic {
-                        "[int32]"
-                    } else {
-                        string.Empty
-                    },
-                    StringComparison.Ordinal
-                ).Replace(
-                    "PARAM",
-                    if generic {
-                        "[T]"
-                    } else {
-                        string.Empty
-                    },
-                    StringComparison.Ordinal
-                ).Replace(
-                    "PARENT",
-                    if generic {
-                        "[T]"
-                    } else {
-                        string.Empty
-                    },
-                    StringComparison.Ordinal
-                ))
+                "TYPE",
+                if generic {
+                    "[int32]"
+                } else {
+                    string.Empty
+                },
+                StringComparison.Ordinal
+            ).Replace(
+                "PARAM",
+                if generic {
+                    "[T]"
+                } else {
+                    string.Empty
+                },
+                StringComparison.Ordinal
+            ).Replace(
+                "PARENT",
+                if generic {
+                    "[T]"
+                } else {
+                    string.Empty
+                },
+                StringComparison.Ordinal
+            ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
@@ -601,14 +601,14 @@ data struct Item(Value int32) {
 }
 let item = Item{Value: 7SUFFIX}
 Counter.Count * 100 + item.Marker * 10 + Counter.Values[0]`.Replace(
-                "SUFFIX",
-                if ordered {
-                    ", Items: {1}"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ))
+            "SUFFIX",
+            if ordered {
+                ", Items: {1}"
+            } else {
+                string.Empty
+            },
+            StringComparison.Ordinal
+        ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(111, result.Value)
@@ -621,23 +621,23 @@ Counter.Count * 100 + item.Marker * 10 + Counter.Values[0]`.Replace(
         let result = EmittedOracle.Evaluate(`data class Child(Own int32) : BaseTYPE
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
 Child(7)`.Replace(
-                "TYPE",
+            "TYPE",
+            if generic {
+                "[int32]"
+            } else {
+                string.Empty
+            },
+            StringComparison.Ordinal
+        )
+            .Replace(
+                "PARAM",
                 if generic {
-                    "[int32]"
+                    "[T]"
                 } else {
                     string.Empty
                 },
                 StringComparison.Ordinal
-            )
-                .Replace(
-                    "PARAM",
-                    if generic {
-                        "[T]"
-                    } else {
-                        string.Empty
-                    },
-                    StringComparison.Ordinal
-                ))
+            ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
@@ -751,10 +751,10 @@ let before = Counter.Count
 let first = compiled()
 let second = compiled()
 before * 1000000 + first.Read() * 1000 + second.Read() + first.A * 10 + second.A`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ))
+            "KIND",
+            kind,
+            StringComparison.Ordinal
+        ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         // Data structs evaluate A, construct Marker, then evaluate Extra.

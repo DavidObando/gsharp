@@ -839,11 +839,11 @@ class Child : Parent {
                 Enumerable.Range(0, 40).Select((i int32) -> "@Obsolete func F" + i.ToString() + "() {}")
             ) +
             if conditional {
-            "\n@If(false) @Obsolete func Hidden() { Missing() }\n" +
-                `@DefineSymbol("A") @Obsolete func Scoped() bool -> @defined("A")`
-        } else {
-            ""
-        }
+                "\n@If(false) @Obsolete func Hidden() { Missing() }\n" +
+                    `@DefineSymbol("A") @Obsolete func Scoped() bool -> @defined("A")`
+            } else {
+                ""
+            }
         let tree = SyntaxTree.Parse(source)
         let compilation = Compilation(tree){IsLibrary = true}
         Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))

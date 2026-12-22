@@ -1338,13 +1338,13 @@ internal shared class ClrSignatureMetadata {
             .Collections
             .Generic
             .Dictionary[
-            Func[Type, bool],
-            (
-                Core Func[Type, bool],
-                Required ImmutableArray[Func[Type, bool]],
-                Optional ImmutableArray[Func[Type, bool]]
-            )
-        ]
+                Func[Type, bool],
+                (
+                    Core Func[Type, bool],
+                    Required ImmutableArray[Func[Type, bool]],
+                    Optional ImmutableArray[Func[Type, bool]]
+                )
+            ]
         private var depth int32
 
         internal init(
@@ -1362,13 +1362,13 @@ internal shared class ClrSignatureMetadata {
                 .Collections
                 .Generic
                 .Dictionary[
-                Func[Type, bool],
-                (
-                    Core Func[Type, bool],
-                    Required ImmutableArray[Func[Type, bool]],
-                    Optional ImmutableArray[Func[Type, bool]]
-                )
-            ]()
+                    Func[Type, bool],
+                    (
+                        Core Func[Type, bool],
+                        Required ImmutableArray[Func[Type, bool]],
+                        Optional ImmutableArray[Func[Type, bool]]
+                    )
+                ]()
         }
 
         private func Plain(core Func[Type, bool]) Func[Type, bool] {

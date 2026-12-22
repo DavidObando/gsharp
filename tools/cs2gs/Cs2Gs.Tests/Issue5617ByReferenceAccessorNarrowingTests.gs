@@ -1678,10 +1678,10 @@ public static class Demo {
     private static int Guard(ref string? text, List<IEnumerable<int>> values) {
         if(text == null) return 0;
         ` + if inHelper {
-                "Probe(values, (left, right) => { global = null; return left; });"
-            } else {
-                call
-            } + `
+            "Probe(values, (left, right) => { global = null; return left; });"
+        } else {
+            call
+        } + `
         return text.Length;
     }
     public static string Run() {
@@ -3757,15 +3757,15 @@ public static class Caller {
     }
     public static Dictionary<int,int> Create(Action clear) => new Dictionary<int,int>(new Comparer(clear)) { [1] = 1 };
 }`, runtimeOnlyLibrary: true, inspect: (
-                context TranslationContext
-            ) -> {
-                Assert
-                    .DoesNotContain(
-                        context.Compilation.References,
-                        (reference MetadataReference) ->
-                        context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
-                    )
-            })
+            context TranslationContext
+        ) -> {
+            Assert
+                .DoesNotContain(
+                    context.Compilation.References,
+                    (reference MetadataReference) ->
+                    context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
+                )
+        })
         Assert.Contains("return value!!.Length", printed)
     }
 

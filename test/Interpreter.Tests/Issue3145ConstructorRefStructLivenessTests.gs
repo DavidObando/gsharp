@@ -112,8 +112,8 @@ class Holder {
                     case Issue3145ConstructorRefStructLivenessTests
                         .Driver
                         .BareCompiler: Issue3145ConstructorRefStructLivenessTests.Capture(
-                        () -> GSharp.Compiler.Program.Main([]string{sourcePath})
-                    )
+                            () -> GSharp.Compiler.Program.Main([]string{sourcePath})
+                        )
                     case Issue3145ConstructorRefStructLivenessTests
                         .Driver
                         .CompilerEmission: Issue3145ConstructorRefStructLivenessTests
@@ -132,8 +132,8 @@ class Holder {
                     case Issue3145ConstructorRefStructLivenessTests
                         .Driver
                         .GsiScript: Issue3145ConstructorRefStructLivenessTests.Capture(
-                        () -> GSharp.Repl.Program.Main([]string{sourcePath})
-                    )
+                            () -> GSharp.Repl.Program.Main([]string{sourcePath})
+                        )
                     default: throw InvalidOperationException("Unexpected driver $driver.")
                 }
                 let ids = Regex

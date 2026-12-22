@@ -94,8 +94,8 @@ class CSharpTypeMapper {
 
     private let anonymousShapeContracts ObliviousNullabilityAnalyzer
         .ScopedCompilationCache[
-        Dictionary[(Shape string, Input string, Sealed bool), IReadOnlyList[GTypeReference]]
-    ] = ObliviousNullabilityAnalyzer
+            Dictionary[(Shape string, Input string, Sealed bool), IReadOnlyList[GTypeReference]]
+        ] = ObliviousNullabilityAnalyzer
         .ScopedCompilationCache[Dictionary[(Shape string, Input string, Sealed bool), IReadOnlyList[GTypeReference]]]()
     private let synthesizedTypeAliases Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
     private let barePrintedMetadataTypes List[(SimpleName string, Symbol INamedTypeSymbol)] = List[
@@ -3452,8 +3452,8 @@ class CSharpTypeMapper {
 
         private let AnonymousShapeEvidenceIndexes ObliviousNullabilityAnalyzer
             .ScopedCompilationCache[
-            Dictionary[string, List[(PropertyTypes[]ITypeSymbol, AcceptsNil[]bool)]]
-        ] = ObliviousNullabilityAnalyzer
+                Dictionary[string, List[(PropertyTypes[]ITypeSymbol, AcceptsNil[]bool)]]
+            ] = ObliviousNullabilityAnalyzer
             .ScopedCompilationCache[Dictionary[string, List[(PropertyTypes[]ITypeSymbol, AcceptsNil[]bool)]]]()
 
         private let SourceTopLevelSimpleNamesByCompilation ConditionalWeakTable[

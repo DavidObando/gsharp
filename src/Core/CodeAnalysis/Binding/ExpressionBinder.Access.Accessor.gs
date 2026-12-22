@@ -6153,15 +6153,15 @@ internal partial class ExpressionBinder {
             let MakeStaticGenericCall = func(substitutedReturnOverride TypeSymbol?) BoundCallExpression {
                 let result = overloads
                     .CreatePossiblyElidedCall(
-                    ce,
-                    method!!,
-                    finalArguments,
-                    substitutedReturnOverride ?? method!!.Type,
-                    methodTypeArguments
-                ){
-                    StaticGenericOwnerType = staticGenericOwner,
-                    StaticGenericInterfaceOwnerType = staticGenericInterfaceOwner
-                }
+                        ce,
+                        method!!,
+                        finalArguments,
+                        substitutedReturnOverride ?? method!!.Type,
+                        methodTypeArguments
+                    ){
+                        StaticGenericOwnerType = staticGenericOwner,
+                        StaticGenericInterfaceOwnerType = staticGenericInterfaceOwner
+                    }
                 if hasStaticQualifier {
                     RecordStaticTypeQualifier(result, ownerType, ce, qualifierSyntax)
                 }

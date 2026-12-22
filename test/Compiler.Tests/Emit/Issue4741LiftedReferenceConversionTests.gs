@@ -164,18 +164,18 @@ func ` + "$name" + `(present bool) ` + "$result" + ` {
     ` + "${bodies.Item1}" + `
 }
 ` + "${(if sink == "return" { "func Convert(present bool) Box? -> Raw(present)" } else { string.Empty })}"), (
-                "" + "$csharpDeclaration" + `
+            "" + "$csharpDeclaration" + `
 static Box? Accept(Box value) => value;
 static ` + "$result" + ` ` + "$name" + `(bool present) {
     ` + "$token" + `? value = Probe.Read<` + "$token" + `>(present);
     ` + "${bodies.Item2}" + `
 }
 ` + "${(if sink == "return" { "static Box? Convert(bool present) => Raw(present);" } else { string.Empty })}"
-            ), expectedDiagnostic: if sink == "argument" {
-                "GS0154"
-            } else {
-                "GS0155"
-            })
+        ), expectedDiagnostic: if sink == "argument" {
+            "GS0154"
+        } else {
+            "GS0155"
+        })
     }
 
     @Theory

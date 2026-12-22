@@ -108,13 +108,13 @@ public struct Payload {}
 public func Make() P -> Payload{}
 public class API {
 ` + if instance {
+            methods +
+                "\n}"
+        } else {
+            "shared {\n" +
                 methods +
-                    "\n}"
-            } else {
-                "shared {\n" +
-                    methods +
-                    "\n} }"
-            }, "OptionalNative", executable: false, "/refout:" + reference)
+                "\n} }"
+        }, "OptionalNative", executable: false, "/refout:" + reference)
         let receiver = if instance {
             "API()"
         } else {
@@ -252,10 +252,10 @@ public func Make() Readable -> Reader{}
             let caller = fixture.Compile(`import System
 import NativeOverloads
 ` + if instance {
-                    "Console.WriteLine(API().Pick(Reader{}))"
-                } else {
-                    "Console.WriteLine(API.Pick(Reader{}))"
-                }, "native-overload-caller", executable: true, "/r:" + image)
+                "Console.WriteLine(API().Pick(Reader{}))"
+            } else {
+                "Console.WriteLine(API.Pick(Reader{}))"
+            }, "native-overload-caller", executable: true, "/r:" + image)
             IlVerifier.Verify(caller, []string{implementation})
             Assert.Equal("17\n", fixture.Run(caller))
         }

@@ -1336,16 +1336,16 @@ func Main() {
     let value = Derived()
     System.Console.Write(Base[Payload].Read(value))
 ` + (
-                if nullable {
-                    `    let present Base[Payload]? = value
+            if nullable {
+                `    let present Base[Payload]? = value
     System.Console.Write(System.Object.ReferenceEquals(present, value))
     let missing Base[Payload]? = nil
     System.Console.Write(missing == nil)
 `
-                } else {
-                    ""
-                }
-            ) + "}\n"
+            } else {
+                ""
+            }
+        ) + "}\n"
         let oracle = `using UpcastControl;
 struct Payload { public uint Value; }
 class Derived : Base<Payload> {}
@@ -1354,16 +1354,16 @@ class Program {
         var value = new Derived();
         System.Console.Write(Base<Payload>.Read(value));
 ` + (
-                if nullable {
-                    `        Base<Payload>? present = value;
+            if nullable {
+                `        Base<Payload>? present = value;
         System.Console.Write(System.Object.ReferenceEquals(present, value));
         Base<Payload>? missing = null;
         System.Console.Write(missing == null);
 `
-                } else {
-                    ""
-                }
-            ) + `    }
+            } else {
+                ""
+            }
+        ) + `    }
     }
 `
         Check(

@@ -125,7 +125,7 @@ public class Reader {
         let (code, output) = fixture.TryCompile(`package ConstructorConsumer
 import ConstructorApi
 func Read(scoped value managed[int32]) int32 { return Reader(value).Number }`, "ConstructorConsumer", executable: false, "/r:" +
-                api)
+            api)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0604:", output, StringComparison.Ordinal)
     }
