@@ -1255,7 +1255,9 @@ class Lowerer : BoundTreeRewriter {
             var result = lowerer.RewriteStatement(statement)
             result = lowerer.WrapWithMethodExitEpilogue(result)
             let protectedResult = lowerer.RewriteProtectedRegionEntries(result)
-            let lowered = SpillSequenceSpiller.RewriteControlFlowBlocks(protectedResult)
+            let lowered = SpillSequenceSpiller.RewriteNestedStackAllocs(
+                SpillSequenceSpiller.RewriteControlFlowBlocks(protectedResult)
+            )
             if hadYield {
                 BodyFacts.PreserveContainsYield(statement, lowered)
             }

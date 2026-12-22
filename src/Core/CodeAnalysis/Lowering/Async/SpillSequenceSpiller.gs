@@ -110,6 +110,26 @@ shared class SpillSequenceSpiller {
         }
     }
 
+    // Issue #6711: finds a stackalloc anywhere in the subtree, outside nested
+    // function bodies (lowered separately).
+    private class StackAllocWalker : BoundTreeWalker {
+        prop Found bool {
+            get;
+            private set;
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if Found {
+                return
+            }
+            if node is BoundStackAllocExpression {
+                Found = true
+                return
+            }
+            base.VisitExpression(node)
+        }
+    }
+
     private class PatternOperandSubstituter : BoundTreeRewriter {
         private let variable LocalVariableSymbol
         private let replacement BoundExpression
@@ -146,8 +166,10 @@ shared class SpillSequenceSpiller {
 
         private let yieldInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let controlFlowInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
+        private let stackAllocMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let includeYieldInBlockExpressions bool
         private let includeControlFlowInBlockExpressions bool
+        private let includeStackAllocs bool
         private let preserveDirectAwaits bool
 
         // Issue #3592: each spiller pass names its temps in its own domain
@@ -163,12 +185,16 @@ shared class SpillSequenceSpiller {
         init(
             includeYieldInBlockExpressions bool = false,
             includeControlFlowInBlockExpressions bool = false,
-            preserveDirectAwaits bool = false
+            preserveDirectAwaits bool = false,
+            includeStackAllocs bool = false
         ) {
             this.includeYieldInBlockExpressions = includeYieldInBlockExpressions
             this.includeControlFlowInBlockExpressions = includeControlFlowInBlockExpressions
             this.preserveDirectAwaits = preserveDirectAwaits
-            this.spillTempDomain = if includeControlFlowInBlockExpressions {
+            this.includeStackAllocs = includeStackAllocs
+            this.spillTempDomain = if includeStackAllocs {
+                "s"
+            } else if includeControlFlowInBlockExpressions {
                 "c"
             } else {
                 (
@@ -270,7 +296,7 @@ shared class SpillSequenceSpiller {
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
             let initializer = decl.Initializer
-            if initializer == nil || !HasAwait(initializer) {
+            if initializer == nil || !HasAwait(initializer) || IsRootStackAlloc(initializer) {
                 builder.Add(decl)
                 return false
             }
@@ -290,7 +316,12 @@ shared class SpillSequenceSpiller {
             exprStmt BoundExpressionStatement,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if !HasAwait(exprStmt.Expression) {
+            if !HasAwait(exprStmt.Expression) ||
+                IsRootStackAlloc(exprStmt.Expression) ||
+                (
+                    exprStmt.Expression is BoundAssignmentExpression rootAssignment &&
+                        IsRootStackAlloc(rootAssignment.Expression)
+                ) {
                 builder.Add(exprStmt)
                 return false
             }
@@ -323,7 +354,7 @@ shared class SpillSequenceSpiller {
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
             let returnExpr = ret.Expression
-            if returnExpr == nil || !HasAwait(returnExpr) {
+            if returnExpr == nil || !HasAwait(returnExpr) || IsRootStackAlloc(returnExpr) {
                 builder.Add(ret)
                 return false
             }
@@ -3737,7 +3768,7 @@ shared class SpillSequenceSpiller {
             combined.Add(stackAlloc.Count)
             combined.AddRange(stackAlloc.InitializerElements)
             let (locals, sideEffects, spilled) = SpillArgumentList(combined.ToImmutable())
-            if locals.Count == 0 && sideEffects.Count == 0 {
+            if locals.Count == 0 && sideEffects.Count == 0 && !includeStackAllocs {
                 return Trivial(stackAlloc)
             }
             let spilledCount = spilled[0]
@@ -3753,6 +3784,19 @@ shared class SpillSequenceSpiller {
                 stackAlloc.IsPointerForm,
                 spilledElements.ToImmutable()
             )
+            if includeStackAllocs {
+                // Issue #6711: allocate at this point of the evaluation order,
+                // at an empty evaluation stack, and read the result from a temp.
+                let result = MakeSpillTemp(stackAlloc.Type)
+                locals.Add(result)
+                sideEffects.Add(BoundVariableDeclaration(nil, result, value))
+                return BoundSpillSequenceExpression(
+                    nil,
+                    locals.ToImmutable(),
+                    sideEffects.ToImmutable(),
+                    BoundVariableExpression(nil, result)
+                )
+            }
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
@@ -4226,7 +4270,8 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(statement, controlFlowInBlockMemo)
-            )
+            ) ||
+            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(statement, stackAllocMemo))
 
         private func HasAwait(expression BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
             expression,
@@ -4239,7 +4284,8 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(expression, controlFlowInBlockMemo)
-            )
+            ) ||
+            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(expression, stackAllocMemo))
 
         private func HasAwait(pattern BoundPattern) bool -> AsyncBoundTreeQueries.HasAwait(pattern, awaitMemo) ||
             (
@@ -4249,7 +4295,16 @@ shared class SpillSequenceSpiller {
             (
                 includeControlFlowInBlockExpressions &&
                     SpillSequenceSpiller.HasControlFlowInBlockExpression(pattern, controlFlowInBlockMemo)
-            )
+            ) ||
+            (includeStackAllocs && SpillSequenceSpiller.HasStackAlloc(pattern, stackAllocMemo))
+
+        // Issue #6711: a stackalloc the emitter already allocates at an empty
+        // evaluation stack (a statement root whose operands need no spill)
+        // stays where it is.
+        private func IsRootStackAlloc(expression BoundExpression?) bool -> includeStackAllocs &&
+            expression is BoundStackAllocExpression stackAlloc &&
+            !HasAwait(stackAlloc.Count) &&
+            !stackAlloc.InitializerElements.Any((element BoundExpression) -> HasAwait(element))
 
         shared {
             private func MarkTypePatternBinding(
@@ -4437,6 +4492,25 @@ shared class SpillSequenceSpiller {
     /// parent-expression evaluation stack.
     /// @param body Lowered function body.
     /// @returns Body with control-flow-bearing block expressions lifted to statement level.
+    /// Issue #6711: spills every stackalloc that is not at a statement root,
+    /// together with the operands evaluated before it, so each allocation is
+    /// emitted at an empty evaluation stack at its own place in the evaluation
+    /// order: after the prefix statements of an enclosing block expression,
+    /// after earlier sibling operands, and only on the taken arm of a
+    /// conditional.
+    /// @param body Lowered function body.
+    /// @returns Body whose stackallocs all appear at statement roots.
+    func RewriteNestedStackAllocs(body BoundBlockStatement) BoundBlockStatement {
+        if !HasStackAlloc(body) {
+            return body
+        }
+        let result = Spiller(includeStackAllocs: true).RewriteBlock(body)
+        if AsyncBoundTreeQueries.HasAwait(result) || BodyFacts.ContainsYield(result) {
+            MarkCrossSuspensionFixedBufferLocals(result)
+        }
+        return result
+    }
+
     func RewriteControlFlowBlocks(body BoundBlockStatement) BoundBlockStatement {
         if !HasControlFlowInBlockExpression(body) {
             return body
@@ -4581,6 +4655,16 @@ shared class SpillSequenceSpiller {
             return cached
         }
         let walker = YieldInBlockExpressionWalker()
+        walker.Visit(node)
+        memo?.Add(node, walker.Found)
+        return walker.Found
+    }
+
+    private func HasStackAlloc(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
+        if memo != nil && memo.TryGetValue(node, out var cached) {
+            return cached
+        }
+        let walker = StackAllocWalker()
         walker.Visit(node)
         memo?.Add(node, walker.Found)
         return walker.Found

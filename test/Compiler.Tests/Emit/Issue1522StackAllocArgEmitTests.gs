@@ -26,6 +26,11 @@ import Xunit
 /// local at an empty-stack point (statement start, in source order) before
 /// loading it at the original operand position.
 ///
+/// Issue #6711: lowering now spills each such stackalloc, with the operands
+/// evaluated before it, into a statement-root temp, so the allocation also
+/// runs after an enclosing block's prefix statements and earlier arguments,
+/// and only on the taken arm of a conditional.
+///
 /// A residual bare `Unverifiable` on the `localloc` instruction itself
 /// is by-design (localloc is valid-but-never-verifiable, see ADR-0124) and is
 /// the ONLY tolerated code — `LocallocStackNotEmpty` is NOT ignored, so a
@@ -44,7 +49,7 @@ class Sink1522Inst { func Take(s Span[uint8]) int32 -> s.Length }
 func Use(sink Sink1522Inst) int32 { return sink.Take(stackalloc [2]uint8) }
 
 func Main() { Console.WriteLine(Use(Sink1522Inst())) }`
-        let output = CompileAndRun(source)
+        let output = CompileAndRun(source, LocallocIlVerifyIgnored)
         Assert.Equal("2${Environment.NewLine}", output)
     }
 
@@ -60,7 +65,7 @@ func Foo1522(a int32, s Span[uint8]) int32 -> a + s.Length
 func Use() int32 { return Foo1522(10, stackalloc [2]uint8) }
 
 func Main() { Console.WriteLine(Use()) }`
-        let output = CompileAndRun(source)
+        let output = CompileAndRun(source, LocallocIlVerifyIgnored)
         Assert.Equal("12${Environment.NewLine}", output)
     }
 
@@ -81,7 +86,7 @@ func Use() int32 {
 }
 
 func Main() { Console.WriteLine(Use()) }`
-        let output = CompileAndRun(source)
+        let output = CompileAndRun(source, LocallocIlVerifyIgnored)
         Assert.Equal("3${Environment.NewLine}", output)
     }
 
@@ -100,8 +105,112 @@ func Use() int32 {
 }
 
 func Main() { Console.WriteLine(Use()) }`
-        let output = CompileAndRun(source)
+        let output = CompileAndRun(source, LocallocIlVerifyIgnored)
         Assert.Equal("13${Environment.NewLine}", output)
+    }
+
+    @Fact
+    func BlockExpressionValue_AllocatesAfterPrefixStatements() {
+        // Issue #6711: the count is read after the block's prefix statements run.
+        const source = `package i6711block
+import System
+
+unsafe func Use() int32 {
+    let p *int32 = {
+        let n = 1
+        stackalloc [n]int32
+    }
+    p[0] = 42
+    return p[0]
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
+    func CastInBlockExpressionValue_AllocatesAfterPrefixStatements() {
+        // Issue #6711: the cast-in-block form, which also uses #6721's
+        // target-typed cast operand.
+        const source = `package i6711castblock
+import System
+
+unsafe func Use() int32 {
+    let p = {
+        let n = 1
+        cast[*int32](stackalloc [n]int32)
+    }
+    p[0] = 42
+    return p[0]
+}
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
+    func ConditionalArms_AllocateOnlyTheTakenArm() {
+        // Issue #6711: the untaken arm's negative count must not be evaluated.
+        const source = `package i6711cond
+import System
+
+unsafe func Use(flag bool, n int32) int32 {
+    let p *int32 = flag ? stackalloc [1]int32 : stackalloc [n]int32
+    p[0] = 42
+    return p[0]
+}
+
+func Main() {
+    Console.WriteLine(Use(true, -1))
+    Console.WriteLine(Use(false, 1))
+}`
+        Assert.Equal("42${Environment.NewLine}42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
+    }
+
+    @Fact
+    func ArgumentCount_IsReadAfterEarlierArguments() {
+        // Issue #6711: an earlier argument's side effect is visible to the count.
+        const source = `package i6711order
+import System
+
+class Size6711 {
+    shared {
+        var Value int32 = 0
+    }
+}
+
+func SetSize() int32 {
+    Size6711.Value = 1
+    return 1
+}
+
+func Take(a int32, s Span[int32]) int32 -> a + s.Length + 40
+
+func Use() int32 { return Take(SetSize(), stackalloc [Size6711.Value]int32) }
+
+func Main() { Console.WriteLine(Use()) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+    }
+
+    @Fact
+    func ExplicitCast_TargetTypesContextDependentOperands() {
+        // Issue #6721: the cast target reaches a stackalloc and a default-only
+        // conditional; a conditional with a natural type keeps it.
+        const source = `package i6721cast
+import System
+
+unsafe func Use() int32 {
+    let p = cast[*int32](stackalloc [1]int32)
+    p[0] = 40
+    return p[0]
+}
+
+func DefaultOnly(flag bool) string? -> cast[string?](flag ? default : default)
+
+func Natural(flag bool) int32 -> cast[int32](flag ? 2.5 : 1.5)
+
+func Main() { Console.WriteLine(Use() + Natural(true) + (DefaultOnly(true) == nil ? 0 : 100)) }`
+        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, PointerIlVerifyIgnored))
     }
 
     shared {
@@ -109,7 +218,10 @@ func Main() { Console.WriteLine(Use()) }`
         // is deliberately NOT ignored so this gate still catches the original bug.
         private let LocallocIlVerifyIgnored []string = []string{"Unverifiable"}
 
-        private func CompileAndRun(source string) string {
+        // The raw-pointer form also reads and writes through the unmanaged pointer.
+        private let PointerIlVerifyIgnored []string = []string{"Unverifiable", "UnmanagedPointer", "StackByRef"}
+
+        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1522_exe_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")
@@ -134,11 +246,7 @@ stdout:
 ` + "$stdoutWriter" + `
 stderr:
 ` + "$stderrWriter"))
-                IlVerifier.Verify(
-                    dllPath,
-                    ignoredErrorCodes: LocallocIlVerifyIgnored,
-                    ignoredErrorScope: "<Program>\\.Use$$"
-                )
+                IlVerifier.Verify(dllPath, ignoredErrorCodes: ilVerifyIgnored, ignoredErrorScope: "<Program>\\.Use$$")
                 let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
                 if !File.Exists(rtConfig) {
                     File.WriteAllText(rtConfig, `{

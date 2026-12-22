@@ -1755,6 +1755,27 @@ internal partial class ExpressionBinder {
                 bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(tail, targetType)
             )
         }
+        // Issue #6721: a context-dependent operand receives the cast's target
+        // the same way a call argument receives its parameter type. A pointer
+        // stackalloc binds in pointer form, and a branchy operand keeps its
+        // natural type when it has one and is only target-typed when its arms
+        // share no type. The explicit conversion then applies unchanged.
+        if operand is StackAllocExpressionSyntax stackAlloc && targetType is PointerTypeSymbol {
+            return conversions.BindConversion(
+                syntax.Location,
+                BindStackAllocExpression(stackAlloc, targetType),
+                targetType,
+                allowExplicit: true
+            )
+        }
+        if IsTargetTypedBranchyArgumentSyntax(operand) {
+            return conversions.BindConversion(
+                syntax.Location,
+                BindArgumentDeferringBranchy(syntax),
+                targetType,
+                allowExplicit: true
+            )
+        }
         return conversions.BindConversion(syntax, targetType, allowExplicit: true)
     }
 
