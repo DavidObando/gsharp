@@ -352,7 +352,10 @@ public static class P {
                 )
                 // The pinned contract keeps C#'s authored `null!` element as an explicit
                 // GS0155 (no inserted `!!`); the converted carrier itself must compile.
-                Assert.NotEqual(0, compiled.ExitCode)
+                Assert.NotEqual(
+                    0,
+                    compiled.ExitCode
+                )
                 Assert.Equal(
                     1,
                     Regex.Matches(compiled.Output, ": error ").Count
