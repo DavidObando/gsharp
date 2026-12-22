@@ -117,7 +117,7 @@ A
             "Contracts4780"
         )
         let nativeFailure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return fixture.CompileCSharp((`using Contracts4780;
 public static class RejectedNative {
     public static string Run() => ` + "$nativeCall" + `;

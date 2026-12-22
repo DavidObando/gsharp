@@ -122,7 +122,7 @@ shared partial class ChannelOps {
     ] -> ReceiveTupleAsync(reader, context?.Token ?? default(CancellationToken))
 
     private func Unwrap[T](pending ValueTask[ReceiveResult[T]]) ValueTask[T] {
-        let Awaited = async func (pending ValueTask[ReceiveResult[T]]) ValueTask[T] {
+        let Awaited = async func(pending ValueTask[ReceiveResult[T]]) ValueTask[T] {
             let result = await pending.ConfigureAwait(false)
             // As above: the zero value is the documented closed-channel result.
             return result.Element
@@ -136,7 +136,7 @@ shared partial class ChannelOps {
     }
 
     private func ToTuple[T](pending ValueTask[ReceiveResult[T]]) ValueTask[(Value T, Ok bool)] {
-        let Awaited = async func (pending ValueTask[ReceiveResult[T]]) ValueTask[(Value T, Ok bool)] {
+        let Awaited = async func(pending ValueTask[ReceiveResult[T]]) ValueTask[(Value T, Ok bool)] {
             let result = await pending.ConfigureAwait(false)
             // The tuple IS the three-state encoding (ADR-0174 D3).
             return (result.Element, result.Ok)

@@ -71,24 +71,23 @@ class Issue3083WithLambdaRoundTripTests {
         let app = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         // ADR-0179 phase 7b: the gsfmt post-pass wraps this call. The shape of
         // the emitted `with` expression is what issue #3083 is about, not its
         // layout, which the formatter now owns — so match the construct and let
         // the line breaks fall where they may. See ContainsIgnoringWrap.
-        ContainsIgnoringWrap(".Select((s ArchScenario) -> (s with{ Steps = ", emitted)
+        ContainsIgnoringWrap(".Select((s ArchScenario) -> (s with { Steps = ", emitted)
         Assert.True(
             app.Succeeded,
-            "Expected translated LINQ with-expression to compile and run. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected translated LINQ with-expression to compile and run. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 
@@ -214,7 +213,7 @@ public static class Repro
         /// @param expected The construct, written unwrapped.
         /// @param actual The emitted G#, raw and unnormalised.
         private func ContainsIgnoringWrap(expected string, actual string) {
-            let IsToken = func (c char) bool {
+            let IsToken = func(c char) bool {
                 return char.IsLetterOrDigit(c) || (c == '_' || c == '.' || c == '!' || c == '?')
             }
             let pattern = StringBuilder()

@@ -122,7 +122,7 @@ open class Issue4063BareImportedDependentBoundTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("BareBoundControls")
-    func ASatisfiedBareDependentBound_CompilesVerifiesAndRuns(name string, body string, expectedLines[]string) {
+    func ASatisfiedBareDependentBound_CompilesVerifiesAndRuns(name string, body string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4063_ok_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -379,9 +379,8 @@ Console.WriteLine(pick[ChBase, ChDerived]())`, []string{"picked"}}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib3",
@@ -395,10 +394,11 @@ Console.WriteLine(pick[ChBase, ChDerived]())`, []string{"picked"}}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

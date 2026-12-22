@@ -154,9 +154,9 @@ open class BuildTask : Task, ICancelableTask {
     prop WarningsNotAsErrors string?
 
     /// Gets or sets the Compile item group (the .gs sources).
-    private var _compile[]?ITaskItem = Array.Empty[ITaskItem]()
+    private var _compile []?ITaskItem = Array.Empty[ITaskItem]()
 
-    prop Compile[]?ITaskItem {
+    prop Compile []?ITaskItem {
         get {
             return _compile
         }
@@ -166,9 +166,9 @@ open class BuildTask : Task, ICancelableTask {
     }
 
     /// Gets or sets the ReferencePath item group (resolved metadata references).
-    private var _references[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _references []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop References[]ITaskItem {
+    prop References []ITaskItem {
         get {
             return _references
         }
@@ -179,9 +179,9 @@ open class BuildTask : Task, ICancelableTask {
 
     /// Gets or sets the roots of the targeting packs that MSBuild resolved, forwarded to gsc via
     /// /targetingpack: (ADR-0208, #6365). gsc takes framework effect trust from these packs.
-    private var _targetingPacks[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _targetingPacks []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop TargetingPacks[]ITaskItem {
+    prop TargetingPacks []ITaskItem {
         get {
             return _targetingPacks
         }
@@ -191,9 +191,9 @@ open class BuildTask : Task, ICancelableTask {
     }
 
     /// Gets or sets the managed resources to embed.
-    private var _resources[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _resources []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop Resources[]ITaskItem {
+    prop Resources []ITaskItem {
         get {
             return _resources
         }
@@ -203,9 +203,9 @@ open class BuildTask : Task, ICancelableTask {
     }
 
     /// Gets or sets the G# diagnostic-analyzer assemblies forwarded to gsc via /gsanalyzer: (ADR-0169).
-    private var _gsAnalyzers[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _gsAnalyzers []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop GsAnalyzers[]ITaskItem {
+    prop GsAnalyzers []ITaskItem {
         get {
             return _gsAnalyzers
         }
@@ -248,10 +248,10 @@ open class BuildTask : Task, ICancelableTask {
     }
 
     /// Gets the generated gsc command-line arguments for design-time builds.
-    private var _commandLineArgs[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _commandLineArgs []ITaskItem = Array.Empty[ITaskItem]()!!
 
     @Output
-    prop CommandLineArgs[]ITaskItem {
+    prop CommandLineArgs []ITaskItem {
         get {
             return _commandLineArgs
         }
@@ -278,10 +278,11 @@ open class BuildTask : Task, ICancelableTask {
         let outputName = (this.OutputName ?? string.Empty)
         let tempOutputPath = (this.TempOutputPath ?? string.Empty)
         let targetFramework = (this.TargetFramework ?? string.Empty)
-        if string.IsNullOrEmpty(gsharpCompilerFullPath) || string.IsNullOrEmpty(outputPath) || string.IsNullOrEmpty(
-            outputName
-        ) ||
-            string.IsNullOrEmpty(tempOutputPath) || string.IsNullOrEmpty(targetFramework) {
+        if string.IsNullOrEmpty(gsharpCompilerFullPath) ||
+            string.IsNullOrEmpty(outputPath) ||
+            string.IsNullOrEmpty(outputName) ||
+            string.IsNullOrEmpty(tempOutputPath) ||
+            string.IsNullOrEmpty(targetFramework) {
             this.Log.LogError(
                 "BuildTask requires GsharpCompilerFullPath, OutputPath, OutputName, TempOutputPath, and TargetFramework."
             )
@@ -409,10 +410,9 @@ open class BuildTask : Task, ICancelableTask {
         // to /gsdiag: switches so severity configuration works without gsc ever
         // parsing editorconfig files. Sorted for a deterministic rsp.
         if !string.IsNullOrEmpty(this.BasePath) {
-            for entry in EditorConfigSeverityReader.ReadSeverities(this.BasePath!!).OrderBy(
-                (pair KeyValuePair[string, string]) -> pair.Key,
-                StringComparer.OrdinalIgnoreCase
-            )!! {
+            for entry in EditorConfigSeverityReader
+                .ReadSeverities(this.BasePath!!)
+                .OrderBy((pair KeyValuePair[string, string]) -> pair.Key, StringComparer.OrdinalIgnoreCase)!! {
                 args.Add("/gsdiag:${entry.Key}=${entry.Value}")
             }
         }
@@ -423,9 +423,9 @@ open class BuildTask : Task, ICancelableTask {
             }
             if !string.IsNullOrWhiteSpace(name) &&
                 (
-                string.Equals(resource.GetMetadata("Type"), "Resx", StringComparison.OrdinalIgnoreCase) ||
-                    resource.ItemSpec.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)
-            ) &&
+                    string.Equals(resource.GetMetadata("Type"), "Resx", StringComparison.OrdinalIgnoreCase) ||
+                        resource.ItemSpec.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)
+                ) &&
                 !name!!.EndsWith(".resources", StringComparison.Ordinal) {
                 name += ".resources"
             }
@@ -551,15 +551,15 @@ open class BuildTask : Task, ICancelableTask {
             .cts
             .Token
             .Register(
-            () -> {
-                try {
-                    WorkerProcessClient.Kill(proc!!)
-                } catch (InvalidOperationException) {
-                    // Process already exited.
+                () -> {
+                    try {
+                        WorkerProcessClient.Kill(proc!!)
+                    } catch (InvalidOperationException) {
+                        // Process already exited.
 
+                    }
                 }
-            }
-        )
+            )
         var lastStdoutLine string? = nil
         var lastStderrLine string? = nil
         proc!!.OutputDataReceived += (_ object, e DataReceivedEventArgs) -> {
@@ -711,7 +711,8 @@ open class BuildTask : Task, ICancelableTask {
         /// Parses an MSBuild bool-style property value. Accepts the canonical
         /// `"true"` / `"false"` spellings (case-insensitive) and treats
         /// empty / null / unrecognized values as `false`.
-        private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) && bool.TryParse(value, out var b) &&
+        private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) &&
+            bool.TryParse(value, out var b) &&
             b
 
         /// Resolves whether directory-independent source/PDB paths are enabled
@@ -752,18 +753,12 @@ open class BuildTask : Task, ICancelableTask {
                     continue
                 }
                 let rawValue = entry.Substring(eq + 1).Trim()
-                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    rawValue,
-                    "true",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase) ||
                     rawValue == "1" {
                     enabled = true
-                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    rawValue,
-                    "false",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawValue, "false", StringComparison.OrdinalIgnoreCase) ||
                     rawValue == "0" {
                     enabled = false
                 }

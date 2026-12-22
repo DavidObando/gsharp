@@ -538,10 +538,10 @@ Console.WriteLine(trace)`
         let spanHandler = spanPin
             .Instructions
             .Where(
-            (instruction IlInstruction) -> instruction.Offset >= spanCleanup.HandlerOffset &&
-                instruction.Offset < spanCleanup.HandlerOffset +
-                spanCleanup.HandlerLength
-        )
+                (instruction IlInstruction) -> instruction.Offset >= spanCleanup.HandlerOffset &&
+                    instruction.Offset < spanCleanup.HandlerOffset +
+                    spanCleanup.HandlerLength
+            )
             .ToArray()
         Assert.Equal(OpCodes.Ldc_I4_0, spanHandler[0].OpCode)
         Assert.Equal(OpCodes.Conv_U, spanHandler[1].OpCode)
@@ -692,12 +692,14 @@ func Main() {
             program.Run()
         )
         Assert.True(
-            program.ReadAllMethods().Any(
-                (method MethodIl) -> method.Regions.Any(
-                    (region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally
-                ) &&
-                    method.Instructions.Any((instruction IlInstruction) -> instruction.OpCode == OpCodes.Endfinally)
-            ),
+            program
+                .ReadAllMethods()
+                .Any(
+                    (method MethodIl) -> method.Regions.Any(
+                        (region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally
+                    ) &&
+                        method.Instructions.Any((instruction IlInstruction) -> instruction.OpCode == OpCodes.Endfinally)
+                ),
             "State-machine bodies must retain fixed cleanup regions."
         )
     }
@@ -854,15 +856,19 @@ async func Run() {
             return Assert.Single(ReadAllMethods(), (method MethodIl) -> method.Name == methodName)
         }
 
-        func ReadAllMethods()[]MethodIl {
+        func ReadAllMethods() []MethodIl {
             using let stream = File.OpenRead(AssemblyPath)
             using let pe = PEReader(stream)
             let metadata = pe.GetMetadataReader()
             return metadata
                 .MethodDefinitions
                 .Select(
-                (handle MethodDefinitionHandle) -> Issue2900FixedPinReleaseEmitTests.ReadMethod(pe, metadata, handle)
-            )
+                    (handle MethodDefinitionHandle) -> Issue2900FixedPinReleaseEmitTests.ReadMethod(
+                        pe,
+                        metadata,
+                        handle
+                    )
+                )
                 .ToArray()
         }
 
@@ -873,12 +879,12 @@ async func Run() {
         }
     }
 
-    private data class MethodIl(Name string, Instructions[]IlInstruction, Regions[]ExceptionRegion) : IEquatable[
+    private data class MethodIl(Name string, Instructions []IlInstruction, Regions []ExceptionRegion) : IEquatable[
         MethodIl
     ] { }
 
     shared {
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -924,10 +930,10 @@ async func Run() {
             let handler = method
                 .Instructions
                 .Where(
-                (instruction IlInstruction) -> instruction.Offset >= region.HandlerOffset &&
-                    instruction.Offset < region.HandlerOffset +
-                    region.HandlerLength
-            )
+                    (instruction IlInstruction) -> instruction.Offset >= region.HandlerOffset &&
+                        instruction.Offset < region.HandlerOffset +
+                        region.HandlerLength
+                )
                 .ToArray()
             return handler.Any(
                 (instruction IlInstruction) -> instruction.OpCode.Name!!.StartsWith("stloc", StringComparison.Ordinal)

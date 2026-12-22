@@ -67,10 +67,8 @@ internal open class HoistedFieldRewriter : BoundTreeRewriter {
     // `this` (hoisted as <>4__this). Ensures the proxy load is applied
     // directly, protecting against regressions.
     protected open override func RewriteFieldAccessExpression(node BoundFieldAccessExpression) BoundExpression {
-        if node.Receiver is BoundVariableExpression varExpr && this.fieldMap.TryGetValue(
-            varExpr.Variable,
-            out var proxyField
-        ) {
+        if node.Receiver is BoundVariableExpression varExpr &&
+            this.fieldMap.TryGetValue(varExpr.Variable, out var proxyField) {
             let rewrittenReceiver = this.FieldRead(proxyField)
             return BoundFieldAccessExpression(
                 nil,

@@ -123,7 +123,7 @@ class C {
             return EmittedOracle.Evaluate(source)
         }
 
-        private func GetDiagnostics(source string)[]string {
+        private func GetDiagnostics(source string) []string {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
             using let peStream = MemoryStream()
             let result = compilation.Emit(peStream)

@@ -135,7 +135,7 @@ class GsStubRenderer {
         // nested inside another type is indexed under its enclosing type so
         // nested emission is linear in the total number of declarations.
         let byPackage = SortedDictionary[string, List[(StringBuilder, string) -> void]](StringComparer.Ordinal)
-        let AddType = func (packageName string, emit(StringBuilder, string) -> void) {
+        let AddType = func(packageName string, emit(StringBuilder, string) -> void) {
             let key = packageName ?? string.Empty
             if !byPackage.TryGetValue(key, out var list) {
                 list = List[(StringBuilder, string) -> void]()
@@ -143,7 +143,7 @@ class GsStubRenderer {
             }
             list.Add(emit)
         }
-        let AddNestedType = func (owner StructSymbol, emit(StringBuilder, string) -> void) {
+        let AddNestedType = func(owner StructSymbol, emit(StringBuilder, string) -> void) {
             if !this.nestedRenderers.TryGetValue(owner, out var list) {
                 list = List[(StringBuilder, string) -> void]()
                 this.nestedRenderers[owner] = list
@@ -401,10 +401,11 @@ class GsStubRenderer {
                 structSymbol
                     .ImplementedClrInterfaces
                     .Where(
-                    (i TypeSymbol) -> !(
-                        structSymbol.IsData && DataEqualityMemberModel.ListsSelfEquatable(structSymbol, []TypeSymbol{i})
+                        (i TypeSymbol) -> !(
+                            structSymbol.IsData &&
+                                DataEqualityMemberModel.ListsSelfEquatable(structSymbol, []TypeSymbol{i})
+                        )
                     )
-                )
                     .Select((i TypeSymbol) -> speller.Spell(i))
             )
         }
@@ -671,9 +672,9 @@ class GsStubRenderer {
         if !HasDeclaredCopyConstructor(baseDefinition) {
             if recordTypes.Contains(baseDefinition) ||
                 (
-                copyConstructorTypes.Contains(baseDefinition) &&
-                    CopyConstructorAccessibility(baseDefinition) != Accessibility.Private
-            ) {
+                    copyConstructorTypes.Contains(baseDefinition) &&
+                        CopyConstructorAccessibility(baseDefinition) != Accessibility.Private
+                ) {
                 matches++
             }
         }
@@ -712,16 +713,15 @@ class GsStubRenderer {
             sb
                 .Append(" : base(")
                 .Append(
-                string.Join(
-                    ", ",
-                    baseInitializer.Arguments.Select(
-                        (argument GSharp.Core.CodeAnalysis.Binding.BoundExpression) -> "default(" + speller.Spell(
-                            argument.Type
-                        ) +
-                            ")"
+                    string.Join(
+                        ", ",
+                        baseInitializer.Arguments.Select(
+                            (argument GSharp.Core.CodeAnalysis.Binding.BoundExpression) -> "default(" +
+                                speller.Spell(argument.Type) +
+                                ")"
+                        )
                     )
                 )
-            )
                 .Append(')')
         }
     }
@@ -1129,9 +1129,9 @@ class GsStubRenderer {
     }
 
     shared {
-        private func SkipType(name string) bool -> string.IsNullOrEmpty(name) || name.IndexOf('<') >= 0 || name.IndexOf(
-            '$'
-        ) >= 0
+        private func SkipType(name string) bool -> string.IsNullOrEmpty(name) ||
+            name.IndexOf('<') >= 0 ||
+            name.IndexOf('$') >= 0
 
         private func AccessibilityKeyword(accessibility Accessibility) string -> switch accessibility {
             case Accessibility.Public: "public"
@@ -1294,14 +1294,14 @@ class GsStubRenderer {
                 .SyntaxKind
                 .None ||
                 Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxFacts
-                .GetContextualKeywordKind(name!!) != Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxKind
-                .None
+                    .CodeAnalysis
+                    .CSharp
+                    .SyntaxFacts
+                    .GetContextualKeywordKind(name!!) != Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .SyntaxKind
+                    .None
         ) {
             "@$name"
         } else {
@@ -1347,10 +1347,9 @@ class GsStubRenderer {
             case '\r': "\\r"
             case '\t': "\\t"
             case '\u000B': "\\v"
-            case _ when char.IsControl(c) || (c == ' ' || c == ' '): "\\u" + (int32(c)).ToString(
-                "x4",
-                CultureInfo.InvariantCulture
-            )
+            case _ when char.IsControl(c) ||
+                (c == ' ' || c == ' '): "\\u" +
+                (int32(c)).ToString("x4", CultureInfo.InvariantCulture)
             default: c.ToString()
         }
     }

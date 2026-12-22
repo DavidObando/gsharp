@@ -138,8 +138,10 @@ func Read(value int32) {
                     .RetainedNodes
                     .OfType[BoundCallOperationExpression]()
                     .Where(
-                    (node BoundCallOperationExpression) -> node.CalledFunction.Name is "Make" or "MaybeMake" or "Build"
-                )
+                        (node BoundCallOperationExpression) -> node.CalledFunction.Name is "Make" or
+                            "MaybeMake" or
+                            "Build"
+                    )
             )
             Assert.Equal(source.IndexOf(call, StringComparison.Ordinal), factory.Syntax!!.Span.Start)
             Assert.Equal(call.IndexOf(')') + 1, factory.Syntax!!.Span.Length)
@@ -148,8 +150,9 @@ func Read(value int32) {
             .DescendantNodesAndSelf()
             .OfType[CallExpressionSyntax]()
             .Single(
-            (node CallExpressionSyntax) -> node.Identifier.Text == "Compute" && node.Span.Start != activeComputeStart
-        )
+                (node CallExpressionSyntax) -> node.Identifier.Text == "Compute" &&
+                    node.Span.Start != activeComputeStart
+            )
         Assert.False(compilation.IsActive(inactiveCompute))
         Assert.Null(model.GetBoundNode(inactiveCompute))
         Assert.DoesNotContain(
@@ -219,7 +222,7 @@ let nested = func() int32 {
 
     @Fact
     func MixedTopLevelTrees_FilterGeneratedNodesIndividually() {
-        let AssertMixedTreeDispatch = func (probe ProbeAnalyzer) {
+        let AssertMixedTreeDispatch = func(probe ProbeAnalyzer) {
             Assert.Equal([]string{"call:Mark", "call:Mark"}, probe.Events)
             Assert.Equal([]string{"<Main>$$", "<Main>$$"}, probe.MarkContainingFunctions)
             Assert.Equal(2, probe.TopLevelBlockCount)

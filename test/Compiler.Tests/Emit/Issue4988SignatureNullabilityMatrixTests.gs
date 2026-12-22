@@ -53,8 +53,8 @@ open class Issue4988SignatureNullabilityMatrixTests {
             if isNetStandard {
                 let netstandard = FindNetStandardReference() ??
                     throw InvalidOperationException(
-                    "could not locate a netstandard.dll reference assembly; this test must not be skipped silently."
-                )
+                        "could not locate a netstandard.dll reference assembly; this test must not be skipped silently."
+                    )
                 references.Add(netstandard)
                 let netstandardDirectory = Path.GetDirectoryName(netstandard) ??
                     throw InvalidOperationException("a reference assembly has a directory")
@@ -679,21 +679,25 @@ open class Issue4988SignatureNullabilityMatrixTests {
                 throw InvalidOperationException("DerivedThenNullable not found")
             let nullableFirst = closureAssembly.GetType("Consumer.NullableThenDerived") ??
                 throw InvalidOperationException("NullableThenDerived not found")
-            let derivedFirstInner = ClrNullability.GetInterfaceTypeSymbols(derivedFirst).Single(
-                (s TypeSymbol) -> s.ClrType?.Name == "IInner`1"
-            )
-            let nullableFirstInner = ClrNullability.GetInterfaceTypeSymbols(nullableFirst).Single(
-                (s TypeSymbol) -> s.ClrType?.Name == "IInner`1"
-            )
+            let derivedFirstInner = ClrNullability
+                .GetInterfaceTypeSymbols(derivedFirst)
+                .Single((s TypeSymbol) -> s.ClrType?.Name == "IInner`1")
+            let nullableFirstInner = ClrNullability
+                .GetInterfaceTypeSymbols(nullableFirst)
+                .Single((s TypeSymbol) -> s.ClrType?.Name == "IInner`1")
             Assert.Equal("IInner[Token?]", Render(derivedFirstInner, derivedFirstInner.ClrType!!))
             Assert.Equal("IInner[Token?]", Render(nullableFirstInner, nullableFirstInner.ClrType!!))
             let forwardSourceSub = closureAssembly.GetType("Consumer.ForwardSourceInterfaceSub") ??
                 throw InvalidOperationException("ForwardSourceInterfaceSub not found")
-            let forwardSourceMethod = forwardSourceSub.GetMethods(AllMembers).Single(
-                (m MethodInfo) -> m.IsGenericMethodDefinition && m.Name.StartsWith("<>n__", StringComparison.Ordinal)
-            )
+            let forwardSourceMethod = forwardSourceSub
+                .GetMethods(AllMembers)
+                .Single(
+                    (m MethodInfo) -> m.IsGenericMethodDefinition &&
+                        m.Name.StartsWith("<>n__", StringComparison.Ordinal)
+                )
             let forwardSourceParam = forwardSourceMethod.GetGenericArguments().Single()
-            let forwardSourceConstraint = ClrNullability.GetGenericParameterConstraintTypeSymbols(forwardSourceParam)
+            let forwardSourceConstraint = ClrNullability
+                .GetGenericParameterConstraintTypeSymbols(forwardSourceParam)
                 .Single()
             Assert.Equal(
                 ReferenceNullabilityKind.Nullable,
@@ -702,9 +706,12 @@ open class Issue4988SignatureNullabilityMatrixTests {
             Assert.Equal(ReferenceNullabilityKind.Nullable, forwardSourceConstraint.ReferenceNullability)
             let forwardClrSub = closureAssembly.GetType("Consumer.ForwardClrInterfaceSub") ??
                 throw InvalidOperationException("ForwardClrInterfaceSub not found")
-            let forwardClrMethod = forwardClrSub.GetMethods(AllMembers).Single(
-                (m MethodInfo) -> m.IsGenericMethodDefinition && m.Name.StartsWith("<>n__", StringComparison.Ordinal)
-            )
+            let forwardClrMethod = forwardClrSub
+                .GetMethods(AllMembers)
+                .Single(
+                    (m MethodInfo) -> m.IsGenericMethodDefinition &&
+                        m.Name.StartsWith("<>n__", StringComparison.Ordinal)
+                )
             let forwardClrParam = forwardClrMethod.GetGenericArguments().Single()
             let forwardClrConstraint = ClrNullability.GetGenericParameterConstraintTypeSymbols(forwardClrParam).Single()
             Assert.Equal(
@@ -746,9 +753,9 @@ open class Issue4988SignatureNullabilityMatrixTests {
             let corruptedAssembly = corruptedCtx.LoadFromAssemblyPath(corruptedDllPath)
             let corruptedTupleImpl = corruptedAssembly.GetType("Consumer.TupleNamesImpl") ??
                 throw InvalidOperationException("TupleNamesImpl not found")
-            let corruptedInner = ClrNullability.GetInterfaceTypeSymbols(corruptedTupleImpl).Single(
-                (s TypeSymbol) -> s.ClrType?.Name == "IInner`1"
-            )
+            let corruptedInner = ClrNullability
+                .GetInterfaceTypeSymbols(corruptedTupleImpl)
+                .Single((s TypeSymbol) -> s.ClrType?.Name == "IInner`1")
             Assert.Equal("IInner[(Token?, int32)]", Render(corruptedInner, corruptedInner.ClrType!!))
             let badForwardUnconstrainedToObject = CompileConsumer(
                 tempDir,
@@ -885,7 +892,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
     shared {
         private let AllMembers BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
 
-        private let Shapes[]Issue4988Shape = []Issue4988Shape{
+        private let Shapes []Issue4988Shape = []Issue4988Shape{
             Issue4988Shape("Token?", "Token?"),
             Issue4988Shape("Task[Token?]", "Task<Token?>"),
             Issue4988Shape("[]Token?", "Token?[]"),
@@ -1159,7 +1166,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
 
         private func BuildPositions(includeModernOnlyKinds bool) List[Issue4988Position] {
             let positions = List[Issue4988Position]()
-            let AddChecked = func (
+            let AddChecked = func(
                 typeName string,
                 kind Issue4988PositionKind,
                 member string,
@@ -1186,7 +1193,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
                     )
                 )
             }
-            let Add = func (
+            let Add = func(
                 typeName string,
                 kind Issue4988PositionKind,
                 member string,
@@ -1196,7 +1203,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
             ) {
                 AddChecked(typeName, kind, member, index, selector, expected, nil)
             }
-            let AddMethod = func (
+            let AddMethod = func(
                 typeName string,
                 member string,
                 parameterIndex int32,
@@ -1206,12 +1213,12 @@ open class Issue4988SignatureNullabilityMatrixTests {
                 Add(typeName, Issue4988PositionKind.Return, member, -1, nil, returned)
                 Add(typeName, Issue4988PositionKind.Parameter, member, parameterIndex, nil, parameter)
             }
-            let AddProperty = func (typeName string, name string, type string) {
+            let AddProperty = func(typeName string, name string, type string) {
                 Add(typeName, Issue4988PositionKind.Property, name, -1, nil, type)
                 Add(typeName, Issue4988PositionKind.Return, "get_$name", -1, nil, type)
                 Add(typeName, Issue4988PositionKind.Parameter, "set_$name", 0, nil, type)
             }
-            let AddEvent = func (typeName string, name string, handler string) {
+            let AddEvent = func(typeName string, name string, handler string) {
                 Add(typeName, Issue4988PositionKind.Event, name, -1, nil, handler)
                 Add(typeName, Issue4988PositionKind.Parameter, "add_$name", 0, nil, handler)
                 Add(typeName, Issue4988PositionKind.Parameter, "remove_$name", 0, nil, handler)
@@ -1331,23 +1338,25 @@ open class Issue4988SignatureNullabilityMatrixTests {
         }
 
         private func Resolve(assembly Assembly, position Issue4988Position) Issue4988ResolvedPosition {
-            let FindType = func (name string) Type {
+            let FindType = func(name string) Type {
                 return assembly.GetType("Matrix.$name") ??
                     throw InvalidOperationException("${position.Key}: type Matrix.$name not found")
             }
-            let FindMethod = func () MethodBase {
+            let FindMethod = func() MethodBase {
                 if position.Member == ".ctor" {
-                    return FindType(position.TypeName).GetConstructors(AllMembers).Single(
-                        (c ConstructorInfo) -> c.GetParameters().Length > 0 &&
-                            c.GetParameters()[0].Name == position.Selector
-                    )
+                    return FindType(position.TypeName)
+                        .GetConstructors(AllMembers)
+                        .Single(
+                            (c ConstructorInfo) -> c.GetParameters().Length > 0 &&
+                                c.GetParameters()[0].Name == position.Selector
+                        )
                 }
                 let candidates = if position.TypeName == "*" {
                     assembly.GetTypes().SelectMany((t Type) -> t.GetMethods(AllMembers)).ToArray()
                 } else {
                     FindType(position.TypeName).GetMethods(AllMembers)
                 }
-                let Selected = func (m MethodInfo) bool {
+                let Selected = func(m MethodInfo) bool {
                     if position.Selector == nil {
                         return true
                     }
@@ -1518,8 +1527,9 @@ open class Issue4988SignatureNullabilityMatrixTests {
                     Render(symbol, element)
                 }
             }
-            if clr.IsGenericType && !clr.IsGenericTypeDefinition && clr.GetGenericTypeDefinition()
-                .FullName == "System.Nullable`1" {
+            if clr.IsGenericType &&
+                !clr.IsGenericTypeDefinition &&
+                clr.GetGenericTypeDefinition().FullName == "System.Nullable`1" {
                 let inner = if symbol is NullableTypeSymbol nullableValue {
                     nullableValue.UnderlyingType
                 } else {
@@ -1701,9 +1711,9 @@ open class Issue4988SignatureNullabilityMatrixTests {
 
         private func CompileCSharp(directory string, source string) string {
             let outPath = Path.Combine(directory, "Twin.dll")
-            let references = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 "Twin",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -1716,10 +1726,11 @@ open class Issue4988SignatureNullabilityMatrixTests {
             let result = compilation.Emit(outPath)
             Assert.True(
                 result.Success,
-                "the C# twin failed to compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# twin failed to compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return outPath
         }
@@ -1764,10 +1775,8 @@ open class Issue4988SignatureNullabilityMatrixTests {
         ) {
             Assert.True(result.ExitCode != 0, "$context:\n${result.Output}")
             Assert.True(
-                !result.Output.Contains("GS9998", StringComparison.Ordinal) && !result.Output.Contains(
-                    "GS9997",
-                    StringComparison.Ordinal
-                ),
+                !result.Output.Contains("GS9998", StringComparison.Ordinal) &&
+                    !result.Output.Contains("GS9997", StringComparison.Ordinal),
                 "$context (unexpected fatal/internal error):\n${result.Output}"
             )
             Assert.True(

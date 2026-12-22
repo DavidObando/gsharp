@@ -210,9 +210,8 @@ internal shared class UnionTypeMetadata {
             } else {
                 type
             }
-            if definition is System.Reflection.Emit.TypeBuilder || ClrTypeUtilities.IsTypeBuilderInstantiation(
-                definition
-            ) {
+            if definition is System.Reflection.Emit.TypeBuilder ||
+                ClrTypeUtilities.IsTypeBuilderInstantiation(definition) {
                 return nil
             }
             if definition.IsInterface ||
@@ -462,7 +461,7 @@ internal shared class UnionTypeMetadata {
 
     private func TryGetReflectionPropertyGetterOnType(
         owner Type,
-        ownerArgs[]Type,
+        ownerArgs []Type,
         propertyName string,
         expectBool bool,
         flags BindingFlags,
@@ -514,12 +513,12 @@ internal shared class UnionTypeMetadata {
             let dedupKey = key +
                 "|" +
                 (
-                if isIn {
-                    "in"
-                } else {
-                    "val"
-                }
-            )
+                    if isIn {
+                        "in"
+                    } else {
+                        "val"
+                    }
+                )
             if seen.Add(dedupKey) {
                 collected.Add(ReflectionUnionCreationMember(ctor, definition, param, isIn, key))
             }
@@ -581,12 +580,12 @@ internal shared class UnionTypeMetadata {
                 let dedupKey = key +
                     "|" +
                     (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+                        if isIn {
+                            "in"
+                        } else {
+                            "val"
+                        }
+                    )
                 if seen.Add(dedupKey) {
                     collected.Add(ReflectionUnionCreationMember(method, current, param, isIn, key))
                 }
@@ -675,7 +674,7 @@ internal shared class UnionTypeMetadata {
         ownerDef Type,
         constructedOwner Type,
         declaringIface Type?,
-        ownerArgs[]Type,
+        ownerArgs []Type,
         flags BindingFlags,
         seen HashSet[string],
         collected List[ReflectionUnionTryGetMethod]
@@ -711,7 +710,7 @@ internal shared class UnionTypeMetadata {
         }
     }
 
-    private func SubstituteReflectionTypeInUnionContext(type Type, ownerArgs[]Type) Type {
+    private func SubstituteReflectionTypeInUnionContext(type Type, ownerArgs []Type) Type {
         if ownerArgs.Length == 0 {
             return type
         }
@@ -985,10 +984,8 @@ internal shared class UnionTypeMetadata {
         if unionArity == 0 {
             return decoded is MetadataTypeSymbol sym && object.ReferenceEquals(sym, ifaceDef)
         }
-        if decoded is ConstructedMetadataTypeSymbol constructed && object.ReferenceEquals(
-            constructed.Definition,
-            ifaceDef
-        ) &&
+        if decoded is ConstructedMetadataTypeSymbol constructed &&
+            object.ReferenceEquals(constructed.Definition, ifaceDef) &&
             constructed.TypeArguments.Length == unionArity {
             for var i = 0; i < unionArity; i++ {
                 if constructed.TypeArguments[i] is not TypeParameterSymbol tp ||
@@ -1102,12 +1099,12 @@ internal shared class UnionTypeMetadata {
             let dedupKey = key +
                 "|" +
                 (
-                if isIn {
-                    "in"
-                } else {
-                    "val"
-                }
-            )
+                    if isIn {
+                        "in"
+                    } else {
+                        "val"
+                    }
+                )
             if seen.Add(dedupKey) {
                 collected.Add(MetadataUnionCreationMember(method, isIn, key))
             }
@@ -1157,12 +1154,12 @@ internal shared class UnionTypeMetadata {
                 let dedupKey = key +
                     "|" +
                     (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+                        if isIn {
+                            "in"
+                        } else {
+                            "val"
+                        }
+                    )
                 if seen.Add(dedupKey) {
                     collected.Add(MetadataUnionCreationMember(method, isIn, key))
                 }
@@ -1465,7 +1462,7 @@ internal shared class UnionTypeMetadata {
         return sigReader.ReadCompressedInteger() == 2
     }
 
-    private func IsObsoleteErrorBlob(blob[]uint8) bool {
+    private func IsObsoleteErrorBlob(blob []uint8) bool {
         if blob.Length < 5 || blob[0] != 1 || blob[1] != 0 {
             return false
         }
@@ -1476,7 +1473,7 @@ internal shared class UnionTypeMetadata {
         return pos < blob.Length && blob[pos] != 0
     }
 
-    private func SkipSerString(blob[]uint8, ref pos int32) bool {
+    private func SkipSerString(blob []uint8, ref pos int32) bool {
         if pos >= blob.Length {
             return false
         }
@@ -1523,10 +1520,8 @@ internal shared class UnionTypeMetadata {
         if unionArity == 0 {
             return unwrapped is MetadataTypeSymbol sym && object.ReferenceEquals(sym, unionDef)
         }
-        if unwrapped is ConstructedMetadataTypeSymbol constructed && object.ReferenceEquals(
-            constructed.Definition,
-            unionDef
-        ) &&
+        if unwrapped is ConstructedMetadataTypeSymbol constructed &&
+            object.ReferenceEquals(constructed.Definition, unionDef) &&
             constructed.TypeArguments.Length == unionArity {
             for var i = 0; i < unionArity; i++ {
                 if constructed.TypeArguments[i] is not TypeParameterSymbol tp ||

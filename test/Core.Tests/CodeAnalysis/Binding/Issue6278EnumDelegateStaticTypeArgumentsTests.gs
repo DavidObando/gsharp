@@ -660,9 +660,13 @@ func F(arr[]int32) {
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length
-            return "Generic function '" + name + "' requires " + expectedCount.ToString() +
+            return "Generic function '" +
+                name +
+                "' requires " +
+                expectedCount.ToString() +
                 " type arguments but was given " +
-                givenCount.ToString() + "."
+                givenCount.ToString() +
+                "."
         }
 
         private func AssertSingleError(statement string, id string, span string, message string) {

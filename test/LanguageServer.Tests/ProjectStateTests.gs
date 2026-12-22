@@ -312,13 +312,13 @@ var value = Uri("https://example.com")
             .Syntax
             .SyntaxTree
             .Parse(
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Text
-                .SourceText
-                .From("package P\nfunc A() int32 {\n    return 5\n}\n", "/test/file1.gs")
-        )
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Text
+                    .SourceText
+                    .From("package P\nfunc A() int32 {\n    return 5\n}\n", "/test/file1.gs")
+            )
         let snapshot = project.GetCompilationForSnapshot("/test/file1.gs", snapshotTree)
         Assert.NotSame(live, snapshot)
         Assert.False(live.WorkBudget.CancellationToken.IsCancellationRequested)

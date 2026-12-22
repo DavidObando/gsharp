@@ -63,9 +63,8 @@ class Issue6354NonGenericClrMethodGroupNullabilityTests {
             csErrors["CS8619"] = ReportDiagnostic.Error
             csErrors["CS8621"] = ReportDiagnostic.Error
             csErrors["CS8622"] = ReportDiagnostic.Error
-            let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithSpecificDiagnosticOptions(csErrors)
 
             let badRetCs = CSharpCompilation.Create("NativeBadReturn", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
@@ -2057,9 +2056,8 @@ Console.WriteLine("nullable-nil:" + (nullableRes == nil).ToString())
     func SynthesizedRefDelegateCache_SameNamedImportedGenericsFromDifferentAssemblies_DoNotCollide() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6354_refasm_").FullName
         try {
-            let tpa = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let tpa = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let libAPath = Path.Combine(tempDir, "RefLibA.dll")
             let libBPath = Path.Combine(tempDir, "RefLibB.dll")
@@ -2316,9 +2314,8 @@ Console.WriteLine("val:" + f())
         let tempDir = Directory.CreateTempSubdirectory("gs_6354_alcalive_").FullName
         try {
             let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
-            let tpa = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let tpa = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let tagPath = Path.Combine(tempDir, "CollectibleTag.dll")
             let tagComp = CSharpCompilation.Create(
@@ -3103,9 +3100,8 @@ Console.WriteLine("after:" + Api.StaticEventHits.ToString() + ":" + handler.Hits
         let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-two-alc-" + Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(tempDir)
         try {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let prodSrc = `#nullable disable
 namespace AlcStaticProducer
@@ -4051,9 +4047,8 @@ Console.WriteLine(Choose(Api.GetRefSlot))
         let tempDir = Directory.CreateTempSubdirectory("gs_6354_two_col_alc_").FullName
         try {
             let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
-            let tpa = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let tpa = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let tagPath = Path.Combine(tempDir, "CollectibleArgTag.dll")
             let tagComp = CSharpCompilation.Create(
@@ -5032,9 +5027,8 @@ public static class ObliviousActionExtensions
 `
 
         private func CompileCSharpProducer(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 "NonGenericNullabilityControl",
@@ -5054,9 +5048,8 @@ public static class ObliviousActionExtensions
         }
 
         private func CompileCSharpObliviousProducer(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 "ObliviousNonGenericControl",
@@ -5076,9 +5069,8 @@ public static class ObliviousActionExtensions
         }
 
         private func BuildRoslynReferences(libPath string) List[MetadataReference] {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             return references
@@ -5133,7 +5125,7 @@ public static class ObliviousActionExtensions
             return (process.ExitCode, output.ToString())
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

@@ -9,15 +9,15 @@ import System.Reflection.Metadata
 
 internal class BaseUpdateHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Console.WriteLine("handler=base phase=ClearCache types=" + Describe(updatedTypes))
         }
 
-        func UpdateApplication(updatedTypes[]?Type) {
+        func UpdateApplication(updatedTypes []?Type) {
             Console.WriteLine("handler=base phase=UpdateApplication types=" + Describe(updatedTypes))
         }
 
-        func Describe(updatedTypes[]?Type) string {
+        func Describe(updatedTypes []?Type) string {
             if updatedTypes == nil {
                 return "<nil>"
             }

@@ -605,10 +605,8 @@ class InterceptsLocationAttribute : Attribute {
             result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650"),
             string.Join("\n", result.Diagnostics)
         )
-        if kind.StartsWith("nullable-", StringComparison.Ordinal) || kind.StartsWith(
-            "nested-",
-            StringComparison.Ordinal
-        ) {
+        if kind.StartsWith("nullable-", StringComparison.Ordinal) ||
+            kind.StartsWith("nested-", StringComparison.Ordinal) {
             Assert.DoesNotContain(
                 result.Diagnostics,
                 (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError && diagnostic.Id != "GS0650"
@@ -823,16 +821,16 @@ func Use() int32 -> Run(ref State.Box.Item)`
             .DescendantNodesAndSelf()
             .OfType[GsCallExpressionSyntax]()
             .First(
-            (node GsCallExpressionSyntax) -> node
-                .Identifier
-                .ValueText == (
-                if kind == "loop" {
-                    "Touch"
-                } else {
-                    "Abs"
-                }
+                (node GsCallExpressionSyntax) -> node
+                    .Identifier
+                    .ValueText == (
+                    if kind == "loop" {
+                        "Touch"
+                    } else {
+                        "Abs"
+                    }
+                )
             )
-        )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
 import System
@@ -1066,12 +1064,12 @@ func Wrapper(b Box) int32 -> Calls.Touch(b)
 func Run(ref s string?, b Box) int32 {
     if s == nil { return 0 }
     ` + (
-            if transitive {
-                "Wrapper(b)"
-            } else {
-                "Calls.Touch(b)"
-            }
-        ) + `
+                if transitive {
+                    "Wrapper(b)"
+                } else {
+                    "Calls.Touch(b)"
+                }
+            ) + `
     return s.Length
 }`
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
@@ -1247,12 +1245,12 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
         let risk = "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n"
         let source = "package App\nshared class Origin {\n" +
             (
-            if riskyTarget {
-                ""
-            } else {
-                risk
-            }
-        ) +
+                if riskyTarget {
+                    ""
+                } else {
+                    risk
+                }
+            ) +
             "public func Original() int32 -> 1\n}\nfunc Run(flag bool) int64 { return if flag { Origin.Original() } else { 0 } }"
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
         let key = InvocationInterception.Key(
@@ -1266,12 +1264,12 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             key +
             "\")\n" +
             (
-            if riskyTarget {
-                risk
-            } else {
-                ""
-            }
-        ) +
+                if riskyTarget {
+                    risk
+                } else {
+                    ""
+                }
+            ) +
             "public func Replace() int32 -> 2\n}"
         using let compilation = GsCompilation(
             []GsSyntaxTree{
@@ -1315,12 +1313,12 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             modifier +
             " id int32) -> { " +
             (
-            if modifier == "out" {
-                "id = 1"
-            } else {
-                "let _ = id"
-            }
-        ) +
+                if modifier == "out" {
+                    "id = 1"
+                } else {
+                    "let _ = id"
+                }
+            ) +
             " }\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
         using let references = ReferenceResolver.WithReferences(
             []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
@@ -1810,10 +1808,12 @@ func Run() {
             GsToCSharpProjection.ProjectToCSharp(optionalCompilation),
             StringComparison.Ordinal
         )
-        let plain = source.Replace("@Description(\"metadata\") ", "").Replace(
-            "let handler Func[string, string] = Handler",
-            "let handler Func[string, string] = (value string) -> value"
-        )
+        let plain = source
+            .Replace("@Description(\"metadata\") ", "")
+            .Replace(
+                "let handler Func[string, string] = Handler",
+                "let handler Func[string, string] = (value string) -> value"
+            )
         using let plainCompilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(plain, "Input.gs"))){
             IsLibrary = true
         }
@@ -1860,10 +1860,9 @@ class Container {
                 source
             }
             let input = if accessible {
-                nested.Replace("private class Payload", "public class Payload").Replace(
-                    "private class Hidden",
-                    "public class Hidden"
-                )
+                nested
+                    .Replace("private class Payload", "public class Payload")
+                    .Replace("private class Hidden", "public class Hidden")
             } else {
                 nested
             }
@@ -1916,10 +1915,9 @@ func MismatchedGroup() {
         let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
         Assert.DoesNotContain("System.Delegate.Combine", projection, StringComparison.Ordinal)
         Assert.DoesNotContain("InvocationOverloads.Route", projection, StringComparison.Ordinal)
-        let closed = source.Replace("func Generic[T](value T)", "func Generic(value string)").Replace(
-            "Func[T]",
-            "Func[string]"
-        )
+        let closed = source
+            .Replace("func Generic[T](value T)", "func Generic(value string)")
+            .Replace("Func[T]", "Func[string]")
         using let closedCompilation = GsCompilation(
             references,
             GsSyntaxTree.Parse(SourceText.From(closed, "Input.gs"))
@@ -1992,7 +1990,7 @@ func Run(value $event) int32 -> InvocationOverloads.TypeArg(value)`
         Assert.Equal[uint8](CompileAt("first/Input.gs"), CompileAt("second/Input.gs"))
     }
 
-    private func CompileAt(path string)[]uint8 {
+    private func CompileAt(path string) []uint8 {
         let source = `package App
 import System
 shared class Program {
@@ -2095,14 +2093,14 @@ func Run() string {
             .ParseText(projected)
             .GetDiagnostics()
             .Where(
-            (diagnostic Diagnostic) ->
-            diagnostic.Severity == DiagnosticSeverity.Error
-        )
+                (diagnostic Diagnostic) ->
+                diagnostic.Severity == DiagnosticSeverity.Error
+            )
             .ToArray()
         Assert.Empty(errors)
     }
 
-    private func VerifyIl(image[]uint8) {
+    private func VerifyIl(image []uint8) {
         var root DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory)
         while root != nil && !File.Exists(Path.Combine(root.FullName, ".config", "dotnet-tools.json")) {
             root = root.Parent
@@ -2240,15 +2238,16 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
                                 "Interceptors.g.cs",
                                 "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { " +
                                     (
-                                    if useConstants {
-                                        "const int Version = 1; const string LocationData = " +
-                                            SymbolDisplay.FormatLiteral(location.Data, true) +
-                                            "; [System.Runtime.CompilerServices.InterceptsLocation(Version, LocationData)]"
-                                    } else {
-                                        "[System.Runtime.CompilerServices.InterceptsLocation(1, " +
-                                            SymbolDisplay.FormatLiteral(location.Data, true) + ")]"
-                                    }
-                                ) +
+                                        if useConstants {
+                                            "const int Version = 1; const string LocationData = " +
+                                                SymbolDisplay.FormatLiteral(location.Data, true) +
+                                                "; [System.Runtime.CompilerServices.InterceptsLocation(Version, LocationData)]"
+                                        } else {
+                                            "[System.Runtime.CompilerServices.InterceptsLocation(1, " +
+                                                SymbolDisplay.FormatLiteral(location.Data, true) +
+                                                ")]"
+                                        }
+                                    ) +
                                     " public static string Replace(string? a, string? b) => b + a; } }"
                             )
                         }

@@ -355,24 +355,24 @@ func Keep() int32 {
         let tasks = Enumerable
             .Range(0, 6)
             .Select(
-            (idx int32) -> Task.Run(
-                () -> {
-                    try {
-                        let boundScope = scopes[idx]
-                        let fn = boundScope.Functions.Single()
-                        let body = BoundBlockStatement(fn.Declaration!!.Body, ImmutableArray[BoundStatement].Empty)
-                        let live = ImmutableDictionary.Create[FunctionSymbol, BoundBlockStatement]().Add(fn, body)
-                        for var round = 0; round < 30; round++ {
-                            cache.Store(fn, fn.Declaration!!.Body!!, body, ImmutableArray[Diagnostic].Empty)
-                            let _ = cache.TryReuse(fn, fn.Declaration!!.Body!!, out _, out _)
-                            cache.RetainOnlyMembers(live)
+                (idx int32) -> Task.Run(
+                    () -> {
+                        try {
+                            let boundScope = scopes[idx]
+                            let fn = boundScope.Functions.Single()
+                            let body = BoundBlockStatement(fn.Declaration!!.Body, ImmutableArray[BoundStatement].Empty)
+                            let live = ImmutableDictionary.Create[FunctionSymbol, BoundBlockStatement]().Add(fn, body)
+                            for var round = 0; round < 30; round++ {
+                                cache.Store(fn, fn.Declaration!!.Body!!, body, ImmutableArray[Diagnostic].Empty)
+                                let _ = cache.TryReuse(fn, fn.Declaration!!.Body!!, out _, out _)
+                                cache.RetainOnlyMembers(live)
+                            }
+                        } catch (ex Exception) {
+                            errors.Add(ex)
                         }
-                    } catch (ex Exception) {
-                        errors.Add(ex)
                     }
-                }
+                )
             )
-        )
             .ToArray()
         Task.WaitAll(tasks)
         Assert.Empty(errors)
@@ -389,7 +389,7 @@ func Keep() int32 {
     }
 
     shared {
-        private func EmitToBytes(program BoundProgram)[]uint8 {
+        private func EmitToBytes(program BoundProgram) []uint8 {
             using let stream = MemoryStream()
             ReflectionMetadataEmitter.Emit(program, stream, references: nil, assemblyName: "CacheDeterminism")
             return stream.ToArray()

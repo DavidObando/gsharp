@@ -112,10 +112,8 @@ class ImportedFunctionSymbol : Symbol {
     /// @param parameterIndex The zero-based metadata parameter index.
     /// @returns The parameter type, including its declared nullability.
     internal func GetParameterType(parameterIndex int32) TypeSymbol -> MemberLookup.GetClrMethodParameterTypeSymbol(
-        SignatureReceiver ?? ImportedTypeSymbol.GetWithoutNullability(
-            ImportedClass.ClassType,
-            NullabilityFreeReason.TypeStructure
-        ),
+        SignatureReceiver ??
+            ImportedTypeSymbol.GetWithoutNullability(ImportedClass.ClassType, NullabilityFreeReason.TypeStructure),
         Method,
         parameterIndex,
         MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(Method, SignatureMethodTypeArguments)
@@ -134,10 +132,8 @@ class ImportedFunctionSymbol : Symbol {
 
     /// Gets the logical G# return type: for a suspending method the awaited `R` (or `void`), otherwise
     /// (cref:Type).
-    prop LogicalReturnType TypeSymbol -> if IsSuspending && AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
-        Type,
-        out var awaited
-    ) {
+    prop LogicalReturnType TypeSymbol -> if IsSuspending &&
+        AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(Type, out var awaited) {
         awaited
     } else {
         Type
@@ -198,14 +194,14 @@ class ImportedFunctionSymbol : Symbol {
         /// validated trailing suspension context slot.
         /// @param method The imported CLR method.
         /// @returns The parameters visible to G# overload and delegate matching.
-        func GetLogicalParameters(method MethodInfo)[]ParameterInfo -> GetLogicalParameters(method, out _)
+        func GetLogicalParameters(method MethodInfo) []ParameterInfo -> GetLogicalParameters(method, out _)
 
         /// Gets the source-visible parameters of an imported method and reports
         /// whether its full signature carries the hidden suspension context slot.
         /// @param method The imported CLR method.
         /// @param hasHiddenContext Whether the method has a validated hidden context slot.
         /// @returns The parameters visible to G# overload and delegate matching.
-        func GetLogicalParameters(method MethodInfo, out hasHiddenContext bool)[]ParameterInfo {
+        func GetLogicalParameters(method MethodInfo, out hasHiddenContext bool) []ParameterInfo {
             let parameters = method.GetParameters()
             hasHiddenContext = HasHiddenContextParameter(method, parameters)
             return if hasHiddenContext {
@@ -215,7 +211,7 @@ class ImportedFunctionSymbol : Symbol {
             }
         }
 
-        private func HasHiddenContextParameter(method MethodInfo, parameters[]ParameterInfo) bool {
+        private func HasHiddenContextParameter(method MethodInfo, parameters []ParameterInfo) bool {
             if !IsSuspendingMethod(method) {
                 return false
             }

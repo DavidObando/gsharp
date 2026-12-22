@@ -59,12 +59,12 @@ public class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0)`)
             "/refout:" + consumerReference,
             "/r:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    owner
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        owner
+                    }
+                )
         )
         Assert.True(code != 0, "Foreign sealed hierarchy was admitted:\n" + output)
         let identifier = baseType.Split('[')[0]

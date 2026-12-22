@@ -418,12 +418,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
             }
         ) +
             (
-            if deep {
-                ".Borrow()"
-            } else {
-                ""
-            }
-        )
+                if deep {
+                    ".Borrow()"
+                } else {
+                    ""
+                }
+            )
         let element = if deep {
             "ManagedRef<string?>"
         } else {
@@ -458,12 +458,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
             arguments +
             ") }; var equal = first.Equals(second); " +
             (
-            if assignToShadowed {
-                "second = first;"
-            } else {
-                "first = second;"
-            }
-        ) +
+                if assignToShadowed {
+                    "second = first;"
+                } else {
+                    "first = second;"
+                }
+            ) +
             "return equal.ToString() + \":\" + (first.Reference" +
             read +
             " ?? \"nil\") + \":\" + (second.Reference" +
@@ -575,12 +575,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
             otherType +
                 ".FromArray(new " +
                 (
-                if identical {
-                    "ManagedRef<string>"
-                } else {
-                    "ManagedRef<string?>"
-                }
-            ) +
+                    if identical {
+                        "ManagedRef<string>"
+                    } else {
+                        "ManagedRef<string?>"
+                    }
+                ) +
                 "[] {" +
                 other +
                 "}, 0)"
@@ -596,12 +596,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
         }
         let source = "#nullable enable\nusing Gsharp.Values; public static class First { public static string Run() { " +
             (
-            if nullableFirst {
-                second + first
-            } else {
-                first + second
-            }
-        ) +
+                if nullableFirst {
+                    second + first
+                } else {
+                    first + second
+                }
+            ) +
             "return first.Reference" +
             borrow +
             " + \":\" + (second.Reference" +
@@ -793,20 +793,16 @@ open class Issue2292AnonymousTypePackageScopeTests {
             [](string, string){
                 (
                     "First.cs",
-                    "public static class First { public static string Run() { var item = " + creation.Replace(
-                        "VALUE",
-                        "\"safe\""
-                    ) +
+                    "public static class First { public static string Run() { var item = " +
+                        creation.Replace("VALUE", "\"safe\"") +
                         "; return " +
                         read +
                         " + \":\"; } }"
                 ),
                 (
                     "Second.cs",
-                    "public static class Second { public static string Run() { var item = " + creation.Replace(
-                        "VALUE",
-                        "\"safe\""
-                    ) +
+                    "public static class Second { public static string Run() { var item = " +
+                        creation.Replace("VALUE", "\"safe\"") +
                         "; return " +
                         read +
                         " ?? \"nil\"; } }"
@@ -825,11 +821,12 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 .CSharp
                 .SyntaxFactory
                 .ParseMemberDeclaration(
-                "public static string Run() { var item = " + creation.Replace("VALUE", "(string)null") +
-                    "; if (" +
-                    read +
-                    " != null) return \"wrong\"; return \"nil\"; }"
-            )
+                    "public static string Run() { var item = " +
+                        creation.Replace("VALUE", "(string)null") +
+                        "; if (" +
+                        read +
+                        " != null) return \"wrong\"; return \"nil\"; }"
+                )
         )
         Assert.True(
             Microsoft
@@ -837,11 +834,11 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                second.SemanticModel,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculative
-            )
+                    second.SemanticModel,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculative
+                )
         )
         let special = speculative ?? throw InvalidOperationException("Speculative model missing.")
         let translator = CSharpToGSharpTranslator()
@@ -918,11 +915,11 @@ open class Issue2292AnonymousTypePackageScopeTests {
                     .CSharp
                     .CSharpExtensions
                     .TryGetSpeculativeSemanticModelForMethodBody(
-                    model,
-                    original.Body!!.SpanStart,
-                    replacement,
-                    out var speculative
-                )
+                        model,
+                        original.Body!!.SpanStart,
+                        replacement,
+                        out var speculative
+                    )
             )
             model = speculative ?? throw InvalidOperationException("Speculative model missing.")
         }
@@ -988,9 +985,9 @@ open class Issue2292AnonymousTypePackageScopeTests {
                 "System.Console.WriteLine(First.Run() + Second.Run());",
                 path: "NativeDriver.cs"
             )
-            let executable = compilation.AddSyntaxTrees(driver).WithOptions(
-                compilation.Options.WithOutputKind(Microsoft.CodeAnalysis.OutputKind.ConsoleApplication)
-            )
+            let executable = compilation
+                .AddSyntaxTrees(driver)
+                .WithOptions(compilation.Options.WithOutputKind(Microsoft.CodeAnalysis.OutputKind.ConsoleApplication))
             let dll = Path.Combine(directory, "Native.dll")
             let emitted = executable.Emit(dll)
             Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
@@ -1010,15 +1007,17 @@ open class Issue2292AnonymousTypePackageScopeTests {
     private func VerifyOutputIL(dll string, extra IReadOnlyList[string]) {
         let references = string.Join(
             " ",
-            Directory.EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll").Select(
-                (path string) -> "-r \"" + path + "\""
-            )
+            Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+                .Select((path string) -> "-r \"" + path + "\"")
         )
         let (verifyExit, verifyOutput) = RunDotnet(
-            "tool run ilverify \"" + dll + "\" -s System.Private.CoreLib " + references + " " + string.Join(
-                " ",
-                extra.Select((path string) -> "-r \"" + path + "\"")
-            )
+            "tool run ilverify \"" +
+                dll +
+                "\" -s System.Private.CoreLib " +
+                references +
+                " " +
+                string.Join(" ", extra.Select((path string) -> "-r \"" + path + "\""))
         )
         Assert.True(verifyExit == 0, verifyOutput)
     }
@@ -1222,7 +1221,7 @@ Printed:
             return printed
         }
 
-        private func AnonymousTypeNames(printed string)[]string -> Regex
+        private func AnonymousTypeNames(printed string) []string -> Regex
             .Matches(printed, "data class (AnonymousType\\d+_[0-9A-F]{16})\\(")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()

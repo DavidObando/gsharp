@@ -66,11 +66,8 @@ internal shared class GoldenFile {
             "Set $UpdateEnvironmentVariable=1 to update in place."
     }
 
-    internal func ShouldUpdate(update bool?, environmentValue string?) bool -> update ?? string.Equals(
-        environmentValue,
-        "1",
-        StringComparison.Ordinal
-    )
+    internal func ShouldUpdate(update bool?, environmentValue string?) bool -> update ??
+        string.Equals(environmentValue, "1", StringComparison.Ordinal)
 
     private func FormatFailure(comparison GoldenFileComparison, goldenPath string, guidance string?) string {
         let difference = if comparison.IsMissing {

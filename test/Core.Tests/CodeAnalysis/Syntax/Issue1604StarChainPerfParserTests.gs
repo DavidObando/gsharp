@@ -21,7 +21,8 @@ open class Issue1604StarChainPerfParserTests {
     @Fact
     func Long_Star_Chain_Parses_Quickly() {
         const termCount = 4000
-        let source = "package p\nfunc F() int32 { return " + string.Join(" * ", Enumerable.Repeat("1", termCount)) +
+        let source = "package p\nfunc F() int32 { return " +
+            string.Join(" * ", Enumerable.Repeat("1", termCount)) +
             " }"
         let stopwatch = Stopwatch.StartNew()
         let tree = SyntaxTree.Parse(source)

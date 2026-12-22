@@ -255,7 +255,7 @@ stdout:
 stderr:
 ` + "$compileErr"))
             if verifyIl {
-                let extraRefs[]?string = if helperPath != nil {
+                let extraRefs []?string = if helperPath != nil {
                     []string{helperPath}
                 } else {
                     default([]?string)

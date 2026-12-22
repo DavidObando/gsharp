@@ -142,7 +142,7 @@ shared class IteratorMoveNextBodyBuilder {
                 let rewrittenFinally = this.RewriteStatement(node.FinallyBlock)
                 // Seeded from the first state, as above: statesInside is known
                 // non-empty from the guard at the top of this method.
-                let StateIs = func (state int32) BoundExpression {
+                let StateIs = func(state int32) BoundExpression {
                     return BoundBinaryExpression(
                         nil,
                         this.FieldRead(this.stateField),
@@ -224,10 +224,10 @@ shared class IteratorMoveNextBodyBuilder {
         smClass StructSymbol,
         hoistedFieldMap Dictionary[VariableSymbol, FieldSymbol]
     ) IteratorMoveNextBody {
-        let FieldRead = func (field FieldSymbol) BoundExpression {
+        let FieldRead = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParameter), smClass, field)
         }
-        let FieldWrite = func (field FieldSymbol, value BoundExpression) BoundExpression {
+        let FieldWrite = func(field FieldSymbol, value BoundExpression) BoundExpression {
             return BoundFieldAssignmentExpression(nil, thisParameter, smClass, field, value)
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -360,10 +360,10 @@ shared class IteratorMoveNextBodyBuilder {
         smClass StructSymbol,
         hoistedFieldMap Dictionary[VariableSymbol, FieldSymbol]
     ) BoundBlockStatement {
-        let FieldRead = func (field FieldSymbol) BoundExpression {
+        let FieldRead = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParameter), smClass, field)
         }
-        let FieldWrite = func (field FieldSymbol, value BoundExpression) BoundExpression {
+        let FieldWrite = func(field FieldSymbol, value BoundExpression) BoundExpression {
             return BoundFieldAssignmentExpression(nil, thisParameter, smClass, field, value)
         }
         let tryDispatch = IteratorTryDispatchPlanner.Plan(plan.Body, plan.YieldStates)
@@ -393,7 +393,7 @@ shared class IteratorMoveNextBodyBuilder {
                 // Seeded from the first state rather than from null, so the
                 // chain is non-null by construction -- insideStates is known
                 // non-empty from the guard above.
-                let SavedStateIs = func (state int32) BoundExpression {
+                let SavedStateIs = func(state int32) BoundExpression {
                     return BoundBinaryExpression(
                         nil,
                         BoundVariableExpression(nil, savedStateLocal),

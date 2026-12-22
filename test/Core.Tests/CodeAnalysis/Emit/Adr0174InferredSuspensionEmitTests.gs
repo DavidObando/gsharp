@@ -167,12 +167,12 @@ total`)
         private func FindMethod(assembly Assembly, name string) MethodInfo -> assembly
             .GetTypes()
             .SelectMany(
-            func (t Type) IEnumerable[MethodInfo] {
-                return t.GetMethods(
-                    BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-                )
-            }
-        )
+                func(t Type) IEnumerable[MethodInfo] {
+                    return t.GetMethods(
+                        BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                    )
+                }
+            )
             .Single((m MethodInfo) -> m.Name == name)
     }
 }

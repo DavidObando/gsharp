@@ -104,11 +104,8 @@ class BoundAttribute : BoundNode {
     /// @returns The supplied argument, or `null` when omitted.
     func GetConstructorArgument(position int32, parameterName string) BoundAttributeArgument? {
         for argument in PositionalArguments {
-            if string.Equals(argument.Name, parameterName, StringComparison.Ordinal) || string.Equals(
-                GetConstructorParameterMetadataName(argument),
-                parameterName,
-                StringComparison.Ordinal
-            ) {
+            if string.Equals(argument.Name, parameterName, StringComparison.Ordinal) ||
+                string.Equals(GetConstructorParameterMetadataName(argument), parameterName, StringComparison.Ordinal) {
                 return argument
             }
         }

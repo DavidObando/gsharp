@@ -182,7 +182,12 @@ class Holder {
         private func CompileTo(source string, outputPath string)(ExitCode int32, Diagnostics string) {
             let sourcePath = Path.Combine(Path.GetDirectoryName(outputPath)!!, "test.gs")
             File.WriteAllText(sourcePath, source)
-            let args[]string = []string{"/out:" + outputPath, "/target:library", "/targetframework:net10.0", sourcePath}
+            let args []string = []string{
+                "/out:" + outputPath,
+                "/target:library",
+                "/targetframework:net10.0",
+                sourcePath
+            }
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let previousOut = Console.Out

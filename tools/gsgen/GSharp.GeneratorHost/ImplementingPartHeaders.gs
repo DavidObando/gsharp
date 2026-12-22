@@ -179,11 +179,8 @@ internal shared class ImplementingPartHeaders {
         let methodArity = implementing.TypeParameterList?.Parameters.Count ?? 0
         var match StubPartialDefinition? = nil
         for definition in definitions {
-            if string.Equals(definition.TypeKey, typeKey, StringComparison.Ordinal) && string.Equals(
-                definition.Declaration.Identifier.ValueText,
-                name,
-                StringComparison.Ordinal
-            ) &&
+            if string.Equals(definition.TypeKey, typeKey, StringComparison.Ordinal) &&
+                string.Equals(definition.Declaration.Identifier.ValueText, name, StringComparison.Ordinal) &&
                 (definition.Declaration.TypeParameterList?.Parameters.Count ?? 0) == methodArity &&
                 definition.Declaration.Parameters.Count == implementing.Parameters.Count {
                 if match != nil {
@@ -302,10 +299,8 @@ internal shared class ImplementingPartHeaders {
                 pendingImports.Add(ImportDirective(target, alias))
                 pendingOrigins[alias] = file
             } else if !string.Equals(existing, target, StringComparison.Ordinal) {
-                let origin = if aliasOrigins.TryGetValue(alias, out var otherFile) || pendingOrigins.TryGetValue(
-                    alias,
-                    out otherFile
-                ) {
+                let origin = if aliasOrigins.TryGetValue(alias, out var otherFile) ||
+                    pendingOrigins.TryGetValue(alias, out otherFile) {
                     "the header of another partial method, from '$otherFile', needs it as '$existing'"
                 } else {
                     "the generated code imports it as '$existing'"
@@ -323,11 +318,8 @@ internal shared class ImplementingPartHeaders {
 
     private func HasImport(imports IReadOnlyList[ImportDirective], name string, alias string?) bool {
         for import_ in imports {
-            if string.Equals(import_.Name, name, StringComparison.Ordinal) && string.Equals(
-                import_.Alias,
-                alias,
-                StringComparison.Ordinal
-            ) {
+            if string.Equals(import_.Name, name, StringComparison.Ordinal) &&
+                string.Equals(import_.Alias, alias, StringComparison.Ordinal) {
                 return true
             }
         }

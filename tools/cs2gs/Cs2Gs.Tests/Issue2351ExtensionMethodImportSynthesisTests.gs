@@ -296,10 +296,8 @@ namespace Acme.App
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,
-                "Inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "Inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents, (d LoadedDocument) -> d.FilePath == targetFileName)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

@@ -987,9 +987,8 @@ public static class MeterExtensions
         }
 
         private func BindDiagnostics(sources IEnumerable[string]) ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic] {
-            let trees = sources.Select(
-                (source string) -> GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))
-            )
+            let trees = sources
+                .Select((source string) -> GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source)))
                 .ToImmutableArray()
             let scope_ = GSharp.Core.CodeAnalysis.Binding.Binder.BindGlobalScope(previous: nil, trees)
             return scope_

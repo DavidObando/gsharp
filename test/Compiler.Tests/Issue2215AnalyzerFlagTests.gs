@@ -342,9 +342,8 @@ namespace GscAnalyzerFlagTestGenerators
 }
 `)
             let tree = CSharpSyntaxTree.ParseText(Source, CSharpParseOptions(LanguageVersion.Latest))
-            let references = RuntimeReferencePaths().Select(
-                (p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p))
-            )
+            let references = RuntimeReferencePaths()
+                .Select((p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "GscAnalyzerFlagTestGenerators",
@@ -542,7 +541,7 @@ namespace GscAnalyzerFlagTestGenerators
 
         /// Runs `gsc` with /analyzer: and the given extra switches, and returns what it wrote to stderr.
         /// The two environment variables are set for the call and restored after it.
-        private func RunAnalyzerAndReadError(extra[]string, gsgenTool string?, sdkToolsDir string?) string {
+        private func RunAnalyzerAndReadError(extra []string, gsgenTool string?, sdkToolsDir string?) string {
             let prevTool = Environment.GetEnvironmentVariable("GSHARP_GSGEN_TOOL")
             let prevDir = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
             let sample = WriteTempGs("package P\n")

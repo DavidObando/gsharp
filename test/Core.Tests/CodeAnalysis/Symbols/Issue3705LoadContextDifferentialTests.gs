@@ -109,7 +109,7 @@ open class Issue3705LoadContextDifferentialTests {
         /// @returns The xUnit member-data rows.
         func Rows() TheoryData[string, Issue3705LoadContextDifferentialTests.Query, string] {
             let data = TheoryData[string, Issue3705LoadContextDifferentialTests.Query, string]()
-            let Add = func (hostType Type, query Issue3705LoadContextDifferentialTests.Query, expected string) {
+            let Add = func(hostType Type, query Issue3705LoadContextDifferentialTests.Query, expected string) {
                 data.Add(hostType.AssemblyQualifiedName!!, query, expected)
             }
             // --- IDisposable: #3708's predicate. The `for x in imported` disposal
@@ -202,32 +202,35 @@ open class Issue3705LoadContextDifferentialTests {
         }
 
         private func Ask(query Issue3705LoadContextDifferentialTests.Query, type Type?) string -> switch query {
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIDisposable: ClrLoadContext.Satisfies(
-                type,
-                typeof(IDisposable)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIDisposable: ClrLoadContext
+                .Satisfies(type, typeof(IDisposable))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIEnumerable: ClrLoadContext.Satisfies(
-                type,
-                typeof(IEnumerable)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIEnumerable: ClrLoadContext
+                .Satisfies(type, typeof(IEnumerable))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIList: ClrLoadContext.Satisfies(
-                type,
-                typeof(IList)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIList: ClrLoadContext
+                .Satisfies(type, typeof(IList))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIDictionary: ClrLoadContext.Satisfies(
-                type,
-                typeof(IDictionary)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIDictionary: ClrLoadContext
+                .Satisfies(type, typeof(IDictionary))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesObject: ClrLoadContext.Satisfies(
-                type,
-                typeof(object)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesObject: ClrLoadContext
+                .Satisfies(type, typeof(object))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.IsDelegate: ClrTypeUtilities.IsDelegateType(type)
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .IsDelegate: ClrTypeUtilities
+                .IsDelegateType(type)
                 .ToString()
             case Issue3705LoadContextDifferentialTests
                 .Query
@@ -240,7 +243,8 @@ open class Issue3705LoadContextDifferentialTests {
                 .Query
                 .DelegateSignature: if ClrLoadContext
                 .TryGetDelegateSignature(type, out var ps, out var ret) {
-                "(" + string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
+                "(" +
+                    string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
                     ") -> " +
                     (ret.FullName ?? ret.Name)
             } else {

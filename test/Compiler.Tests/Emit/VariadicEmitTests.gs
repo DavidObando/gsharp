@@ -259,9 +259,9 @@ stderr:
             let sumParams = sumMethod!!.GetParameters()
             Assert.Single(sumParams)
             Assert.True(
-                sumParams[0].GetCustomAttributesData().Any(
-                    (a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"
-                ),
+                sumParams[0]
+                    .GetCustomAttributesData()
+                    .Any((a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"),
                 "Single variadic parameter must carry [ParamArrayAttribute]."
             )
             // Mixed signature: only the trailing variadic gets the attribute.
@@ -270,15 +270,15 @@ stderr:
             let mixedParams = mixed!!.GetParameters()
             Assert.Equal(2, mixedParams.Length)
             Assert.False(
-                mixedParams[0].GetCustomAttributesData().Any(
-                    (a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"
-                ),
+                mixedParams[0]
+                    .GetCustomAttributesData()
+                    .Any((a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"),
                 "Fixed leading parameter must NOT carry [ParamArrayAttribute]."
             )
             Assert.True(
-                mixedParams[1].GetCustomAttributesData().Any(
-                    (a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"
-                ),
+                mixedParams[1]
+                    .GetCustomAttributesData()
+                    .Any((a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"),
                 "Trailing variadic parameter must carry [ParamArrayAttribute]."
             )
             // Non-variadic function: no [ParamArrayAttribute] anywhere.
@@ -609,9 +609,9 @@ stderr:
 ` + "$compileErr"))
         }
 
-        private func HasParamArray(p ParameterInfo) bool -> p.GetCustomAttributesData().Any(
-            (a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"
-        )
+        private func HasParamArray(p ParameterInfo) bool -> p
+            .GetCustomAttributesData()
+            .Any((a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute")
 
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_variadic_emit_").FullName

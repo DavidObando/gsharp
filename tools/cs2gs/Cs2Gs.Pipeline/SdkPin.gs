@@ -43,9 +43,8 @@ internal shared class SdkPin {
     /// Returns whether [`version`](paramref) is an acceptable SDK version.
     /// @param version The candidate version.
     /// @returns `true` when the version is well-formed.
-    internal func IsValidVersion(version string?) bool -> !string.IsNullOrEmpty(version) && VersionPattern.IsMatch(
-        version
-    )
+    internal func IsValidVersion(version string?) bool -> !string.IsNullOrEmpty(version) &&
+        VersionPattern.IsMatch(version)
 
     /// Returns the value a generated project's `Sdk` attribute carries for
     /// [`version`](paramref) under [`location`](paramref).
@@ -177,10 +176,8 @@ internal shared class SdkPin {
         for path in Directory.EnumerateFiles(fullRoot, "*", SearchOption.AllDirectories) {
             let extension = Path.GetExtension(path)
             if !(
-                extension.EndsWith("proj", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                    ".props",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                extension.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ||
+                    extension.Equals(".props", StringComparison.OrdinalIgnoreCase) ||
                     extension.Equals(".targets", StringComparison.OrdinalIgnoreCase)
             ) ||
                 RepositoryFileInventory.HasExcludedDirectory(Path.GetRelativePath(fullRoot, path)) ||
@@ -248,11 +245,9 @@ internal shared class SdkPin {
                     } else {
                         default(string?)
                     }
-                    if inlineVersion != nil && elementVersion != nil && !string.Equals(
-                        inlineVersion,
-                        elementVersion,
-                        StringComparison.Ordinal
-                    ) {
+                    if inlineVersion != nil &&
+                        elementVersion != nil &&
+                        !string.Equals(inlineVersion, elementVersion, StringComparison.Ordinal) {
                         throw InvalidOperationException(
                             "'" +
                                 path +
@@ -295,7 +290,10 @@ internal shared class SdkPin {
         }
         if versions.Count > 1 {
             throw InvalidOperationException(
-                "The migrated projects pin more than one " + PackageId + " version: " + string.Join(", ", versions) +
+                "The migrated projects pin more than one " +
+                    PackageId +
+                    " version: " +
+                    string.Join(", ", versions) +
                     "."
             )
         }
@@ -470,11 +468,8 @@ internal shared class SdkPin {
 
     private func IsDotnetCompilerSdkMoniker(sdk string) bool {
         let name = SdkName(sdk)
-        return string.Equals(name, "Microsoft.NET.Sdk", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            name,
-            "Microsoft.NET.Sdk.Web",
-            StringComparison.OrdinalIgnoreCase
-        ) ||
+        return string.Equals(name, "Microsoft.NET.Sdk", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "Microsoft.NET.Sdk.Worker", StringComparison.OrdinalIgnoreCase)
     }
 

@@ -548,18 +548,18 @@ namespace Demo
                 }
             ) +
                 (
-                if returnsValue {
-                    (
-                        if present {
-                            ":42"
-                        } else {
-                            ":-1"
-                        }
-                    )
-                } else {
-                    string.Empty
-                }
-            ))
+                    if returnsValue {
+                        (
+                            if present {
+                                ":42"
+                            } else {
+                                ":-1"
+                            }
+                        )
+                    } else {
+                        string.Empty
+                    }
+                ))
     }
 
     @Theory

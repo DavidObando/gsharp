@@ -145,14 +145,15 @@ namespace Demo
     }
 }`
 
-        private func TranslateEnabled(sources ...(Path string, Source string))[]string {
-            let trees = sources.Select(
-                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                    source.Source,
-                    CSharpParseOptions(LanguageVersion.Latest),
-                    path: source.Path
+        private func TranslateEnabled(sources ...(Path string, Source string)) []string {
+            let trees = sources
+                .Select(
+                    (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                        source.Source,
+                        CSharpParseOptions(LanguageVersion.Latest),
+                        path: source.Path
+                    )
                 )
-            )
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 "Snippet",

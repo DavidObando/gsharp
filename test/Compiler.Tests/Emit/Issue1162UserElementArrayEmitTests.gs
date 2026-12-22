@@ -186,9 +186,9 @@ Console.WriteLine(F2(xs))`
         // all — and is wholly orthogonal to the issue #1162 binding fix. The JIT
         // accepts the IL (the runtime assertions below prove correct execution), so
         // these value-struct cases verify with `InitOnly` treated as non-fatal.
-        private let InitOnlyStructLiteral[]string = []string{"InitOnly"}
+        private let InitOnlyStructLiteral []string = []string{"InitOnly"}
 
-        private func CompileAndRun(source string, ignoredIlErrorCodes[]?string = nil) string {
+        private func CompileAndRun(source string, ignoredIlErrorCodes []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1162_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

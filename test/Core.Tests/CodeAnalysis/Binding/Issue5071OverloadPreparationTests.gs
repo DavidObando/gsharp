@@ -96,7 +96,7 @@ class Issue5071OverloadPreparationTests {
             this.failFirst = failFirst
         }
 
-        override func GetParameters()[]ParameterInfo {
+        override func GetParameters() []ParameterInfo {
             Reads++
             if failFirst && Reads == 1 {
                 throw FileNotFoundException("retryable candidate signature")
@@ -116,9 +116,9 @@ class Issue5071OverloadPreparationTests {
 
         override func GetMethodImplementationFlags() MethodImplAttributes -> method.GetMethodImplementationFlags()
 
-        override func GetCustomAttributes(inherit bool)[]object -> method.GetCustomAttributes(inherit)
+        override func GetCustomAttributes(inherit bool) []object -> method.GetCustomAttributes(inherit)
 
-        override func GetCustomAttributes(attributeType Type, inherit bool)[]object -> method.GetCustomAttributes(
+        override func GetCustomAttributes(attributeType Type, inherit bool) []object -> method.GetCustomAttributes(
             attributeType,
             inherit
         )
@@ -129,7 +129,7 @@ class Issue5071OverloadPreparationTests {
             obj object?,
             invokeAttr BindingFlags,
             binder System.Reflection.Binder?,
-            parameters[]?object?,
+            parameters []?object?,
             culture CultureInfo?
         ) object? -> method.Invoke(obj, invokeAttr, binder, parameters, culture)
     }

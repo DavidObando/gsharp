@@ -179,9 +179,8 @@ partial class CSharpToGSharpTranslator {
                 case recursive is RecursivePatternSyntax: recursive.Designation
                 default: default(VariableDesignationSyntax?)
             }
-            if designation is SingleVariableDesignationSyntax single && this.context.GetDeclaredSymbol(
-                single
-            ) is ILocalSymbol local &&
+            if designation is SingleVariableDesignationSyntax single &&
+                this.context.GetDeclaredSymbol(single) is ILocalSymbol local &&
                 designator == this.EmittedName(local, local.Name) {
                 this.RecordEmittedLocalNullability(local, mapped, nil, nil)
             }
@@ -267,12 +266,12 @@ partial class CSharpToGSharpTranslator {
             Name: {Identifier: {Text: "Expression" or "WhenNotNull"}}
         } member &&
             this.context.GetRawCSharpExpressionType(
-            member.Expression,
-            RawRoslynTypeReason.InteropMetadata
-        ) is INamedTypeSymbol conditionalAccessType &&
+                member.Expression,
+                RawRoslynTypeReason.InteropMetadata
+            ) is INamedTypeSymbol conditionalAccessType &&
             RoslynTypeMetadataName(
-            conditionalAccessType
-        ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax"
+                conditionalAccessType
+            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax"
 
         /// Rewrites a member name accessed on a Roslyn API type (enum members
         /// and instance members). Identity for unmapped members — the
@@ -282,9 +281,8 @@ partial class CSharpToGSharpTranslator {
             let symbol ISymbol? = this.context.GetSymbolInfo(member).Symbol
             let containingType INamedTypeSymbol? = symbol?.ContainingType
             let containingName string? = RoslynTypeMetadataName(containingType)
-            if containingName == nil || !RoslynAnalyzerApiMap.IsRoslynNamespace(
-                containingType!!.ContainingNamespace?.ToDisplayString()
-            ) {
+            if containingName == nil ||
+                !RoslynAnalyzerApiMap.IsRoslynNamespace(containingType!!.ContainingNamespace?.ToDisplayString()) {
                 return memberName
             }
             if symbol is IFieldSymbol field &&
@@ -320,17 +318,17 @@ partial class CSharpToGSharpTranslator {
             result = nil
             if member.Name.Identifier.Text == "Value" &&
                 (
-                this.context.GetSymbolInfo(member).Symbol is IPropertySymbol and
-                    {Name: "Value", ContainingType: {Name: "EqualsValueClauseSyntax"}}
-            ) {
+                    this.context.GetSymbolInfo(member).Symbol is IPropertySymbol and
+                        {Name: "Value", ContainingType: {Name: "EqualsValueClauseSyntax"}}
+                ) {
                 result = this.TranslateExpression(member.Expression)
                 return true
             }
             if member.Name.Identifier.Text == "Pattern" &&
                 (
-                this.context.GetSymbolInfo(member).Symbol is IPropertySymbol and
-                    {Name: "Pattern", ContainingType: {Name: "CasePatternSwitchLabelSyntax"}}
-            ) {
+                    this.context.GetSymbolInfo(member).Symbol is IPropertySymbol and
+                        {Name: "Pattern", ContainingType: {Name: "CasePatternSwitchLabelSyntax"}}
+                ) {
                 result = NonNullAssertionExpression(
                     MemberAccessExpression(this.TranslateExpression(member.Expression), "Value", isArrow: false)
                 )
@@ -340,23 +338,23 @@ partial class CSharpToGSharpTranslator {
                 member.Expression is IdentifierNameSyntax designationName &&
                 this.context.GetSymbolInfo(designationName).Symbol is ILocalSymbol designationLocal &&
                 (
-                designationLocal
-                    .DeclaringSyntaxReferences
-                    .FirstOrDefault()
-                    ?.GetSyntax() is SingleVariableDesignationSyntax and
-                    {
-                    Parent: {
-                        Parent: IsPatternExpressionSyntax and
-                            {
-                            Expression: ConditionalAccessExpressionSyntax and
-                                {
-                                Expression: MemberAccessExpressionSyntax and
-                                    {Name: {Identifier: {Text: "ExpressionColon"}}}
+                    designationLocal
+                        .DeclaringSyntaxReferences
+                        .FirstOrDefault()
+                        ?.GetSyntax() is SingleVariableDesignationSyntax and
+                        {
+                            Parent: {
+                                Parent: IsPatternExpressionSyntax and
+                                    {
+                                        Expression: ConditionalAccessExpressionSyntax and
+                                            {
+                                                Expression: MemberAccessExpressionSyntax and
+                                                    {Name: {Identifier: {Text: "ExpressionColon"}}}
+                                            }
+                                    }
                             }
                         }
-                    }
-                }
-            ) {
+                ) {
                 result = this.TranslateExpression(member.Expression)
                 return true
             }
@@ -366,8 +364,8 @@ partial class CSharpToGSharpTranslator {
             if member.Name.Identifier.Text == "OperatorKind" &&
                 this.context.GetSymbolInfo(member).Symbol is IPropertySymbol{Name: "OperatorKind"} operatorKind &&
                 RoslynTypeMetadataName(
-                operatorKind.ContainingType
-            ) == "Microsoft.CodeAnalysis.Operations.IBinaryOperation" {
+                    operatorKind.ContainingType
+                ) == "Microsoft.CodeAnalysis.Operations.IBinaryOperation" {
                 // IBinaryOperation.OperatorKind ->
                 // BoundBinaryOperationExpression.BinaryOperatorKind. NOT
                 // `.Op.Kind` (issue #3920): `Op` exists only on
@@ -385,8 +383,8 @@ partial class CSharpToGSharpTranslator {
             if member.Name.Identifier.Text == "Value" &&
                 this.context.GetSymbolInfo(member).Symbol is IPropertySymbol{Name: "Value"} argumentValue &&
                 RoslynTypeMetadataName(
-                argumentValue.ContainingType
-            ) == "Microsoft.CodeAnalysis.Operations.IArgumentOperation" {
+                    argumentValue.ContainingType
+                ) == "Microsoft.CodeAnalysis.Operations.IArgumentOperation" {
                 // IArgumentOperation.Value drops: G# call arguments are the
                 // bound expressions directly.
                 result = this.TranslateExpression(member.Expression)
@@ -395,11 +393,11 @@ partial class CSharpToGSharpTranslator {
             if member.Name.Identifier.Text == "Value" &&
                 this.context.GetSymbolInfo(member).Symbol is IPropertySymbol{Name: "Value"} initializerValue &&
                 (
-                RoslynTypeMetadataName(
-                    initializerValue.ContainingType
-                ) is "Microsoft.CodeAnalysis.Operations.IVariableInitializerOperation" or
-                    "Microsoft.CodeAnalysis.Operations.ISymbolInitializerOperation"
-            ) {
+                    RoslynTypeMetadataName(
+                        initializerValue.ContainingType
+                    ) is "Microsoft.CodeAnalysis.Operations.IVariableInitializerOperation" or
+                        "Microsoft.CodeAnalysis.Operations.ISymbolInitializerOperation"
+                ) {
                 // Issue #4436: IVariableInitializerOperation.Value drops — a G#
                 // declaration's Initializer is the bound expression directly.
                 result = this.TranslateExpression(member.Expression)
@@ -408,12 +406,12 @@ partial class CSharpToGSharpTranslator {
             if member.Name.Identifier.Text == "ArgumentList" &&
                 (member.Parent is MemberAccessExpressionSyntax and {Name: {Identifier: {Text: "Arguments"}}}) &&
                 this
-                .context
-                .GetSymbolInfo(member)
-                .Symbol is IPropertySymbol{Name: "ArgumentList"} argumentListProperty &&
+                    .context
+                    .GetSymbolInfo(member)
+                    .Symbol is IPropertySymbol{Name: "ArgumentList"} argumentListProperty &&
                 RoslynTypeMetadataName(
-                argumentListProperty.ContainingType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" {
+                    argumentListProperty.ContainingType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" {
                 // InvocationExpressionSyntax.ArgumentList.Arguments drops the
                 // wrapper: G#'s CallExpressionSyntax exposes Arguments
                 // directly, with no ArgumentListSyntax wrapper. Restricted to
@@ -431,12 +429,12 @@ partial class CSharpToGSharpTranslator {
             if member.Name.Identifier.Text == "ParameterList" &&
                 (member.Parent is MemberAccessExpressionSyntax and {Name: {Identifier: {Text: "Parameters"}}}) &&
                 this
-                .context
-                .GetSymbolInfo(member)
-                .Symbol is IPropertySymbol{Name: "ParameterList"} parameterListProperty &&
+                    .context
+                    .GetSymbolInfo(member)
+                    .Symbol is IPropertySymbol{Name: "ParameterList"} parameterListProperty &&
                 RoslynTypeMetadataName(
-                parameterListProperty.ContainingType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax" {
+                    parameterListProperty.ContainingType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax" {
                 // MethodDeclarationSyntax.ParameterList.Parameters drops the
                 // wrapper: G#'s FunctionDeclarationSyntax exposes Parameters
                 // directly, with no ParameterListSyntax wrapper. Restricted to
@@ -455,24 +453,25 @@ partial class CSharpToGSharpTranslator {
             }
             if member.Name.Identifier.Text == "Expression" &&
                 this
-                .context
-                .GetSymbolInfo(member)
-                .Symbol is IPropertySymbol{Name: "Expression"} argumentExpressionProperty &&
+                    .context
+                    .GetSymbolInfo(member)
+                    .Symbol is IPropertySymbol{Name: "Expression"} argumentExpressionProperty &&
                 RoslynTypeMetadataName(
-                argumentExpressionProperty.ContainingType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax" {
+                    argumentExpressionProperty.ContainingType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax" {
                 // ArgumentSyntax.Expression drops: G# call arguments are the
                 // bound expressions directly, with no ArgumentSyntax wrapper.
                 result = this.TranslateExpression(member.Expression)
                 return true
             }
-            if member.Name.Identifier.Text == "Expression" && this.context.GetRawCSharpExpressionType(
-                member.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is INamedTypeSymbol conditionalAccessReceiverType &&
+            if member.Name.Identifier.Text == "Expression" &&
+                this.context.GetRawCSharpExpressionType(
+                    member.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol conditionalAccessReceiverType &&
                 RoslynTypeMetadataName(
-                conditionalAccessReceiverType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    conditionalAccessReceiverType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 // Issue #4173, I3: <x>.Expression where x is CAE-typed -> the
                 // hop's own receiver slot. Same value as Roslyn's receiverless
                 // Expression at every hop, but only extent- and lifted-type-
@@ -495,24 +494,21 @@ partial class CSharpToGSharpTranslator {
                 )
                 return true
             }
-            if member.Name.Identifier.Text == "Span" && this.TryTranslateAnalyzerNullConditionalSpanRead(
-                member.Expression,
-                asLocation: false,
-                out result
-            ) {
+            if member.Name.Identifier.Text == "Span" &&
+                this.TryTranslateAnalyzerNullConditionalSpanRead(member.Expression, asLocation: false, out result) {
                 return true
             }
             if member.Name.Identifier.Text == "Arguments" &&
                 member.Expression is MemberAccessExpressionSyntax{
-                Name: {Identifier: {Text: "ArgumentList"}}
-            } elementBindingArgListAccess &&
+                    Name: {Identifier: {Text: "ArgumentList"}}
+                } elementBindingArgListAccess &&
                 this
-                .context
-                .GetSymbolInfo(elementBindingArgListAccess)
-                .Symbol is IPropertySymbol{Name: "ArgumentList"} elementBindingArgListProperty &&
+                    .context
+                    .GetSymbolInfo(elementBindingArgListAccess)
+                    .Symbol is IPropertySymbol{Name: "ArgumentList"} elementBindingArgListProperty &&
                 RoslynTypeMetadataName(
-                elementBindingArgListProperty.ContainingType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ElementBindingExpressionSyntax" {
+                    elementBindingArgListProperty.ContainingType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ElementBindingExpressionSyntax" {
                 // Issue #4173, I6: ElementBindingExpressionSyntax.ArgumentList.Arguments
                 // drops the wrapper: G#'s IndexExpressionSyntax exposes Indices
                 // directly, with no BracketedArgumentListSyntax wrapper.
@@ -528,10 +524,10 @@ partial class CSharpToGSharpTranslator {
             }
             if this.context.GetSymbolInfo(member).Symbol is not IPropertySymbol{Name: "Identifier"} property ||
                 RoslynTypeMetadataName(property.ContainingType) is not(
-                "Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax" or
-                    "Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax" or
-                    "Microsoft.CodeAnalysis.CSharp.Syntax.NameSyntax"
-            ) {
+                    "Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax" or
+                        "Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax" or
+                        "Microsoft.CodeAnalysis.CSharp.Syntax.NameSyntax"
+                ) {
                 return false
             }
             let tokenAccessor = if member.Expression is MemberAccessExpressionSyntax{
@@ -539,10 +535,10 @@ partial class CSharpToGSharpTranslator {
             } nameAccess &&
                 this.context.GetSymbolInfo(nameAccess).Symbol is IPropertySymbol{Name: "Name"} nameProperty &&
                 (
-                RoslynTypeMetadataName(nameProperty.ContainingType) is
-                "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" or
-                    "Microsoft.CodeAnalysis.CSharp.Syntax.MemberBindingExpressionSyntax"
-            ) {
+                    RoslynTypeMetadataName(nameProperty.ContainingType) is
+                    "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" or
+                        "Microsoft.CodeAnalysis.CSharp.Syntax.MemberBindingExpressionSyntax"
+                ) {
                 "GetFirstToken"
             } else {
                 "GetLastToken"
@@ -570,18 +566,19 @@ partial class CSharpToGSharpTranslator {
                 conditional.Expression is MemberAccessExpressionSyntax expressionColon &&
                 expressionColon.Name.Identifier.Text == "ExpressionColon" &&
                 (
-                conditional.WhenNotNull is MemberBindingExpressionSyntax and {Name: {Identifier: {Text: "Expression"}}}
-            ) &&
+                    conditional.WhenNotNull is MemberBindingExpressionSyntax and
+                        {Name: {Identifier: {Text: "Expression"}}}
+                ) &&
                 expressionColon.Expression is ExpressionSyntax propertyFieldSource &&
                 this.context.GetRawCSharpExpressionType(
-                propertyFieldSource,
-                RawRoslynTypeReason.InteropMetadata
-            ) is INamedTypeSymbol propertyFieldType &&
+                    propertyFieldSource,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol propertyFieldType &&
                 RoslynTypeMetadataName(propertyFieldType) == "Microsoft.CodeAnalysis.CSharp.Syntax.SubpatternSyntax" &&
                 isPattern.Pattern is DeclarationPatternSyntax{
-                Type: IdentifierNameSyntax{Identifier: {Text: "IdentifierNameSyntax"}},
-                Designation: SingleVariableDesignationSyntax{Identifier: {Text: {} designation}}
-            } {
+                    Type: IdentifierNameSyntax{Identifier: {Text: "IdentifierNameSyntax"}},
+                    Designation: SingleVariableDesignationSyntax{Identifier: {Text: {} designation}}
+                } {
                 this.context.Report(
                     TranslationDiagnostic(
                         "analyzer-api",
@@ -601,34 +598,34 @@ partial class CSharpToGSharpTranslator {
                 Name: {Identifier: {Text: "Expression"}}
             } expressionAccess ||
                 this
-                .context
-                .GetSymbolInfo(expressionAccess)
-                .Symbol is not IPropertySymbol{Name: "Expression"} expressionProperty ||
+                    .context
+                    .GetSymbolInfo(expressionAccess)
+                    .Symbol is not IPropertySymbol{Name: "Expression"} expressionProperty ||
                 RoslynTypeMetadataName(
-                expressionProperty.ContainingType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" ||
+                    expressionProperty.ContainingType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" ||
                 !(
-                isPattern.Pattern is RecursivePatternSyntax{
-                    Designation: nil,
-                    PositionalPatternClause: nil,
-                    PropertyPatternClause: {Subpatterns: [SubpatternSyntax subpattern]}
-                } recursivePattern
-            ) ||
+                    isPattern.Pattern is RecursivePatternSyntax{
+                        Designation: nil,
+                        PositionalPatternClause: nil,
+                        PropertyPatternClause: {Subpatterns: [SubpatternSyntax subpattern]}
+                    } recursivePattern
+                ) ||
                 subpattern
-                .ExpressionColon
-                ?.Expression is not(IdentifierNameSyntax and {Identifier: {Text: "Expression"}}) ||
+                    .ExpressionColon
+                    ?.Expression is not(IdentifierNameSyntax and {Identifier: {Text: "Expression"}}) ||
                 BaseSubpatternTypeSyntax(subpattern.Pattern) is not{} baseTypeSyntax ||
                 this.context.GetRawCSharpExpressionType(
-                recursivePattern.Type,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol recursiveType ||
+                    recursivePattern.Type,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol recursiveType ||
                 RoslynTypeMetadataName(
-                recursiveType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" ||
+                    recursiveType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" ||
                 this.context.GetRawCSharpExpressionType(
-                baseTypeSyntax,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol baseType ||
+                    baseTypeSyntax,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol baseType ||
                 RoslynTypeMetadataName(baseType) != "Microsoft.CodeAnalysis.CSharp.Syntax.BaseExpressionSyntax" {
                 return false
             }
@@ -678,13 +675,14 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
-            if typeSyntax == nil || this.context.GetRawCSharpExpressionType(
-                typeSyntax,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol typeSymbol ||
+            if typeSyntax == nil ||
+                this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol typeSymbol ||
                 RoslynTypeMetadataName(
-                typeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    typeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 return false
             }
             if this.IsConditionalAccessReceiverOrTailRead(scrutinee) {
@@ -728,13 +726,14 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
-            if typeSyntax == nil || this.context.GetRawCSharpExpressionType(
-                typeSyntax,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol typeSymbol ||
+            if typeSyntax == nil ||
+                this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol typeSymbol ||
                 RoslynTypeMetadataName(
-                typeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" {
+                    typeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax" {
                 return false
             }
             const ShapeNote = "'is MemberAccessExpressionSyntax' translated to 'is AccessorExpressionSyntax { IsNullConditional: false }': " +
@@ -784,18 +783,19 @@ partial class CSharpToGSharpTranslator {
             result = nil
             if scrutinee is not MemberAccessExpressionSyntax{Name: {Identifier: {Text: "WhenNotNull"}}} access ||
                 this.context.GetRawCSharpExpressionType(
-                access.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol conditionalAccessType ||
+                    access.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol conditionalAccessType ||
                 RoslynTypeMetadataName(
-                conditionalAccessType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    conditionalAccessType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 return false
             }
-            if typeSyntax == nil || this.context.GetRawCSharpExpressionType(
-                typeSyntax,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol patternType {
+            if typeSyntax == nil ||
+                this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol patternType {
                 return false
             }
             let translatedHop GExpression? = this.TranslateExpression(access.Expression)
@@ -877,18 +877,19 @@ partial class CSharpToGSharpTranslator {
             result = nil
             if scrutinee is not MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Expression"}}} access ||
                 this.context.GetRawCSharpExpressionType(
-                access.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol conditionalAccessType ||
+                    access.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol conditionalAccessType ||
                 RoslynTypeMetadataName(
-                conditionalAccessType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    conditionalAccessType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 return false
             }
-            if typeSyntax == nil || this.context.GetRawCSharpExpressionType(
-                typeSyntax,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol patternType {
+            if typeSyntax == nil ||
+                this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol patternType {
                 return false
             }
             let translatedHop GExpression? = this.TranslateExpression(access.Expression)
@@ -1015,35 +1016,35 @@ partial class CSharpToGSharpTranslator {
             result = nil
             return this.InAnalyzerApiMode &&
                 (
-                this.TryTranslateAnalyzerNullConditionalWhenNotNullTest(
-                    scrutinee,
-                    typeSyntax,
-                    designation,
-                    site,
-                    out result
-                ) ||
-                    this.TryTranslateAnalyzerNullConditionalExpressionTest(
-                    scrutinee,
-                    typeSyntax,
-                    designation,
-                    site,
-                    out result
-                ) ||
-                    this.TryTranslateAnalyzerConditionalAccessTypeTest(
-                    scrutinee,
-                    typeSyntax,
-                    designation,
-                    site,
-                    out result
-                ) ||
-                    this.TryTranslateAnalyzerOrdinaryMemberAccessTypeTest(
-                    scrutinee,
-                    typeSyntax,
-                    designation,
-                    site,
-                    out result
+                    this.TryTranslateAnalyzerNullConditionalWhenNotNullTest(
+                        scrutinee,
+                        typeSyntax,
+                        designation,
+                        site,
+                        out result
+                    ) ||
+                        this.TryTranslateAnalyzerNullConditionalExpressionTest(
+                            scrutinee,
+                            typeSyntax,
+                            designation,
+                            site,
+                            out result
+                        ) ||
+                        this.TryTranslateAnalyzerConditionalAccessTypeTest(
+                            scrutinee,
+                            typeSyntax,
+                            designation,
+                            site,
+                            out result
+                        ) ||
+                        this.TryTranslateAnalyzerOrdinaryMemberAccessTypeTest(
+                            scrutinee,
+                            typeSyntax,
+                            designation,
+                            site,
+                            out result
+                        )
                 )
-            )
         }
 
         /// Rewrites the C# switch-label walk idiom
@@ -1072,46 +1073,46 @@ partial class CSharpToGSharpTranslator {
             if this.context.GetSymbolInfo(invocation).Symbol is not IMethodSymbol{Name: "OfType"} ofTypeMethod ||
                 ofTypeMethod.TypeArguments.Length != 1 ||
                 RoslynTypeMetadataName(
-                ofTypeMethod.TypeArguments[0] as INamedTypeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.CasePatternSwitchLabelSyntax" ||
+                    ofTypeMethod.TypeArguments[0] as INamedTypeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.CasePatternSwitchLabelSyntax" ||
                 !(
-                invocation.Expression is MemberAccessExpressionSyntax{
-                    Expression: InvocationExpressionSyntax selectManyInvocation
-                }
-            ) ||
+                    invocation.Expression is MemberAccessExpressionSyntax{
+                        Expression: InvocationExpressionSyntax selectManyInvocation
+                    }
+                ) ||
                 this
-                .context
-                .GetSymbolInfo(selectManyInvocation)
-                .Symbol is not(IMethodSymbol and {Name: "SelectMany"}) ||
+                    .context
+                    .GetSymbolInfo(selectManyInvocation)
+                    .Symbol is not(IMethodSymbol and {Name: "SelectMany"}) ||
                 !(
-                selectManyInvocation.Expression is MemberAccessExpressionSyntax{
-                    Name: {Identifier: {Text: "SelectMany"}},
-                    Expression: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Sections"}}} sectionsAccess
-                }
-            ) ||
+                    selectManyInvocation.Expression is MemberAccessExpressionSyntax{
+                        Name: {Identifier: {Text: "SelectMany"}},
+                        Expression: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Sections"}}} sectionsAccess
+                    }
+                ) ||
                 this
-                .context
-                .GetSymbolInfo(sectionsAccess)
-                .Symbol is not IPropertySymbol{Name: "Sections"} sectionsProperty ||
+                    .context
+                    .GetSymbolInfo(sectionsAccess)
+                    .Symbol is not IPropertySymbol{Name: "Sections"} sectionsProperty ||
                 RoslynTypeMetadataName(
-                sectionsProperty.ContainingType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax" ||
+                    sectionsProperty.ContainingType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax" ||
                 selectManyInvocation.ArgumentList.Arguments.Count != 1 ||
                 !(
-                selectManyInvocation
-                    .ArgumentList
-                    .Arguments[0]
-                    .Expression is SimpleLambdaExpressionSyntax{
-                    Parameter: {Identifier: {Text: {} sectionParameterName}},
-                    ExpressionBody: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Labels"}}} labelsAccess
-                }
-            ) ||
+                    selectManyInvocation
+                        .ArgumentList
+                        .Arguments[0]
+                        .Expression is SimpleLambdaExpressionSyntax{
+                        Parameter: {Identifier: {Text: {} sectionParameterName}},
+                        ExpressionBody: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Labels"}}} labelsAccess
+                    }
+                ) ||
                 !(labelsAccess.Expression is IdentifierNameSyntax{Identifier: {Text: {} labelsReceiverName}}) ||
                 labelsReceiverName != sectionParameterName ||
                 this.context.GetSymbolInfo(labelsAccess).Symbol is not IPropertySymbol{Name: "Labels"} labelsProperty ||
                 RoslynTypeMetadataName(
-                labelsProperty.ContainingType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax" {
+                    labelsProperty.ContainingType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax" {
                 return false
             }
             this.context.Report(
@@ -1165,17 +1166,17 @@ partial class CSharpToGSharpTranslator {
                 .GetSymbolInfo(invocation)
                 .Symbol is not IMethodSymbol{Name: "OfType", TypeArguments: {Length: 1}} method ||
                 RoslynTypeMetadataName(
-                method.TypeArguments[0] as INamedTypeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SingleVariableDesignationSyntax" ||
+                    method.TypeArguments[0] as INamedTypeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.SingleVariableDesignationSyntax" ||
                 !(
-                invocation.Expression is MemberAccessExpressionSyntax{
-                    Expression: InvocationExpressionSyntax descendants
-                }
-            ) ||
+                    invocation.Expression is MemberAccessExpressionSyntax{
+                        Expression: InvocationExpressionSyntax descendants
+                    }
+                ) ||
                 this
-                .context
-                .GetSymbolInfo(descendants)
-                .Symbol is not(IMethodSymbol and {Name: "DescendantNodesAndSelf"}) {
+                    .context
+                    .GetSymbolInfo(descendants)
+                    .Symbol is not(IMethodSymbol and {Name: "DescendantNodesAndSelf"}) {
                 return false
             }
             this.context.Report(
@@ -1218,36 +1219,36 @@ partial class CSharpToGSharpTranslator {
                 RoslynTypeMetadataName(getMembers.ContainingType) != "Microsoft.CodeAnalysis.INamespaceOrTypeSymbol" ||
                 !(invocation.Expression is MemberAccessExpressionSyntax{Expression: ExpressionSyntax receiver}) ||
                 invocation.Parent is not MemberAccessExpressionSyntax{
-                Name: GenericNameSyntax{Identifier: {Text: "OfType"}}
-            } ofTypeAccess ||
+                    Name: GenericNameSyntax{Identifier: {Text: "OfType"}}
+                } ofTypeAccess ||
                 ofTypeAccess.Parent is not InvocationExpressionSyntax ofTypeInvocation ||
                 this
-                .context
-                .GetSymbolInfo(ofTypeInvocation)
-                .Symbol is not IMethodSymbol{Name: "OfType", TypeArguments: {Length: 1}} ofType ||
+                    .context
+                    .GetSymbolInfo(ofTypeInvocation)
+                    .Symbol is not IMethodSymbol{Name: "OfType", TypeArguments: {Length: 1}} ofType ||
                 RoslynTypeMetadataName(
-                ofType.TypeArguments[0] as INamedTypeSymbol
-            ) != "Microsoft.CodeAnalysis.IMethodSymbol" ||
+                    ofType.TypeArguments[0] as INamedTypeSymbol
+                ) != "Microsoft.CodeAnalysis.IMethodSymbol" ||
                 ofTypeInvocation.Parent is not(
-                MemberAccessExpressionSyntax and {Name: {Identifier: {Text: "Where"}}}
-            ) ||
+                    MemberAccessExpressionSyntax and {Name: {Identifier: {Text: "Where"}}}
+                ) ||
                 ofTypeInvocation.Parent!!.Parent is not InvocationExpressionSyntax whereInvocation ||
                 !whereInvocation
-                .ArgumentList
-                .Arguments
-                .Any(
-                (argument ArgumentSyntax) -> argument
-                    .Expression
-                    .DescendantNodesAndSelf()
-                    .OfType[MemberAccessExpressionSyntax]()
+                    .ArgumentList
+                    .Arguments
                     .Any(
-                    (access MemberAccessExpressionSyntax) -> access.Name.Identifier.Text == "MethodKind" &&
-                        (
-                        this.context.GetSymbolInfo(access).Symbol is IPropertySymbol and
-                            {ContainingType: {Name: "IMethodSymbol"}}
-                    )
-                )
-            ) {
+                        (argument ArgumentSyntax) -> argument
+                            .Expression
+                            .DescendantNodesAndSelf()
+                            .OfType[MemberAccessExpressionSyntax]()
+                            .Any(
+                                (access MemberAccessExpressionSyntax) -> access.Name.Identifier.Text == "MethodKind" &&
+                                    (
+                                        this.context.GetSymbolInfo(access).Symbol is IPropertySymbol and
+                                            {ContainingType: {Name: "IMethodSymbol"}}
+                                    )
+                            )
+                    ) {
                 return false
             }
             this.context.Report(
@@ -1293,20 +1294,20 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.InteropMetadata
             ) is INamedTypeSymbol directHopType &&
                 RoslynTypeMetadataName(
-                directHopType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    directHopType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 translatedHop = this.TranslateExpression(target)
                 spanMethodName = "HopSpan"
             } else if target is MemberAccessExpressionSyntax{
                 Name: {Identifier: {Text: "Expression"}}
             } expressionAccess &&
                 this.context.GetRawCSharpExpressionType(
-                expressionAccess.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is INamedTypeSymbol receiverHopType &&
+                    expressionAccess.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol receiverHopType &&
                 RoslynTypeMetadataName(
-                receiverHopType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
+                    receiverHopType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" {
                 translatedHop = this.TranslateExpression(expressionAccess.Expression)
                 spanMethodName = "ReceiverSpan"
             } else {
@@ -1355,11 +1356,11 @@ partial class CSharpToGSharpTranslator {
                 .GetSymbolInfo(invocation)
                 .Symbol is not IMethodSymbol{Name: "OfType", TypeArguments: {Length: 1}} method ||
                 RoslynTypeMetadataName(
-                method.TypeArguments[0] as INamedTypeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" ||
+                    method.TypeArguments[0] as INamedTypeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" ||
                 !(
-                invocation.Expression is MemberAccessExpressionSyntax{Expression: ExpressionSyntax sequenceReceiver}
-            ) {
+                    invocation.Expression is MemberAccessExpressionSyntax{Expression: ExpressionSyntax sequenceReceiver}
+                ) {
                 return false
             }
             const ShapeNote = "'OfType<ConditionalAccessExpressionSyntax>()' translated to " +
@@ -1399,8 +1400,8 @@ partial class CSharpToGSharpTranslator {
                 .GetSymbolInfo(invocation)
                 .Symbol is not IMethodSymbol{Name: "FirstAncestorOrSelf", TypeArguments: {Length: 1}} method ||
                 RoslynTypeMetadataName(
-                method.TypeArguments[0] as INamedTypeSymbol
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" ||
+                    method.TypeArguments[0] as INamedTypeSymbol
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalAccessExpressionSyntax" ||
                 !(invocation.Expression is MemberAccessExpressionSyntax{Expression: ExpressionSyntax nodeReceiver}) {
                 return false
             }
@@ -1450,9 +1451,9 @@ partial class CSharpToGSharpTranslator {
                 typeAccess.Name.Identifier.Text == "Type" &&
                 typeAccess.Expression is ExpressionSyntax creation &&
                 (
-                this.context.GetSymbolInfo(typeAccess).Symbol is IPropertySymbol and
-                    {Name: "Type", ContainingType: {Name: "ObjectCreationExpressionSyntax"}}
-            ) {
+                    this.context.GetSymbolInfo(typeAccess).Symbol is IPropertySymbol and
+                        {Name: "Type", ContainingType: {Name: "ObjectCreationExpressionSyntax"}}
+                ) {
                 result = MemberAccessExpression(
                     MemberAccessExpression(this.TranslateExpression(creation), "Identifier", isArrow: false),
                     "Text",
@@ -1508,26 +1509,26 @@ partial class CSharpToGSharpTranslator {
                 invocation.ArgumentList.Arguments.Count == 1 &&
                 invocation.Expression is MemberAccessExpressionSyntax anyReceiver &&
                 anyReceiver.Expression is MemberAccessExpressionSyntax{
-                Name: {Identifier: {Text: "Modifiers"}}
-            } modifiersReceiver &&
+                    Name: {Identifier: {Text: "Modifiers"}}
+                } modifiersReceiver &&
                 this
-                .context
-                .GetSymbolInfo(modifiersReceiver)
-                .Symbol is IPropertySymbol{Name: "Modifiers"} modifiersProperty &&
+                    .context
+                    .GetSymbolInfo(modifiersReceiver)
+                    .Symbol is IPropertySymbol{Name: "Modifiers"} modifiersProperty &&
                 RoslynAnalyzerApiMap.IsRoslynNamespace(
-                modifiersProperty.ContainingType?.ContainingNamespace?.ToDisplayString()
-            ) &&
+                    modifiersProperty.ContainingType?.ContainingNamespace?.ToDisplayString()
+                ) &&
                 invocation
-                .ArgumentList
-                .Arguments[0]
-                .Expression is MemberAccessExpressionSyntax overrideKeywordArgument &&
+                    .ArgumentList
+                    .Arguments[0]
+                    .Expression is MemberAccessExpressionSyntax overrideKeywordArgument &&
                 this
-                .context
-                .GetSymbolInfo(overrideKeywordArgument)
-                .Symbol is IFieldSymbol{Name: "OverrideKeyword"} overrideKeywordField &&
+                    .context
+                    .GetSymbolInfo(overrideKeywordArgument)
+                    .Symbol is IFieldSymbol{Name: "OverrideKeyword"} overrideKeywordField &&
                 RoslynTypeMetadataName(
-                overrideKeywordField.ContainingType
-            ) == "Microsoft.CodeAnalysis.CSharp.SyntaxKind" {
+                    overrideKeywordField.ContainingType
+                ) == "Microsoft.CodeAnalysis.CSharp.SyntaxKind" {
                 // declaration.Modifiers.Any(SyntaxKind.OverrideKeyword) -> G#'s
                 // FunctionDeclarationSyntax.IsOverride: there is no modifier
                 // token list, only discrete typed modifier properties.
@@ -1549,17 +1550,17 @@ partial class CSharpToGSharpTranslator {
             if method.Name == "ToDisplayString" &&
                 invocation.ArgumentList.Arguments.Count == 0 &&
                 (
-                RoslynTypeMetadataName(method.ContainingType) is "Microsoft.CodeAnalysis.INamespaceSymbol" or
-                    "Microsoft.CodeAnalysis.ISymbol"
-            ) &&
+                    RoslynTypeMetadataName(method.ContainingType) is "Microsoft.CodeAnalysis.INamespaceSymbol" or
+                        "Microsoft.CodeAnalysis.ISymbol"
+                ) &&
                 this.context.GetRawCSharpExpressionType(
-                if invocation.Expression is MemberAccessExpressionSyntax r {
-                    r.Expression
-                } else {
-                    invocation.Expression
-                },
-                RawRoslynTypeReason.InteropMetadata
-            ) is INamedTypeSymbol receiverType &&
+                    if invocation.Expression is MemberAccessExpressionSyntax r {
+                        r.Expression
+                    } else {
+                        invocation.Expression
+                    },
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol receiverType &&
                 RoslynTypeMetadataName(receiverType) == "Microsoft.CodeAnalysis.INamespaceSymbol" &&
                 invocation.Expression is MemberAccessExpressionSyntax displayReceiver {
                 // INamespaceSymbol.ToDisplayString() drops: G#'s
@@ -1811,19 +1812,19 @@ partial class CSharpToGSharpTranslator {
             }
             let isInvariantHandler = handler is LambdaExpression ||
                 (
-                handlerSymbol is IMethodSymbol method &&
-                    (
-                    unparenthesizedHandler is SimpleNameSyntax ||
+                    handlerSymbol is IMethodSymbol method &&
                         (
-                        unparenthesizedHandler is MemberAccessExpressionSyntax memberAccess &&
-                            (
-                            method.IsStatic ||
-                                Unparenthesize(memberAccess.Expression) is ThisExpressionSyntax or
-                                BaseExpressionSyntax
+                            unparenthesizedHandler is SimpleNameSyntax ||
+                                (
+                                    unparenthesizedHandler is MemberAccessExpressionSyntax memberAccess &&
+                                        (
+                                            method.IsStatic ||
+                                                Unparenthesize(memberAccess.Expression) is ThisExpressionSyntax or
+                                                BaseExpressionSyntax
+                                        )
+                                )
                         )
-                    )
                 )
-            )
             var callable GExpression = handler
             var capturedName string? = nil
             if !isInvariantHandler {
@@ -1898,7 +1899,7 @@ partial class CSharpToGSharpTranslator {
                     handlerArgument = argument
                 }
             }
-            let NamesKind = func (kindMemberName string) bool {
+            let NamesKind = func(kindMemberName string) bool {
                 return kindArguments.Any(
                     (argument ArgumentSyntax) -> argument.Expression is MemberAccessExpressionSyntax kindAccess &&
                         this.context.GetSymbolInfo(kindAccess).Symbol is IFieldSymbol kindField &&
@@ -1981,19 +1982,19 @@ partial class CSharpToGSharpTranslator {
             let handlerSymbol = this.context.GetSymbolInfo(handlerSyntax).Symbol
             let isInvariantHandler = handler is LambdaExpression ||
                 (
-                handlerSymbol is IMethodSymbol method &&
-                    (
-                    handlerSyntax is SimpleNameSyntax ||
+                    handlerSymbol is IMethodSymbol method &&
                         (
-                        handlerSyntax is MemberAccessExpressionSyntax member &&
-                            (
-                            method.IsStatic ||
-                                Unparenthesize(member.Expression) is ThisExpressionSyntax or
-                                BaseExpressionSyntax
+                            handlerSyntax is SimpleNameSyntax ||
+                                (
+                                    handlerSyntax is MemberAccessExpressionSyntax member &&
+                                        (
+                                            method.IsStatic ||
+                                                Unparenthesize(member.Expression) is ThisExpressionSyntax or
+                                                BaseExpressionSyntax
+                                        )
+                                )
                         )
-                    )
                 )
-            )
             let capturedName = if isInvariantHandler {
                 default(string?)
             } else {
@@ -2067,12 +2068,12 @@ partial class CSharpToGSharpTranslator {
             let name = member.Name.Identifier.Text
             if !((name == "ReturnType" || name == "OverriddenMethod")) ||
                 member.Expression is not MemberAccessExpressionSyntax{
-                Name: {Identifier: {Text: "TargetMethod"}}
-            } targetMethod ||
+                    Name: {Identifier: {Text: "TargetMethod"}}
+                } targetMethod ||
                 this.context.GetSymbolInfo(targetMethod).Symbol is not IPropertySymbol{Name: "TargetMethod"} property ||
                 RoslynTypeMetadataName(
-                property.ContainingType
-            ) != "Microsoft.CodeAnalysis.Operations.IInvocationOperation" {
+                    property.ContainingType
+                ) != "Microsoft.CodeAnalysis.Operations.IInvocationOperation" {
                 return false
             }
             if name == "OverriddenMethod" {
@@ -2145,8 +2146,8 @@ partial class CSharpToGSharpTranslator {
                 invocationType.Identifier.Text != "InvocationExpressionSyntax" ||
                 this.GetPatternMemberSymbol(subpattern.NameColon?.Name) is not IPropertySymbol property ||
                 RoslynTypeMetadataName(
-                property.ContainingType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" {
+                    property.ContainingType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax" {
                 return fieldName
             }
             this.context.Report(
@@ -2172,12 +2173,12 @@ partial class CSharpToGSharpTranslator {
                 conditionalAccess.WhenNotNull is MemberBindingExpressionSyntax and {Name: {Identifier: {Text: "Value"}}}
             ) &&
                 this.context.GetRawCSharpExpressionType(
-                conditionalAccess.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is INamedTypeSymbol initializerType &&
+                    conditionalAccess.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol initializerType &&
                 RoslynTypeMetadataName(
-                initializerType
-            ) == "Microsoft.CodeAnalysis.CSharp.Syntax.EqualsValueClauseSyntax" {
+                    initializerType
+                ) == "Microsoft.CodeAnalysis.CSharp.Syntax.EqualsValueClauseSyntax" {
                 this.context.Report(
                     TranslationDiagnostic(
                         "analyzer-api",
@@ -2192,14 +2193,14 @@ partial class CSharpToGSharpTranslator {
             if conditionalAccess.WhenNotNull is not(
                 InvocationExpressionSyntax and
                     {
-                    Expression: MemberBindingExpressionSyntax and {Name: {Identifier: {Text: "ToDisplayString"}}},
-                    ArgumentList: {Arguments: {Count: 0}}
-                }
+                        Expression: MemberBindingExpressionSyntax and {Name: {Identifier: {Text: "ToDisplayString"}}},
+                        ArgumentList: {Arguments: {Count: 0}}
+                    }
             ) ||
                 this.context.GetRawCSharpExpressionType(
-                conditionalAccess.Expression,
-                RawRoslynTypeReason.InteropMetadata
-            ) is not INamedTypeSymbol receiverType ||
+                    conditionalAccess.Expression,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol receiverType ||
                 RoslynTypeMetadataName(receiverType) != "Microsoft.CodeAnalysis.INamespaceSymbol" {
                 return false
             }
@@ -2216,21 +2217,22 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
-            if conditional.WhenFalse is not LiteralExpressionSyntax whenFalse || !whenFalse.IsKind(
-                SyntaxKind.NullLiteralExpression
-            ) ||
+            if conditional.WhenFalse is not LiteralExpressionSyntax whenFalse ||
+                !whenFalse.IsKind(SyntaxKind.NullLiteralExpression) ||
                 !(
-                conditional.WhenTrue is ElementAccessExpressionSyntax{
-                    Expression: MemberAccessExpressionSyntax{Name: {Identifier: {Text: "Locations"}}} locationsAccess
-                }
-            ) ||
+                    conditional.WhenTrue is ElementAccessExpressionSyntax{
+                        Expression: MemberAccessExpressionSyntax{
+                            Name: {Identifier: {Text: "Locations"}}
+                        } locationsAccess
+                    }
+                ) ||
                 this
-                .context
-                .GetSymbolInfo(locationsAccess)
-                .Symbol is not IPropertySymbol{Name: "Locations"} locations ||
+                    .context
+                    .GetSymbolInfo(locationsAccess)
+                    .Symbol is not IPropertySymbol{Name: "Locations"} locations ||
                 !RoslynAnalyzerApiMap.IsRoslynNamespace(
-                locations.ContainingType?.ContainingNamespace?.ToDisplayString()
-            ) {
+                    locations.ContainingType?.ContainingNamespace?.ToDisplayString()
+                ) {
                 return false
             }
             // `symbol.Locations` dereferences `symbol`: ordinary receiver
@@ -2257,13 +2259,13 @@ partial class CSharpToGSharpTranslator {
             result = nil
             if !binary.IsKind(SyntaxKind.LogicalAndExpression) ||
                 !(
-                binary.Left is IsPatternExpressionSyntax{
-                    Expression: {} parentExpression,
-                    Pattern: DeclarationPatternSyntax{
-                        Designation: SingleVariableDesignationSyntax designation
-                    } declarationPattern
-                }
-            ) ||
+                    binary.Left is IsPatternExpressionSyntax{
+                        Expression: {} parentExpression,
+                        Pattern: DeclarationPatternSyntax{
+                            Designation: SingleVariableDesignationSyntax designation
+                        } declarationPattern
+                    }
+                ) ||
                 binary.Right is not BinaryExpressionSyntax comparison ||
                 !comparison.IsKind(SyntaxKind.EqualsExpression) {
                 return false
@@ -2273,11 +2275,11 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.InteropMetadata
             ) is not INamedTypeSymbol patternType ||
                 RoslynTypeMetadataName(
-                patternType
-            ) != "Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax" {
+                    patternType
+                ) != "Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax" {
                 return false
             }
-            let ComparesDesignationLeft = func (operand ExpressionSyntax) bool {
+            let ComparesDesignationLeft = func(operand ExpressionSyntax) bool {
                 return operand is MemberAccessExpressionSyntax{
                     Expression: IdentifierNameSyntax receiver,
                     Name: {Identifier: {Text: "Left"}}
@@ -2311,7 +2313,7 @@ partial class CSharpToGSharpTranslator {
                 this.TranslateExpression(parentExpression),
                 MemberAccessExpression(ConditionalReceiverExpression(), "Kind", isArrow: false)
             )
-            let Test = func (kindName string) GExpression {
+            let Test = func(kindName string) GExpression {
                 return BinaryExpression(
                     parentKind,
                     "==",
@@ -2352,20 +2354,20 @@ partial class CSharpToGSharpTranslator {
                     Name: {Identifier: {Text: "SpecialType"}}
                 } specialAccess ||
                     this
-                    .context
-                    .GetSymbolInfo(specialAccess)
-                    .Symbol is not IPropertySymbol{Name: "SpecialType"} specialProperty ||
+                        .context
+                        .GetSymbolInfo(specialAccess)
+                        .Symbol is not IPropertySymbol{Name: "SpecialType"} specialProperty ||
                     !RoslynAnalyzerApiMap.IsRoslynNamespace(
-                    specialProperty.ContainingType?.ContainingNamespace?.ToDisplayString()
-                ) ||
+                        specialProperty.ContainingType?.ContainingNamespace?.ToDisplayString()
+                    ) ||
                     !(
-                    enumSide is MemberAccessExpressionSyntax{Name: {Identifier: {Text: {} specialName}}} enumAccess
-                ) ||
+                        enumSide is MemberAccessExpressionSyntax{Name: {Identifier: {Text: {} specialName}}} enumAccess
+                    ) ||
                     !specialName.StartsWith("System_", StringComparison.Ordinal) ||
                     this
-                    .context
-                    .GetSymbolInfo(enumAccess)
-                    .Symbol is not(IFieldSymbol and {ContainingType: {Name: "SpecialType"}}) {
+                        .context
+                        .GetSymbolInfo(enumAccess)
+                        .Symbol is not(IFieldSymbol and {ContainingType: {Name: "SpecialType"}}) {
                     continue
                 }
                 this.typeMapper.TrackSubstitutedNamespace("GSharp.Core.CodeAnalysis.Symbols")
@@ -2410,8 +2412,8 @@ partial class CSharpToGSharpTranslator {
                     methodKindProperty.Name != "MethodKind" ||
                     methodKindProperty.ContainingType.Name != "IMethodSymbol" ||
                     kindSide is not MemberAccessExpressionSyntax{
-                    Name: {Identifier: {Text: "Constructor" or "Ordinary"}}
-                } kindAccess ||
+                        Name: {Identifier: {Text: "Constructor" or "Ordinary"}}
+                    } kindAccess ||
                     this.context.GetSymbolInfo(kindAccess).Symbol is not IFieldSymbol kindField ||
                     kindField.ContainingType.Name != "MethodKind" {
                     continue
@@ -2448,9 +2450,8 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let containingName string? = RoslynTypeMetadataName(operandContainer)
-                if containingName != nil && RoslynAnalyzerApiMap.IsRoslynNamespace(
-                    operandContainer.ContainingNamespace?.ToDisplayString()
-                ) &&
+                if containingName != nil &&
+                    RoslynAnalyzerApiMap.IsRoslynNamespace(operandContainer.ContainingNamespace?.ToDisplayString()) &&
                     RoslynAnalyzerApiMap.TryMapMember(containingName, operandSymbol.Name, out var entry) &&
                     entry.GsName == nil {
                     this.context.Report(
@@ -2531,7 +2532,8 @@ partial class CSharpToGSharpTranslator {
         /// @param method The candidate support method.
         /// @returns True when the member must not be emitted.
         private func IsAnalyzerHarnessSupportMember(method MethodDeclarationSyntax) bool {
-            if !this.InAnalyzerApiMode || this.context.GetDeclaredSymbol(method) is not IMethodSymbol symbol ||
+            if !this.InAnalyzerApiMode ||
+                this.context.GetDeclaredSymbol(method) is not IMethodSymbol symbol ||
                 !symbol.IsStatic ||
                 symbol.DeclaredAccessibility != Accessibility.Private ||
                 method.Parent is not TypeDeclarationSyntax owner {
@@ -2541,11 +2543,11 @@ partial class CSharpToGSharpTranslator {
                 .Members
                 .OfType[MethodDeclarationSyntax]()
                 .Where(
-                (candidate MethodDeclarationSyntax) -> this.context.GetDeclaredSymbol(
-                    candidate
-                ) is IMethodSymbol candidateSymbol &&
-                    this.IsAnalyzerHarnessEntry(candidateSymbol)
-            )
+                    (candidate MethodDeclarationSyntax) -> this.context.GetDeclaredSymbol(
+                        candidate
+                    ) is IMethodSymbol candidateSymbol &&
+                        this.IsAnalyzerHarnessEntry(candidateSymbol)
+                )
                 .ToList()
             if entries.Count == 0 {
                 return false
@@ -2554,17 +2556,18 @@ partial class CSharpToGSharpTranslator {
                 .DescendantNodes()
                 .OfType[InvocationExpressionSyntax]()
                 .Where(
-                (invocation InvocationExpressionSyntax) -> SymbolEqualityComparer.Default.Equals(
-                    this.context.GetSymbolInfo(invocation).Symbol?.OriginalDefinition,
-                    symbol
+                    (invocation InvocationExpressionSyntax) -> SymbolEqualityComparer.Default.Equals(
+                        this.context.GetSymbolInfo(invocation).Symbol?.OriginalDefinition,
+                        symbol
+                    )
                 )
-            )
                 .ToList()
-            return uses.Count > 0 && uses.All(
-                (use InvocationExpressionSyntax) -> entries.Any(
-                    (entry MethodDeclarationSyntax) -> entry.Span.Contains(use.Span)
+            return uses.Count > 0 &&
+                uses.All(
+                    (use InvocationExpressionSyntax) -> entries.Any(
+                        (entry MethodDeclarationSyntax) -> entry.Span.Contains(use.Span)
+                    )
                 )
-            )
         }
 
         /// Builds the delegating body for the harness entry point:
@@ -2590,7 +2593,8 @@ partial class CSharpToGSharpTranslator {
             this.typeMapper.TrackSubstitutedNamespace(AnalyzerVerifierNamespace)
             let call = InvocationExpression(
                 MemberAccessExpression(IdentifierExpression("GSharpAnalyzerVerifier"), "VerifyAnalyzer"),
-                parameters.Select((parameter Parameter) -> cast[GExpression](IdentifierExpression(parameter.Name)))
+                parameters
+                    .Select((parameter Parameter) -> cast[GExpression](IdentifierExpression(parameter.Name)))
                     .ToList()
             )
             let statements = List[GStatement]{ExpressionStatement(call)}
@@ -2730,10 +2734,9 @@ partial class CSharpToGSharpTranslator {
             /// @param context The translation context.
             /// @returns The bound parameter, or null when it cannot be determined.
             private func DetermineParameter(argument ArgumentSyntax, context TranslationContext) IParameterSymbol? {
-                if argument.Parent is not BaseArgumentListSyntax list || list.Parent == nil || context.GetSymbolInfo(
-                    list.Parent
-                )
-                    .Symbol is not IMethodSymbol method {
+                if argument.Parent is not BaseArgumentListSyntax list ||
+                    list.Parent == nil ||
+                    context.GetSymbolInfo(list.Parent).Symbol is not IMethodSymbol method {
                     return nil
                 }
                 if argument.NameColon is {Name: {Identifier: {ValueText: {Length: > 0} named}}} {

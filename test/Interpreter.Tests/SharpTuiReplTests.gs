@@ -434,18 +434,18 @@ open class SharpTuiReplTests {
             .Tasks
             .Task
             .Run(
-            () -> {
-                while !cts.IsCancellationRequested {
-                    let _ = engine.AnalyzeEditor("v3 + 1")
-                    let _ = engine.Completions("v", 0, 1)
-                    let _ = engine.Hover("v3", 0, 1)
-                    let _ = engine.Snapshot()
-                    for cell in engine.Cells {
-                        let _ = cell.Index
+                () -> {
+                    while !cts.IsCancellationRequested {
+                        let _ = engine.AnalyzeEditor("v3 + 1")
+                        let _ = engine.Completions("v", 0, 1)
+                        let _ = engine.Hover("v3", 0, 1)
+                        let _ = engine.Snapshot()
+                        for cell in engine.Cells {
+                            let _ = cell.Index
+                        }
                     }
                 }
-            }
-        )
+            )
         try {
             for var i = 0; i < 4; i++ {
                 let cell = engine.Evaluate("let v$i = $i")

@@ -133,11 +133,11 @@ shared class ResxDesignerGenerator {
         return "Looks up a localized string similar to " +
             firstLine +
             (
-            if truncated {
-                " [...]."
-            } else {
-                "."
-            }
-        )
+                if truncated {
+                    " [...]."
+                } else {
+                    "."
+                }
+            )
     }
 }

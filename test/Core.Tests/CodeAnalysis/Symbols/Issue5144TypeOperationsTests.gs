@@ -2933,7 +2933,7 @@ delegate SrcTransform[T](x T) T
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
@@ -2961,7 +2961,7 @@ delegate SrcTransform[T](x T) T
             }
         }
 
-        private func WriteImage(image[]uint8, fileName string) string {
+        private func WriteImage(image []uint8, fileName string) string {
             let directory = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
             let path = Path.Combine(directory, fileName)
@@ -2971,7 +2971,7 @@ delegate SrcTransform[T](x T) T
 
         // Builds a minimal valid PE assembly defining `public class N5144Missing.Holder<T> where T : class, Absent.IGone`
         // where `Absent` is not in the reference set.
-        private func BuildMissingConstraintImage()[]uint8 {
+        private func BuildMissingConstraintImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,

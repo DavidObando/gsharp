@@ -33,7 +33,7 @@ internal shared class XmlDocMarkdownConverter {
 
     /// ADR-0057 block tags: the only `@name` heads gsc accepts at the
     /// start of a doc-comment line. Anything else there is GS0231.
-    private let BlockTags[]string = []string{
+    private let BlockTags []string = []string{
         "@param",
         "@typeparam",
         "@returns",
@@ -55,12 +55,12 @@ internal shared class XmlDocMarkdownConverter {
             .Select((line string) -> line.Trim())
             .Where((line string) -> line.Length > 0)
             .Select(
-            (line string) -> if line.StartsWith("///", StringComparison.Ordinal) {
-                line.Substring(3).TrimStart()
-            } else {
-                line
-            }
-        )
+                (line string) -> if line.StartsWith("///", StringComparison.Ordinal) {
+                    line.Substring(3).TrimStart()
+                } else {
+                    line
+                }
+            )
             .ToList()
         if sourceLines.Count == 0 {
             return nil
@@ -225,7 +225,10 @@ internal shared class XmlDocMarkdownConverter {
                 joined.Add(line)
                 continue
             }
-            if !inFence && IsStrayTagStart(line) && joined.Count > 0 && !string.IsNullOrWhiteSpace(joined[^1]) &&
+            if !inFence &&
+                IsStrayTagStart(line) &&
+                joined.Count > 0 &&
+                !string.IsNullOrWhiteSpace(joined[^1]) &&
                 !joined[^1].TrimStart().StartsWith("```", StringComparison.Ordinal) {
                 joined[^1] = joined[^1].TrimEnd() + " " + line.TrimStart()
                 continue
@@ -318,12 +321,12 @@ internal shared class XmlDocMarkdownConverter {
     private func RenderBlockLines(nodes IEnumerable[XNode]) List[string] {
         let lines = List[string]()
         let inline = StringBuilder()
-        let FlushInline = func () {
+        let FlushInline = func() {
             let text = inline.ToString()
             inline.Clear()
             lines.AddRange(SplitInlineIntoLines(text))
         }
-        let BlankSeparator = func () {
+        let BlankSeparator = func() {
             if lines.Count > 0 && !string.IsNullOrWhiteSpace(lines[^1]) {
                 lines.Add(string.Empty)
             }
@@ -341,7 +344,8 @@ internal shared class XmlDocMarkdownConverter {
                 }
                 case XElement{Name: {LocalName: "code"}} code {
                     FlushInline()
-                    let lang = code.Attribute(XName?("lang")!!)?.Value ?? code.Attribute(XName?("language")!!)?.Value ??
+                    let lang = code.Attribute(XName?("lang")!!)?.Value ??
+                        code.Attribute(XName?("language")!!)?.Value ??
                         string.Empty
                     lines.Add("```$lang")
                     lines.AddRange(TrimCodeBlock(code.Value))
@@ -412,12 +416,12 @@ internal shared class XmlDocMarkdownConverter {
                         sb
                             .Append('[')
                             .Append(
-                            if string.IsNullOrEmpty(see.Value) {
-                                href.Value
-                            } else {
-                                see.Value
-                            }
-                        )
+                                if string.IsNullOrEmpty(see.Value) {
+                                    href.Value
+                                } else {
+                                    see.Value
+                                }
+                            )
                             .Append("](")
                             .Append(href.Value)
                             .Append(')')

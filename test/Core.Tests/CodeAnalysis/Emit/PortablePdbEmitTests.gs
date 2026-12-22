@@ -126,7 +126,7 @@ func main() {
         let name = reader.GetString(doc.Name)
         Assert.Equal("hello.gs", name)
         let hashBytes = reader.GetBlobBytes(doc.Hash)
-        var expected[]uint8
+        var expected []uint8
         {
             using let sha = SHA256.Create()
             expected = sha.ComputeHash(Encoding.UTF8.GetBytes(source))
@@ -165,7 +165,7 @@ func main() {
             let reader = provider.GetMetadataReader()
             let doc = reader.GetDocument(reader.Documents.Single())
             let pdbHash = reader.GetBlobBytes(doc.Hash)
-            var expected[]uint8
+            var expected []uint8
             {
                 using let sha = SHA256.Create()
                 expected = sha.ComputeHash(File.ReadAllBytes(sample))
@@ -442,9 +442,9 @@ public partial class Widget {
             .TypeDefinitions
             .Select(metadata.GetTypeDefinition)
             .Single((t TypeDefinition) -> metadata.GetString(t.Name) == "Widget")
-        let ctorHandle = widgetType.GetMethods().Single(
-            (h MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(h).Name) == ".ctor"
-        )
+        let ctorHandle = widgetType
+            .GetMethods()
+            .Single((h MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(h).Name) == ".ctor")
         pdbStream.Position = 0
         using let provider = MetadataReaderProvider.FromPortablePdbStream(pdbStream)
         let pdb = provider.GetMetadataReader()
@@ -501,8 +501,8 @@ func main() {
             let pdb = provider.GetMetadataReader()
             let points = pdb
                 .GetMethodDebugInformation(
-                MetadataTokens.MethodDebugInformationHandle(MetadataTokens.GetRowNumber(method))
-            )
+                    MetadataTokens.MethodDebugInformationHandle(MetadataTokens.GetRowNumber(method))
+                )
                 .GetSequencePoints()
                 .ToArray()
             Assert.NotEmpty(points)
@@ -516,12 +516,13 @@ func main() {
                     Assert.True(entry.IsHidden, "Handler entry inherited source line ${entry.StartLine}.")
                 }
                 let firstBodyPoint = Assert.Single(
-                    points.Where(
-                        (point MetadataSequencePoint) -> !point.IsHidden &&
-                            point.Offset >= region.HandlerOffset &&
-                            point.Offset < region.HandlerOffset +
-                            region.HandlerLength
-                    )
+                    points
+                        .Where(
+                            (point MetadataSequencePoint) -> !point.IsHidden &&
+                                point.Offset >= region.HandlerOffset &&
+                                point.Offset < region.HandlerOffset +
+                                region.HandlerLength
+                        )
                         .Take(1)
                 )
                 let marker = if region.Kind == ExceptionRegionKind.Finally {
@@ -692,7 +693,7 @@ open class PortablePdbLocalConstantTests {
         )
         // Find the PI constant row.
         var piName string? = nil
-        var piBlob[]?uint8 = nil
+        var piBlob []?uint8 = nil
         for handle in reader.LocalConstants {
             let lc = reader.GetLocalConstant(handle)
             let name = reader.GetString(lc.Name)
@@ -993,7 +994,7 @@ func main() {
             return matches
         }
 
-        private func DecodeCompilationOptions(blob[]uint8) Dictionary[string, string] {
+        private func DecodeCompilationOptions(blob []uint8) Dictionary[string, string] {
             // Format: (utf8 name \0 utf8 value \0)*
             let dict = Dictionary[string, string](StringComparer.Ordinal)
             var i = 0
@@ -1030,9 +1031,9 @@ open class PortablePdbPhase7Tests {
     func CodeView_PdbPath_Defaults_To_Bare_PdbFileName() {
         let (pe, _) = EmitWith(DebugInformationOptions{Format: DebugInformationFormat.Portable})
         using let peReader = PEReader(MemoryStream(pe.ToArray()))
-        let cv = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-        )
+        let cv = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
         let data = peReader.ReadCodeViewDebugDirectoryData(cv)
         // Default path when /pdb:<path> is not set should be "<asm>.pdb".
         Assert.EndsWith(".pdb", data.Path, StringComparison.Ordinal)
@@ -1057,9 +1058,9 @@ open class PortablePdbPhase7Tests {
         let result = compilation.Emit(peStream, pdbStream, nil)
         Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.Message)))
         using let peReader = PEReader(MemoryStream(peStream.ToArray()))
-        let cv = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-        )
+        let cv = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
         let data = peReader.ReadCodeViewDebugDirectoryData(cv)
         Assert.True(Path.IsPathRooted(data.Path), "expected rooted CodeView path, got: ${data.Path}")
         Assert.EndsWith("out.pdb", data.Path, StringComparison.Ordinal)
@@ -1082,9 +1083,9 @@ open class PortablePdbPhase7Tests {
         let result = compilation.Emit(peStream, pdbStream, nil)
         Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.Message)))
         using let peReader = PEReader(MemoryStream(peStream.ToArray()))
-        let cv = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-        )
+        let cv = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
         let data = peReader.ReadCodeViewDebugDirectoryData(cv)
         Assert.Equal("embedded.pdb", data.Path)
     }
@@ -1093,9 +1094,9 @@ open class PortablePdbPhase7Tests {
     func CodeView_Pdb_ContentId_Matches_Sidecar_PdbId() {
         let (pe, pdbBytes) = EmitWith(DebugInformationOptions{Format: DebugInformationFormat.Portable})
         using let peReader = PEReader(MemoryStream(pe.ToArray()))
-        let cv = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-        )
+        let cv = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
         let data = peReader.ReadCodeViewDebugDirectoryData(cv)
         using let pdbProvider = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(pdbBytes))
         let pdbReader = pdbProvider.GetMetadataReader()
@@ -1111,13 +1112,13 @@ open class PortablePdbPhase7Tests {
         // CodeView's GUID and Stamp equal BlobContentId.FromHash(PdbChecksum).
         let (pe, pdbBytes) = EmitWith(DebugInformationOptions{Format: DebugInformationFormat.Portable})
         using let peReader = PEReader(MemoryStream(pe.ToArray()))
-        let cv = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-        )
+        let cv = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
         let cvData = peReader.ReadCodeViewDebugDirectoryData(cv)
-        let cs = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.PdbChecksum
-        )
+        let cs = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.PdbChecksum)
         let data = peReader.ReadPdbChecksumDebugDirectoryData(cs)
         Assert.Equal("SHA256", data.AlgorithmName)
         using let pdbProvider = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(pdbBytes))
@@ -1195,9 +1196,9 @@ open class PortablePdbPhase7Tests {
         let result = compilation.Emit(peStream, nil, nil)
         Assert.True(result.Success)
         using let peReader = PEReader(MemoryStream(peStream.ToArray()))
-        let embed = peReader.ReadDebugDirectory().Single(
-            (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb
-        )
+        let embed = peReader
+            .ReadDebugDirectory()
+            .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb)
         using let pdbProvider = peReader.ReadEmbeddedPortablePdbDebugDirectoryData(embed)
         let pdbReader = pdbProvider.GetMetadataReader()
         Assert.Equal(1, int32(pdbReader.Documents.Count))
@@ -1497,7 +1498,7 @@ func main() {
             return matches
         }
 
-        private func DecodeReferenceRecords(blob[]uint8) List[RefRecord] {
+        private func DecodeReferenceRecords(blob []uint8) List[RefRecord] {
             let records = List[RefRecord]()
             var i = 0
             while i < blob.Length {
@@ -1516,7 +1517,7 @@ func main() {
             return records
         }
 
-        private func ReadNullTerminatedUtf8(blob[]uint8, ref i int32) string {
+        private func ReadNullTerminatedUtf8(blob []uint8, ref i int32) string {
             let start = i
             while i < blob.Length && blob[i] != uint8(0) {
                 i++

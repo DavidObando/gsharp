@@ -144,7 +144,7 @@ open class BuildTaskSilentFailureTests {
 
         func BuildProjectFile(
             projectFileName string,
-            targetNames[]string,
+            targetNames []string,
             globalProperties IDictionary,
             targetOutputs IDictionary
         ) bool -> true

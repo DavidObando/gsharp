@@ -94,10 +94,9 @@ internal shared class SelfMigratedCompilerSource {
     }
 
     private func IsDefaultRootPath(fullPath string) bool {
-        let root = Path.GetFullPath(TestFixtureSource.Root).TrimEnd(
-            Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar
-        ) +
+        let root = Path
+            .GetFullPath(TestFixtureSource.Root)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
             Path.DirectorySeparatorChar
         return fullPath.StartsWith(root, StringComparison.Ordinal)
     }
@@ -198,7 +197,7 @@ internal shared class SelfMigratedCompilerSource {
     private func ReadCommitted(
         root string,
         projectDirectory string,
-        fileNames[]string,
+        fileNames []string,
         isDefaultRoot bool
     ) IReadOnlyDictionary[string, MigratedFile] {
         let committed = CommittedCompilerSource.GSharpFiles(root, projectDirectory)

@@ -256,9 +256,9 @@ class GSharpAnalyzerDriver {
 
     private func SkipsGenerated(owner GSharpDiagnosticAnalyzer, isGenerated bool) bool -> isGenerated &&
         (
-        !registry.GeneratedCodeFlags.TryGetValue(owner, out var flags) ||
-            (flags & GeneratedCodeAnalysisFlags.Analyze) == 0
-    )
+            !registry.GeneratedCodeFlags.TryGetValue(owner, out var flags) ||
+                (flags & GeneratedCodeAnalysisFlags.Analyze) == 0
+        )
 
     private func Sink(owner GSharpDiagnosticAnalyzer)(Diagnostic) -> void -> (diagnostic Diagnostic) -> Report(
         owner,
@@ -292,14 +292,12 @@ class GSharpAnalyzerDriver {
             !(severityOptions != nil && severityOptions.IsExplicitlyEnabled(diagnostic.Id)) {
             return
         }
-        if diagnostic.Location.Text is {FileName: {} fileName} && fileName.EndsWith(
-            ".g.gs",
-            StringComparison.OrdinalIgnoreCase
-        ) &&
+        if diagnostic.Location.Text is {FileName: {} fileName} &&
+            fileName.EndsWith(".g.gs", StringComparison.OrdinalIgnoreCase) &&
             (
-            !registry.GeneratedCodeFlags.TryGetValue(owner, out var flags) ||
-                (flags & GeneratedCodeAnalysisFlags.ReportDiagnostics) == 0
-        ) {
+                !registry.GeneratedCodeFlags.TryGetValue(owner, out var flags) ||
+                    (flags & GeneratedCodeAnalysisFlags.ReportDiagnostics) == 0
+            ) {
             return
         }
         // ADR-0175 (#3820/#3824): a source `@SuppressDiagnostic("ID")` scope
@@ -376,9 +374,9 @@ class GSharpAnalyzerDriver {
             return default(T?)
         } finally {
             watch.Stop()
-            if options.TimeBudgetMilliseconds is {} budget && watch.ElapsedMilliseconds > int64(budget) && disabled.Add(
-                owner
-            ) {
+            if options.TimeBudgetMilliseconds is {} budget &&
+                watch.ElapsedMilliseconds > int64(budget) &&
+                disabled.Add(owner) {
                 Record(
                     Diagnostic.Create(
                         DiagnosticDescriptors.AnalyzerExceededTimeBudget,
@@ -515,7 +513,7 @@ class GSharpAnalyzerDriver {
         private func AcquireAnalyzerLocks(
             analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
             cancellationToken CancellationToken
-        )[]AnalyzerRunLock {
+        ) []AnalyzerRunLock {
             if analyzers.IsDefaultOrEmpty {
                 return Array.Empty[AnalyzerRunLock]()
             }
@@ -545,7 +543,7 @@ class GSharpAnalyzerDriver {
             }
         }
 
-        private func ReleaseAnalyzerLocks(locks[]AnalyzerRunLock) {
+        private func ReleaseAnalyzerLocks(locks []AnalyzerRunLock) {
             for var i = locks.Length - 1; i >= 0; i-- {
                 locks[i].Gate.Release()
             }

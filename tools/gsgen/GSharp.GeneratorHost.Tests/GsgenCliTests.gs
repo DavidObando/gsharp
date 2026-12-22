@@ -663,10 +663,8 @@ namespace GsgenTestGenerators
             let emit = compilation.Emit(pe, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
             Assert.True(
                 emit.Success,
-                "generated file should compile: " + string.Join(
-                    "; ",
-                    emit.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                )
+                "generated file should compile: " +
+                    string.Join("; ", emit.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message))
             )
             pe.Position = 0
             using let peReader = PEReader(pe, PEStreamOptions.LeaveOpen)

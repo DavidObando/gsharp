@@ -38,8 +38,8 @@ interface IItems : IReadOnlyCollection[Item] {
         Assert.True(resolver.TryResolveType("Issue2536.Contracts.IItems", out var importedItems))
         Assert.Contains(
             importedItems.GetInterfaces(),
-            (type Type) -> type.IsGenericType && type.GetGenericTypeDefinition()
-                .FullName == typeof(IReadOnlyCollection[_]).FullName &&
+            (type Type) -> type.IsGenericType &&
+                type.GetGenericTypeDefinition().FullName == typeof(IReadOnlyCollection[_]).FullName &&
                 type.GetGenericArguments()[0].FullName == "Issue2536.Contracts.Item"
         )
         let consumer = Compilation(resolver, SyntaxTree.Parse(SourceText.From(`package Issue2536.Consumer
@@ -63,9 +63,9 @@ func Exercise(items IItems) {
             return if string.IsNullOrEmpty(trustedAssemblies) {
                 cast[IEnumerable[string]](Array.Empty[string]())
             } else {
-                trustedAssemblies.Split(Path.PathSeparator).Where(
-                    (path string) -> !string.IsNullOrWhiteSpace(path) && File.Exists(path)
-                )
+                trustedAssemblies
+                    .Split(Path.PathSeparator)
+                    .Where((path string) -> !string.IsNullOrWhiteSpace(path) && File.Exists(path))
             }
         }
     }

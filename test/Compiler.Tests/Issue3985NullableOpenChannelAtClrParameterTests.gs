@@ -63,7 +63,7 @@ open class Issue3985NullableOpenChannelAtClrParameterTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func ANullableChannelAtAClrParameter_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ANullableChannelAtAClrParameter_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3985_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -420,9 +420,8 @@ Console.WriteLine(bad(chan[int32](1)))`, "GS0154"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",
@@ -436,10 +435,11 @@ Console.WriteLine(bad(chan[int32](1)))`, "GS0154"}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

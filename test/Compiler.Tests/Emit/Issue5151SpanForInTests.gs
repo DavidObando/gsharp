@@ -205,17 +205,15 @@ func SpanNodesEarlyReturn(items []Node) int32 {
         Assert.Equal(5, Invoke(program, "SpanNodesEarlyReturn", Invoke(program, "MakeNodes")))
         Assert.Equal(
             3,
-            GetMethod(program, "SpanGeneric").MakeGenericMethod(typeof(string)).Invoke(
-                nil,
-                []object? {[]string{"a", "b", "c"}}
-            )
+            GetMethod(program, "SpanGeneric")
+                .MakeGenericMethod(typeof(string))
+                .Invoke(nil, []object? {[]string{"a", "b", "c"}})
         )
         Assert.Equal(
             2,
-            GetMethod(program, "ReadOnlyGeneric").MakeGenericMethod(typeof(string)).Invoke(
-                nil,
-                []object? {[]string{"a", "b"}}
-            )
+            GetMethod(program, "ReadOnlyGeneric")
+                .MakeGenericMethod(typeof(string))
+                .Invoke(nil, []object? {[]string{"a", "b"}})
         )
     }
 
@@ -249,12 +247,12 @@ func SpanNodesEarlyReturn(items []Node) int32 {
         ) ??
             throw InvalidOperationException("Missing method ${type.FullName}.$name")
 
-        private func ReadOpCodes(method MethodInfo)[]OpCode {
+        private func ReadOpCodes(method MethodInfo) []OpCode {
             let il = method.GetMethodBody()!!.GetILAsByteArray()
             return IlInstructionReader.Read(il).Select((i IlInstruction) -> i.OpCode).ToArray()
         }
 
-        private func ReadCalls(method MethodInfo)[]MethodBase {
+        private func ReadCalls(method MethodInfo) []MethodBase {
             let il = method.GetMethodBody()!!.GetILAsByteArray()
             let methodArguments = if method.IsGenericMethodDefinition {
                 method.GetGenericArguments()

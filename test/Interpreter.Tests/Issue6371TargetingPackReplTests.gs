@@ -285,8 +285,14 @@ class DepRefItem {
                 .Compiler
                 .Program
                 .Main(
-                []string{"/target:library", "/assemblyname:DepRef6371", "/out:" + depOut, "/refout:" + depRef, depSrc}
-            )
+                    []string{
+                        "/target:library",
+                        "/assemblyname:DepRef6371",
+                        "/out:" + depOut,
+                        "/refout:" + depRef,
+                        depSrc
+                    }
+                )
         )
         Assert.True(depCompile.ExitCode == 0, depCompile.StandardOutput + depCompile.StandardError)
 
@@ -307,15 +313,15 @@ class MidRefApi {
                 .Compiler
                 .Program
                 .Main(
-                []string{
-                    "/target:library",
-                    "/assemblyname:MidRef6371",
-                    "/r:" + depRef,
-                    "/out:" + midOut,
-                    "/refout:" + midRef,
-                    midSrc
-                }
-            )
+                    []string{
+                        "/target:library",
+                        "/assemblyname:MidRef6371",
+                        "/r:" + depRef,
+                        "/out:" + midOut,
+                        "/refout:" + midRef,
+                        midSrc
+                    }
+                )
         )
         Assert.True(midCompile.ExitCode == 0, midCompile.StandardOutput + midCompile.StandardError)
 
@@ -413,7 +419,7 @@ Console.WriteLine(Probe.Narrowed(Node(), out found))`
             pack Issue6365TargetingPackFixture,
             scriptPath string,
             targetingPackArg string?
-        )[]string {
+        ) []string {
             let args = List[string]()
             for reference in pack.ReferencePaths {
                 args.Add("/r:" + reference)

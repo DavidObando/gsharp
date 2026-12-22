@@ -195,7 +195,7 @@ internal sealed class NarrowingFlow {
     }
 
     /// Copies the recorded jump states for [`target`](paramref) starting at [`startIndex`](paramref), or `nil`.
-    func CloneRange(target string, startIndex int32)[]?NarrowingJumpState {
+    func CloneRange(target string, startIndex int32) []?NarrowingJumpState {
         if !pending.TryGetValue(target, out var states) || startIndex >= states.Count {
             return nil
         }
@@ -224,7 +224,7 @@ internal sealed class NarrowingFlow {
     }
 
     /// Appends cloned jump states to [`target`](paramref), creating the target list when needed.
-    func AppendTarget(target string, statesToAppend[]?NarrowingJumpState) {
+    func AppendTarget(target string, statesToAppend []?NarrowingJumpState) {
         if !pending.TryGetValue(target, out var states) {
             states = List[NarrowingJumpState](statesToAppend?.Length ?? 0)
             pending[target] = states
@@ -237,7 +237,7 @@ internal sealed class NarrowingFlow {
     }
 
     /// Replaces the recorded jump states for [`target`](paramref) with a cloned snapshot.
-    func RestoreTarget(target string, snapshot[]?NarrowingJumpState, keepEmptyList bool = false) {
+    func RestoreTarget(target string, snapshot []?NarrowingJumpState, keepEmptyList bool = false) {
         if snapshot == nil {
             if keepEmptyList {
                 pending[target] = List[NarrowingJumpState]()

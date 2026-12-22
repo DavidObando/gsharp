@@ -39,15 +39,13 @@ internal class InvocationProjection : BoundTreeWalker {
         let seen = HashSet[VariableSymbol]()
         while true {
             if current is BoundConversionExpression conversion {
-                if conversion.Expression is not BoundFunctionLiteralExpression && !GsConversion.Classify(
-                    conversion.Expression.Type,
-                    conversion.Type
-                )
-                    .IsImplicit {
+                if conversion.Expression is not BoundFunctionLiteralExpression &&
+                    !GsConversion.Classify(conversion.Expression.Type, conversion.Type).IsImplicit {
                     return nil
                 }
                 current = conversion.Expression
-            } else if current is BoundVariableExpression variable && seen.Add(variable.Variable) &&
+            } else if current is BoundVariableExpression variable &&
+                seen.Add(variable.Variable) &&
                 initializers.TryGetValue(variable.Variable, out var initializer) {
                 current = initializer
             } else {
@@ -77,10 +75,12 @@ internal class InvocationProjection : BoundTreeWalker {
     shared {
         private func IsExtensionMethod(method MethodInfo) bool {
             try {
-                return method.GetCustomAttributesData().Any(
-                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.ExtensionAttribute"
-                )
+                return method
+                    .GetCustomAttributesData()
+                    .Any(
+                        (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                        "System.Runtime.CompilerServices.ExtensionAttribute"
+                    )
             } catch (Exception) {
                 return false
             }
@@ -104,9 +104,10 @@ internal class InvocationProjection : BoundTreeWalker {
             var current = argument
             while current is BoundConversionExpression conversion &&
                 (
-                conversion.Syntax == nil || object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) ||
-                    object.ReferenceEquals(conversion.Syntax, callSyntax)
-            ) {
+                    conversion.Syntax == nil ||
+                        object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) ||
+                        object.ReferenceEquals(conversion.Syntax, callSyntax)
+                ) {
                 current = conversion.Expression
             }
             return current
@@ -129,11 +130,9 @@ internal class InvocationProjection : BoundTreeWalker {
                 return nil
             }
             let invoke = parameterType.GetMethod("Invoke")
-            if invoke == nil || invoke.ReturnType.IsByRef || invoke.GetParameters()
-                .Length != literal
-                .Function
-                .Parameters
-                .Length ||
+            if invoke == nil ||
+                invoke.ReturnType.IsByRef ||
+                invoke.GetParameters().Length != literal.Function.Parameters.Length ||
                 literal.Function.Parameters.Any((parameter ParameterSymbol) -> !IsIdentifier(parameter.Name)) {
                 return nil
             }
@@ -168,9 +167,8 @@ internal class InvocationProjection : BoundTreeWalker {
         }
 
         private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
-            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(
-            name
-        ) != SyntaxKind.None
+            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
+            SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None
 
         private func EscapeIdentifier(name string) string -> if SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
             SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None {
@@ -271,7 +269,8 @@ internal class InvocationProjection : BoundTreeWalker {
                     paths.Add(path)
                 }
             }
-            return paths.Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            return paths
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
         }
 
@@ -356,9 +355,8 @@ internal class InvocationProjection : BoundTreeWalker {
                 GeneratorRunner.StubAssemblyName,
                 trees.Prepend(CSharpSyntaxTree.ParseText(stub, options)),
                 references,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             var fallbacks = 0
@@ -481,13 +479,14 @@ internal class InvocationProjection : BoundTreeWalker {
                     break
                 }
                 if handler != nil {
-                    if !handler.Attributes.IsDefaultOrEmpty || handler.Parameters.Any(
-                        (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
-                            parameter.HasExplicitDefaultValue ||
-                            parameter.IsScoped ||
-                            parameter.IsVariadic ||
-                            parameter.RefKind == RefKind.RefReadOnly
-                    ) {
+                    if !handler.Attributes.IsDefaultOrEmpty ||
+                        handler.Parameters.Any(
+                            (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
+                                parameter.HasExplicitDefaultValue ||
+                                parameter.IsScoped ||
+                                parameter.IsVariadic ||
+                                parameter.RefKind == RefKind.RefReadOnly
+                        ) {
                         supported = false
                         break
                     }
@@ -498,14 +497,15 @@ internal class InvocationProjection : BoundTreeWalker {
                     let target = argument.Type.StripReferenceNullability(deep: false) as DelegateTypeSymbol
                     if target != nil &&
                         (
-                        !IsWitnessTypeAccessible(target.ReturnType) || target.Parameters.Any(
-                            (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
-                                parameter.IsScoped ||
-                                parameter.IsVariadic ||
-                                parameter.RefKind == RefKind.RefReadOnly ||
-                                !IsIdentifier(parameter.Name)
-                        )
-                    ) {
+                            !IsWitnessTypeAccessible(target.ReturnType) ||
+                                target.Parameters.Any(
+                                    (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
+                                        parameter.IsScoped ||
+                                        parameter.IsVariadic ||
+                                        parameter.RefKind == RefKind.RefReadOnly ||
+                                        !IsIdentifier(parameter.Name)
+                                )
+                        ) {
                         supported = false
                         break
                     }
@@ -528,7 +528,8 @@ internal class InvocationProjection : BoundTreeWalker {
                         )
                     }
                     arguments.Add(
-                        "(global::System.Delegate)(" + speller.Spell(argument.Type) +
+                        "(global::System.Delegate)(" +
+                            speller.Spell(argument.Type) +
                             ")((" +
                             lambdaParameters +
                             ") => throw null!)"
@@ -550,9 +551,9 @@ internal class InvocationProjection : BoundTreeWalker {
                     // The receiver keeps its own static type so reduced lookup sees the
                     // members G# saw (a cast could expose an explicit interface member).
                     let written = Written(argument, call.Syntax)
-                    if convertReceiver || written.Type is FunctionTypeSymbol || TypeSymbol.ContainsTypeParameter(
-                        written.Type
-                    ) ||
+                    if convertReceiver ||
+                        written.Type is FunctionTypeSymbol ||
+                        TypeSymbol.ContainsTypeParameter(written.Type) ||
                         !IsWitnessTypeAccessible(written.Type) {
                         parameters[parameters.Count - 1] = speller.Spell(argument.Type) + " " + name
                     } else {
@@ -616,10 +617,12 @@ internal class InvocationProjection : BoundTreeWalker {
             let witnessTree = CSharpSyntaxTree.ParseText(witness.ToString())
             if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
                 witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
-                witnessTree.GetDiagnostics().Any(
-                (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
-                diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
-            ) {
+                witnessTree
+                    .GetDiagnostics()
+                    .Any(
+                        (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
+                        diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                    ) {
                 return nil
             }
             return witness.ToString()

@@ -287,7 +287,7 @@ class Worker : Parent {
         Assert.NotEmpty(errors)
         Assert.All(
             errors,
-            func (error Diagnostic) {
+            func(error Diagnostic) {
                 Assert.Equal("GS0219", error.Id)
                 Assert.Equal(TextSpan(source.IndexOf("go ") + 3, operand.Length), error.Location.Span)
             }
@@ -303,7 +303,7 @@ class Worker : Parent {
     }
 
     shared {
-        private func BindErrors(source string, references ReferenceResolver? = nil)[]Diagnostic {
+        private func BindErrors(source string, references ReferenceResolver? = nil) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, tree)
             let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)

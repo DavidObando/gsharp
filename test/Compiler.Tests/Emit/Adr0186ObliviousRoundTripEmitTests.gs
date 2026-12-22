@@ -317,10 +317,11 @@ class Service {
                 Assert.Null(NullableBytes(textMethod.ReturnParameter.GetCustomAttributesData()))
                 Assert.Equal(
                     []uint8{1, 1},
-                    ClrNullability.ExpandNullableFlags(
-                        textMethod.ReturnType,
-                        ClrNullability.ReadNullableFlags(textMethod.ReturnParameter, textMethod)
-                    )
+                    ClrNullability
+                        .ExpandNullableFlags(
+                            textMethod.ReturnType,
+                            ClrNullability.ReadNullableFlags(textMethod.ReturnParameter, textMethod)
+                        )
                         .ToArray()
                 )
                 let numberMethod = service.GetMethod("Number")!!
@@ -620,13 +621,13 @@ class Holder {
             Assert.Same(TypeSymbol.String, nullable.UnderlyingType)
         }
 
-        private func AssertAllZero(bytes[]?uint8) {
+        private func AssertAllZero(bytes []?uint8) {
             Assert.NotNull(bytes)
             Assert.NotEmpty(bytes!!)
             Assert.All(bytes!!, (b uint8) -> Assert.Equal(uint8(0), b))
         }
 
-        private func NullableBytes(attributes IEnumerable[CustomAttributeData])[]?uint8 {
+        private func NullableBytes(attributes IEnumerable[CustomAttributeData]) []?uint8 {
             let attribute CustomAttributeData? = attributes.FirstOrDefault(
                 (a CustomAttributeData) -> a
                     .AttributeType
@@ -639,9 +640,8 @@ class Holder {
             return if argument.Value is uint8 scalar {
                 []uint8{scalar}
             } else {
-                (cast[IEnumerable[CustomAttributeTypedArgument]](argument.Value!!)).Select(
-                    (a CustomAttributeTypedArgument) -> uint8(a.Value!!)
-                )
+                (cast[IEnumerable[CustomAttributeTypedArgument]](argument.Value!!))
+                    .Select((a CustomAttributeTypedArgument) -> uint8(a.Value!!))
                     .ToArray()
             }
         }
@@ -655,7 +655,7 @@ class Holder {
             return attribute?.ConstructorArguments[0].Value as uint8?
         }
 
-        private func WithCompiledType(source string, typeName string, extraArguments[]string, assert(Type) -> void) {
+        private func WithCompiledType(source string, typeName string, extraArguments []string, assert(Type) -> void) {
             let tempDir = Directory.CreateTempSubdirectory("gs_adr0186_roundtrip_").FullName
             try {
                 let dllPath = CompileGSharp(tempDir, source, extraArguments)
@@ -675,7 +675,7 @@ class Holder {
             return MetadataLoadContext(resolver, "System.Private.CoreLib")
         }
 
-        private func CompileGSharp(tempDir string, source string, extraArguments[]string) string {
+        private func CompileGSharp(tempDir string, source string, extraArguments []string) string {
             let srcPath = Path.Combine(tempDir, "probe.gs")
             let outPath = Path.Combine(tempDir, "probe.dll")
             File.WriteAllText(srcPath, source)
@@ -705,9 +705,8 @@ stderr:
         }
 
         private func CompileCSharp(tempDir string, source string) string {
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 "CscProbe",

@@ -29,9 +29,8 @@ class CommandPalette : IModal {
         private set;
     }
 
-    private prop Filtered List[(Verb string, Help string)] -> verbs.Where(
-        (v(Verb string, Help string)) -> v.Verb.Contains(query, StringComparison.OrdinalIgnoreCase)
-    )
+    private prop Filtered List[(Verb string, Help string)] -> verbs
+        .Where((v(Verb string, Help string)) -> v.Verb.Contains(query, StringComparison.OrdinalIgnoreCase))
         .ToList()
 
     func HandleKey(key ConsoleKeyInfo) {

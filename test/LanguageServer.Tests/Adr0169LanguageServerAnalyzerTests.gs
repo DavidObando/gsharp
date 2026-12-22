@@ -82,7 +82,7 @@ open class Adr0169LanguageServerAnalyzerTests {
     private class TempProject : IDisposable {
         private let directory DirectoryInfo
 
-        init(source string, includeAnalyzer bool, extraRspLines[]?string = nil) {
+        init(source string, includeAnalyzer bool, extraRspLines []?string = nil) {
             directory = Directory.CreateTempSubdirectory("gs-ls-analyzer-tests")
             SourcePath = Path.Combine(directory.FullName, "main.gs")
             File.WriteAllText(SourcePath, source)

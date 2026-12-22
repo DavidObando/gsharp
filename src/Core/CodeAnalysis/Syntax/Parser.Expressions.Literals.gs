@@ -73,9 +73,9 @@ open partial class Parser {
             return false
         }
         var offset = 0
-        return TryScanTypeClause(&offset, out var isComplex) && isComplex && Peek(
-            offset
-        ).Kind == SyntaxKind.OpenParenthesisToken
+        return TryScanTypeClause(&offset, out var isComplex) &&
+            isComplex &&
+            Peek(offset).Kind == SyntaxKind.OpenParenthesisToken
     }
 
     private func ParseCompositeTypeConversionCall() ExpressionSyntax {
@@ -322,7 +322,8 @@ open partial class Parser {
     // emit a GenericNameExpression so the binder folds it to the unqualified
     // type name (matching C# `nameof(List<int>)` -> "List").
     private func ParseNameOfArgument() ExpressionSyntax {
-        if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
             NameOfGenericArgumentScansToCloseParen(1) {
             let identifier = MatchToken(SyntaxKind.IdentifierToken)
             let typeArguments = ParseTypeArgumentList()
@@ -374,9 +375,9 @@ open partial class Parser {
         // attach as a trailing lambda; `func Name(...)` (a function DECLARATION)
         // must stay as the following statement-level declaration.
         let isSyncLiteral = Current.Kind == SyntaxKind.FuncKeyword && Peek(1).Kind == SyntaxKind.OpenParenthesisToken
-        let isAsyncLiteral = Current.Kind == SyntaxKind.AsyncKeyword && Peek(1).Kind == SyntaxKind.FuncKeyword && Peek(
-            2
-        ).Kind == SyntaxKind.OpenParenthesisToken
+        let isAsyncLiteral = Current.Kind == SyntaxKind.AsyncKeyword &&
+            Peek(1).Kind == SyntaxKind.FuncKeyword &&
+            Peek(2).Kind == SyntaxKind.OpenParenthesisToken
         if !isSyncLiteral && !isAsyncLiteral {
             return arguments
         }
@@ -452,9 +453,8 @@ open partial class Parser {
                             Peek(i + 2).Kind is SyntaxKind.OpenParenthesisToken or SyntaxKind.OpenSquareBracketToken
                         )
                     }
-                    return Peek(i + 1).Kind == SyntaxKind.OperatorKeyword && Peek(
-                        i + 2
-                    ).Kind != SyntaxKind.EndOfFileToken &&
+                    return Peek(i + 1).Kind == SyntaxKind.OperatorKeyword &&
+                        Peek(i + 2).Kind != SyntaxKind.EndOfFileToken &&
                         Peek(i + 3).Kind == SyntaxKind.OpenParenthesisToken
                 }
             }
@@ -508,8 +508,9 @@ open partial class Parser {
             // bind time rather than silently reinterpreted.
             if Current.Kind == SyntaxKind.IdentifierToken &&
                 (
-                Peek(1).Kind == SyntaxKind.ColonToken || (attributeArguments && Peek(1).Kind == SyntaxKind.EqualsToken)
-            ) {
+                    Peek(1).Kind == SyntaxKind.ColonToken ||
+                        (attributeArguments && Peek(1).Kind == SyntaxKind.EqualsToken)
+                ) {
                 let name = MatchToken(SyntaxKind.IdentifierToken)
                 let separator = NextToken()
                 // ADR-0060: a named argument may carry a ref-kind modifier in
@@ -576,9 +577,8 @@ open partial class Parser {
             // `out var <ident>`, `out let <ident>`, `out _`, `out <ident>`,
             // or `out (`. Reject the `out` if the next token isn't a legal
             // payload start (so a parameter actually named `out` still binds).
-            let payloadIsDecl = (nextKind == SyntaxKind.VarKeyword || nextKind == SyntaxKind.LetKeyword) && Peek(
-                2
-            ).Kind == SyntaxKind.IdentifierToken
+            let payloadIsDecl = (nextKind == SyntaxKind.VarKeyword || nextKind == SyntaxKind.LetKeyword) &&
+                Peek(2).Kind == SyntaxKind.IdentifierToken
             let payloadIsDiscard = nextKind == SyntaxKind.IdentifierToken && nextText == "_"
             let payloadIsLvalueStart = nextKind == SyntaxKind.IdentifierToken ||
                 nextKind == SyntaxKind.OpenParenthesisToken
@@ -891,10 +891,10 @@ open partial class Parser {
 
     private func IsExpressionContinuationAt(offset int32) bool -> IsExpressionContinuation(Peek(offset).Kind) ||
         (
-        Peek(offset).Kind == SyntaxKind.IdentifierToken && Peek(offset).Text == "with" && Peek(
-            offset + 1
-        ).Kind == SyntaxKind.OpenBraceToken
-    )
+            Peek(offset).Kind == SyntaxKind.IdentifierToken &&
+                Peek(offset).Text == "with" &&
+                Peek(offset + 1).Kind == SyntaxKind.OpenBraceToken
+        )
 
     // Issue #669 / ADR-0128 / issue #1172 / issue #2349: lookahead to
     // determine whether an `if` at the current position is a value-producing
@@ -1022,14 +1022,13 @@ open partial class Parser {
         switch token.Kind {
             case SyntaxKind.IdentifierToken {
                 // Contextual statement-only block headers cannot start a content expression.
-                if (token.Text is "unsafe" or "checked" or "unchecked") && Peek(
-                    offset + 1
-                ).Kind == SyntaxKind.OpenBraceToken {
+                if (token.Text is "unsafe" or "checked" or "unchecked") &&
+                    Peek(offset + 1).Kind == SyntaxKind.OpenBraceToken {
                     return false
                 }
-                if token.Text == "fixed" && Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(
-                    offset + 2
-                ).Kind == SyntaxKind.StarToken {
+                if token.Text == "fixed" &&
+                    Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+                    Peek(offset + 2).Kind == SyntaxKind.StarToken {
                     return false
                 }
                 return true
@@ -1219,11 +1218,11 @@ open partial class Parser {
     ).Kind == SyntaxKind.IdentifierToken &&
         Peek(braceOffset + 2).Kind == SyntaxKind.ColonToken &&
         (
-        Peek(braceOffset + 3).Kind is SyntaxKind.BreakKeyword or
-            SyntaxKind.ContinueKeyword or
-            SyntaxKind.GotoKeyword or
-            SyntaxKind.ReturnKeyword
-    )
+            Peek(braceOffset + 3).Kind is SyntaxKind.BreakKeyword or
+                SyntaxKind.ContinueKeyword or
+                SyntaxKind.GotoKeyword or
+                SyntaxKind.ReturnKeyword
+        )
 
     private func ParseStructLiteralExpression() ExpressionSyntax {
         let typeIdentifier = MatchToken(SyntaxKind.IdentifierToken)
@@ -1527,11 +1526,12 @@ open partial class Parser {
         let token = MatchToken(SyntaxKind.InterpolatedStringToken)
         // MatchToken(InterpolatedStringToken) guarantees the lexer attached the
         // fragment array as the token's value.
-        let fragments = Invariant.Required(
-            token.Value as InterpolationFragments,
-            "an interpolated-string token carries its lexer fragment wrapper",
-            expression: "token.Value as InterpolationFragments"
-        )
+        let fragments = Invariant
+            .Required(
+                token.Value as InterpolationFragments,
+                "an interpolated-string token carries its lexer fragment wrapper",
+                expression: "token.Value as InterpolationFragments"
+            )
             .Items
         let segments = ImmutableArray.CreateBuilder[InterpolatedStringSegment](fragments.Length)
         for fragment in fragments {

@@ -49,28 +49,29 @@ class CompileStage : IMigrationStage {
         if context.IsAnalyzerProject {
             references = references
                 .Where(
-                (path string) -> !Path.GetFileName(path).StartsWith(
-                    "Microsoft.CodeAnalysis",
-                    StringComparison.OrdinalIgnoreCase
+                    (path string) -> !Path
+                        .GetFileName(path)
+                        .StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase)
                 )
-            )
                 .Append(typeof(Diagnostic).Assembly.Location)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList()
-            buildOnlyPackageReferences = buildOnlyPackageReferences.Where(
-                (reference DeclaredPackageReference) -> !reference.Id.StartsWith(
-                    "Microsoft.CodeAnalysis",
-                    StringComparison.OrdinalIgnoreCase
+            buildOnlyPackageReferences = buildOnlyPackageReferences
+                .Where(
+                    (reference DeclaredPackageReference) -> !reference.Id.StartsWith(
+                        "Microsoft.CodeAnalysis",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
                 .ToList()
-            packageReferences = packageReferences.Where(
-                (reference DeclaredProjectItem) -> reference
-                    .Element
-                    .Attribute(XName?("Include")!!)
-                    ?.Value
-                    ?.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase) != true
-            )
+            packageReferences = packageReferences
+                .Where(
+                    (reference DeclaredProjectItem) -> reference
+                        .Element
+                        .Attribute(XName?("Include")!!)
+                        ?.Value
+                        ?.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase) != true
+                )
                 .ToList()
         }
         if context.Options.CompileViaSdk {
@@ -81,7 +82,7 @@ class CompileStage : IMigrationStage {
             // stops at the first project holding one and the polish loop
             // advances a single project per round. The gate's verdict always
             // comes from a survey: false build.
-            let RunSdkCompile = func (survey bool) SdkCompileResult {
+            let RunSdkCompile = func(survey bool) SdkCompileResult {
                 return if context.Options.OutputLayout == MigrationOutputLayout.Repository {
                     runner.CompileMirroredProject(
                         context.App.ProjectPath,
@@ -170,7 +171,8 @@ class CompileStage : IMigrationStage {
                 // investigation through raw sdk.build.log to tell apart. When
                 // the build output carries a managed crash signature, say so.
                 let crash = DescribeCompilerCrash(sdkResult.Output)
-                let sdkSyntheticMessage = "dotnet build (--via-sdk) exited with code " + sdkResult.ExitCode.ToString() +
+                let sdkSyntheticMessage = "dotnet build (--via-sdk) exited with code " +
+                    sdkResult.ExitCode.ToString() +
                     " and no parseable diagnostic." +
                     crash +
                     " Output: " +
@@ -201,7 +203,8 @@ class CompileStage : IMigrationStage {
             context.EmittedAssemblyPath = outputPath
             return Task.FromResult(StageOutcome.Passed())
         }
-        let syntheticMessage = "gsc exited with code " + result.ExitCode.ToString() +
+        let syntheticMessage = "gsc exited with code " +
+            result.ExitCode.ToString() +
             " and no parseable diagnostic. Output: " +
             Truncate(result.Output)
         return Task.FromResult(BuildFailureOutcome(context, result.Errors, syntheticMessage))
@@ -247,25 +250,27 @@ class CompileStage : IMigrationStage {
                 // directory above, which is not the project directory — so compare
                 // path SUFFIXES too. `/a/b/Foo/Bar.gs` matches a reported `Foo/Bar.gs`.
                 let normalizedDiagnostic = NormalizeSeparators(diagnosticFile)
-                let suffixMatches = files.Where(
-                    (f EmittedGsFile) -> NormalizeSeparators(f.GsPath).EndsWith(
-                        normalizedDiagnostic,
-                        StringComparison.OrdinalIgnoreCase
+                let suffixMatches = files
+                    .Where(
+                        (f EmittedGsFile) -> NormalizeSeparators(f.GsPath).EndsWith(
+                            normalizedDiagnostic,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
                 let suffixMatch EmittedGsFile? = PreferOwnProject(suffixMatches)
                 if suffixMatch != nil {
                     return suffixMatch
                 }
                 let name = Path.GetFileName(diagnosticFile)
-                let matches = files.Where(
-                    (f EmittedGsFile) -> string.Equals(
-                        Path.GetFileName(f.GsPath),
-                        name,
-                        StringComparison.OrdinalIgnoreCase
+                let matches = files
+                    .Where(
+                        (f EmittedGsFile) -> string.Equals(
+                            Path.GetFileName(f.GsPath),
+                            name,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
                 let nameMatch EmittedGsFile? = PreferOwnProject(matches)
                 if nameMatch != nil {
@@ -285,7 +290,7 @@ class CompileStage : IMigrationStage {
         // A basename can collide across sibling projects. The app's own files are the
         // only ones charged against it (a sibling's error is measured in its own run),
         // so prefer those; a remaining ambiguity is genuinely unresolvable.
-        private func PreferOwnProject(candidates[]EmittedGsFile) EmittedGsFile? {
+        private func PreferOwnProject(candidates []EmittedGsFile) EmittedGsFile? {
             if candidates.Length == 1 {
                 return candidates[0]
             }
@@ -422,10 +427,10 @@ class CompileStage : IMigrationStage {
             let direct = context
                 .ProjectReferences
                 .Where(
-                (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
-                    !IsBuildOrderingOnlyReference(reference) &&
-                    !HasCondition(reference)
-            )
+                    (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
+                        !IsBuildOrderingOnlyReference(reference) &&
+                        !HasCondition(reference)
+                )
                 .Select((reference DeclaredProjectItem) -> Path.GetFullPath(reference.SourceInclude!!))
             let results = List[string]()
             let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
@@ -447,10 +452,10 @@ class CompileStage : IMigrationStage {
                 let transitive = DeclaredProjectItems
                     .Read(current, "ProjectReference")
                     .Where(
-                    (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
-                        !IsBuildOrderingOnlyReference(reference) &&
-                        !HasCondition(reference)
-                )
+                        (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
+                            !IsBuildOrderingOnlyReference(reference) &&
+                            !HasCondition(reference)
+                    )
                     .Select((reference DeclaredProjectItem) -> Path.GetFullPath(reference.SourceInclude!!))
                 for childPath in transitive {
                     if !string.IsNullOrEmpty(childPath) {
@@ -466,20 +471,22 @@ class CompileStage : IMigrationStage {
         }
 
         private func HasCondition(reference DeclaredProjectItem) bool {
-            return !string.IsNullOrWhiteSpace(reference.ItemGroupCondition) || !string.IsNullOrWhiteSpace(
-                reference.Element.Attribute(XName?("Condition")!!)?.Value
-            )
+            return !string.IsNullOrWhiteSpace(reference.ItemGroupCondition) ||
+                !string.IsNullOrWhiteSpace(reference.Element.Attribute(XName?("Condition")!!)?.Value)
         }
 
         private func IsBuildOrderingOnlyReference(reference DeclaredProjectItem) bool {
             let referenceOutputAssembly = reference.Element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                 reference
-                .Element
-                .Elements()
-                .FirstOrDefault(
-                (e XElement) -> e.Name.LocalName.Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-            )
-                ?.Value
+                    .Element
+                    .Elements()
+                    .FirstOrDefault(
+                        (e XElement) -> e
+                            .Name
+                            .LocalName
+                            .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                    )
+                    ?.Value
             return string.Equals(referenceOutputAssembly?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
         }
 
@@ -574,15 +581,17 @@ class CompileStage : IMigrationStage {
                 if string.Equals(suffixProjectPath, fullReferencedPath, StringComparison.OrdinalIgnoreCase) {
                     return true
                 }
-                if context.Options.GeneratedProjectPaths != nil && context.Options.GeneratedProjectPaths!!.TryGetValue(
-                    fullReferencedPath,
-                    out var generatedProjectPath
-                ) &&
-                    !string.IsNullOrEmpty(generatedProjectPath) && string.Equals(
-                    suffixProjectPath,
-                    Path.GetFullPath(generatedProjectPath),
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if context.Options.GeneratedProjectPaths != nil &&
+                    context.Options.GeneratedProjectPaths!!.TryGetValue(
+                        fullReferencedPath,
+                        out var generatedProjectPath
+                    ) &&
+                    !string.IsNullOrEmpty(generatedProjectPath) &&
+                    string.Equals(
+                        suffixProjectPath,
+                        Path.GetFullPath(generatedProjectPath),
+                        StringComparison.OrdinalIgnoreCase
+                    ) {
                     return true
                 }
             }
@@ -598,15 +607,14 @@ class CompileStage : IMigrationStage {
             if string.Equals(suffixProjectPath, fullOwnPath, StringComparison.OrdinalIgnoreCase) {
                 return true
             }
-            if context.Options.GeneratedProjectPaths != nil && context.Options.GeneratedProjectPaths!!.TryGetValue(
-                fullOwnPath,
-                out var generatedOwnPath
-            ) &&
-                !string.IsNullOrEmpty(generatedOwnPath) && string.Equals(
-                suffixProjectPath,
-                Path.GetFullPath(generatedOwnPath),
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if context.Options.GeneratedProjectPaths != nil &&
+                context.Options.GeneratedProjectPaths!!.TryGetValue(fullOwnPath, out var generatedOwnPath) &&
+                !string.IsNullOrEmpty(generatedOwnPath) &&
+                string.Equals(
+                    suffixProjectPath,
+                    Path.GetFullPath(generatedOwnPath),
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 return true
             }
             return false
@@ -629,10 +637,8 @@ class CompileStage : IMigrationStage {
                 return nil
             }
             let ext = Path.GetExtension(candidate)
-            if !ext.Equals(".gsproj", StringComparison.OrdinalIgnoreCase) && !ext.Equals(
-                ".csproj",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if !ext.Equals(".gsproj", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) {
                 return nil
             }
             try {
@@ -650,15 +656,12 @@ class CompileStage : IMigrationStage {
         ) bool {
             let emittedByProject = context.Options.ProjectEmittedGsPaths
             if emittedByProject != nil {
-                if emittedByProject.TryGetValue(fullReferencedPath, out var sourceSet) && sourceSet.Contains(
-                    diagnosticPath
-                ) {
+                if emittedByProject.TryGetValue(fullReferencedPath, out var sourceSet) &&
+                    sourceSet.Contains(diagnosticPath) {
                     return true
                 }
-                if !string.IsNullOrEmpty(generatedProjectPath) && emittedByProject.TryGetValue(
-                    Path.GetFullPath(generatedProjectPath),
-                    out var generatedSet
-                ) &&
+                if !string.IsNullOrEmpty(generatedProjectPath) &&
+                    emittedByProject.TryGetValue(Path.GetFullPath(generatedProjectPath), out var generatedSet) &&
                     generatedSet.Contains(diagnosticPath) {
                     return true
                 }
@@ -694,9 +697,8 @@ class CompileStage : IMigrationStage {
                 return false
             }
             for item in DeclaredProjectItems.Read(projectPath, "Compile") {
-                if !string.IsNullOrWhiteSpace(item.ItemGroupCondition) || !string.IsNullOrWhiteSpace(
-                    item.Element.Attribute(XName?("Condition")!!)?.Value
-                ) {
+                if !string.IsNullOrWhiteSpace(item.ItemGroupCondition) ||
+                    !string.IsNullOrWhiteSpace(item.Element.Attribute(XName?("Condition")!!)?.Value) {
                     continue
                 }
                 let rawInclude = item.Element.Attribute(XName?("Include")!!)?.Value ??
@@ -706,18 +708,16 @@ class CompileStage : IMigrationStage {
                 }
                 for part in rawInclude.Split(';', StringSplitOptions.RemoveEmptyEntries) {
                     let trimmed = part.Trim()
-                    if string.IsNullOrEmpty(trimmed) || trimmed.Contains("$$(", StringComparison.Ordinal) ||
-                        trimmed.Contains("@(", StringComparison.Ordinal) || trimmed.Contains(
-                        '*',
-                        StringComparison.Ordinal
-                    ) ||
+                    if string.IsNullOrEmpty(trimmed) ||
+                        trimmed.Contains("$$(", StringComparison.Ordinal) ||
+                        trimmed.Contains("@(", StringComparison.Ordinal) ||
+                        trimmed.Contains('*', StringComparison.Ordinal) ||
                         trimmed.Contains('?', StringComparison.Ordinal) {
                         continue
                     }
-                    let normalized = trimmed.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                        '/',
-                        Path.DirectorySeparatorChar
-                    )
+                    let normalized = trimmed
+                        .Replace('\\', Path.DirectorySeparatorChar)
+                        .Replace('/', Path.DirectorySeparatorChar)
                     let fullItemPath = Path.GetFullPath(Path.Combine(projectDir, normalized))
                     if MatchesMappedProjectSource(context, diagnosticPath, fullItemPath) {
                         return true
@@ -770,13 +770,11 @@ class CompileStage : IMigrationStage {
                 candidates.Add(Path.GetFullPath(diagnosticFile))
             }
             for candidatePath in candidates {
-                let matches = files.Where(
-                    (f EmittedGsFile) -> !string.IsNullOrEmpty(f.GsPath) && string.Equals(
-                        Path.GetFullPath(f.GsPath),
-                        candidatePath,
-                        StringComparison.OrdinalIgnoreCase
+                let matches = files
+                    .Where(
+                        (f EmittedGsFile) -> !string.IsNullOrEmpty(f.GsPath) &&
+                            string.Equals(Path.GetFullPath(f.GsPath), candidatePath, StringComparison.OrdinalIgnoreCase)
                     )
-                )
                     .ToArray()
                 let matched = PreferOwnProject(matches)
                 if matched != nil {
@@ -815,17 +813,17 @@ class CompileStage : IMigrationStage {
 
         private func IsUnderDirectory(path string, directory string) bool {
             let relative = Path.GetRelativePath(directory, path)
-            return !Path.IsPathRooted(relative) && !relative.Equals("..", StringComparison.Ordinal) &&
+            return !Path.IsPathRooted(relative) &&
+                !relative.Equals("..", StringComparison.Ordinal) &&
                 !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
         }
 
         private func IsStrictlyUnderDirectory(path string, directory string) bool {
             let relative = Path.GetRelativePath(directory, path)
-            return !Path.IsPathRooted(relative) && !relative.Equals(".", StringComparison.Ordinal) && !relative.Equals(
-                "..",
-                StringComparison.Ordinal
-            ) &&
+            return !Path.IsPathRooted(relative) &&
+                !relative.Equals(".", StringComparison.Ordinal) &&
+                !relative.Equals("..", StringComparison.Ordinal) &&
                 !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)
         }

@@ -42,7 +42,7 @@ open class Issue2135TypeBuilderInstantiationTests {
         Assert.IsAssignableFrom[TypeBuilder](sibling)
         Assert.Equal("TypeBuilderInstantiation", instantiation.GetType().Name)
         let exception = Record.Exception(
-            func () object {
+            func() object {
                 return ClrTypeUtilities.IsAssignableByName(instantiation, sibling)
             }
         )

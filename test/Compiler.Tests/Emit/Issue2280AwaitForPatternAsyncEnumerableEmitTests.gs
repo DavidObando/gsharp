@@ -239,9 +239,8 @@ namespace CustomAsyncDuck
     }
 }`
             let tree = CSharpSyntaxTree.ParseText(HelperSource, CSharpParseOptions(LanguageVersion.Latest))
-            let references = RuntimeReferencePaths().Select(
-                (p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p))
-            )
+            let references = RuntimeReferencePaths()
+                .Select((p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "CustomAsyncDuck",
@@ -274,7 +273,7 @@ namespace CustomAsyncDuck
                 .ToList()
         }
 
-        private func CompileRunCapture(source string, extraReferences[]?string = nil)(
+        private func CompileRunCapture(source string, extraReferences []?string = nil)(
             assembly Assembly,
             stdout string
         ) {

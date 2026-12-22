@@ -152,11 +152,11 @@ internal shared class AssignmentTargetSyntaxFacts {
             }
             if accessor.RightPart is AccessorExpressionSyntax &&
                 TryLiftTrailingMemberAccess(
-                accessor.RightPart,
-                out var innerReceiver,
-                out var innerDotToken,
-                out var innerFieldIdentifier
-            ) {
+                    accessor.RightPart,
+                    out var innerReceiver,
+                    out var innerDotToken,
+                    out var innerFieldIdentifier
+                ) {
                 receiver = AccessorExpressionSyntax(
                     expression.SyntaxTree,
                     accessor.LeftPart,

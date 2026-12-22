@@ -6,7 +6,7 @@ import System
 
 shared class CasePatternSwitchLabelFixture {
     func Run() {
-        let inputs[]object? = []object? {5, 42, "hello", nil, 3.5}
+        let inputs []object? = []object? {5, 42, "hello", nil, 3.5}
         for item in inputs {
             switch item {
                 case n is int32 when n > 10 {

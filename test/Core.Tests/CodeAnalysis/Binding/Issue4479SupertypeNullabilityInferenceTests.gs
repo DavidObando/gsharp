@@ -90,7 +90,7 @@ open class Issue4479SupertypeNullabilityInferenceTests {
     func Platform_Container_Is_Checked_At_The_Sequence_Parameter() {
         using let library = CSharpFixture(LibrarySource)
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, "let value = First(Ob.NilStrings())")
             }
         )

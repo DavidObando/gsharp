@@ -46,10 +46,8 @@ namespace Demo
 }`)
         Assert.DoesNotContain("not Node and {", printed, StringComparison.Ordinal)
         Assert.True(
-            printed.Contains("not (Node and { Rank: 3 })", StringComparison.Ordinal) || printed.Contains(
-                "not Node { Rank: 3 }",
-                StringComparison.Ordinal
-            ) ||
+            printed.Contains("not (Node and { Rank: 3 })", StringComparison.Ordinal) ||
+                printed.Contains("not Node { Rank: 3 }", StringComparison.Ordinal) ||
                 printed.Contains("!(value is Node", StringComparison.Ordinal),
             "The negation must cover the whole type+property pattern. Printed:\n" + printed
         )

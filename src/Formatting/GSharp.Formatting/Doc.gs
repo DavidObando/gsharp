@@ -69,6 +69,28 @@ internal abstract class Doc {
         }
     }
 
+    // Indents Document only when Group was laid out broken, so text after a group can
+    // follow the group's layout (Prettier's indentIfBreak).
+    private class NestIfBrokenDoc : Doc {
+        init(group Doc, indentation int32, document Doc) {
+            Group = group
+            Indentation = indentation
+            Document = document
+        }
+
+        prop Group Doc {
+            get;
+        }
+
+        prop Indentation int32 {
+            get;
+        }
+
+        prop Document Doc {
+            get;
+        }
+    }
+
     private class GroupDoc : Doc {
         init(document Doc) {
             Document = document
@@ -142,12 +164,21 @@ internal abstract class Doc {
 
         func Group(document Doc) Doc -> GroupDoc(document)
 
+        // NestIfBroken nests document when group, rendered before it, breaks; flat otherwise.
+        func NestIfBroken(group Doc, indentation int32, document Doc) Doc -> NestIfBrokenDoc(
+            group,
+            indentation,
+            document
+        )
+
         func Render(document Doc, width int32) string {
             let builder = StringBuilder()
             let pending = Stack[RenderItem]()
             pending.Push(RenderItem(0, RenderMode.Break, document))
             var column = 0
             var pendingIndentation = -1
+            // Groups rendered broken, by identity, for NestIfBroken. O(g) space.
+            let brokenGroups = HashSet[Doc](ReferenceEqualityComparer.Instance)
             while pending.Count > 0 {
                 let item = pending.Pop()
                 switch item.Document {
@@ -190,15 +221,28 @@ internal abstract class Doc {
                     case nest is NestDoc {
                         pending.Push(RenderItem(item.Indentation + nest.Indentation, item.Mode, nest.Document))
                     }
+                    case conditional is NestIfBrokenDoc {
+                        let broken = brokenGroups.Contains(conditional.Group)
+                        pending.Push(
+                            RenderItem(
+                                item.Indentation + if broken {
+                                    conditional.Indentation
+                                } else {
+                                    0
+                                },
+                                item.Mode,
+                                conditional.Document
+                            )
+                        )
+                    }
                     case group is GroupDoc {
                         let flat = RenderItem(item.Indentation, RenderMode.Flat, group.Document)
-                        pending.Push(
-                            if Fits(width - column, flat, pending) {
-                                flat
-                            } else {
-                                RenderItem(item.Indentation, RenderMode.Break, group.Document)
-                            }
-                        )
+                        if Fits(width - column, flat, pending) {
+                            pending.Push(flat)
+                        } else {
+                            brokenGroups.Add(group)
+                            pending.Push(RenderItem(item.Indentation, RenderMode.Break, group.Document))
+                        }
                     }
                     default {
                         throw InvalidOperationException("Unknown document node.")
@@ -245,6 +289,9 @@ internal abstract class Doc {
                     }
                     case nest is NestDoc {
                         pending.Push(RenderItem(item.Indentation + nest.Indentation, item.Mode, nest.Document))
+                    }
+                    case conditional is NestIfBrokenDoc {
+                        pending.Push(RenderItem(item.Indentation, item.Mode, conditional.Document))
                     }
                     case group is GroupDoc {
                         // Inherit the mode instead of forcing flat. The item under

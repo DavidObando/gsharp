@@ -25,7 +25,7 @@ open class SequencesBuilderTests {
     @Fact
     func Range_NegativeCount_Throws() {
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Sequences.Range(0, -1).ToArray()
             }
         )
@@ -46,7 +46,7 @@ open class SequencesBuilderTests {
     @Fact
     func RangeStep_ZeroStep_Throws() {
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return Sequences.RangeStep(0, 10, 0).ToArray()
             }
         )
@@ -67,7 +67,7 @@ open class SequencesBuilderTests {
     @Fact
     func Iterate_NullNext_Throws() {
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return Sequences.Iterate[int32](0, default((int32) -> int32)).Take(1).ToArray()
             }
         )

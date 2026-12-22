@@ -55,10 +55,12 @@ shared class CanonicalRootPath {
                 return full
             }
             var current = root
-            for segment in full.Substring(root.Length).Split(
-                []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
-                StringSplitOptions.RemoveEmptyEntries
-            ) {
+            for segment in full
+                .Substring(root.Length)
+                .Split(
+                    []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
+                    StringSplitOptions.RemoveEmptyEntries
+                ) {
                 current = Path.Combine(current, segment)
                 current = ResolveComponent(current)
             }

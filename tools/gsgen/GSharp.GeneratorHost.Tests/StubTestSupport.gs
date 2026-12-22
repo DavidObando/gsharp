@@ -77,23 +77,23 @@ internal shared class StubTestSupport {
             Directory
                 .GetDirectories(packs)
                 .Select(
-                (dir string) -> Path.Combine(
-                    dir,
-                    "analyzers",
-                    "dotnet",
-                    "cs",
-                    "System.Text.RegularExpressions.Generator.dll"
+                    (dir string) -> Path.Combine(
+                        dir,
+                        "analyzers",
+                        "dotnet",
+                        "cs",
+                        "System.Text.RegularExpressions.Generator.dll"
+                    )
                 )
-            )
                 .Where(File.Exists)
                 .OrderByDescending((candidate string) -> PackVersionName(candidate) == runtimeDir.Name)
                 .ThenByDescending(
-                (candidate string) -> if Version.TryParse(PackVersionName(candidate).Split('-')[0], out var v) {
-                    v
-                } else {
-                    Version(0, 0)
-                }
-            )
+                    (candidate string) -> if Version.TryParse(PackVersionName(candidate).Split('-')[0], out var v) {
+                        v
+                    } else {
+                        Version(0, 0)
+                    }
+                )
                 .FirstOrDefault()
         } else {
             default(string?)

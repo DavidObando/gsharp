@@ -52,8 +52,11 @@ KIND Pair(A int32) {
     public var Items List[int32] = List[int32]()
 }
 let pair = Pair{Extra: Counter.Next(), A: Counter.Next()SUFFIX}
-pair.A * 10 + pair.Extra`.Replace("KIND", kind, StringComparison.Ordinal)
-                .Replace(
+pair.A * 10 + pair.Extra`.Replace(
+                    "KIND",
+                    kind,
+                    StringComparison.Ordinal
+                ).Replace(
                 "SUFFIX",
                 if braced {
                     ", Items: {1}"
@@ -98,7 +101,7 @@ Derived{}`)
         )
         let deconstruct MethodInfo? = result.Value!!.GetType().BaseType!!.GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments[]object? = []object? {nil}
+        let arguments []object? = []object? {nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(42, arguments[0])
     }
@@ -117,7 +120,7 @@ Item(41)`.Replace("REF", refKind, StringComparison.Ordinal))
         Assert.NotNull(result.Value)
         let deconstruct MethodInfo? = result.Value!!.GetType().GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments[]object? = []object? {nil}
+        let arguments []object? = []object? {nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(41, arguments[0])
     }
@@ -224,7 +227,7 @@ Counter.Count * 1000 + copy.ReadMarker() * 100 + copy.Saved * 10 + copy.Extra`.R
         let type = Assert.Single(compilation.GlobalScope.Structs)
         type.SetProperties(ImmutableArray[PropertySymbol].Empty)
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(type, "Value", out _)
             }
         )
@@ -420,14 +423,14 @@ counter.Count`.Replace(
                 StringComparison.Ordinal
             )
                 .Replace(
-                "ARGUMENTS",
-                if variadic {
-                    "counter.Next(), counter.Next()"
-                } else {
-                    "counter.Next()"
-                },
-                StringComparison.Ordinal
-            ))
+                    "ARGUMENTS",
+                    if variadic {
+                        "counter.Next(), counter.Next()"
+                    } else {
+                        "counter.Next()"
+                    },
+                    StringComparison.Ordinal
+                ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(
@@ -476,8 +479,11 @@ Box(7).ReadMarker()`)
     private var Marker int32 = INITIALIZER
     public func ReadMarker() int32 -> Marker
 }
-Box{Value: 7}.ReadMarker()`.Replace("INITIALIZER", initializer, StringComparison.Ordinal)
-                .Replace("KIND", kind, StringComparison.Ordinal))
+Box{Value: 7}.ReadMarker()`.Replace(
+                    "INITIALIZER",
+                    initializer,
+                    StringComparison.Ordinal
+                ).Replace("KIND", kind, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(11, result.Value)
@@ -497,7 +503,7 @@ Item[int32](41)`.Replace("KIND", kind, StringComparison.Ordinal))
         Assert.NotNull(result.Value)
         let deconstruct MethodInfo? = result.Value!!.GetType().GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments[]object? = []object? {nil}
+        let arguments []object? = []object? {nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(41, arguments[0])
     }
@@ -524,7 +530,7 @@ Item(41)`.Replace("GETTER", property, StringComparison.Ordinal))
         let parameter = Assert.Single(deconstruct!!.GetParameters())
         Assert.True(parameter.IsOut)
         Assert.Equal(typeof(int32).MakeByRefType(), parameter.ParameterType)
-        let arguments[]object? = []object? {nil}
+        let arguments []object? = []object? {nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(expected, arguments[0])
     }

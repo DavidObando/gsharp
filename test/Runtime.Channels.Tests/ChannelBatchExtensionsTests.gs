@@ -134,7 +134,7 @@ open class ChannelBatchExtensionsTests {
         let pending = reader.ReceiveBatch(buffer, atLeast: 1, Context.FromToken(cts.Token)).AsTask()
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return pending.WaitAsync(ChannelBatchExtensionsTests.Timeout)
             }
         )

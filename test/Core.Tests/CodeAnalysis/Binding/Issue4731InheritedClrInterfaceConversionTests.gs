@@ -43,9 +43,9 @@ class Issue4731InheritedClrInterfaceConversionTests {
     @InlineData(typeof(int32), "short-vector")
     @InlineData(typeof(int32), "missing-unrelated-slot")
     func ClosedClrInference_DoesNotInventSymbolicMethodSlotAnnotations(contextType Type, symbolicArguments string) {
-        let definition = typeof(MethodDefinition).GetMethods().Single(
-            (method MethodInfo) -> method.Name == "DecodeSignature"
-        )
+        let definition = typeof(MethodDefinition)
+            .GetMethods()
+            .Single((method MethodInfo) -> method.Name == "DecodeSignature")
         let closed = definition.MakeGenericMethod(typeof(string), contextType)
         Assert.Equal(contextType, closed.GetParameters()[1].ParameterType)
         Assert.Equal(
@@ -64,10 +64,11 @@ class Issue4731InheritedClrInterfaceConversionTests {
             case "null-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, default(TypeSymbol?))
             case "error-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, TypeSymbol.Error)
             case "short-vector": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String)
-            case "missing-unrelated-slot" or "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol?](
-                default(TypeSymbol?),
-                contextSymbol
-            )
+            case "missing-unrelated-slot" or
+                "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol?](
+                    default(TypeSymbol?),
+                    contextSymbol
+                )
             default: throw ArgumentOutOfRangeException("symbolicArguments")
         }
         let target TypeSymbol? = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
@@ -303,10 +304,8 @@ class Leaf : List[Item] {}`, "Leaf", "sequence[Other]", "value")
             definition,
             ImmutableArray.Create[TypeSymbol](PlatformTypeSymbol.Get(TypeSymbol.String))
         )
-        let target = Assert.Single(
-            compilation.GlobalScope.Functions,
-            (function FunctionSymbol) -> function.Name == "Convert"
-        )
+        let target = Assert
+            .Single(compilation.GlobalScope.Functions, (function FunctionSymbol) -> function.Name == "Convert")
             .Type
         Assert.Equal(isImplicit, Conversion.Classify(source, target).IsImplicit)
         if !isImplicit {

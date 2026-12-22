@@ -253,7 +253,7 @@ Run()`
             expectedOutput string,
             shape ConstraintShape,
             source string
-        )[]object -> []object{name, methodName, expectedOutput, shape, source}
+        ) []object -> []object{name, methodName, expectedOutput, shape, source}
 
         private func AssertConstraints(stateMachine Type, shape ConstraintShape) {
             if shape == ConstraintShape.NonGeneric {
@@ -315,7 +315,7 @@ Run()`
             Assert.Equal(expectedArguments, constraint.GetGenericArguments())
         }
 
-        private func AssertParameterNames(parameters[]Type, expected ...string) -> Assert.Equal(
+        private func AssertParameterNames(parameters []Type, expected ...string) -> Assert.Equal(
             expected,
             parameters.Select((parameter Type) -> parameter.Name)
         )
@@ -368,9 +368,10 @@ stderr:
             return stdout
         }
 
-        private func CreateDirectory(name string) string -> Directory.CreateDirectory(
-            Path.Combine(AppContext.BaseDirectory, "issue3067", name + "-" + Guid.NewGuid().ToString("N"))
-        )
+        private func CreateDirectory(name string) string -> Directory
+            .CreateDirectory(
+                Path.Combine(AppContext.BaseDirectory, "issue3067", name + "-" + Guid.NewGuid().ToString("N"))
+            )
             .FullName
 
         private func DeleteDirectory(directory string) {

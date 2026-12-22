@@ -1238,7 +1238,7 @@ func Main() {
             Assert.True(valid, "observed unexpected tearing int64 tag (writer=$writerTag, index=$index)")
         }
 
-        private func AssertValidTearingNode(smallNodes[]StressNode, largeNodes[]StressNode, observed StressNode) {
+        private func AssertValidTearingNode(smallNodes []StressNode, largeNodes []StressNode, observed StressNode) {
             Assert.NotNull(observed)
             if observed.Id >= 1000 && observed.Id < 1000 + smallNodes.Length {
                 let idx = observed.Id - 1000
@@ -1265,8 +1265,8 @@ func Main() {
         private func AssertMatchingIntTarget(
             location ManagedLocation[int64],
             observedValue int64,
-            keys[]ManagedLocationKey,
-            expected[]int64
+            keys []ManagedLocationKey,
+            expected []int64
         ) {
             let actualKey = location.GetLocation()
             for var i = 0; i < keys.Length; i++ {
@@ -1281,8 +1281,8 @@ func Main() {
         private func AssertMatchingNodeTarget(
             location ManagedLocation[StressNode],
             observedValue StressNode,
-            keys[]ManagedLocationKey,
-            expected[]StressNode
+            keys []ManagedLocationKey,
+            expected []StressNode
         ) {
             Assert.NotNull(observedValue)
             let actualKey = location.GetLocation()
@@ -1442,8 +1442,8 @@ func Main() {
         private func ExercisePotentiallyTornNodeSlice(
             s Slice[StressNode],
             copyTarget Slice[StressNode],
-            smallNodes[]StressNode,
-            largeNodes[]StressNode
+            smallNodes []StressNode,
+            largeNodes []StressNode
         ) {
             let len = s.Length
             if len > 0 {
@@ -1511,8 +1511,8 @@ func Main() {
         private func ExercisePotentiallyTornReadOnlyNodeSlice(
             ro ReadOnlySlice[StressNode],
             copyTarget Slice[StressNode],
-            smallNodes[]StressNode,
-            largeNodes[]StressNode
+            smallNodes []StressNode,
+            largeNodes []StressNode
         ) {
             let len = ro.Length
             if len > 0 {
@@ -1654,7 +1654,7 @@ func Main() {
             } catch (_ IndexOutOfRangeException) { } catch (_ ArgumentException) { }
         }
 
-        private func CreateTornSlice[T](owner[]?T, offset int32, length int32, capacity int32) Slice[T] {
+        private func CreateTornSlice[T](owner []?T, offset int32, length int32, capacity int32) Slice[T] {
             let boxed object = default(Slice[T])
             let sliceType = typeof(Slice[T])
             FindStructField(sliceType, "owner").SetValue(boxed, cast[object?](owner))
@@ -1664,7 +1664,7 @@ func Main() {
             return cast[Slice[T]](boxed)
         }
 
-        private func CreateTornByteString(owner[]?uint8, offset int32, length int32) ByteString {
+        private func CreateTornByteString(owner []?uint8, offset int32, length int32) ByteString {
             let boxed object = default(ByteString)
             let bsType = typeof(ByteString)
             FindStructField(bsType, "owner").SetValue(boxed, owner)
@@ -1683,7 +1683,7 @@ func Main() {
             throw InvalidOperationException("Field '$logicalName' not found on ${type.FullName}.")
         }
 
-        private func MakeFilledBytes(count int32, even uint8, odd uint8)[]uint8 {
+        private func MakeFilledBytes(count int32, even uint8, odd uint8) []uint8 {
             let data = [count]uint8
             for var i = 0; i < count; i++ {
                 data[i] = if (i % 2) == 0 {
@@ -1838,7 +1838,7 @@ func Main() {
             return observedSlot == slot + 1 && iteration >= 0 && iteration <= maxIteration
         }
 
-        private func IsPublishedNode(pool[,]StressNode, slot int32, versionCount int32, observed StressNode) bool {
+        private func IsPublishedNode(pool [,]StressNode, slot int32, versionCount int32, observed StressNode) bool {
             for var v = 0; v < versionCount; v++ {
                 let candidate = pool[slot, v]
                 if object.ReferenceEquals(candidate, observed) {
@@ -1908,8 +1908,8 @@ internal sealed class TearingSlotBox {
     var AppendIntSlice Slice[int64]
     var NodeSlice Slice[StressNode]
     var ReadOnlyNodeSlice ReadOnlySlice[StressNode]
-    let IntSliceArray[]Slice[int64]
-    let NodeSliceArray[]Slice[StressNode]
+    let IntSliceArray []Slice[int64]
+    let NodeSliceArray []Slice[StressNode]
 
     init(
         intSlice Slice[int64],
@@ -1930,7 +1930,7 @@ internal sealed class TearingSlotBox {
 
 internal sealed class ByteStringTearingBox {
     var Shared ByteString
-    let SharedArray[]ByteString
+    let SharedArray []ByteString
 
     init(initial ByteString) {
         Shared = initial
@@ -1943,8 +1943,8 @@ internal sealed class ManagedRefSwapBox {
     var ReadOnlyIntRef readonly managed[int64]
     var NodeRef managed[StressNode]
     var ReadOnlyNodeRef readonly managed[StressNode]
-    let IntRefArray[]managed[int64]
-    let NodeRefArray[]managed[StressNode]
+    let IntRefArray []managed[int64]
+    let NodeRefArray []managed[StressNode]
 
     init(
         intRef managed[int64],
@@ -1966,7 +1966,7 @@ internal sealed class OverlapCoordinator {
     var RemainingReaders int32
     var ReadsDuringPublish int32
     var ReadersSeeingProgress int32
-    let WriterPublishes[]int64
+    let WriterPublishes []int64
 
     init(writerCount int32, readerCount int32) {
         RemainingReaders = readerCount

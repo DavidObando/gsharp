@@ -183,8 +183,8 @@ open class Issue1664PushDiagnosticsOffGateTests {
                     return publishes.Any(
                         (p(Uri string, Diagnostics IReadOnlyList[Diagnostic])) -> p.Uri == uri.ToString() &&
                             !p.Diagnostics.Any(
-                            (d Diagnostic) -> d.Message.Contains("Not all code paths", StringComparison.Ordinal)
-                        )
+                                (d Diagnostic) -> d.Message.Contains("Not all code paths", StringComparison.Ordinal)
+                            )
                     )
                 }
             }
@@ -194,9 +194,8 @@ open class Issue1664PushDiagnosticsOffGateTests {
         firstBindGate.TrySetResult(true)
         await Task.Delay(200)
         lock publishes {
-            let forThisFile = publishes.Where(
-                (p(Uri string, Diagnostics IReadOnlyList[Diagnostic])) -> p.Uri == uri.ToString()
-            )
+            let forThisFile = publishes
+                .Where((p(Uri string, Diagnostics IReadOnlyList[Diagnostic])) -> p.Uri == uri.ToString())
                 .ToList()
             Assert.DoesNotContain(
                 forThisFile,

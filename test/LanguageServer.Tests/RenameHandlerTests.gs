@@ -220,19 +220,19 @@ func Use(
             }
             let actual = edits
                 .Select(
-                (e GSharp.LanguageServer.Protocol.TextEdit) -> (
-                    Line: e.Range.Start.Line,
-                    Start: e.Range.Start.Character,
-                    End: e.Range.End.Character
+                    (e GSharp.LanguageServer.Protocol.TextEdit) -> (
+                        Line: e.Range.Start.Line,
+                        Start: e.Range.Start.Character,
+                        End: e.Range.End.Character
+                    )
                 )
-            )
                 .OrderBy((r(Line int32, Start int32, End int32)) -> r.Item1)
                 .ThenBy((r(Line int32, Start int32, End int32)) -> r.Item2)
                 .ToArray()
             Assert.Equal(
-                expected.OrderBy((r(Line int32, Start int32, End int32)) -> r.Line).ThenBy(
-                    (r(Line int32, Start int32, End int32)) -> r.Start
-                ),
+                expected
+                    .OrderBy((r(Line int32, Start int32, End int32)) -> r.Line)
+                    .ThenBy((r(Line int32, Start int32, End int32)) -> r.Start),
                 actual
             )
         }

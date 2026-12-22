@@ -443,16 +443,13 @@ func Main() {
     Console.WriteLine(pending.GetAwaiter().GetResult())
     Console.WriteLine(read(Task.FromResult(1)).GetAwaiter().GetResult())
 }`.Replace(
-            "DECLARATION",
-            declaration.Replace(
-                "LAMBDA",
-                "async func(pending Task[int32]) int32 {\n" + body.Replace("Make()", "Helpers.Make()").Replace(
-                    "Consume(",
-                    "Helpers.Consume("
-                ) +
-                    "\n}"
-            )
-        )
-            .Replace("ACCESS", access)
+                "DECLARATION",
+                declaration.Replace(
+                    "LAMBDA",
+                    "async func(pending Task[int32]) int32 {\n" +
+                        body.Replace("Make()", "Helpers.Make()").Replace("Consume(", "Helpers.Consume(") +
+                        "\n}"
+                )
+            ).Replace("ACCESS", access)
     }
 }

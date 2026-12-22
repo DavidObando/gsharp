@@ -101,7 +101,7 @@ shared class ClrLoadContext {
     /// @returns `true` when the signature was recovered.
     func TryGetDelegateSignature(
         delegateType Type?,
-        out parameterTypes[]Type,
+        out parameterTypes []Type,
         @NotNullWhen(true) out returnType Type?
     ) bool {
         parameterTypes = Array.Empty[Type]()
@@ -134,7 +134,7 @@ shared class ClrLoadContext {
         if fullName == nil || !delegateType.IsGenericType {
             return false
         }
-        var genericArgs[]Type
+        var genericArgs []Type
         try {
             genericArgs = delegateType.GetGenericArguments()
         } catch (Exception) {
@@ -212,7 +212,7 @@ shared class ClrLoadContext {
     /// @param type The open-definition signature type.
     /// @param genericArgs The closed type arguments.
     /// @returns The substituted type.
-    private func SubstituteGenericParameter(type Type?, genericArgs[]Type) Type? {
+    private func SubstituteGenericParameter(type Type?, genericArgs []Type) Type? {
         if type != nil &&
             type.IsGenericParameter &&
             type.GenericParameterPosition >= 0 &&

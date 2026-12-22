@@ -28,7 +28,7 @@ internal shared class ServerOptions {
     /// has no value, or nil when no argument names the entry. A flag such as `--debug` takes no value, so
     /// `--debug=true` does not name it; an option with a required value such as `--pipe` ignores a bare
     /// argument without `=`.
-    func Value(args[]string, name string) string? {
+    func Value(args []string, name string) string? {
         let entry = Table.Find(name) ??
             throw ArgumentException("The language server has no option '$name'.", nameof(name))
         for argument in args {

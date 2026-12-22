@@ -57,7 +57,7 @@ open class Issue3924DirectionalChannelStructuralElementTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func DirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func DirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3924_").FullName
         try {
             let outPath = Path.Combine(tempDir, name + ".dll")

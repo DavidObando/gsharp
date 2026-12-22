@@ -294,10 +294,8 @@ public static class Repro
             let app = result.Apps.Single((candidate AppResult) -> candidate.AppId == appId)
             Assert.True(
                 app.Succeeded,
-                "Expected default --via-sdk/gsc compilation to succeed for $appId. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                "Expected default --via-sdk/gsc compilation to succeed for $appId. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
             let appDirectory = Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(appId))
             let matches = Directory.GetFiles(

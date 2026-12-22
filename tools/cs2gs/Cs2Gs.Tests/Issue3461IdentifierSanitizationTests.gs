@@ -129,10 +129,9 @@ public int Read(int @scope) => @scope;
         Assert.Equal(7, closedType.GetMethod("Identity")!!.Invoke(instance, []object? {7}))
         Assert.Equal(
             "ok",
-            closedType.GetMethod("Echo")!!.MakeGenericMethod(typeof(int32), typeof(string)).Invoke(
-                instance,
-                []object? {3, "ok"}
-            )
+            closedType.GetMethod("Echo")!!
+                .MakeGenericMethod(typeof(int32), typeof(string))
+                .Invoke(instance, []object? {3, "ok"})
         )
         Assert.Equal("scope", closedType.GetMethod("Name")!!.MakeGenericMethod(typeof(int32)).Invoke(instance, nil))
     }
@@ -231,8 +230,9 @@ namespace Corpus.Issue3461
             .GetValues[GSharpSyntaxKind]()
             .Select(GSharpSyntaxFacts.GetText)
             .Where(
-            (text string) -> text != nil && GSharpSyntaxFacts.GetKeywordKind(text) != GSharpSyntaxKind.IdentifierToken
-        )
+                (text string) -> text != nil &&
+                    GSharpSyntaxFacts.GetKeywordKind(text) != GSharpSyntaxKind.IdentifierToken
+            )
             .Distinct(StringComparer.Ordinal)
             .OrderBy((text string) -> text, StringComparer.Ordinal)
             .ToArray()
@@ -1105,10 +1105,8 @@ namespace Other
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -1120,14 +1118,12 @@ namespace Other
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let translator = CSharpToGSharpTranslator()
             return project.Documents.ToDictionary(
-                func (document LoadedDocument) string {
+                func(document LoadedDocument) string {
                     return document.FilePath
                 },
                 (document LoadedDocument) -> {
@@ -1212,10 +1208,10 @@ shared class ImportedContextualStatics {
 /// Imported contextual static field fixture.
 shared class ImportedContextualStaticFields {
     /// Reserved index-prefix field.
-    let base[]?int32 = []int32{3}
+    let base []?int32 = []int32{3}
 
     /// Reserved index-prefix field.
-    let stackalloc[]?int32 = []int32{5}
+    let stackalloc []?int32 = []int32{5}
 
     /// Reserved invocation field.
     let nameof(() -> int32)? = () -> 7
@@ -1224,18 +1220,18 @@ shared class ImportedContextualStaticFields {
 /// Imported contextual static property fixture.
 shared class ImportedContextualStaticProperties {
     /// Reserved index-prefix property.
-    private let _base[]?int32 = []int32{4}
+    private let _base []?int32 = []int32{4}
 
-    prop base[]?int32 {
+    prop base []?int32 {
         get {
             return _base
         }
     }
 
     /// Reserved index-prefix property.
-    private let _stackalloc[]?int32 = []int32{6}
+    private let _stackalloc []?int32 = []int32{6}
 
-    prop stackalloc[]?int32 {
+    prop stackalloc []?int32 {
         get {
             return _stackalloc
         }

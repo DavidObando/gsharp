@@ -65,10 +65,11 @@ True`, foreign: false)
         let native = CreateCompilation(source, "Rejected")
         Assert.Contains(
             native.GetDiagnostics(),
-            (diagnostic Diagnostic) -> diagnostic.Id == "CS0019" && source.Substring(
-                diagnostic.Location.SourceSpan.Start,
-                diagnostic.Location.SourceSpan.Length
-            ) == "left ?? right"
+            (diagnostic Diagnostic) -> diagnostic.Id == "CS0019" &&
+                source.Substring(
+                    diagnostic.Location.SourceSpan.Start,
+                    diagnostic.Location.SourceSpan.Length
+                ) == "left ?? right"
         )
         let leftType = switch left {
             case "int[]": "[]?int32"
@@ -320,12 +321,12 @@ if !File.Exists(cliArgs[2]) {
                 this.output.WriteLine(
                     "CLR return types: ${arrayMethods.Length} exact Base/MetadataReference SZ arrays, nullable Elements element; " +
                         (
-                        if foreign {
-                            "NullableBoth is nullable."
-                        } else {
-                            "Boxed is exactly System.Object."
-                        }
-                    )
+                            if foreign {
+                                "NullableBoth is nullable."
+                            } else {
+                                "Boxed is exactly System.Object."
+                            }
+                        )
                 )
             }
         )

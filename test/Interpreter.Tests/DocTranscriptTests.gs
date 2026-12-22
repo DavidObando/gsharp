@@ -27,10 +27,13 @@ open class DocTranscriptTests {
             let result = engine.Evaluate(cell.Input)
             Assert.False(
                 result.HasError,
-                "$key: cell '${cell.Input}' failed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
-                )
+                "$key: cell '${cell.Input}' failed: " +
+                    string.Join(
+                        "; ",
+                        result.Diagnostics.Select(
+                            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString()
+                        )
+                    )
             )
             let actual string? = if result.Value != nil {
                 ReplValueFormatter.Format(result.Value)

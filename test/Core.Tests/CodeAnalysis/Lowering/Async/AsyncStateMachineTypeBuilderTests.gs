@@ -18,7 +18,7 @@ open class AsyncStateMachineTypeBuilderTests {
         let fn = FunctionSymbol("foo", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Void)
         let body = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return AsyncStateMachineTypeBuilder.Build(fn, body, Resolver)
             }
         )

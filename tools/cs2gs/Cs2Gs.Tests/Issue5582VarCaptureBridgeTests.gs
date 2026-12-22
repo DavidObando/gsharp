@@ -939,43 +939,82 @@ namespace Demo
     @Fact
     func ADeepNestOfGenericCalls_IsDecidedOncePerCall() {
         let callableLocalChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "var f" + i.ToString() + " = flag ? f" + (i - 1).ToString() + " : f" + (i - 1).ToString() +
-                    "; "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "var f" +
+                        i.ToString() +
+                        " = flag ? f" +
+                        (i - 1).ToString() +
+                        " : f" +
+                        (i - 1).ToString() +
+                        "; "
+                )
         )
         let callableCaptureChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "(flag ? f" + (i - 1).ToString() + " : f" + (i - 1).ToString() +
-                    ") is var f" +
-                    i.ToString() + " && "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "(flag ? f" +
+                        (i - 1).ToString() +
+                        " : f" +
+                        (i - 1).ToString() +
+                        ") is var f" +
+                        i.ToString() +
+                        " && "
+                )
         )
         let arrayLocalChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "var a" + i.ToString() + " = flag ? a" + (i - 1).ToString() + " : a" + (i - 1).ToString() +
-                    "; "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "var a" +
+                        i.ToString() +
+                        " = flag ? a" +
+                        (i - 1).ToString() +
+                        " : a" +
+                        (i - 1).ToString() +
+                        "; "
+                )
         )
         let arrayCaptureChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "(flag ? a" + (i - 1).ToString() + " : a" + (i - 1).ToString() +
-                    ") is var a" +
-                    i.ToString() + " && "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "(flag ? a" +
+                        (i - 1).ToString() +
+                        " : a" +
+                        (i - 1).ToString() +
+                        ") is var a" +
+                        i.ToString() +
+                        " && "
+                )
         )
         let tupleLocalChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "var t" + i.ToString() + " = flag ? t" + (i - 1).ToString() + " : t" + (i - 1).ToString() +
-                    "; "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "var t" +
+                        i.ToString() +
+                        " = flag ? t" +
+                        (i - 1).ToString() +
+                        " : t" +
+                        (i - 1).ToString() +
+                        "; "
+                )
         )
         let tupleCaptureChain = String.Concat(
-            Enumerable.Range(1, 24).Select(
-                (i int32) -> "(flag ? t" + (i - 1).ToString() + " : t" + (i - 1).ToString() +
-                    ") is var t" +
-                    i.ToString() + " && "
-            )
+            Enumerable
+                .Range(1, 24)
+                .Select(
+                    (i int32) -> "(flag ? t" +
+                        (i - 1).ToString() +
+                        " : t" +
+                        (i - 1).ToString() +
+                        ") is var t" +
+                        i.ToString() +
+                        " && "
+                )
         )
         let printed = TranslateOnly(`
 #nullable enable

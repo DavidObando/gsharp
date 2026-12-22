@@ -556,10 +556,8 @@ public sealed class DualMapFixture : IDictionary<int, int>, IReadOnlyDictionary<
                 .ToArray()
             Assert.True(
                 nilCompareWarnings.Length == 0,
-                "Translated G# must not report GS0523. Reported:\n" + string.Join(
-                    "\n",
-                    nilCompareWarnings.Select((warning Diagnostic) -> warning.ToString())
-                ) +
+                "Translated G# must not report GS0523. Reported:\n" +
+                    string.Join("\n", nilCompareWarnings.Select((warning Diagnostic) -> warning.ToString())) +
                     `
 
 Printed:

@@ -186,7 +186,7 @@ class CSharpTestOracle {
             }
             byFramework = if allBlocksHaveFramework && frameworkGroups.Count > 0 {
                 frameworkGroups.ToDictionary(
-                    func (pair KeyValuePair[string, List[string]]) string {
+                    func(pair KeyValuePair[string, List[string]]) string {
                         return pair.Key
                     },
                     (pair KeyValuePair[string, List[string]]) -> cast[IReadOnlyList[string]](pair.Value),
@@ -264,9 +264,12 @@ class CSharpTestOracle {
             }
             if oracle.TestCount != oracle.Tests!!.Count {
                 throw InvalidOperationException(
-                    path + ": the C# test oracle says " + oracle.TestCount.ToString() +
+                    path +
+                        ": the C# test oracle says " +
+                        oracle.TestCount.ToString() +
                         " test(s) but lists " +
-                        oracle.Tests!!.Count.ToString() + "; the file is truncated or was edited."
+                        oracle.Tests!!.Count.ToString() +
+                        "; the file is truncated or was edited."
                 )
             }
             if !string.Equals(oracle.AppId, appId, StringComparison.Ordinal) {
@@ -288,9 +291,8 @@ class CSharpTestOracle {
                 let seenNormalizedFrameworks = HashSet[string](StringComparer.Ordinal)
                 for pair in oracle.TestsByFramework!! {
                     let normalizedFramework = NormalizeTargetFramework(pair.Key)
-                    if string.IsNullOrWhiteSpace(normalizedFramework) || !seenNormalizedFrameworks.Add(
-                        normalizedFramework
-                    ) {
+                    if string.IsNullOrWhiteSpace(normalizedFramework) ||
+                        !seenNormalizedFrameworks.Add(normalizedFramework) {
                         throw InvalidOperationException(
                             path +
                                 ": the C# test oracle contains duplicate or unrecognized target framework '" +
@@ -302,9 +304,12 @@ class CSharpTestOracle {
                 let frameworkTotal = oracle.TestsByFramework!!.Values.Sum((list List[string]) -> list.Count)
                 if frameworkTotal != oracle.TestCount {
                     throw InvalidOperationException(
-                        path + ": the C# test oracle per-framework count " + frameworkTotal.ToString() +
+                        path +
+                            ": the C# test oracle per-framework count " +
+                            frameworkTotal.ToString() +
                             " disagrees with testCount " +
-                            oracle.TestCount.ToString() + "."
+                            oracle.TestCount.ToString() +
+                            "."
                     )
                 }
                 let flattenedFrameworkTests = oracle.TestsByFramework!!
@@ -313,10 +318,8 @@ class CSharpTestOracle {
                     .OrderBy((name string) -> name, StringComparer.Ordinal)
                     .ToArray()
                 let orderedTests = oracle.Tests!!.OrderBy((name string) -> name, StringComparer.Ordinal).ToArray()
-                if flattenedFrameworkTests.Length != orderedTests.Length || !flattenedFrameworkTests.SequenceEqual(
-                    orderedTests,
-                    StringComparer.Ordinal
-                ) {
+                if flattenedFrameworkTests.Length != orderedTests.Length ||
+                    !flattenedFrameworkTests.SequenceEqual(orderedTests, StringComparer.Ordinal) {
                     throw InvalidOperationException(
                         path + ": the C# test oracle per-framework tests disagree with the flat test list."
                     )
@@ -480,10 +483,9 @@ class CSharpTestOracle {
         }
 
         internal func InferTargetFrameworkFromTrxFileName(path string?) string? {
-            if path == nil || string.IsNullOrWhiteSpace(path) || !path.EndsWith(
-                ".trx",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if path == nil ||
+                string.IsNullOrWhiteSpace(path) ||
+                !path.EndsWith(".trx", StringComparison.OrdinalIgnoreCase) {
                 return nil
             }
             return InferTargetFrameworkFromFileNameStem(Path.GetFileNameWithoutExtension(path))
@@ -493,10 +495,9 @@ class CSharpTestOracle {
             if explicitFramework == nil || string.IsNullOrWhiteSpace(explicitFramework) {
                 return pathFramework
             }
-            if pathFramework != nil && !string.IsNullOrWhiteSpace(pathFramework) && pathFramework.StartsWith(
-                explicitFramework + "-",
-                StringComparison.Ordinal
-            ) {
+            if pathFramework != nil &&
+                !string.IsNullOrWhiteSpace(pathFramework) &&
+                pathFramework.StartsWith(explicitFramework + "-", StringComparison.Ordinal) {
                 return pathFramework
             }
             return explicitFramework

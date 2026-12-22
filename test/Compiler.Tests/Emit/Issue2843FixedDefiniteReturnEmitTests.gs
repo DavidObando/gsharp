@@ -158,7 +158,7 @@ func F(xs []int32, condition bool) int32 {
     }
 
     shared {
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",

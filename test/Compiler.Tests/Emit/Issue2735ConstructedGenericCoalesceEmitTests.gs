@@ -86,7 +86,7 @@ func Bad(logger ILogger[List[Store]]?) ILogger[List[Store]] {
     }
 
     private class CompilationResult : IDisposable {
-        init(directory string, outputPath string, references[]string, diagnostics string) {
+        init(directory string, outputPath string, references []string, diagnostics string) {
             Directory = directory
             OutputPath = outputPath
             References = references
@@ -101,7 +101,7 @@ func Bad(logger ILogger[List[Store]]?) ILogger[List[Store]] {
             get;
         }
 
-        prop References[]string {
+        prop References []string {
             get;
         }
 
@@ -197,7 +197,7 @@ stderr:
             return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
-        private func GetFrameworkReferences()[]string {
+        private func GetFrameworkReferences() []string {
             let coreDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let sharedDirectory = Directory.GetParent(coreDirectory)!!.Parent!!.FullName
             let aspNetDirectory = Path.Combine(

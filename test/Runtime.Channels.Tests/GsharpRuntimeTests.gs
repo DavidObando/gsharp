@@ -38,7 +38,7 @@ open class GsharpRuntimeTests {
     @Fact
     async func ShieldedWithGrace_CancelsAfterTheBudget_AndReportsIt() {
         let reported = TaskCompletionSource[TimeSpan](TaskCreationOptions.RunContinuationsAsynchronously)
-        let OnExpired = func (sender object?, e DeferGraceExpiredEventArgs) {
+        let OnExpired = func(sender object?, e DeferGraceExpiredEventArgs) {
             reported.TrySetResult(e.Budget)
         }
         let before = GsharpRuntime.DeferGraceExpirations
@@ -77,7 +77,7 @@ open class GsharpRuntimeTests {
     @Fact
     async func ScopeStall_IsReported_AndTheJoinStillWaits() {
         let stalls = TaskCompletionSource[ScopeStalledEventArgs](TaskCreationOptions.RunContinuationsAsynchronously)
-        let OnStalled = func (sender object?, e ScopeStalledEventArgs) {
+        let OnStalled = func(sender object?, e ScopeStalledEventArgs) {
             stalls.TrySetResult(e)
         }
         let previousTimeout = GsharpRuntime.ScopeStallTimeout

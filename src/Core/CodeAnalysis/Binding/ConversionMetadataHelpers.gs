@@ -69,7 +69,8 @@ internal shared class ConversionMetadataHelpers {
             (bare is TypeParameterSymbol tp && tp.OwnerImageSet != nil) {
             return true
         }
-        return bare != nil && bare.TryGetValueNullableUnderlying(out var valueUnderlying) &&
+        return bare != nil &&
+            bare.TryGetValueNullableUnderlying(out var valueUnderlying) &&
             IsHandleBackedType(valueUnderlying)
     }
 
@@ -376,11 +377,11 @@ internal shared class ConversionMetadataHelpers {
         "System.Delegate"
     ) ||
         IsWellKnownSpecialType(
-        type,
-        SpecialType.MulticastDelegate,
-        typeof(MulticastDelegate),
-        "System.MulticastDelegate"
-    )
+            type,
+            SpecialType.MulticastDelegate,
+            typeof(MulticastDelegate),
+            "System.MulticastDelegate"
+        )
 
     /// Tells whether [`assemblyName`](paramref) names a .NET core-library / BCL runtime facade assembly.
     private func IsCoreLibraryAssemblyName(assemblyName string?) bool -> string.Equals(
@@ -388,11 +389,8 @@ internal shared class ConversionMetadataHelpers {
         "System.Private.CoreLib",
         StringComparison.OrdinalIgnoreCase
     ) ||
-        string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-        assemblyName,
-        "mscorlib",
-        StringComparison.OrdinalIgnoreCase
-    ) ||
+        string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(assemblyName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(assemblyName, "netstandard", StringComparison.OrdinalIgnoreCase)
 
     /// Tells whether [`type`](paramref) is defined in a .NET core library (never an unrelated external assembly).
@@ -476,24 +474,24 @@ internal shared class ConversionMetadataHelpers {
         if IsCoreLibrarySymbol(bare) {
             return true
         }
-        if bare is MetadataTypeSymbol metaDef && string.Equals(
-            metaDef.Module.Identity.Name,
-            "System.Threading.Tasks.Extensions",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if bare is MetadataTypeSymbol metaDef &&
+            string.Equals(
+                metaDef.Module.Identity.Name,
+                "System.Threading.Tasks.Extensions",
+                StringComparison.OrdinalIgnoreCase
+            ) {
             return true
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && string.Equals(
-            clr.Assembly.GetName().Name,
-            "System.Threading.Tasks.Extensions",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            string.Equals(
+                clr.Assembly.GetName().Name,
+                "System.Threading.Tasks.Extensions",
+                StringComparison.OrdinalIgnoreCase
+            ) {
             return true
         }
-        return references != nil && references.TryResolveType(
-            "System.Threading.Tasks.ValueTask",
-            out var resolvedValueTask
-        ) &&
+        return references != nil &&
+            references.TryResolveType("System.Threading.Tasks.ValueTask", out var resolvedValueTask) &&
             SymbolMatchesReflectionType(bare, resolvedValueTask)
     }
 
@@ -889,10 +887,8 @@ internal shared class ConversionMetadataHelpers {
             elementType = metaArr.ElementType
             return true
         }
-        if bare is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            imported,
-            out var impClr
-        ) &&
+        if bare is ImportedTypeSymbol imported &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var impClr) &&
             impClr.IsArray {
             rank = impClr.GetArrayRank()
             isSzArray = impClr.IsSZArray
@@ -953,31 +949,25 @@ internal shared class ConversionMetadataHelpers {
             underlying = directUnderlying
             return true
         }
-        if current.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            current,
-            out var annotatedClr
-        ) &&
-            NullableLifting.IsValueTypeNullableClr(annotatedClr) && current.TryGetAnnotatedTypeArgument(
-            0,
-            out var annotatedUnderlying
-        ) {
+        if current.HasNullabilityAnnotation &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var annotatedClr) &&
+            NullableLifting.IsValueTypeNullableClr(annotatedClr) &&
+            current.TryGetAnnotatedTypeArgument(0, out var annotatedUnderlying) {
             underlying = annotatedUnderlying
             return underlying != TypeSymbol.Error
         }
         if current is ConstructedMetadataTypeSymbol constructed &&
             constructed.TypeArguments.Length == 1 &&
             constructed
-            .Definition
-            .Module
-            .Set
-            .IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
             underlying = constructed.TypeArguments[0]
             return true
         }
-        if current is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            imported,
-            out var impClr
-        ) &&
+        if current is ImportedTypeSymbol imported &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var impClr) &&
             NullableLifting.IsValueTypeNullableClr(impClr) {
             underlying = if !imported.TypeArguments.IsDefaultOrEmpty {
                 imported.TypeArguments[0]
@@ -1024,18 +1014,12 @@ internal shared class ConversionMetadataHelpers {
         }
         if type is ConstructedMetadataTypeSymbol constructed {
             let set = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
-            if constructed.TypeArguments.Length == 1 && set.IsWellKnown(
-                constructed.Definition.Module,
-                constructed.Definition.Handle,
-                SpecialType.Nullable
-            ) {
+            if constructed.TypeArguments.Length == 1 &&
+                set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
                 return GetElementPositions(constructed.TypeArguments[0])
             }
-            if constructed.TypeArguments.Length == 8 && set.IsWellKnown(
-                constructed.Definition.Module,
-                constructed.Definition.Handle,
-                SpecialType.ValueTuple8
-            ) {
+            if constructed.TypeArguments.Length == 8 &&
+                set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.ValueTuple8) {
                 return SpliceMetadataValueTupleRest(constructed)
             }
             return constructed.TypeArguments
@@ -1170,11 +1154,8 @@ internal shared class ConversionMetadataHelpers {
     }
 
     private func CallingConventionModifierMatchesShortName(modifierType TypeSymbol, expectedShortName string) bool {
-        return TryExtractCallConvModifierShortName(modifierType, out var shortName) && string.Equals(
-            shortName,
-            expectedShortName,
-            StringComparison.Ordinal
-        )
+        return TryExtractCallConvModifierShortName(modifierType, out var shortName) &&
+            string.Equals(shortName, expectedShortName, StringComparison.Ordinal)
     }
 
     /// Tells whether two function-pointer types have compatible ABI and signature contracts
@@ -1355,11 +1336,8 @@ internal shared class ConversionMetadataHelpers {
         var current ConstructedMetadataTypeSymbol? = constructed
         while current != nil {
             let set = current.OwnerImageSet ?? current.Definition.Module.Set
-            if current.TypeArguments.Length == 8 && set.IsWellKnown(
-                current.Definition.Module,
-                current.Definition.Handle,
-                SpecialType.ValueTuple8
-            ) {
+            if current.TypeArguments.Length == 8 &&
+                set.IsWellKnown(current.Definition.Module, current.Definition.Handle, SpecialType.ValueTuple8) {
                 for var i = 0; i < 7; i++ {
                     builder.Add(current.TypeArguments[i])
                 }
@@ -1455,9 +1433,9 @@ internal shared class ConversionMetadataHelpers {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare is MetadataTypeSymbol metaType &&
             TryGetBuiltInSymbolForSpecialType(
-            MetadataTypeSubstitution.TryGetSpecialType(metaType.Module.Set, metaType),
-            out var builtIn
-        ) {
+                MetadataTypeSubstitution.TryGetSpecialType(metaType.Module.Set, metaType),
+                out var builtIn
+            ) {
             return builtIn
         }
         return type
@@ -1707,14 +1685,11 @@ internal shared class ConversionMetadataHelpers {
         let reflectionAsmName = reflectionType.Assembly.GetName().Name
         let bothCoreLib = module.IsCoreLibrary &&
             (
-            string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                reflectionAsmName,
-                "mscorlib",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                string.Equals(reflectionAsmName, "netstandard", StringComparison.OrdinalIgnoreCase)
-        )
+                string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reflectionAsmName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reflectionAsmName, "netstandard", StringComparison.OrdinalIgnoreCase)
+            )
         if metaMvid != Guid.Empty && reflectionMvid != Guid.Empty {
             if metaMvid == reflectionMvid {
                 return true
@@ -1773,17 +1748,20 @@ internal shared class ConversionMetadataHelpers {
             return true
         }
         if bare is MetadataArrayTypeSymbol metaArr {
-            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+            return reflectionType.IsArray &&
+                reflectionType.GetArrayRank() == 1 &&
                 reflectionType.IsSZArray == metaArr.IsVector &&
                 reflectionType.GetElementType() is {} elemReflection &&
                 SymbolMatchesReflectionType(metaArr.ElementType, elemReflection)
         }
         if bare is SliceTypeSymbol slice {
-            return reflectionType.IsSZArray && reflectionType.GetElementType() is {} sliceElemReflection &&
+            return reflectionType.IsSZArray &&
+                reflectionType.GetElementType() is {} sliceElemReflection &&
                 SymbolMatchesReflectionType(slice.ElementType, sliceElemReflection)
         }
         if bare is ArrayTypeSymbol fixedArr {
-            return reflectionType.IsSZArray && reflectionType.GetElementType() is {} fixedElemReflection &&
+            return reflectionType.IsSZArray &&
+                reflectionType.GetElementType() is {} fixedElemReflection &&
                 SymbolMatchesReflectionType(fixedArr.ElementType, fixedElemReflection)
         }
         if bare is RectangularArrayTypeSymbol rectArr {
@@ -1945,11 +1923,9 @@ internal shared class ConversionMetadataHelpers {
             if left.IsGenericMethodParameter {
                 let leftMethod = left.DeclaringMethod
                 let rightMethod = right.DeclaringMethod
-                if leftMethod == nil || rightMethod == nil || !string.Equals(
-                    leftMethod.Name,
-                    rightMethod.Name,
-                    StringComparison.Ordinal
-                ) ||
+                if leftMethod == nil ||
+                    rightMethod == nil ||
+                    !string.Equals(leftMethod.Name, rightMethod.Name, StringComparison.Ordinal) ||
                     leftMethod.MetadataToken != rightMethod.MetadataToken {
                     return false
                 }
@@ -1962,19 +1938,27 @@ internal shared class ConversionMetadataHelpers {
                 AreSameReflectionTypeStrict(lDecl, rDecl)
         }
         if left.IsByRef || right.IsByRef {
-            return left.IsByRef && right.IsByRef && left.GetElementType() is {} le && right.GetElementType() is {} re &&
+            return left.IsByRef &&
+                right.IsByRef &&
+                left.GetElementType() is {} le &&
+                right.GetElementType() is {} re &&
                 AreSameReflectionTypeStrict(le, re)
         }
         if left.IsPointer || right.IsPointer {
-            return left.IsPointer && right.IsPointer && left.GetElementType() is {} le &&
-                right.GetElementType() is {} re && AreSameReflectionTypeStrict(le, re)
+            return left.IsPointer &&
+                right.IsPointer &&
+                left.GetElementType() is {} le &&
+                right.GetElementType() is {} re &&
+                AreSameReflectionTypeStrict(le, re)
         }
         if left.IsArray || right.IsArray {
             return left.IsArray &&
                 right.IsArray &&
                 left.IsSZArray == right.IsSZArray &&
-                left.GetArrayRank() == right.GetArrayRank() && left.GetElementType() is {} le &&
-                right.GetElementType() is {} re && AreSameReflectionTypeStrict(le, re)
+                left.GetArrayRank() == right.GetArrayRank() &&
+                left.GetElementType() is {} le &&
+                right.GetElementType() is {} re &&
+                AreSameReflectionTypeStrict(le, re)
         }
         if left.IsConstructedGenericType || right.IsConstructedGenericType {
             if !left.IsConstructedGenericType || !right.IsConstructedGenericType {
@@ -1995,11 +1979,9 @@ internal shared class ConversionMetadataHelpers {
             }
             return true
         }
-        if left.FullName == nil || right.FullName == nil || !string.Equals(
-            left.FullName,
-            right.FullName,
-            StringComparison.Ordinal
-        ) {
+        if left.FullName == nil ||
+            right.FullName == nil ||
+            !string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) {
             return false
         }
         var leftMvid = Guid.Empty
@@ -2097,7 +2079,9 @@ internal shared class ConversionMetadataHelpers {
                 return true
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(legacySide, out var arrClr) {
-                equal = arrClr.IsArray && metaArr.IsVector == arrClr.IsSZArray && arrClr.GetArrayRank() == 1 &&
+                equal = arrClr.IsArray &&
+                    metaArr.IsVector == arrClr.IsSZArray &&
+                    arrClr.GetArrayRank() == 1 &&
                     SymbolMatchesReflectionType(metaArr.ElementType, arrClr.GetElementType())
                 return true
             }
@@ -2167,12 +2151,11 @@ internal shared class ConversionMetadataHelpers {
     }
 
     private func MaterializeAnnotatedTypeForNormalization(type TypeSymbol) TypeSymbol {
-        if type.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var annotatedClr) &&
+        if type.HasNullabilityAnnotation &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var annotatedClr) &&
             annotatedClr.IsArray &&
-            annotatedClr.GetElementType() is {} elemClr && type.TryGetAnnotatedTypeArgumentForClrType(
-            elemClr,
-            out var annotatedElem
-        ) {
+            annotatedClr.GetElementType() is {} elemClr &&
+            type.TryGetAnnotatedTypeArgumentForClrType(elemClr, out var annotatedElem) {
             if annotatedClr.IsSZArray {
                 return SliceTypeSymbol.Get(annotatedElem)
             }
@@ -2394,10 +2377,8 @@ internal shared class ConversionMetadataHelpers {
                 normalized = type
                 return false
             }
-            normalized = if object.ReferenceEquals(normKey, mapSym.KeyType) && object.ReferenceEquals(
-                normVal,
-                mapSym.ValueType
-            ) {
+            normalized = if object.ReferenceEquals(normKey, mapSym.KeyType) &&
+                object.ReferenceEquals(normVal, mapSym.ValueType) {
                 type
             } else {
                 MapTypeSymbol.Get(normKey, normVal)
@@ -2675,7 +2656,8 @@ internal shared class ConversionMetadataHelpers {
                 return true
             }
             if arrayCandidate is RectangularArrayTypeSymbol normRect {
-                if ownerClr.IsSZArray || ownerClr.GetArrayRank() != normRect.Rank ||
+                if ownerClr.IsSZArray ||
+                    ownerClr.GetArrayRank() != normRect.Rank ||
                     !SymbolMatchesReflectionType(normRect.ElementType, elemClr) {
                     normalized = importedOwner
                     return false
@@ -2795,21 +2777,23 @@ internal shared class ConversionMetadataHelpers {
             return results
         }
         // Preserve direct alias element contracts for sequence/async-sequence before projecting.
-        if bareSource is SequenceTypeSymbol seqSource && IsCoreLibrarySymbol(targetDefinition) && string.Equals(
-            targetDefinition.FullName,
-            "System.Collections.Generic.IEnumerable`1",
-            StringComparison.Ordinal
-        ) {
+        if bareSource is SequenceTypeSymbol seqSource &&
+            IsCoreLibrarySymbol(targetDefinition) &&
+            string.Equals(
+                targetDefinition.FullName,
+                "System.Collections.Generic.IEnumerable`1",
+                StringComparison.Ordinal
+            ) {
             results.Add(ImmutableArray.Create(seqSource.ElementType))
             return results
         }
         if bareSource is AsyncSequenceTypeSymbol asyncSeqSource &&
             IsCoreLibrarySymbol(targetDefinition) &&
             string.Equals(
-            targetDefinition.FullName,
-            "System.Collections.Generic.IAsyncEnumerable`1",
-            StringComparison.Ordinal
-        ) {
+                targetDefinition.FullName,
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                StringComparison.Ordinal
+            ) {
             results.Add(ImmutableArray.Create(asyncSeqSource.ElementType))
             return results
         }
@@ -2854,10 +2838,8 @@ internal shared class ConversionMetadataHelpers {
                 break
             }
             visitedBases.Add(unwrapped)
-            if unwrapped is ConstructedMetadataTypeSymbol con && MetadataTypeSymbolQueries.AreSameDefinition(
-                con.Definition,
-                targetDefinition
-            ) {
+            if unwrapped is ConstructedMetadataTypeSymbol con &&
+                MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, targetDefinition) {
                 results.Add(con.TypeArguments)
             }
             if unwrapped is MetadataTypeSymbol || unwrapped is ConstructedMetadataTypeSymbol {
@@ -3097,13 +3079,14 @@ internal shared class ConversionMetadataHelpers {
                 HasRequiredInModifier(byRefRet.PointeeType)
             let isReadOnlyReturn = hasRequiredInModifier ||
                 (
-                !returnParamHandle.IsNil && MetadataAttributes.HasAttribute(
-                    reader,
-                    returnParamHandle,
-                    MetadataAttributes.CompilerServicesNamespace,
-                    MetadataAttributes.IsReadOnlyName
+                    !returnParamHandle.IsNil &&
+                        MetadataAttributes.HasAttribute(
+                            reader,
+                            returnParamHandle,
+                            MetadataAttributes.CompilerServicesNamespace,
+                            MetadataAttributes.IsReadOnlyName
+                        )
                 )
-            )
             returnRefKind = if isReadOnlyReturn {
                 RefKind.RefReadOnly
             } else {
@@ -3208,30 +3191,31 @@ internal shared class ConversionMetadataHelpers {
         ) {
             return true
         }
-        if !IsValueTypeNullable(source) && !TypeSymbol.IsByRefLike(source) &&
+        if !IsValueTypeNullable(source) &&
+            !TypeSymbol.IsByRefLike(source) &&
             TryFindBestMetadataOperatorInTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap: true,
-            allowLift: false,
-            out resolution
-        ) {
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap: true,
+                allowLift: false,
+                out resolution
+            ) {
             return true
         }
         return IsValueTypeNullable(source) &&
             TryFindBestMetadataOperatorInTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap: false,
-            allowLift: true,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap: false,
+                allowLift: true,
+                out resolution
+            )
     }
 
     private func TryFindBestMetadataOperatorInTier(
@@ -3259,16 +3243,16 @@ internal shared class ConversionMetadataHelpers {
         }
         return IsValueTypeNullable(target) &&
             TryFindBestMetadataOperatorInSubTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap,
-            allowReturnWrap: true,
-            allowLift,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap,
+                allowReturnWrap: true,
+                allowLift,
+                out resolution
+            )
     }
 
     private func TryFindBestMetadataOperatorInSubTier(
@@ -3298,17 +3282,17 @@ internal shared class ConversionMetadataHelpers {
         }
         return allowExplicit &&
             TryFindBestMetadataOperator(
-            set,
-            context,
-            source,
-            target,
-            "op_Explicit",
-            isExplicit: true,
-            allowOperandWrap,
-            allowReturnWrap,
-            allowLift,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                "op_Explicit",
+                isExplicit: true,
+                allowOperandWrap,
+                allowReturnWrap,
+                allowLift,
+                out resolution
+            )
     }
 
     /// Attempts to bridge a resolved (cref:MetadataMethodSymbol) to its (cref:MethodInfo) for legacy emit nodes.
@@ -3384,12 +3368,8 @@ internal shared class ConversionMetadataHelpers {
             return true
         }
         for arg in constructed.TypeArguments {
-            if TypeSymbol.RequiresSymbolicProjection(arg) || !MetadataTypeSymbolQueries.TryGetReflectionType(
-                arg,
-                references,
-                out _,
-                allowSymbolicErasure: false
-            ) {
+            if TypeSymbol.RequiresSymbolicProjection(arg) ||
+                !MetadataTypeSymbolQueries.TryGetReflectionType(arg, references, out _, allowSymbolicErasure: false) {
                 return true
             }
         }
@@ -3431,12 +3411,8 @@ internal shared class ConversionMetadataHelpers {
                 }
                 var alreadyChecked = false
                 for seen in seenSpecializations {
-                    if object.ReferenceEquals(seen.Method, candidate) && MetadataAssignability.AreStructurallyEqual(
-                        set,
-                        seen.Owner,
-                        ownerEntry.Owner,
-                        context
-                    ) {
+                    if object.ReferenceEquals(seen.Method, candidate) &&
+                        MetadataAssignability.AreStructurallyEqual(set, seen.Owner, ownerEntry.Owner, context) {
                         alreadyChecked = true
                         break
                     }
@@ -3461,12 +3437,13 @@ internal shared class ConversionMetadataHelpers {
                     continue
                 }
                 var declaredParam = declaredParams[0].Type
-                if !declaredParams[0].Handle.IsNil && MetadataAttributes.HasAttribute(
-                    candidate.Owner.Module.Reader,
-                    declaredParams[0].Handle,
-                    MetadataAttributes.CodeAnalysisNamespace,
-                    "AllowNullAttribute"
-                ) {
+                if !declaredParams[0].Handle.IsNil &&
+                    MetadataAttributes.HasAttribute(
+                        candidate.Owner.Module.Reader,
+                        declaredParams[0].Handle,
+                        MetadataAttributes.CodeAnalysisNamespace,
+                        "AllowNullAttribute"
+                    ) {
                     declaredParam = NullabilityImportRule.ApplyAllowNullInput(declaredParam)
                 }
 
@@ -3504,11 +3481,12 @@ internal shared class ConversionMetadataHelpers {
 
                 // Lifted `Nullable<S>` -> `Nullable<T>` / `Box?` (value or reference target) applicability,
                 // mirroring ClrOperatorResolution.TryResolveConversionForTypes and BoundClrConversionCallExpression.CanLiftTo.
-                if sourceIsValueNullable && BoundClrConversionCallExpression.CanLiftTo(target) &&
+                if sourceIsValueNullable &&
+                    BoundClrConversionCallExpression.CanLiftTo(target) &&
                     (isExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(target)) &&
-                    !TypeSymbol.IsByRefLike(source) && !TypeSymbol.IsByRefLike(target) && !TypeSymbol.IsByRefLike(
-                    declaredParam
-                ) &&
+                    !TypeSymbol.IsByRefLike(source) &&
+                    !TypeSymbol.IsByRefLike(target) &&
+                    !TypeSymbol.IsByRefLike(declaredParam) &&
                     !TypeSymbol.IsByRefLike(declaredReturn) &&
                     IsValueType(declaredParam) &&
                     !IsValueTypeNullable(declaredParam) {
@@ -3617,11 +3595,8 @@ internal shared class ConversionMetadataHelpers {
             let paramOk = Conversion.ClassifyNonStructural(source, declaredParam).IsImplicit
             let returnOk = if isLifted {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit ||
-                    target.TryGetStatedNullableUnderlying(out var targetUnderlying) && Conversion.ClassifyNonStructural(
-                    narrowedReturn,
-                    targetUnderlying
-                )
-                    .IsImplicit
+                    target.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
+                    Conversion.ClassifyNonStructural(narrowedReturn, targetUnderlying).IsImplicit
             } else {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit
             }
@@ -3719,9 +3694,11 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         // More specific parameter type: leftParam converts to rightParam (but not vice versa).
-        let leftParamToRight = Conversion.ClassifyNonStructural(left.DeclaredParameterType, right.DeclaredParameterType)
+        let leftParamToRight = Conversion
+            .ClassifyNonStructural(left.DeclaredParameterType, right.DeclaredParameterType)
             .IsImplicit
-        let rightParamToLeft = Conversion.ClassifyNonStructural(right.DeclaredParameterType, left.DeclaredParameterType)
+        let rightParamToLeft = Conversion
+            .ClassifyNonStructural(right.DeclaredParameterType, left.DeclaredParameterType)
             .IsImplicit
         if leftParamToRight != rightParamToLeft {
             return if leftParamToRight {
@@ -3731,9 +3708,11 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         // More specific return type: leftReturn converts to rightReturn (but not vice versa).
-        let leftRetToRight = Conversion.ClassifyNonStructural(left.DeclaredReturnType, right.DeclaredReturnType)
+        let leftRetToRight = Conversion
+            .ClassifyNonStructural(left.DeclaredReturnType, right.DeclaredReturnType)
             .IsImplicit
-        let rightRetToLeft = Conversion.ClassifyNonStructural(right.DeclaredReturnType, left.DeclaredReturnType)
+        let rightRetToLeft = Conversion
+            .ClassifyNonStructural(right.DeclaredReturnType, left.DeclaredReturnType)
             .IsImplicit
         if leftRetToRight != rightRetToLeft {
             return if leftRetToRight {
@@ -3796,10 +3775,9 @@ internal shared class ConversionMetadataHelpers {
         var current = type
         while current is MetadataModifiedTypeSymbol modified {
             for modifier in modified.Modifiers {
-                if modifier.IsRequired && IsCoreLibrarySymbol(modifier.Type) && MetadataTypeSymbolQueries.HasFullName(
-                    modifier.Type,
-                    "System.Runtime.InteropServices.InAttribute"
-                ) {
+                if modifier.IsRequired &&
+                    IsCoreLibrarySymbol(modifier.Type) &&
+                    MetadataTypeSymbolQueries.HasFullName(modifier.Type, "System.Runtime.InteropServices.InAttribute") {
                     return true
                 }
             }

@@ -36,19 +36,19 @@ open class Issue4436BoundBodySurfaceTests {
         let literal = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func(b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundFunctionLiteralExpression]()
             .Single()
         let holder = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func(b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .Single((n BoundNode) -> n.ChildNodes.Contains(literal))
         Assert.Equal([]BoundNode{literal.Body}, literal.ChildNodes)
         Assert.DoesNotContain(literal.Body, holder.ChildNodes)
@@ -56,9 +56,9 @@ open class Issue4436BoundBodySurfaceTests {
 
     @Fact
     func Descendants_IsLazy_AndMatchesARecursiveChildWalk() {
-        let Recursive = func (node BoundNode) IEnumerable[BoundNode] {
+        let Recursive = func(node BoundNode) IEnumerable[BoundNode] {
             return node.ChildNodes.SelectMany(
-                func (child BoundNode) IEnumerable[BoundNode] {
+                func(child BoundNode) IEnumerable[BoundNode] {
                     return []BoundNode{child}.Concat(Recursive(child))
                 }
             )
@@ -75,10 +75,10 @@ open class Issue4436BoundBodySurfaceTests {
         let assignment = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func(b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundAssignmentExpression]()
             .Single()
         Assert.Equal(
@@ -94,10 +94,10 @@ open class Issue4436BoundBodySurfaceTests {
         let test = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func(b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundIsExpression]()
             .Single()
         Assert.Equal([]BoundNodeKind{BoundNodeKind.VariableExpression}, test.ChildNodes.Select((n BoundNode) -> n.Kind))
@@ -146,7 +146,7 @@ class Holder {
             probe.FieldOwners,
             (name string) -> Assert.Contains(
                 probe.Bodies[name].SelectMany(
-                    func (b BoundNode) IEnumerable[BoundNode] {
+                    func(b BoundNode) IEnumerable[BoundNode] {
                         return b.DescendantsAndSelf()
                     }
                 ),
@@ -257,10 +257,10 @@ func Outer() int32 {
         private func OuterDescendants(probe BodyProbe) List[BoundNodeKind] -> probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func(b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .Select((n BoundNode) -> n.Kind)
             .ToList()
 
