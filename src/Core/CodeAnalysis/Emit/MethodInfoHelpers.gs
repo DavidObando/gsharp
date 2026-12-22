@@ -792,7 +792,10 @@ internal shared class MethodInfoHelpers {
         }
         for var i = 0; i < sourceParams.Length; i++ {
             let slotParam = substituted.Parameters[i]
-            if ExtractMetadataParameterRefKind(slotParam) != sourceParams[i].RefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                ExtractMetadataParameterRefKind(slotParam),
+                sourceParams[i].RefKind
+            ) {
                 return false
             }
             let effectiveSlotType = PeelMetadataByRef(slotParam.Type)
@@ -878,7 +881,10 @@ internal shared class MethodInfoHelpers {
             } else {
                 MetadataTypeSubstitution.Substitute(set, idxParam.Type, typeMap, context)
             }
-            if ExtractMetadataParameterRefKind(idxParam, idxType) != prop.Parameters[i].RefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                ExtractMetadataParameterRefKind(idxParam, idxType),
+                prop.Parameters[i].RefKind
+            ) {
                 return false
             }
             if !MetadataTypeMatchesSourceType(set, PeelMetadataByRef(idxType), prop.Parameters[i].Type, context) {
@@ -957,19 +963,8 @@ internal shared class MethodInfoHelpers {
         parameter MetadataParameter
     ) RefKind -> ExtractMetadataParameterRefKind(parameter, parameter.Type)
 
-    private func ExtractMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind {
-        let stripped = MetadataModifiers.Strip(parameterType)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut {
-            return RefKind.Out
-        }
-        if parameter.IsIn || HasRequiredInModifier(parameterType) {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    private func ExtractMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind ->
+    DeclarationBinderHandleQueries.GetMetadataParameterRefKind(parameter, parameterType)
 
     private func ExtractMetadataReturnRefKind(returnType TypeSymbol) RefKind {
         let stripped = MetadataModifiers.Strip(returnType)

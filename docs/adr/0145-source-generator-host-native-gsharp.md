@@ -552,9 +552,9 @@ block. Three rules extend §B–§D:
   5.12 to load those assemblies. Keep this pin in gsgen and its direct test
   consumers; standalone cs2gs keeps its Roslyn 5.6 contract. Roslyn 5.12
   adds a `params ImmutableArray<TKind>` registration overload, which cs2gs
-  does not classify as a params array. This fixes discovery only; the projection
-  still elides method bodies, so invocation-driven generators cannot see
-  `MapGet` calls (issue #6605).
+  does not classify as a params array. This fixes discovery only; the declaration
+  projection elides method bodies. ADR-0237 adds the invocation projection that
+  lets invocation-driven generators see `MapGet` calls (issue #6605).
 - Negative: LS regeneration rebuilds the stub compilation per debounced edit;
   large projects may need save-only triggering if per-keystroke is too hot.
 - Constraint: depends on ADR-0144 partial types (generated parts augment user

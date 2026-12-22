@@ -3707,7 +3707,7 @@ class StructSymbol : TypeSymbol {
                 subst = methodSubst
             }
             for var i = 0; i < baseParams.Length; i++ {
-                if baseParams[i].RefKind != derivedParams[i].RefKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(baseParams[i].RefKind, derivedParams[i].RefKind) {
                     return false
                 }
                 let baseType = if subst != nil {

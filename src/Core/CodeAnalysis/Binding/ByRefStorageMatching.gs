@@ -97,7 +97,7 @@ internal shared class ByRefStorageMatching {
         if argument is BoundAddressOfExpression address && ExpressionBinder.TryGetAddressedStorageType(
             address.Operand,
             out var declaredStorage,
-            useEffectiveNullability: refKind == RefKind.In || refKind == RefKind.RefReadOnly
+            useEffectiveNullability: RefCapabilities.IsReadOnlyParameterKind(refKind)
         ) &&
             declaredStorage != TypeSymbol.Error {
             return declaredStorage

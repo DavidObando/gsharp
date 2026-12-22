@@ -3116,18 +3116,7 @@ internal shared class ConversionMetadataHelpers {
 
         let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](appliedParams.Length)
         for param in appliedParams {
-            let strippedParamType = StripModifiers(param.Type)
-            if strippedParamType is ByRefTypeSymbol {
-                if param.IsOut {
-                    refKindsBuilder.Add(RefKind.Out)
-                } else if param.IsIn {
-                    refKindsBuilder.Add(RefKind.In)
-                } else {
-                    refKindsBuilder.Add(RefKind.Ref)
-                }
-            } else {
-                refKindsBuilder.Add(RefKind.None)
-            }
+            refKindsBuilder.Add(DeclarationBinderHandleQueries.GetMetadataParameterRefKind(param))
         }
         parameters = appliedParams
         parameterRefKinds = refKindsBuilder.MoveToImmutable()

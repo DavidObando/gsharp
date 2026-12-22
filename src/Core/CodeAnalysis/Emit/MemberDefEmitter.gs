@@ -194,7 +194,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes.None,
+                attributes: PropertyAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        prop.Attributes,
+                        AttributeTargetKind.Property,
+                        PseudoAttributeMetadataKind.Property
+                    )
+                ),
                 name: this
                     .emitCtx
                     .Metadata
@@ -288,6 +294,27 @@ internal class MemberDefEmitter {
         value.WriteUInt16(0)
         this.emitCtx.Metadata.AddCustomAttribute(handle, ctorRef, this.emitCtx.Metadata.GetOrAddBlob(value))
     }
+
+    private func WithPseudoMethodFlags(
+        flags MethodAttributes,
+        attributes ImmutableArray[BoundAttribute]
+    ) MethodAttributes ->
+    flags | MethodAttributes(
+        KnownAttributes.GetPseudoAttributeFlags(
+            attributes,
+            AttributeTargetKind.Method,
+            PseudoAttributeMetadataKind.Method
+        )
+    )
+
+    private func WithPseudoMethodImplFlags(attributes ImmutableArray[BoundAttribute]) MethodImplAttributes ->
+    MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+        KnownAttributes.GetPseudoAttributeFlags(
+            attributes,
+            AttributeTargetKind.Method,
+            PseudoAttributeMetadataKind.MethodImpl
+        )
+    )
 
     /// Issue #4988: mints an accessor MethodDef's `Param` rows — the
     /// sequence-0 return row when the signature needs one, then one row per
@@ -601,8 +628,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(getterName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -723,8 +750,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(setterName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -812,8 +839,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString("${(if isGetter { "get" } else { "set" })}_${prop.Name}"),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: -1,
@@ -867,7 +894,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes.None,
+                attributes: PropertyAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        prop.Attributes,
+                        AttributeTargetKind.Property,
+                        PseudoAttributeMetadataKind.Property
+                    )
+                ),
                 name: this
                     .emitCtx
                     .Metadata
@@ -953,8 +986,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(getterName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1000,8 +1033,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, prop.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(setterName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1041,7 +1074,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes.None,
+                attributes: EventAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        ev.Attributes,
+                        AttributeTargetKind.Event,
+                        PseudoAttributeMetadataKind.Event
+                    )
+                ),
                 name: this
                     .emitCtx
                     .Metadata
@@ -1139,8 +1178,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(addName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1205,8 +1244,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(removeName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1246,7 +1285,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes.None,
+                attributes: EventAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        ev.Attributes,
+                        AttributeTargetKind.Event,
+                        PseudoAttributeMetadataKind.Event
+                    )
+                ),
                 name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
                 type: eventTypeHandle
             )
@@ -1539,8 +1584,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(addName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1619,8 +1664,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(removeName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1717,8 +1762,8 @@ internal class MemberDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            attributes: this.WithPseudoMethodFlags(methodAttrs, ev.Attributes),
+            implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
             name: this.emitCtx.Metadata.GetOrAddString(raiseName),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: bodyOffset,
@@ -1797,7 +1842,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddProperty(
-                attributes: PropertyAttributes.None,
+                attributes: PropertyAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        prop.Attributes,
+                        AttributeTargetKind.Property,
+                        PseudoAttributeMetadataKind.Property
+                    )
+                ),
                 name: this.emitCtx.Metadata.GetOrAddString(prop.Name),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(propertySignature)
             )
@@ -1866,8 +1917,8 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                attributes: attrs,
-                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
                 name: this.emitCtx.Metadata.GetOrAddString("get_${prop.Name}"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
                 bodyOffset: -1,
@@ -1920,8 +1971,8 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                attributes: attrs,
-                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                attributes: this.WithPseudoMethodFlags(attrs, prop.Attributes),
+                implAttributes: this.WithPseudoMethodImplFlags(prop.Attributes),
                 name: this.emitCtx.Metadata.GetOrAddString("set_${prop.Name}"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
                 bodyOffset: -1,
@@ -1966,8 +2017,8 @@ internal class MemberDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: addAttrs,
-                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    attributes: this.WithPseudoMethodFlags(addAttrs, ev.Attributes),
+                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
                     name: this.emitCtx.Metadata.GetOrAddString("add_${ev.Name}"),
                     signature: this.emitCtx.Metadata.GetOrAddBlob(addSigBlob),
                     bodyOffset: -1,
@@ -1995,8 +2046,8 @@ internal class MemberDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: removeAttrs,
-                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    attributes: this.WithPseudoMethodFlags(removeAttrs, ev.Attributes),
+                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
                     name: this.emitCtx.Metadata.GetOrAddString("remove_${ev.Name}"),
                     signature: this.emitCtx.Metadata.GetOrAddBlob(removeSigBlob),
                     bodyOffset: -1,
@@ -2010,7 +2061,13 @@ internal class MemberDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddEvent(
-                attributes: EventAttributes.None,
+                attributes: EventAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        ev.Attributes,
+                        AttributeTargetKind.Event,
+                        PseudoAttributeMetadataKind.Event
+                    )
+                ),
                 name: this.emitCtx.Metadata.GetOrAddString(ev.Name),
                 type: eventTypeHandle
             )
@@ -2056,8 +2113,8 @@ internal class MemberDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddMethodDefinition(
-                    attributes: raiseAttrs,
-                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    attributes: this.WithPseudoMethodFlags(raiseAttrs, ev.Attributes),
+                    implAttributes: this.WithPseudoMethodImplFlags(ev.Attributes),
                     name: this.emitCtx.Metadata.GetOrAddString("raise_${ev.Name}"),
                     signature: this.emitCtx.Metadata.GetOrAddBlob(raiseSigBlob),
                     bodyOffset: -1,
@@ -2271,7 +2328,10 @@ internal class MemberDefEmitter {
                 return false
             }
             for var i = 0; i < property.Parameters.Length; i++ {
-                if interfaceProperty.Parameters[i].RefKind != property.Parameters[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    interfaceProperty.Parameters[i].RefKind,
+                    property.Parameters[i].RefKind
+                ) ||
                     !DeclarationBinder.ConformanceSignaturesEquivalent(
                     interfaceProperty.Parameters[i].Type,
                     property.Parameters[i].Type,

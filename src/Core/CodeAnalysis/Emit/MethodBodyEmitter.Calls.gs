@@ -304,7 +304,7 @@ internal partial class MethodBodyEmitter {
                 refKinds[i]
             }
             let arg = arguments[i]
-            if rk == RefKind.Ref || rk == RefKind.Out || rk == RefKind.In {
+            if RefCapabilities.IsByRefKind(rk) {
                 // Argument must be BoundAddressOfExpression or (ADR-0061)
                 // BoundConditionalAddressExpression; emit the address.
                 if arg is BoundAddressOfExpression addrOf {
