@@ -4424,10 +4424,10 @@ partial class CSharpToGSharpTranslator {
                 this
                     .state
                     .LiftedRecursiveLocalFunctions[pair.Symbol] = LiftedRecursiveLocalFunction(
-                    this.AllocateLiftedLocalFunctionName(pair.Symbol, localName),
-                    isStaticLift,
-                    captures
-                )
+                        this.AllocateLiftedLocalFunctionName(pair.Symbol, localName),
+                        isStaticLift,
+                        captures
+                    )
             }
         }
 
@@ -4958,10 +4958,10 @@ partial class CSharpToGSharpTranslator {
                     this
                         .state
                         .RecursiveLocalFunctionGroups[member] = RecursiveLocalFunctionGroup(
-                        members,
-                        names,
-                        declarations
-                    )
+                            members,
+                            names,
+                            declarations
+                        )
                 }
             }
         }
@@ -6243,17 +6243,17 @@ partial class CSharpToGSharpTranslator {
                     .CSharp
                     .Syntax
                     .GlobalStatementSyntax{
-                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax unit
-                }: cast[IEnumerable[Microsoft.CodeAnalysis.SyntaxNode]](
-                    unit
-                        .Members
-                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax]()
-                        .Select(
-                            (
-                                statement Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax
-                            ) -> statement.Statement
-                        )
-                )
+                        Parent: Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax unit
+                    }: cast[IEnumerable[Microsoft.CodeAnalysis.SyntaxNode]](
+                        unit
+                            .Members
+                            .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax]()
+                            .Select(
+                                (
+                                    statement Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax
+                                ) -> statement.Statement
+                            )
+                    )
                 default: Enumerable.Repeat[Microsoft.CodeAnalysis.SyntaxNode](localFunction, 1)
             }
 

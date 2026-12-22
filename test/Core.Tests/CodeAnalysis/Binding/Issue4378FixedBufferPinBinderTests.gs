@@ -81,20 +81,20 @@ unsafe async func f(h Holder, b Bone) int32 {
         b }).Name
     return int32(p[0])
 }`.Replace(
-                "PARAMETER",
-                if parameter {
-                    "b Bone"
-                } else {
-                    string.Empty
-                }
-            ).Replace(
-                "LOCAL",
-                if parameter {
-                    string.Empty
-                } else {
-                    "var b = Bone{}"
-                }
-            )
+            "PARAMETER",
+            if parameter {
+                "b Bone"
+            } else {
+                string.Empty
+            }
+        ).Replace(
+            "LOCAL",
+            if parameter {
+                string.Empty
+            } else {
+                "var b = Bone{}"
+            }
+        )
         let error = Assert.Single(GetDiagnostics(source), (d Diagnostic) -> d.IsError)
         Assert.Equal("GS0638", error.Id)
         Assert.Equal(source.LastIndexOf("Name", StringComparison.Ordinal), error.Location.Span.Start)

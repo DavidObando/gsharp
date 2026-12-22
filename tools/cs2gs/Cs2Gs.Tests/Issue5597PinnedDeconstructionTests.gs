@@ -33,19 +33,19 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "NRE", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "Item string?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "return ns!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, nativeExpected: "nil", analyzerApiMode: true)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Item string?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "return ns!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, nativeExpected: "nil", analyzerApiMode: true)
     }
 
     @Fact
@@ -90,8 +90,8 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "NRE", (
-                printed string
-            ) -> Assert.Contains("unknown!!.ToString()", printed, StringComparison.Ordinal), legacySource: `
+            printed string
+        ) -> Assert.Contains("unknown!!.ToString()", printed, StringComparison.Ordinal), legacySource: `
 namespace LegacyLib {
     public class Node { public override string ToString() => "node"; }
     public record Entry(Node Item, int Id);
@@ -119,21 +119,21 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("plain"); }
     }
 }`, "var|plain", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "Item Node?",
-                    printed
-                )
-                Assert.Contains(
-                    "item!!.ToString()",
-                    printed
-                )
-                Assert.Contains(
-                    "entry.Item!!.ToString()",
-                    printed
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Item Node?",
+                printed
+            )
+            Assert.Contains(
+                "item!!.ToString()",
+                printed
+            )
+            Assert.Contains(
+                "entry.Item!!.ToString()",
+                printed
+            )
+        })
     }
 
     @Fact
@@ -183,8 +183,8 @@ public static class Host {
             Read(e => Use.Loop(new System.Collections.Generic.List<Entry> { e })) + "|" + Read(Use.Plain));
     }
 }`, "node|node1|node21|node1|node" +
-                Environment.NewLine +
-                "NRE|NRE|NRE|NRE|NRE", (
+            Environment.NewLine +
+            "NRE|NRE|NRE|NRE|NRE", (
                 printed string
             ) -> {
                 Assert.DoesNotContain(
@@ -231,7 +231,7 @@ using Demo;
 public static class Host {
     public static void Main() { Use.Main(); }
 }`, "node|node|NRE" +
-                Environment.NewLine, (
+            Environment.NewLine, (
                 printed string
             ) -> {
                 Assert.DoesNotContain(
@@ -275,14 +275,14 @@ public static class Host {
         System.Console.Write(Use.Explicit(entry) + "|" + Use.Explicit(new Entry(null, 0)));
     }
 }`, "node|NRE", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "explicitItem!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "explicitItem!!.ToString()",
+                printed,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Fact

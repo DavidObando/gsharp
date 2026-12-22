@@ -969,17 +969,17 @@ class Derived : Base {
 
 Console.WriteLine(Derived().Go())
 `, []string{
-                    "Bag.+= 2",
-                    "Meter.+= 3",
-                    "Both.+= 4",
-                    "Meter.+= 5",
-                    "Meter.+= 1",
-                    "Meter.+= 1",
-                    "Meter.+= 1",
-                    "Meter.+= 1",
-                    "old 4 updated 6",
-                    "2 6 4 6 3"
-                }}
+                "Bag.+= 2",
+                "Meter.+= 3",
+                "Both.+= 4",
+                "Meter.+= 5",
+                "Meter.+= 1",
+                "Meter.+= 1",
+                "Meter.+= 1",
+                "Meter.+= 1",
+                "old 4 updated 6",
+                "2 6 4 6 3"
+            }}
             // A generic base method whose type parameter is bounded by the base
             // class's own type parameter (`M[U T1, V T2]` on `Base2[T1, T2]`).
             // When the derived class closes `T1`, the forwarder's clone must carry

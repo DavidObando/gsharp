@@ -841,7 +841,7 @@ func Main() {
         let (code, output) = fixture.TryCompile(`package InvalidStaticAdapterEvent
 import StaticAdapterProperties
 func Bad() { let adapted = adapt[IStaticRequired](Source()) }`, "invalid-static-adapter-event", executable: false, "/r:" +
-                contracts)
+            contracts)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0606:", output)
     }
@@ -1144,7 +1144,7 @@ func Main() {
         let (code, output) = fixture.TryCompile(`package ImportedSourceAmbiguity
 import ImportedSourceClosure
 func Bad(source IAmbiguous) { let adapted = adapt[IGet](source) }`, "imported-source-ambiguity", executable: false, "/r:" +
-                contracts)
+            contracts)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0606:", output)
         Assert.Contains("ambiguous", output)
@@ -1183,7 +1183,7 @@ func Bad() {
             let (code, output) = fixture.TryCompile((`package InvalidDefaultEvent
 import DefaultEvents
 func Bad() { let adapted = adapt[` + "$target" + `](1) }`), "invalid-default-event-" +
-                    target, executable: false, "/r:" + contracts)
+                target, executable: false, "/r:" + contracts)
             Assert.NotEqual(0, code)
             Assert.Contains("error GS0606:", output)
         }
@@ -1210,12 +1210,12 @@ public sealed class Source { }`, "ImportedDefaultProperties")
         let valid = fixture.Compile(`package ImportedDefaultPropertyControl
 import ImportedDefaultProperties
 func Main() { let adapted = adapt[IMostSpecific](Source()) }`, "imported-default-property-control", executable: true, "/r:" +
-                contracts)
+            contracts)
         IlVerifier.Verify(valid, []string{contracts})
         let (importedCode, importedOutput) = fixture.TryCompile(`package ImportedDefaultPropertyConflict
 import ImportedDefaultProperties
 func Bad() { let adapted = adapt[IConflict](Source()) }`, "imported-default-property-conflict", executable: false, "/r:" +
-                contracts)
+            contracts)
         Assert.NotEqual(0, importedCode)
         Assert.Contains("error GS0606:", importedOutput)
         Assert.Contains("no unique most-specific", importedOutput)
@@ -1237,7 +1237,7 @@ public sealed class Source
         let dll = fixture.Compile(`package NullableAdapterEventApi
 import NullableAdapterEvents
 public func Create() ITarget { return adapt[ITarget](Source()) }`, "NullableAdapterEventApi", executable: false, "/r:" +
-                contracts, "/refout:" + reference)
+            contracts, "/refout:" + reference)
         IlVerifier.Verify(dll, []string{contracts})
         Assert.True(File.Exists(reference))
         let assemblies = EmittedFixture.LoadTogether(contracts, dll)
@@ -1292,7 +1292,7 @@ public func Nested() INested { return adapt[INested](NestedExact()) }
 public func One() IOneBound { return adapt[IOneBound](OneBound()) }
 public func Mixed() IMixedBound { return adapt[IMixedBound](MixedBound()) }
 public func Value() IValueBound { return adapt[IValueBound](ValueBound()) }`, "GenericAdapterApi", executable: false, "/r:" +
-                contracts, "/refout:" + reference)
+            contracts, "/refout:" + reference)
         IlVerifier.Verify(valid, []string{contracts})
         Assert.True(File.Exists(reference))
         let invalidPrograms = []string{
@@ -1337,7 +1337,7 @@ import UnsupportedAdapterModifiers
         let control = fixture.Compile(`package SupportedModifierControl
 import UnsupportedAdapterModifiers
 func Main() { let adapted = adapt[IControl](ControlSource()) }`, "supported-modifier-control", executable: true, "/r:" +
-                contracts)
+            contracts)
         IlVerifier.Verify(control, []string{contracts})
     }
 

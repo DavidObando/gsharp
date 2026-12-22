@@ -820,23 +820,23 @@ Console.WriteLine(acceptCovariantSeq[List[string]](List[string]{"a"}) + ":" + ac
 Console.WriteLine(RectHolder4744().Tag)
 Console.WriteLine(acceptContravariantCmp[NullableStrComparer4744](NullableStrComparer4744()))
 Console.WriteLine(useMapBase[MapDerived4744](MapDerived4744()).ToString() + ":" + useSeqBase[SeqDerived4744](SeqDerived4744()) + ":" + acceptActionDict[Dictionary[Action, string?]](Dictionary[Action, string?]()).ToString())`, []string{
-                    "7",
-                    "7",
-                    "7",
-                    "7",
-                    "7",
-                    "7",
-                    "11",
-                    "1",
-                    "1",
-                    "0",
-                    "1",
-                    "nb",
-                    "cov:cov",
-                    "ro:rn",
-                    "0",
-                    "1:seq:0"
-                }}
+                "7",
+                "7",
+                "7",
+                "7",
+                "7",
+                "7",
+                "11",
+                "1",
+                "1",
+                "0",
+                "1",
+                "nb",
+                "cov:cov",
+                "ro:rn",
+                "0",
+                "1:seq:0"
+            }}
             // #4762: satisfied closed and forwarded open generic named-delegate
             // constructions compile, IL-verify, and run.
             yield []object{"the-4762-control-satisfied-and-forwarded-named-delegate-constructions", `class Holder[U class] {
@@ -860,11 +860,11 @@ Console.WriteLine(typeof(GsRefDelegate[string]).Name)
 Console.WriteLine(res.Name + ":" + res.Extra.ToString())
 Console.WriteLine(fwd(DerivedOptions{Name: "hi", Extra: 1}).Name)
 Console.WriteLine(ClassDependentPair[object, int32]().Tag + ":" + EnumDependentPair[Color, Color]().Tag)`, []string{
-                    "GsRefDelegate`1",
-                    "ok:3",
-                    "hi!",
-                    "cp:ep"
-                }}
+                "GsRefDelegate`1",
+                "ok:3",
+                "hi!",
+                "cp:ep"
+            }}
         }
 
         private func Compile(dir string, fileName string, source string, outPath string, extra ...string) string {

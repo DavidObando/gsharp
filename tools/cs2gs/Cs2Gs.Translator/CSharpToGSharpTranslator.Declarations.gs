@@ -2761,11 +2761,11 @@ partial class CSharpToGSharpTranslator {
                 var current Microsoft
                     .CodeAnalysis
                     .SyntaxNode? = if node!!.Parent is MemberAccessExpressionSyntax memberAccess &&
-                    memberAccess.Name == node {
-                    cast[Microsoft.CodeAnalysis.SyntaxNode](memberAccess)
-                } else {
-                    node
-                }
+                        memberAccess.Name == node {
+                        cast[Microsoft.CodeAnalysis.SyntaxNode](memberAccess)
+                    } else {
+                        node
+                    }
                 while true {
                     if current!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax ||
                         (

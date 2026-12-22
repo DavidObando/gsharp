@@ -69,7 +69,7 @@ public static class Consumer {
         let (code, output) = fixture.TryCompile((`package ImportedOperatorEscape
 import ForeignOperators
 func Escape(scoped h managed[int32], p Probe) bool { ` + "$operation" + ` }`), "ImportedOperatorEscape", executable: false, "/r:" +
-                library)
+            library)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0604:", output, StringComparison.Ordinal)
     }
@@ -82,7 +82,7 @@ func Escape(scoped h managed[int32], p Probe) bool { ` + "$operation" + ` }`), "
 import ForeignOperators
 func Implicit(scoped h managed[int32]) ImplicitBox { return h }
 func Explicit(scoped h managed[int32]) ExplicitBox { return ExplicitBox(h) }`, "ImportedConversionEscape", executable: false, "/r:" +
-                library)
+            library)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0604:", output, StringComparison.Ordinal)
     }
@@ -150,12 +150,12 @@ func Escape(scoped value managed[int32]) Box { return value }`, "UnsafeLocalConv
 public class Probe { public var Number int32 }
 public func (left Probe) operator ==(scoped right managed[int32]) bool -> left.Number == *right
 public func (left Probe) operator !=(scoped right managed[int32]) bool -> !(left == right)`, "OperatorProducer", executable: false, "/refout:" +
-                reference)
+            reference)
         IlVerifier.Verify(producer)
         let (code, output) = fixture.TryCompile(`package OperatorConsumer
 import OperatorProducer
 func Escape(scoped value managed[int32], probe Probe) bool { return probe == value }`, "OperatorConsumer", executable: false, "/r:" +
-                producer)
+            producer)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0604:", output, StringComparison.Ordinal)
     }

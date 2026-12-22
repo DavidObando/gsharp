@@ -54,8 +54,8 @@ open class GsStubClassShapeTests {
     )
     @InlineData(`open class Base { open func Visit() int32; }
 open partial class Target : Base { override func Visit() int32 { return 1 } }`, "", false, false, MethodAttributes(
-            6
-        ), false)
+        6
+    ), false)
     @InlineData(
         "abstract partial class Target { func Visit() int32 { return 1 } }",
         "",
@@ -827,19 +827,19 @@ public sealed class AbstractShapeGenerator : IIncrementalGenerator
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        source.Replace(
-                            "GENERATE_ABSTRACT",
-                            if generatedAbstract {
-                                "true"
-                            } else {
-                                "false"
-                            },
-                            StringComparison.Ordinal
+                        CSharpSyntaxTree.ParseText(
+                            source.Replace(
+                                "GENERATE_ABSTRACT",
+                                if generatedAbstract {
+                                    "true"
+                                } else {
+                                    "false"
+                                },
+                                StringComparison.Ordinal
+                            )
+                                .Replace("TARGET_METADATA_NAME", metadataName, StringComparison.Ordinal)
                         )
-                            .Replace("TARGET_METADATA_NAME", metadataName, StringComparison.Ordinal)
-                    )
-                },
+                    },
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )

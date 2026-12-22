@@ -207,7 +207,7 @@ import ExternalBase
 import ExternalBase
 interface IValue { ` + "$contract" + ` }
 class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: false, "/r:" +
-                baseAssembly, "/refout:" + reference)
+            baseAssembly, "/refout:" + reference)
         IlVerifier.Verify(leafAssembly, additionalReferences: []string{baseAssembly})
         Assert.Equal(ForwarderMetadata(leafAssembly), ForwarderMetadata(reference))
         let leaf = EmittedFixture.LoadTogether(baseAssembly, leafAssembly)[1].GetType("ExternalDerived.Leaf") ??

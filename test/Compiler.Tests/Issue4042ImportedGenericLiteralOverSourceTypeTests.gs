@@ -495,11 +495,11 @@ Console.WriteLine(ctor.Tag)
 Console.WriteLine(lit.Tag)
 Console.WriteLine(ctor.GetType().ToString())
 Console.WriteLine(lit.GetType().ToString())`, []string{
-                    "c",
-                    "c",
-                    "HelperLib2.Handler`1[P.MyOptions]",
-                    "HelperLib2.Handler`1[P.MyOptions]"
-                }}
+                "c",
+                "c",
+                "HelperLib2.Handler`1[P.MyOptions]",
+                "HelperLib2.Handler`1[P.MyOptions]"
+            }}
             // A TYPE PARAMETER as the argument. The constructor path admits one, so
             // the literal must too — and #4037's forwarding rule is what makes the
             // FORWARDED spelling the legal one.

@@ -125,12 +125,12 @@ shared class GSharpAnalyzerVerifier {
             throw GSharpAnalyzerVerificationException(
                 (`Expected diagnostics [` + "${string.Join(", ", diagnosticIds)}" + `] but the analyzer produced:
 `) + (
-                        if produced.Length == 0 {
-                            "(none)"
-                        } else {
-                            string.Join("\n", produced.Select(Format))
-                        }
-                    )
+                    if produced.Length == 0 {
+                        "(none)"
+                    } else {
+                        string.Join("\n", produced.Select(Format))
+                    }
+                )
             )
         }
         for var i = 0; i < expectedLocations.Count; i++ {

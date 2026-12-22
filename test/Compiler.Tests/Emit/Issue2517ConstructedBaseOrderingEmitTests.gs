@@ -67,12 +67,12 @@ public open class Derived2517 : Middle2517[Entry2517,Entry2517] {
     public open override prop Size int32 -> 100
     public func Read() int32 -> Size + Inherited()
 }`), (
-                    "Entry.gs",
-                    "package P\npublic class Entry2517 { }"
-                ), (
-                    "YMiddle.gs",
-                    "package P\npublic open class Middle2517[TInput,TOutput] : Base2517[TInput] { }"
-                ), ("ZBase.gs", `package P
+                "Entry.gs",
+                "package P\npublic class Entry2517 { }"
+            ), (
+                "YMiddle.gs",
+                "package P\npublic open class Middle2517[TInput,TOutput] : Base2517[TInput] { }"
+            ), ("ZBase.gs", `package P
 public open class Base2517[T] {
     public open prop Size int32 { get; }
     protected func Inherited() int32 -> 1

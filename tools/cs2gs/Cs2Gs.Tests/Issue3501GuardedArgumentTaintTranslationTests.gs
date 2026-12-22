@@ -156,9 +156,9 @@ public static class C
     }
 }
 public record Pair(Target Value);`)}, CSharpProjectLoader
-                    .RuntimeReferences()
-                    .Append(MetadataReference.CreateFromFile(assemblyPath))
-                    .ToArray())
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(assemblyPath))
+                .ToArray())
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
