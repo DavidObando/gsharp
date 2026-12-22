@@ -13,8 +13,39 @@ import System.Linq
 import System.Text
 import System.Text.RegularExpressions
 
-/// One fenced G# code block of the `next` documentation under
-/// `website/docs` (issue #6524). `Line` is the 1-based line of the opening
+/// DocCheckSettings selects the documentation that the check reads and the SDK that
+/// builds it (issue #6524). Unset, the check reads `website/docs` (the `next` version)
+/// with the in-tree compiler. At release time, `GSHARP_DOC_VERSION` names the new
+/// `versioned_docs` snapshot (for example `0.6`), and `GSHARP_DOC_SDK` the folder of the
+/// released `Gsharp.NET.Sdk` package that the snapshot is an example for.
+internal data class DocCheckSettings(Version string?, SdkDirectory string?) : IEquatable[DocCheckSettings] {
+    /// DocsFolder is the folder of the documentation version, relative to the repository root.
+    prop DocsFolder string -> if Version == nil {
+        Path.Combine("website", "docs")
+    } else {
+        Path.Combine("website", "versioned_docs", "version-$Version")
+    }
+
+    shared {
+        internal const VersionVariable string = "GSHARP_DOC_VERSION"
+        internal const SdkVariable string = "GSHARP_DOC_SDK"
+
+        /// Current holds the settings of this test run, read once from the environment.
+        let Current DocCheckSettings = DocCheckSettings(Read(VersionVariable), Read(SdkVariable))
+
+        /// Read returns the variable's value, or nil when it is unset or blank.
+        private func Read(name string) string? {
+            let value string? = Environment.GetEnvironmentVariable(name)
+            if string.IsNullOrWhiteSpace(value) {
+                return nil
+            }
+            return value
+        }
+    }
+}
+
+/// One fenced G# code block of the documentation version that
+/// `DocCheckSettings.DocsFolder` names (issue #6524). `Line` is the 1-based line of the opening
 /// fence, so `Key` reads as `page.md:line`.
 internal data class DocCodeBlock(Page string, Line int32, Info string, Body string) : IEquatable[DocCodeBlock] {
     prop Key string -> "${Page}:${Line}"
@@ -37,9 +68,11 @@ internal shared class DocCodeBlocks {
     internal const TranscriptMarker string = "transcript"
     internal const TranscriptPrompt string = "»"
 
-    /// Finds every fenced G# block (`gsharp`, `gs`, or `g#`) under `website/docs`, in page and line order.
-    func Discover(repositoryRoot string) IReadOnlyList[DocCodeBlock] {
-        let docs = Path.Combine(repositoryRoot, "website", "docs")
+    /// Finds every fenced G# block (`gsharp`, `gs`, or `g#`) under docsFolder, a folder of the
+    /// repository such as `website/docs`, in page and line order. O(P log P + C) time for P pages
+    /// of C characters in all.
+    func Discover(repositoryRoot string, docsFolder string) IReadOnlyList[DocCodeBlock] {
+        let docs = Path.Combine(repositoryRoot, docsFolder)
         let blocks = List[DocCodeBlock]()
         let pages = Directory
             .EnumerateFiles(docs, "*", SearchOption.AllDirectories)
@@ -105,13 +138,14 @@ internal shared class DocCodeBlocks {
         return blocks
     }
 
-    /// Finds the blocks for the repository that contains `startDirectory`.
+    /// Finds the blocks of the documentation version that `DocCheckSettings.Current` selects,
+    /// in the repository that contains `startDirectory`.
     func DiscoverFrom(startDirectory string?) IReadOnlyList[DocCodeBlock] {
         let root string? = RepositoryRootMarker.Locate(startDirectory)
         if root == nil {
             throw DirectoryNotFoundException("Could not locate the repository root from '$startDirectory'.")
         }
-        return Discover(root)
+        return Discover(root, DocCheckSettings.Current.DocsFolder)
     }
 
     /// The source a block compiles as: blocks without a `package` declaration get
