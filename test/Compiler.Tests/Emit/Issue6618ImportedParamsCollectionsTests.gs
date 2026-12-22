@@ -357,12 +357,38 @@ Console.WriteLine(Contracts.MapNested(0, x -> x + 1, values))
 
     @Fact
     func NormalFormInferenceWidensAcrossCarrierArgument() {
+        // Roslyn C# 13 prints Object/Object/2 for the array, List, IEnumerable and ImmutableArray
+        // carriers. The span case matches Roslyn LangVersion 14 first-class span inference.
         AssertRuntime(`import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import Probe
+let two = []object{Object(), Object()}
 Console.WriteLine(Contracts.MapSpan("seed", x -> x, []object{Object()}).GetType().Name)
 Console.WriteLine(Contracts.MapSeedSequence("seed", x -> x, List[object]([]object{Object()})).GetType().Name)
-`, "Object\nObject\n")
+Console.WriteLine(Contracts.ShapeArr("seed", x -> x, two))
+Console.WriteLine(Contracts.ShapeArr(1, x -> x, two))
+Console.WriteLine(Contracts.ShapeSpan("seed", x -> x, two))
+Console.WriteLine(Contracts.ShapeSeq("seed", x -> x, List[object](two)))
+Console.WriteLine(Contracts.ShapeSeq(1, x -> x, ImmutableArray.Create[object](two)))
+Console.WriteLine(Contracts.ShapeList("seed", x -> x, List[object](two)))
+`, "Object\nObject\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\n")
+    }
+
+    @Fact
+    func NormalFormInferenceRejectsUnrelatedSpanElement() {
+        // Roslyn reports CS1503 (C# 13) or CS0411 (C# 14); no common T exists for string and Base.
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+open class Base { }
+func f() string -> Contracts.ShapeSpan("seed", x -> x, []Base{Base()})
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
     }
 
     @Fact
@@ -1073,6 +1099,10 @@ namespace Probe {
   public static string NumericIncomparable(Func<uint, decimal> f) => "decimal";
   public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
   public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
+  public static string ShapeSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Length;
+  public static string ShapeSeq<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + System.Linq.Enumerable.Count(xs);
+  public static string ShapeList<T, R>(T seed, Func<T, R> f, params List<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Count;
+  public static string ShapeArr<T, R>(T seed, Func<T, R> f, params T[] xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Length;
   public static R MapSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => f(xs[0]);
   public static R MapSeedSequence<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static R MapNested<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<IEnumerable<T>> xs) => f(System.Linq.Enumerable.First(xs[0]));
