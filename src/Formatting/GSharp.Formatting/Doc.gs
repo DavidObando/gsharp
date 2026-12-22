@@ -91,6 +91,35 @@ internal abstract class Doc {
         }
     }
 
+    // Records the indentation of the line on which it is rendered, under Key.
+    private class MarkDoc : Doc {
+        init(key int32) {
+            Key = key
+        }
+
+        prop Key int32 {
+            get;
+        }
+    }
+
+    // Renders Document from the indentation recorded under Key when that is deeper than the
+    // enclosing indentation, so a construct that starts on a continuation line indents from
+    // that line.
+    private class AlignDoc : Doc {
+        init(key int32, document Doc) {
+            Key = key
+            Document = document
+        }
+
+        prop Key int32 {
+            get;
+        }
+
+        prop Document Doc {
+            get;
+        }
+    }
+
     private class GroupDoc : Doc {
         init(document Doc) {
             Document = document
@@ -171,12 +200,22 @@ internal abstract class Doc {
             document
         )
 
+        // Mark records the indentation of the line on which it is rendered, under key.
+        func Mark(key int32) Doc -> MarkDoc(key)
+
+        // Align renders document from the line indentation recorded by Mark(key), or from the
+        // enclosing indentation when that is deeper or when no Mark(key) was rendered before it.
+        func Align(key int32, document Doc) Doc -> AlignDoc(key, document)
+
         func Render(document Doc, width int32) string {
             let builder = StringBuilder()
             let pending = Stack[RenderItem]()
             pending.Push(RenderItem(0, RenderMode.Break, document))
             var column = 0
             var pendingIndentation = -1
+            // The indentation of the current output line, for Mark. O(m) space for m marks.
+            var lineIndentation = 0
+            let marks = Dictionary[int32, int32]()
             // Groups rendered broken, by identity, for NestIfBroken. O(g) space.
             let brokenGroups = HashSet[Doc](ReferenceEqualityComparer.Instance)
             while pending.Count > 0 {
@@ -194,6 +233,9 @@ internal abstract class Doc {
                         } else {
                             text.Value.Length - lastNewline - 1
                         }
+                        if lastNewline >= 0 {
+                            lineIndentation = 0
+                        }
                     }
                     case line is LineDoc {
                         if item.Mode == RenderMode.Flat {
@@ -207,12 +249,25 @@ internal abstract class Doc {
                             builder.Append('\n')
                             pendingIndentation = item.Indentation
                             column = item.Indentation
+                            lineIndentation = item.Indentation
                         }
                     }
                     case HardLineDoc {
                         builder.Append('\n')
                         pendingIndentation = item.Indentation
                         column = item.Indentation
+                        lineIndentation = item.Indentation
+                    }
+                    case mark is MarkDoc {
+                        marks[mark.Key] = lineIndentation
+                    }
+                    case align is AlignDoc {
+                        let anchored = if marks.TryGetValue(align.Key, out var recorded) {
+                            Math.Max(item.Indentation, recorded)
+                        } else {
+                            item.Indentation
+                        }
+                        pending.Push(RenderItem(anchored, item.Mode, align.Document))
                     }
                     case concat is ConcatDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, concat.Right))
@@ -292,6 +347,10 @@ internal abstract class Doc {
                     }
                     case conditional is NestIfBrokenDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, conditional.Document))
+                    }
+                    case MarkDoc { }
+                    case align is AlignDoc {
+                        pending.Push(RenderItem(item.Indentation, item.Mode, align.Document))
                     }
                     case group is GroupDoc {
                         // Inherit the mode instead of forcing flat. The item under

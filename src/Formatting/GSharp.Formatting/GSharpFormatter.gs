@@ -38,6 +38,8 @@ shared class GSharpFormatter {
         private let breaksBefore Dictionary[int32, int32] = Dictionary[int32, int32]()
         private let fusionCache Dictionary[string, bool] = Dictionary[string, bool](StringComparer.Ordinal)
         private let memberChains Dictionary[int32, MemberChainInfo] = Dictionary[int32, MemberChainInfo]()
+        // The start positions of the constructs that blocks and condition continuations indent from.
+        private let anchorStarts HashSet[int32] = HashSet[int32]()
 
         init(tree SyntaxTree) {
             this.tree = tree
@@ -45,6 +47,53 @@ shared class GSharpFormatter {
             BuildDelimiterMap()
             BuildMemberChains()
             BuildLineBoundaries()
+            BuildAnchors()
+        }
+
+        // A construct's block and its broken condition indent from the line on which the construct
+        // starts, so an `if` that is a broken operand nests its blocks under the `if`. O(n) in tokens.
+        private func BuildAnchors() {
+            for token in tokens {
+                if OpensStructuralBrace(token) {
+                    anchorStarts.Add(AnchorOf(token.Parent))
+                }
+            }
+        }
+
+        // The start of the construct that owns a structural brace or an operand separator: an
+        // `else` block and an `else if` belong to the first `if` of their chain. -1 when none.
+        private func AnchorOf(node SyntaxNode?) int32 {
+            var owner = if (node is BlockStatementSyntax or BlockExpressionSyntax) {
+                node?.Parent
+            } else {
+                node
+            }
+            while owner != nil {
+                if (owner is ElseClauseSyntax) {
+                    owner = owner.Parent
+                } else if (owner.Parent is ElseClauseSyntax) {
+                    owner = owner.Parent
+                } else if owner.Parent is ExpressionStatementSyntax && (owner.Parent?.Parent is ElseClauseSyntax) {
+                    owner = owner.Parent
+                } else {
+                    break
+                }
+            }
+            return owner?.Span.Start ?? -1
+        }
+
+        // The construct whose header contains an operand separator: the `if` or `switch` expression
+        // around a condition. -1 when none.
+        private func SeparatorAnchor(token LayoutToken) int32 {
+            var node = token.Parent
+            while node != nil && !(node is IfExpressionSyntax or SwitchExpressionSyntax) {
+                node = node.Parent
+            }
+            return if node == nil {
+                -1
+            } else {
+                AnchorOf(node)
+            }
         }
 
         func Build() Doc -> if tokens.Count == 0 {
@@ -140,6 +189,7 @@ shared class GSharpFormatter {
             let completed = List[Doc]()
             let segment = List[Doc]()
             let operandSeparators = List[int32]()
+            let separatorAnchors = List[int32]()
             var previous LayoutToken? = nil
             var separatorAlreadyEmitted = false
             // The clause groups of a `for init; cond; post` header, wrapped in one group at its end.
@@ -156,7 +206,7 @@ shared class GSharpFormatter {
                     GetBreakCount(previous, current, suppressLeadingBreak && index == start)
                 }
                 if breakCount > 0 {
-                    FlushSegment(output, segment, operandSeparators, groupSegments)
+                    FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
                     CloseClauses(completed, clauses, clauseSeparators)
                     output = completed
                     AddHardLines(completed, breakCount)
@@ -164,10 +214,14 @@ shared class GSharpFormatter {
                 } else if previous != nil && !separatorAlreadyEmitted {
                     if IsOperandSeparator(previous) {
                         operandSeparators.Add(segment.Count)
+                        separatorAnchors.Add(SeparatorAnchor(previous))
                     }
                     segment.Add(Separator(previous, current))
                 }
                 separatorAlreadyEmitted = false
+                if anchorStarts.Contains(current.Token.Position) {
+                    segment.Add(Doc.Mark(current.Token.Position))
+                }
                 // One group per list element, with the comma's own break OUTSIDE
                 // it. Wadler's rule is that a group breaks its own lines, not its
                 // children's, so without this every `.`-chain and `+`-chain inside
@@ -186,7 +240,7 @@ shared class GSharpFormatter {
                     1 < end &&
                     !matchingDelimiters.ContainsKey(index) {
                     segment.Add(Doc.Text(current.Text))
-                    FlushSegment(output, segment, operandSeparators, group: true)
+                    FlushSegment(output, segment, operandSeparators, separatorAnchors, group: true)
                     output.Add(Doc.Line)
                     previous = current
                     separatorAlreadyEmitted = true
@@ -200,12 +254,22 @@ shared class GSharpFormatter {
                             segment.Add(Doc.Text(" "))
                             segment.Add(Doc.Text(tokens[close].Text))
                         } else {
-                            FlushSegment(output, segment, operandSeparators, groupSegments || clauses.Count > 0)
+                            FlushSegment(
+                                output,
+                                segment,
+                                operandSeparators,
+                                separatorAnchors,
+                                groupSegments || clauses.Count > 0
+                            )
                             CloseClauses(completed, clauses, clauseSeparators)
                             output = completed
                             let inner = BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true)
-                            completed.Add(Doc.Nest(4, Doc.Concat(Doc.HardLine, inner)))
-                            completed.Add(Doc.HardLine)
+                            completed.Add(
+                                Doc.Align(
+                                    AnchorOf(current.Parent),
+                                    Doc.Concat(Doc.Nest(4, Doc.Concat(Doc.HardLine, inner)), Doc.HardLine)
+                                )
+                            )
                             segment.Add(Doc.Text(tokens[close].Text))
                         }
                     } else {
@@ -229,26 +293,29 @@ shared class GSharpFormatter {
                         } else {
                             edge
                         }
-                        let delimited = if close == index + 1 {
-                            Doc.Concat(
-                                Doc.Text(current.Text),
-                                if padded {
-                                    Doc.Text(" ")
-                                } else {
-                                    Doc.Empty
-                                },
-                                Doc.Text(tokens[close].Text)
-                            )
-                        } else {
-                            Doc.Group(
+                        let delimited = Anchored(
+                            current,
+                            if close == index + 1 {
                                 Doc.Concat(
                                     Doc.Text(current.Text),
-                                    Doc.Nest(4, Doc.Concat(afterOpen, inner)),
-                                    edge,
+                                    if padded {
+                                        Doc.Text(" ")
+                                    } else {
+                                        Doc.Empty
+                                    },
                                     Doc.Text(tokens[close].Text)
                                 )
-                            )
-                        }
+                            } else {
+                                Doc.Group(
+                                    Doc.Concat(
+                                        Doc.Text(current.Text),
+                                        Doc.Nest(4, Doc.Concat(afterOpen, inner)),
+                                        edge,
+                                        Doc.Text(tokens[close].Text)
+                                    )
+                                )
+                            }
+                        )
                         // Keep the member-call prefix in its own group. A block
                         // argument can then break the argument list without also
                         // forcing a short `Console.WriteLine` prefix to break,
@@ -278,7 +345,7 @@ shared class GSharpFormatter {
                 // condition does not break the operators of the next clause; the last clause gets
                 // its group at the body's `{`.
                 if current.Token.Kind == SyntaxKind.SemicolonToken && index + 1 < end {
-                    FlushSegment(clauses, segment, operandSeparators, group: true)
+                    FlushSegment(clauses, segment, operandSeparators, separatorAnchors, group: true)
                     output = clauses
                     // The break between clauses belongs to neither clause's group. CloseClauses
                     // nests it together with the clause after it.
@@ -292,7 +359,7 @@ shared class GSharpFormatter {
                     continue
                 }
                 if current.IsLineComment {
-                    FlushSegment(output, segment, operandSeparators, groupSegments)
+                    FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
                     output.Add(Doc.HardLine)
                     previous = nil
                 } else {
@@ -300,7 +367,13 @@ shared class GSharpFormatter {
                 }
                 index++
             }
-            FlushSegment(output, segment, operandSeparators, groupSegments || groupElements || clauses.Count > 0)
+            FlushSegment(
+                output,
+                segment,
+                operandSeparators,
+                separatorAnchors,
+                groupSegments || groupElements || clauses.Count > 0
+            )
             CloseClauses(completed, clauses, clauseSeparators)
             return Doc.Concat(completed)
         }
@@ -498,6 +571,12 @@ shared class GSharpFormatter {
 
         private func HasForcedBreak(start int32, end int32) bool {
             return Enumerable.Range(start, end - start).Any((index int32) -> OpensStructuralBrace(tokens[index]))
+        }
+
+        // A delimited list indents from the line on which it opens, so the arguments of a call that
+        // follows a broken chain or a wrapped assignment target nest under that line.
+        private func Anchored(opener LayoutToken, delimited Doc) Doc {
+            return Doc.Concat(Doc.Mark(opener.Token.Position), Doc.Align(opener.Token.Position, delimited))
         }
 
         private func OpensStructuralBrace(token LayoutToken) bool {
@@ -978,6 +1057,7 @@ shared class GSharpFormatter {
                 completed List[Doc],
                 segment List[Doc],
                 operandSeparators List[int32],
+                separatorAnchors List[int32],
                 group bool
             ) {
                 if segment.Count == 0 {
@@ -996,7 +1076,9 @@ shared class GSharpFormatter {
                         let operand = Doc.Group(
                             Doc.Concat(segment.GetRange(separator + 1, bounds[i + 1] - separator - 1))
                         )
-                        operands.Add(Doc.Nest(4, Doc.Concat(segment[separator], operand)))
+                        operands.Add(
+                            Doc.Align(separatorAnchors[i], Doc.Nest(4, Doc.Concat(segment[separator], operand)))
+                        )
                     }
                     document = Doc.Concat(operands)
                 }
@@ -1009,6 +1091,7 @@ shared class GSharpFormatter {
                 )
                 segment.Clear()
                 operandSeparators.Clear()
+                separatorAnchors.Clear()
             }
 
             // GroupMemberCallPrefix puts the member-call prefix in its own group. In an operand after a
@@ -1020,7 +1103,7 @@ shared class GSharpFormatter {
                 operandSeparators List[int32]
             ) Doc {
                 if operandSeparators.Count == 0 {
-                    FlushSegment(completed, segment, operandSeparators, group: true)
+                    FlushSegment(completed, segment, operandSeparators, List[int32](), group: true)
                     return completed[completed.Count - 1]
                 }
                 let start = operandSeparators[operandSeparators.Count - 1] + 1
