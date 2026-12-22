@@ -8542,12 +8542,16 @@ internal shared class ClrOverloadResolution {
         return hasBetter
     }
 
-    private func GetOmittedByRefPassingModeRank(
-        parameter ParameterInfo
-    ) int32 -> switch RefCapabilities.GetParameterRefKind(parameter) {
-        case RefKind.None: 0
-        case RefKind.In: 1
-        default: 2
+    private func GetOmittedByRefPassingModeRank(parameter ParameterInfo) int32 {
+        // Roslyn ranks an omitted modifier the same for `in` and `ref readonly`.
+        let kind = RefCapabilities.GetParameterRefKind(parameter)
+        return if kind == RefKind.None {
+            0
+        } else if RefCapabilities.IsReadOnlyParameterKind(kind) {
+            1
+        } else {
+            2
+        }
     }
 
     internal func CompareConversions(

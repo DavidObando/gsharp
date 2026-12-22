@@ -472,6 +472,33 @@ func Bad(in value int32) { Api.Write(in value) }`, "readonlybad6599", false, "/r
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func OmittedModifier_RanksInAndRefReadonlyAlike(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace ReadonlyRank6599 {
+    public static class Api {
+        public static string M(in int x, int y = 0) => "in";
+        public static string M(ref readonly int x, long y = 0) => "ref readonly";
+    }
+}`, "ReadonlyRank6599")
+        // Roslyn reports CS0121 for `M(1)`, and picks `in` for `M(1, 2)` by the better conversion of `y`.
+        let (code, output) = fixture.TryCompile(
+            "import ReadonlyRank6599\nlet r = Api.M(1)",
+            "readonlyrankambiguous6599",
+            false,
+            "/r:" + producer
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("ambiguous", output, StringComparison.OrdinalIgnoreCase)
+        let consumer = fixture.Compile(`import System
+import ReadonlyRank6599
+Console.WriteLine(Api.M(1, 2))`, "readonlyrankconsumer6599", true, "/r:" + producer)
+        Assert.Equal("in\n", fixture.Run(consumer))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func VirtualRefReadonlyImportedMethods_PreserveKind(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
