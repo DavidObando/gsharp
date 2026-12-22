@@ -138,7 +138,7 @@ partial class CSharpToGSharpTranslator {
         /// Issue #6702: reports a `!!` that cs2gs inserted where the C# value has no `!`, once per
         /// source span. The emitted code is unchanged (ADR-0115).
         private func ReportInsertedNullAssertion(value ExpressionSyntax?, targetSymbol ISymbol?) {
-            if value == nil || this.IsWithinExpressionTreeLambda(value) {
+            if !this.InsertedNullAssertionIsReportable(value) {
                 return
             }
             let target = targetSymbol?.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) ?? "storage"
@@ -150,6 +150,17 @@ partial class CSharpToGSharpTranslator {
                     TranslationSeverity.Warning
                 ){DiagnosticId = CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId}
             )
+        }
+
+        /// Issue #6702: the one eligibility rule for `CS2GS-INSERTED-NULL-ASSERTION`. gsc erases `!!`
+        /// in an expression tree, and an analyzer-only bridge asserts a value that is nullable only in
+        /// G#'s analyzer API while C# proves it non-null, so neither changes behavior.
+        private func InsertedNullAssertionIsReportable(value ExpressionSyntax?) bool {
+            if value == nil || this.IsWithinExpressionTreeLambda(value) {
+                return false
+            }
+            return !this.IsGSharpNullableAnalyzerExpression(value) ||
+                this.context.SemanticModel.GetTypeInfo(value).Nullability.FlowState == NullableFlowState.MaybeNull
         }
 
         private func ReportImportedNonNullBridge(

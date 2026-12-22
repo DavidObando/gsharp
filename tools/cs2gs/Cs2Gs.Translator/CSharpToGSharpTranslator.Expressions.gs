@@ -13714,6 +13714,9 @@ partial class CSharpToGSharpTranslator {
             return local.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax declarator &&
                     declarator.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration &&
+                    declarator.Initializer?.Value is {} initializer &&
+                    initializer.SyntaxTree == value!!.SyntaxTree &&
+                    initializer.Span == value!!.Span &&
                     (
                         declaration.Type.IsVar ||
                             !this.LocalDeclarationEmitsTypeClause(
@@ -13723,10 +13726,7 @@ partial class CSharpToGSharpTranslator {
                                 localAcceptsNil: false,
                                 out _
                             )
-                    ) &&
-                    declarator.Initializer?.Value is {} initializer &&
-                    initializer.SyntaxTree == value!!.SyntaxTree &&
-                    initializer.Span == value!!.Span
+                    )
             )
         }
 

@@ -1271,6 +1271,47 @@ public sealed class NullableTargetsAnalyzer : DiagnosticAnalyzer
         AssertBindsAgainstGsCore(printed)
     }
 
+    /// Issue #6702: an analyzer-only bridge (C# proves `op.Syntax` non-null; only G#'s analyzer API
+    /// makes it nullable) keeps its generic-store report but is not an inserted null assertion. A
+    /// genuinely nullable C# value in the same document still is.
+    @Fact
+    func AnalyzerOnlyBridge_IsNotReportedAsInsertedNullAssertion() {
+        let (printed, diagnostics) = TranslateAnalyzer(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Microsoft.CodeAnalysis;
+
+namespace Sample;
+
+public static class Bridges
+{
+    public static Func<IOperation, SyntaxNode> Syntax() => op => op.Syntax;
+
+    public static int Added(List<string> list)
+    {
+        list.Add(Branch("x"));
+        return list.Count;
+    }
+
+    private static string? Branch(string value) => value.Length > 1 ? value : null;
+}
+`)
+        let flat = Regex.Replace(printed, "\\s+", " ")
+        Assert.Contains("op.Syntax!!", flat, StringComparison.Ordinal)
+        Assert.Contains("Branch(\"x\")!!", flat, StringComparison.Ordinal)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.Message.Contains("op.Syntax", StringComparison.Ordinal)
+        )
+        let inserted = Assert.Single(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId
+        )
+        Assert.Contains("Branch(\"x\")", inserted.Message, StringComparison.Ordinal)
+    }
+
     @Fact
     func RetargetedNullableMember_IntoPromotedOrNullableParamsTarget_IsNotAsserted() {
         // Issue #4356: an argument target is judged by its EMITTED type. A

@@ -1109,6 +1109,26 @@ public static class C
         Assert.Equal(TranslationSeverity.Warning, site.Severity)
     }
 
+    /// Issue #6702: a later assignment to a declared-without-initializer local is not an
+    /// initializer, so the inferred-local check must not read the absent initializer.
+    @Fact
+    func InsertedNullAssertion_AssignmentToUninitializedLocal_Translates() {
+        let (printed, sites) = Translate(`public static class C
+{
+    public static bool Run(string? value)
+    {
+        string copy;
+        copy = value;
+        return Consume(copy);
+    }
+
+    private static bool Consume(string? value) => value == null;
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Contains("copy = value", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
     @Fact
     func DelegateInvoke_IsReported() {
         let (printed, sites) = Translate(`using System;
