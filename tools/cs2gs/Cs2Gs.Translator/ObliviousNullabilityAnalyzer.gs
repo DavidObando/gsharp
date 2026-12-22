@@ -5258,10 +5258,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if nullable {
                 alreadyNullable.Add(key)
             }
-            if original.DeclaringSyntaxReferences.Length == 0 || SourceDeclarationKeys(
-                original,
-                run.Members
-            ).Count == 0 ||
+            if SourceDeclarationKeys(original, run.Members).Count == 0 ||
                 (!nullable && !IsNullArgumentCandidate(original)) {
                 blocked.Add(key)
             }
