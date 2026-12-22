@@ -59,10 +59,8 @@ shared class GeneratorRunner {
             if name.Name is {} simpleName && FrameworkAssemblyNames.Contains(simpleName) {
                 return AssemblyLoadContext.Default.LoadFromAssemblyName(name)
             }
-            let candidate = dependencies.ResolveAssemblyToPath(name) ?? Path.Combine(
-                directory,
-                (name.Name ?? string.Empty) + ".dll"
-            )
+            let candidate = dependencies.ResolveAssemblyToPath(name) ??
+                Path.Combine(directory, (name.Name ?? string.Empty) + ".dll")
             return if File.Exists(candidate) {
                 LoadFromPath(candidate)
             } else {
@@ -271,9 +269,8 @@ shared class GeneratorRunner {
             StubAssemblyName,
             []SyntaxTree{stubTree},
             references,
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithAllowUnsafe(true)
         )
         // ADR-0145 §C / issue #2223: forward the project's non-source inputs

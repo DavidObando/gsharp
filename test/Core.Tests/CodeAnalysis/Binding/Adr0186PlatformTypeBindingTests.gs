@@ -299,10 +299,8 @@ partial class Adr0186PlatformTypeBindingTests {
         Assert.False(compiled.Success, site + ": " + Describe(compiled))
         Assert.Contains(
             compiled.Diagnostics,
-            (d DiagnosticLine) -> d.Id == "GS0473" && d.Message.Contains(
-                "nullability-oblivious",
-                StringComparison.Ordinal
-            )
+            (d DiagnosticLine) -> d.Id == "GS0473" &&
+                d.Message.Contains("nullability-oblivious", StringComparison.Ordinal)
         )
     }
 
@@ -438,7 +436,7 @@ partial class Adr0186PlatformTypeBindingTests {
     func Section4_TheCheck_Throws_An_Attributable_NullReferenceException(body string, site string) {
         using let world = World()
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, extraDeclarations: NilHelpers)
             }
         )
@@ -497,13 +495,13 @@ partial class Adr0186PlatformTypeBindingTests {
         const body = "    let s string = Ob.Nil()\n    Console.WriteLine(s.Length)"
         using let world = World()
         let withChecks = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, extraDeclarations: NilHelpers)
             }
         )
         Assert.Contains("nullability-oblivious", withChecks.Message, StringComparison.Ordinal)
         let withoutChecks = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(
                     body,
                     NullabilityMode.PlatformTypes,
@@ -574,21 +572,23 @@ func G(s string?, tag string = "") string {
         // overload, so the pair really is discriminating.
         Assert.Equal(
             "nilable",
-            world.Run(
-                "    let n string? = \"x\"\n    Console.WriteLine(G(n))",
-                NullabilityMode.PlatformTypes,
-                extraDeclarations: overloads
-            )
+            world
+                .Run(
+                    "    let n string? = \"x\"\n    Console.WriteLine(G(n))",
+                    NullabilityMode.PlatformTypes,
+                    extraDeclarations: overloads
+                )
                 .Trim()
         )
         // The rule: a `string!` argument picks the non-null overload.
         Assert.Equal(
             "non-null",
-            world.Run(
-                "    Console.WriteLine(G(Ob.Value()))",
-                NullabilityMode.PlatformTypes,
-                extraDeclarations: overloads
-            )
+            world
+                .Run(
+                    "    Console.WriteLine(G(Ob.Value()))",
+                    NullabilityMode.PlatformTypes,
+                    extraDeclarations: overloads
+                )
                 .Trim()
         )
     }
@@ -1267,7 +1267,7 @@ func G(s string?, tag string = "") string {
         let compiled = world.Compile(body, NullabilityMode.PlatformTypes)
         Assert.True(compiled.Success, site + ": " + Describe(compiled))
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes)
             }
         )
@@ -1450,16 +1450,16 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, body)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(member, StringComparison.Ordinal) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains(member, StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
             Assert.Equal(
                 []string{"4", "src", "inner"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
             Assert.IsType[NullableTypeSymbol](world.GlobalProbeType("let probe = Annotated().MaybeText", mode))
         }
@@ -1504,16 +1504,16 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, body)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(member, StringComparison.Ordinal) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains(member, StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
             Assert.Equal(
                 []string{"4", "0"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
             Assert.IsType[NullableTypeSymbol](
                 world.GlobalProbeType("let b = Box[List[int32]?]()\nlet probe = b.Value", mode)
@@ -1528,7 +1528,8 @@ func G(s string?, tag string = "") string {
             Assert.False(projected.Success, Describe(projected))
             Assert.Contains(
                 projected.Diagnostics,
-                (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains("Id", StringComparison.Ordinal) &&
+                (d DiagnosticLine) -> d.Id == "GS0158" &&
+                    d.Message.Contains("Id", StringComparison.Ordinal) &&
                     d.Message.Contains("may be nil", StringComparison.Ordinal)
             )
             Assert.Equal("7", world.Run(entryRemedy, mode, extraDeclarations: EntryDeclaration).Trim())
@@ -1589,19 +1590,16 @@ func G(s string?, tag string = "") string {
                 Assert.False(compiled.Success, chain)
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains(
-                        "Capacity",
-                        StringComparison.Ordinal
-                    ) &&
+                    (d DiagnosticLine) -> d.Id == "GS0158" &&
+                        d.Message.Contains("Capacity", StringComparison.Ordinal) &&
                         d.Message.Contains("may be nil", StringComparison.Ordinal)
                 )
             }
             Assert.Equal(
                 []string{"0", "0", "0", "0"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
         }
     }
@@ -1619,7 +1617,7 @@ func G(s string?, tag string = "") string {
         Assert.Equal(1, world.CountPlatformChecks(body))
         Assert.Equal("1", world.Run(body, NullabilityMode.PlatformTypes).Trim())
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return world.Run(nilBody, NullabilityMode.PlatformTypes)
             }
         )
@@ -1632,7 +1630,7 @@ func G(s string?, tag string = "") string {
     private data class CompiledProgram(
         Success bool,
         Diagnostics IReadOnlyList[DiagnosticLine],
-        PeBytes[]uint8
+        PeBytes []uint8
     ) : IEquatable[CompiledProgram] { }
 
     /// The oblivious library plus the machinery to compile and run a G# probe
@@ -1921,9 +1919,8 @@ func Main() {
                     (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                         Array.Empty[string]()
                 )
-                    .Where(File.Exists).Select(
-                    (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-                )
+                    .Where(File.Exists)
+                    .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 let compilation = CSharpCompilation.Create(
                     assemblyName,
                     []Microsoft

@@ -60,9 +60,9 @@ public static class Caller
             })
         IlVerifier.Verify(caller.AssemblyPath, []string{contract.AssemblyPath, path})
         let assemblies = EmittedFixture.LoadTogether(contract.AssemblyPath, path, caller.AssemblyPath)
-        var leaf = assemblies[1].GetTypes().Single(
-            (type Type) -> type.Name.StartsWith("Leaf", StringComparison.Ordinal)
-        )
+        var leaf = assemblies[1]
+            .GetTypes()
+            .Single((type Type) -> type.Name.StartsWith("Leaf", StringComparison.Ordinal))
         if leaf.IsGenericTypeDefinition {
             leaf = leaf.MakeGenericType(typeof(string))
         }
@@ -99,7 +99,8 @@ public static class Caller
         Assert.Equal(expectedBase, target?.DeclaringType)
         Assert.Equal(
             expectedBase,
-            Assert.Single(target?.GetParameters() ?? throw InvalidOperationException("Missing direct copy target."))
+            Assert
+                .Single(target?.GetParameters() ?? throw InvalidOperationException("Missing direct copy target."))
                 .ParameterType
         )
         Assert.Equal(assemblies[0].ManifestModule, target?.Module)

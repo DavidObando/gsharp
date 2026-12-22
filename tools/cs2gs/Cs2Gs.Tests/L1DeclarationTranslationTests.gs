@@ -101,9 +101,8 @@ Printed:
         // No tuple is left as an Unsupported placeholder.
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "value-tuple"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("value-tuple")
         )
         let cart = unit.Members.OfType[TypeDeclaration]().Single((t TypeDeclaration) -> t.Name == "Cart")
         let items = cart.Members.OfType[FieldDeclaration]().Single((f FieldDeclaration) -> f.Name == "_items")
@@ -153,9 +152,8 @@ Printed:
         let (unit, context) = TranslateL1()
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info && d.Message!!.Contains(
-                "static class Program"
-            ) &&
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
+                d.Message!!.Contains("static class Program") &&
                 d.Message!!.Contains("shared")
         )
         let program = unit.Members.OfType[TypeDeclaration]().Single((t TypeDeclaration) -> t.Name == "Program")
@@ -243,10 +241,8 @@ namespace Corpus.L1
             let project = CSharpProjectLoader.LoadInMemory([](string, L1Source string){("Program.cs", L1Source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "L1 inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "L1 inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

@@ -71,6 +71,6 @@ for value in getValues() {
 `)
         }
 
-        private func Case(source string, expectedOutput string)[]object -> []object{source, expectedOutput}
+        private func Case(source string, expectedOutput string) []object -> []object{source, expectedOutput}
     }
 }

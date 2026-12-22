@@ -285,7 +285,7 @@ shared class BaseCallForwarderRewriter {
             let substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
             this.AddBaseClassTypeArguments(method, substitution)
             let typeParameters = CloneMethodTypeParameters(method.TypeParameters, substitution)
-            let Substitute = func (type TypeSymbol) TypeSymbol {
+            let Substitute = func(type TypeSymbol) TypeSymbol {
                 return if substitution.Count == 0 {
                     type
                 } else {
@@ -374,11 +374,11 @@ shared class BaseCallForwarderRewriter {
                 .OverloadResolution
                 .OverloadResolver
                 .SeedFixedOwnerTypeParameters(
-                (method.ContainingType as InterfaceSymbol) ?? targetInterface,
-                substitution
-            )
+                    (method.ContainingType as InterfaceSymbol) ?? targetInterface,
+                    substitution
+                )
             let typeParameters = CloneMethodTypeParameters(method.TypeParameters, substitution)
-            let Substitute = func (type TypeSymbol) TypeSymbol {
+            let Substitute = func(type TypeSymbol) TypeSymbol {
                 return if substitution.Count == 0 {
                     type
                 } else {
@@ -595,7 +595,7 @@ shared class BaseCallForwarderRewriter {
             for var i = 0; i < clones.Length; i++ {
                 substitution[enclosingMethodTypeParameters[i]] = clones[i]
             }
-            let Substitute = func (type TypeSymbol) TypeSymbol {
+            let Substitute = func(type TypeSymbol) TypeSymbol {
                 return if substitution.Count == 0 {
                     type
                 } else {
@@ -625,16 +625,10 @@ shared class BaseCallForwarderRewriter {
                 if parameterType is ByRefTypeSymbol byRef {
                     parameterType = byRef.PointeeType
                     if refKind == RefKind.None {
-                        refKind = if clrParameter?.IsOut == true {
-                            RefKind.Out
+                        refKind = if clrParameter != nil {
+                            RefCapabilities.GetParameterRefKind(clrParameter)
                         } else {
-                            (
-                                if clrParameter?.IsIn == true {
-                                    RefKind.In
-                                } else {
-                                    RefKind.Ref
-                                }
-                            )
+                            RefKind.Ref
                         }
                     }
                 }
@@ -764,10 +758,8 @@ shared class BaseCallForwarderRewriter {
                     return callType
                 }
                 let declared = substitute(method.Type)
-                if !method.IsAsyncOrSuspending || MetadataTypeSymbolQueries.HaveSameGenericDefinition(
-                    declared,
-                    callType
-                ) {
+                if !method.IsAsyncOrSuspending ||
+                    MetadataTypeSymbolQueries.HaveSameGenericDefinition(declared, callType) {
                     // Not async, or the declared type already is the emitted one
                     // (an async iterator declared as the async sequence).
                     return declared
@@ -974,12 +966,8 @@ shared class BaseCallForwarderRewriter {
             // Runtime Async class methods keep `this` in arg 0, so direct base calls do not need forwarders
             // while nested lambdas and `go` bodies still forward (ADR-0232 D3). Struct methods copy `*this`
             // into a local slot and keep base-call forwarding so non-virtual calls stay verifiable.
-            let isRuntimeAsyncClassBody = containingType.IsClass && RuntimeAsyncEligibility.IsEligible(
-                program,
-                function,
-                body,
-                runtimeAsyncCapabilities
-            )
+            let isRuntimeAsyncClassBody = containingType.IsClass &&
+                RuntimeAsyncEligibility.IsEligible(program, function, body, runtimeAsyncCapabilities)
             let isStateMachine = (!isRuntimeAsyncClassBody && function.IsAsyncOrSuspending) ||
                 IteratorDetection.ContainsYield(body)
             let classDef = containingType.Definition ?? containingType

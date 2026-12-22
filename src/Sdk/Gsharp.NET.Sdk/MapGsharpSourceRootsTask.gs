@@ -15,10 +15,10 @@ import System.IO
 /// Matches Roslyn's `/_/`, `/_1/`, ... deterministic mapping convention so
 /// Source Link JSON and `/pathmap:` agree across checkout directories.
 open class MapGsharpSourceRootsTask : Task {
-    private var _sourceRoots[]?ITaskItem = Array.Empty[ITaskItem]()
+    private var _sourceRoots []?ITaskItem = Array.Empty[ITaskItem]()
 
     /// Gets or sets the input `@(SourceRoot)` items.
-    prop SourceRoots[]?ITaskItem {
+    prop SourceRoots []?ITaskItem {
         get {
             return _sourceRoots
         }
@@ -37,11 +37,11 @@ open class MapGsharpSourceRootsTask : Task {
     /// Relative paths are resolved from (cref:ProjectDirectory).
     prop IntermediateDirectory string?
 
-    private var _mappedSourceRoots[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _mappedSourceRoots []ITaskItem = Array.Empty[ITaskItem]()!!
 
     /// Gets the deduplicated `@(SourceRoot)` items with `MappedPath` populated.
     @Output
-    prop MappedSourceRoots[]ITaskItem {
+    prop MappedSourceRoots []ITaskItem {
         get {
             return _mappedSourceRoots
         }
@@ -125,9 +125,8 @@ open class MapGsharpSourceRootsTask : Task {
             nil
         }
         let intermediateDir = this.IntermediateDirectory
-        let normalizedIntermediateDir string? = if intermediateDir != nil && !string.IsNullOrWhiteSpace(
-            intermediateDir
-        ) {
+        let normalizedIntermediateDir string? = if intermediateDir != nil &&
+            !string.IsNullOrWhiteSpace(intermediateDir) {
             let fullPath = if Path.IsPathRooted(intermediateDir) {
                 Path.GetFullPath(intermediateDir)
             } else {
@@ -189,10 +188,8 @@ open class MapGsharpSourceRootsTask : Task {
             } else {
                 EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(baseDirectory, containing)))
             }
-            if !string.IsNullOrEmpty(normalizedContaining) && topLevelMapped.TryGetValue(
-                normalizedContaining,
-                out var parentMapped
-            ) {
+            if !string.IsNullOrEmpty(normalizedContaining) &&
+                topLevelMapped.TryGetValue(normalizedContaining, out var parentMapped) {
                 let relative = NormalizeNestedRoot(nestedRoot)
                 item.SetMetadata("MappedPath", parentMapped + relative)
             } else {
@@ -213,10 +210,8 @@ open class MapGsharpSourceRootsTask : Task {
         }
 
         private func EnsureTrailingSeparator(path string) string {
-            if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) || path.EndsWith(
-                Path.AltDirectorySeparatorChar.ToString(),
-                StringComparison.Ordinal
-            ) {
+            if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ||
+                path.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal) {
                 return path
             }
             return path + Path.DirectorySeparatorChar.ToString()

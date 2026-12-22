@@ -72,7 +72,7 @@ open class Issue4072Stage4FixtureContractTests {
     func MissingSourceRootAndFixture_FailWithActionableErrors() {
         let missingRoot = Path.Combine(AppContext.BaseDirectory, "missing-source-root-" + Guid.NewGuid().ToString("N"))
         let rootError = Assert.Throws[DirectoryNotFoundException](
-            func () object? {
+            func() object? {
                 return GsharpTestProjectRunner.ResolveConfiguredSourceRoot(
                     Path.GetFileName(missingRoot),
                     AppContext.BaseDirectory
@@ -88,7 +88,7 @@ open class Issue4072Stage4FixtureContractTests {
         Directory.CreateDirectory(existingRoot)
         try {
             let fixtureError = Assert.Throws[FileNotFoundException](
-                func () object? {
+                func() object? {
                     return TestFixtureSource.ResolveFromRoot(existingRoot, "missing.cs")
                 }
             )
@@ -111,7 +111,7 @@ open class Issue4072Stage4FixtureContractTests {
         File.WriteAllText(outside, "class Outside { }")
         try {
             let error = Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return TestFixtureSource.ResolveFromRoot(root, "..", Path.GetFileName(outside))
                 }
             )
@@ -302,7 +302,7 @@ open class Issue4072Stage4FixtureContractTests {
             if !OperatingSystem.IsWindows() {
                 File.SetUnixFileMode(sourceRoot, readOnlyMode)
                 Assert.Throws[UnauthorizedAccessException](
-                    func () object? {
+                    func() object? {
                         File.WriteAllText(Path.Combine(sourceRoot, "forbidden"), "must not be written")
                         return nil
                     }

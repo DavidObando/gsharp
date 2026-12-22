@@ -132,9 +132,9 @@ internal shared class ClrSignatureMetadata {
     ) bool {
         rows = default(ImmutableArray[ResolvedMethodImplRow])
         hasUnresolved = false
-        if declaringType.IsGenericParameter || declaringType.HasElementType || ClrTypeUtilities.IsUnfinishedEmitType(
-            declaringType
-        ) ||
+        if declaringType.IsGenericParameter ||
+            declaringType.HasElementType ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) ||
             ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             return false
         }
@@ -165,9 +165,9 @@ internal shared class ClrSignatureMetadata {
     /// Returns `false` when PE metadata is unavailable or interface identities cannot be verified.
     internal func TryDeclaresInterfaceOrDerived(declaringType Type, targetInterface Type, out declares bool) bool {
         declares = false
-        if declaringType.IsGenericParameter || declaringType.HasElementType || ClrTypeUtilities.IsUnfinishedEmitType(
-            declaringType
-        ) ||
+        if declaringType.IsGenericParameter ||
+            declaringType.HasElementType ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) ||
             ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             return false
         }
@@ -187,7 +187,7 @@ internal shared class ClrSignatureMetadata {
                 declares = true
                 return true
             }
-            var inherited[]Type
+            var inherited []Type
             try {
                 inherited = iface.GetInterfaces()
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is NotSupportedException {
@@ -236,12 +236,9 @@ internal shared class ClrSignatureMetadata {
                 SameSlotFunctionPointer(left, right, nil, nil)
         }
         if leftBase.IsGenericParameter || rightBase.IsGenericParameter {
-            return leftBase.IsGenericParameter && rightBase.IsGenericParameter && ClrTypeUtilities.IsSameAsCore(
-                leftBase,
-                rightBase,
-                nil,
-                nil
-            )
+            return leftBase.IsGenericParameter &&
+                rightBase.IsGenericParameter &&
+                ClrTypeUtilities.IsSameAsCore(leftBase, rightBase, nil, nil)
         }
         if leftBase.IsGenericType || rightBase.IsGenericType {
             if !leftBase.IsGenericType ||
@@ -322,9 +319,8 @@ internal shared class ClrSignatureMetadata {
     /// `MetadataLoadContext` members.
     internal func GetBaseSlotDefinition(method MethodInfo) MethodInfo {
         var current = NormalizeToOpenDeclaringMethod(method)
-        if ClrTypeUtilities.IsUnfinishedEmitType(current.DeclaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
-            current.DeclaringType
-        ) {
+        if ClrTypeUtilities.IsUnfinishedEmitType(current.DeclaringType) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(current.DeclaringType) {
             return current
         }
         var visited HashSet[(Module, int32)]? = nil
@@ -336,9 +332,8 @@ internal shared class ClrSignatureMetadata {
                 (current.Attributes & MethodAttributes.NewSlot) != 0 ||
                 current.DeclaringType is not{} declaringType ||
                 declaringType.IsInterface ||
-                ClrTypeUtilities.IsUnfinishedEmitType(declaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
-                declaringType
-            ) {
+                ClrTypeUtilities.IsUnfinishedEmitType(declaringType) ||
+                ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
                 break
             }
             let currentToken = current.MetadataToken
@@ -366,9 +361,8 @@ internal shared class ClrSignatureMetadata {
     private func NormalizeToOpenDeclaringMethod(method MethodInfo) MethodInfo {
         let normalized = NormalizeGenericMethodDefinition(method)
         if normalized.DeclaringType is not{IsGenericType: true, IsGenericTypeDefinition: false} declaringType ||
-            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
-            declaringType
-        ) {
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             return normalized
         }
         const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
@@ -468,9 +462,9 @@ internal shared class ClrSignatureMetadata {
         }
     }
 
-    private func CollectMethodImplCandidateTypes(declaringType Type)[]Type {
+    private func CollectMethodImplCandidateTypes(declaringType Type) []Type {
         let candidates = List[Type]()
-        let AddUnique = func (type Type) {
+        let AddUnique = func(type Type) {
             for existing in candidates {
                 if AreSameClrTypeIdentity(existing, type) {
                     return
@@ -480,16 +474,14 @@ internal shared class ClrSignatureMetadata {
         }
         AddUnique(declaringType)
         let visitedBases = HashSet[(Module, int32)]()
-        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-            declaringType
-        ) {
+        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             visitedBases.Add((declaringType.Module, declaringType.MetadataToken))
         }
         var current = SafeBaseType(declaringType)
         while current != nil {
-            if !ClrTypeUtilities.IsUnfinishedEmitType(current) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-                current
-            ) &&
+            if !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(current) &&
                 !visitedBases.Add((current.Module, current.MetadataToken)) {
                 break
             }
@@ -507,7 +499,7 @@ internal shared class ClrSignatureMetadata {
         handle EntityHandle,
         declaringType Type,
         typeMatcher SignatureMatcher,
-        candidateTypes[]Type
+        candidateTypes []Type
     ) MethodInfo? {
         const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
         BindingFlags.DeclaredOnly
@@ -546,9 +538,8 @@ internal shared class ClrSignatureMetadata {
                 var currentOpen Type? = openOwner
                 while currentMatched != nil && currentOpen != nil {
                     if !ClrTypeUtilities.IsUnfinishedEmitType(currentMatched) &&
-                        !ClrTypeUtilities.IsTypeBuilderInstantiation(currentMatched) && !visitedBases.Add(
-                        (currentMatched.Module, currentMatched.MetadataToken)
-                    ) {
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(currentMatched) &&
+                        !visitedBases.Add((currentMatched.Module, currentMatched.MetadataToken)) {
                         break
                     }
                     for openCandidate in ClrTypeUtilities.SafeGetMethods(currentOpen, flags) {
@@ -572,7 +563,7 @@ internal shared class ClrSignatureMetadata {
                         } else {
                             0
                         }
-                        var openParams[]ParameterInfo
+                        var openParams []ParameterInfo
                         try {
                             openParams = openCandidate.GetParameters()
                         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -626,7 +617,7 @@ internal shared class ClrSignatureMetadata {
         } else {
             0
         }
-        var methodParams[]ParameterInfo
+        var methodParams []ParameterInfo
         try {
             methodParams = method.GetParameters()
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -643,16 +634,14 @@ internal shared class ClrSignatureMetadata {
             methodParamTypes[i] = paramType
         }
         let visitedBases = HashSet[(Module, int32)]()
-        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-            declaringType
-        ) {
+        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             visitedBases.Add((declaringType.Module, declaringType.MetadataToken))
         }
         var baseType = SafeBaseType(declaringType)
         while baseType != nil {
-            if !ClrTypeUtilities.IsUnfinishedEmitType(baseType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
-                baseType
-            ) &&
+            if !ClrTypeUtilities.IsUnfinishedEmitType(baseType) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(baseType) &&
                 !visitedBases.Add((baseType.Module, baseType.MetadataToken)) {
                 break
             }
@@ -675,7 +664,7 @@ internal shared class ClrSignatureMetadata {
                 if candidateArity != methodArity {
                     continue
                 }
-                var candidateParams[]ParameterInfo
+                var candidateParams []ParameterInfo
                 try {
                     candidateParams = candidate.GetParameters()
                 } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -790,12 +779,9 @@ internal shared class ClrSignatureMetadata {
                 SameSlotFunctionPointer(left, right, leftMethod, rightMethod)
         }
         if leftBase.IsGenericParameter || rightBase.IsGenericParameter {
-            return leftBase.IsGenericParameter && rightBase.IsGenericParameter && ClrTypeUtilities.IsSameAsCore(
-                leftBase,
-                rightBase,
-                leftMethod,
-                rightMethod
-            )
+            return leftBase.IsGenericParameter &&
+                rightBase.IsGenericParameter &&
+                ClrTypeUtilities.IsSameAsCore(leftBase, rightBase, leftMethod, rightMethod)
         }
         if leftBase.IsGenericType || rightBase.IsGenericType {
             if !leftBase.IsGenericType ||
@@ -914,19 +900,18 @@ internal shared class ClrSignatureMetadata {
         if object.ReferenceEquals(left, right) {
             return true
         }
-        if !ClrTypeUtilities.IsUnfinishedEmitType(left) && !ClrTypeUtilities.IsUnfinishedEmitType(right) &&
-            !ClrTypeUtilities.IsTypeBuilderInstantiation(left) && !ClrTypeUtilities.IsTypeBuilderInstantiation(right) {
+        if !ClrTypeUtilities.IsUnfinishedEmitType(left) &&
+            !ClrTypeUtilities.IsUnfinishedEmitType(right) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(left) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(right) {
             if ClrTypeUtilities.IsMetadataLoadContextMember(left) == ClrTypeUtilities.IsMetadataLoadContextMember(
                 right
             ) {
                 return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
             }
         }
-        return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) && string.Equals(
-            left.Assembly.FullName,
-            right.Assembly.FullName,
-            StringComparison.Ordinal
-        )
+        return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
+            string.Equals(left.Assembly.FullName, right.Assembly.FullName, StringComparison.Ordinal)
     }
 
     private func SafeBaseType(type Type) Type? {
@@ -1045,9 +1030,8 @@ internal shared class ClrSignatureMetadata {
             var matchesSlot = false
             switch impl.MethodDeclaration.Kind {
                 case HandleKind.MethodDefinition {
-                    matchesSlot = derivedInterface.Module == slot.Module && MetadataTokens.GetToken(
-                        impl.MethodDeclaration
-                    ) == slot.MetadataToken &&
+                    matchesSlot = derivedInterface.Module == slot.Module &&
+                        MetadataTokens.GetToken(impl.MethodDeclaration) == slot.MetadataToken &&
                         matchesSlotOwner(slotOwner)
                 }
                 case HandleKind.MemberReference {
@@ -1091,7 +1075,7 @@ internal shared class ClrSignatureMetadata {
         reader MetadataReader,
         handle EntityHandle,
         matcher SignatureMatcher,
-        candidates[]Type
+        candidates []Type
     ) Type? {
         let predicate = switch handle.Kind {
             case HandleKind.TypeSpecification:
@@ -1111,7 +1095,7 @@ internal shared class ClrSignatureMetadata {
         }
     }
 
-    private func Match(reader MetadataReader, handle EntityHandle, matcher SignatureMatcher, candidates[]Type) Type {
+    private func Match(reader MetadataReader, handle EntityHandle, matcher SignatureMatcher, candidates []Type) Type {
         let predicate = switch handle.Kind {
             case HandleKind.TypeSpecification:
             reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle)).DecodeSignature(matcher, default(object))
@@ -1347,8 +1331,8 @@ internal shared class ClrSignatureMetadata {
     private class SignatureMatcher : ISignatureTypeProvider[Func[Type, bool], object] {
         private let origin Assembly
         private let coreAssembly Assembly?
-        private let typeArguments[]Type
-        private let methodArguments[]Type
+        private let typeArguments []Type
+        private let methodArguments []Type
         private let requireExactModifiers bool
         private let modified System
             .Collections
@@ -1388,15 +1372,15 @@ internal shared class ClrSignatureMetadata {
         }
 
         private func Plain(core Func[Type, bool]) Func[Type, bool] {
-            let result = func (actual Type) bool {
+            let result = func(actual Type) bool {
                 if !core(actual) {
                     return false
                 }
                 if object.ReferenceEquals(actual, actual.UnderlyingSystemType) {
                     return true
                 }
-                return actual.GetRequiredCustomModifiers().Length == 0 && actual.GetOptionalCustomModifiers()
-                    .Length == 0
+                return actual.GetRequiredCustomModifiers().Length == 0 &&
+                    actual.GetOptionalCustomModifiers().Length == 0
             }
             modified[result] = (core, ImmutableArray[Func[Type, bool]].Empty, ImmutableArray[Func[Type, bool]].Empty)
             return result
@@ -1444,7 +1428,7 @@ internal shared class ClrSignatureMetadata {
             bool
         ] ->
         Plain(
-            func (actual Type) bool {
+            func(actual Type) bool {
                 let underlying = actual.UnderlyingSystemType
                 if !underlying.IsGenericType || !genericType(underlying.GetGenericTypeDefinition()) {
                     return false
@@ -1478,7 +1462,8 @@ internal shared class ClrSignatureMetadata {
 
         func GetPrimitiveType(code PrimitiveTypeCode) Func[Type, bool] ->
         Plain(
-            (actual Type) -> actual.UnderlyingSystemType.FullName == "System." + code.ToString() &&
+            (actual Type) -> actual.UnderlyingSystemType.FullName == "System." +
+                code.ToString() &&
                 IsCoreLibraryType(actual.UnderlyingSystemType)
         )
 
@@ -1493,17 +1478,15 @@ internal shared class ClrSignatureMetadata {
             let visited = HashSet[(Module, int32)]()
             var walk Type? = declaration
             while walk != nil {
-                if !ClrTypeUtilities.IsUnfinishedEmitType(walk) && !ClrTypeUtilities.IsTypeBuilderInstantiation(walk) &&
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walk) &&
+                    !ClrTypeUtilities.IsTypeBuilderInstantiation(walk) &&
                     !visited.Add((walk.Module, walk.MetadataToken)) {
                     return nil
                 }
                 let baseType = SafeBaseType(walk)
                 if baseType == nil {
-                    return if !walk.IsInterface && string.Equals(
-                        walk.FullName,
-                        "System.Object",
-                        StringComparison.Ordinal
-                    ) &&
+                    return if !walk.IsInterface &&
+                        string.Equals(walk.FullName, "System.Object", StringComparison.Ordinal) &&
                         IsCoreLibraryAssembly(walk.Assembly) {
                         walk.Assembly
                     } else {
@@ -1532,7 +1515,9 @@ internal shared class ClrSignatureMetadata {
 
         func GetArrayType(element Func[Type, bool], shape ArrayShape) Func[Type, bool] ->
         Plain(
-            (actual Type) -> actual.IsArray && !actual.IsSZArray && actual.GetArrayRank() == shape.Rank &&
+            (actual Type) -> actual.IsArray &&
+                !actual.IsSZArray &&
+                actual.GetArrayRank() == shape.Rank &&
                 element(actual.GetElementType()!!)
         )
 
@@ -1569,7 +1554,7 @@ internal shared class ClrSignatureMetadata {
                 baseInfo.Optional.Add(modifier)
             }
             let core = baseInfo.Core
-            let result = func (actual Type) bool {
+            let result = func(actual Type) bool {
                 if !core(actual) {
                     return false
                 }
@@ -1583,7 +1568,7 @@ internal shared class ClrSignatureMetadata {
             return result
         }
 
-        private func ModifiersMatch(expected ImmutableArray[Func[Type, bool]], actual[]Type) bool {
+        private func ModifiersMatch(expected ImmutableArray[Func[Type, bool]], actual []Type) bool {
             if expected.Length != actual.Length {
                 return false
             }
@@ -1600,7 +1585,7 @@ internal shared class ClrSignatureMetadata {
 
         func GetFunctionPointerType(signature MethodSignature[Func[Type, bool]]) Func[Type, bool] ->
         Plain(
-            func (actual Type) bool {
+            func(actual Type) bool {
                 if !actual.IsFunctionPointer ||
                     signature.Header.IsInstance ||
                     signature.Header.HasExplicitThis ||
@@ -1639,9 +1624,9 @@ internal shared class ClrSignatureMetadata {
                 case SignatureCallingConvention.Unmanaged:
                 actual.IsUnmanagedFunctionPointer &&
                     (
-                    actual.GetFunctionPointerCallingConventions().Length == 0 ||
-                        HasCallConvModifier(actual.GetFunctionPointerReturnType())
-                )
+                        actual.GetFunctionPointerCallingConventions().Length == 0 ||
+                            HasCallConvModifier(actual.GetFunctionPointerReturnType())
+                    )
                 default: false
             }
         }

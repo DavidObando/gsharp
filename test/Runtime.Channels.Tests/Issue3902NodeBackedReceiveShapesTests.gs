@@ -91,12 +91,12 @@ open class Issue3902NodeBackedReceiveShapesTests {
         let pair = ch.ReceiveTupleAsync(cts.Token).AsTask()
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return single.WaitAsync(Issue3902NodeBackedReceiveShapesTests.Timeout)
             }
         )
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return pair.WaitAsync(Issue3902NodeBackedReceiveShapesTests.Timeout)
             }
         )
@@ -124,7 +124,7 @@ open class Issue3902NodeBackedReceiveShapesTests {
 
     @Fact
     async func ParkedReceive_ThroughTheLanguageSurface_AllocatesNothingPerOperation() {
-        let DrainAsync = async func (ch Channel[int32], operations int32) {
+        let DrainAsync = async func(ch Channel[int32], operations int32) {
             let producer = Task.Run(
                 async () -> {
                     for var i = 0; i < operations; i++ {

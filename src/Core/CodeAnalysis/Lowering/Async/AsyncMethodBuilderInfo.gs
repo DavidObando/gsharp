@@ -222,16 +222,14 @@ class AsyncMethodBuilderInfo {
             resolver ReferenceResolver?,
             methodAttributeBuilderType Type?
         )(Kind AsyncMethodBuilderKind, BuilderType Type?, ResultType Type) {
-            let CoreType = func (fullName string) Type? {
+            let CoreType = func(fullName string) Type? {
                 if resolver != nil {
                     if resolver.TryResolveType(fullName, requireExternalVisibility: false, out var t) && t != nil {
                         return t
                     }
                 }
-                return Type.GetType(fullName + ", System.Runtime", throwOnError: false) ?? Type.GetType(
-                    fullName,
-                    throwOnError: false
-                )
+                return Type.GetType(fullName + ", System.Runtime", throwOnError: false) ??
+                    Type.GetType(fullName, throwOnError: false)
             }
             // 1. Method-level [AsyncMethodBuilder] wins.
             if methodAttributeBuilderType != nil {

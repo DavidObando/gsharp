@@ -94,9 +94,9 @@ class Issue3420NativeVarPatternTranslationTests {
             context.Diagnostics,
             (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
                 diagnostic.Message!!.Contains(
-                "switch pattern variable 'guardValue' is reassigned in a when guard",
-                StringComparison.Ordinal
-            )
+                    "switch pattern variable 'guardValue' is reassigned in a when guard",
+                    StringComparison.Ordinal
+                )
         )
         Assert.DoesNotContain("__pattern", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("pattern =", printed, StringComparison.Ordinal)

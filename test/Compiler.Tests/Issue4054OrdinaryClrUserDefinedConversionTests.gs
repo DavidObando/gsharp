@@ -96,7 +96,7 @@ open class Issue4054OrdinaryClrUserDefinedConversionTests {
     func AUserDefinedImplicitConversionParticipatesInAnOrdinaryClrCall(
         name string,
         body string,
-        expectedLines[]string
+        expectedLines []string
     ) -> RunAndExpect(name, body, expectedLines)
 
     @Fact
@@ -570,7 +570,7 @@ Console.WriteLine(CallStaticAmbiguous[StaticConstrainedTarget](
         private func RunAndExpect(
             name string,
             body string,
-            expectedLines[]string,
+            expectedLines []string,
             ignoredIlVerifyErrors IEnumerable[string]? = nil,
             ignoredIlVerifyScope string? = nil
         ) {
@@ -604,15 +604,14 @@ Console.WriteLine(CallStaticAmbiguous[StaticConstrainedTarget](
             }
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4054",
@@ -626,10 +625,11 @@ Console.WriteLine(CallStaticAmbiguous[StaticConstrainedTarget](
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

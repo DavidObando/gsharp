@@ -205,9 +205,8 @@ func MakeKeys[K any, V any]() {
         imps.Visit(body)
         Assert.Contains(
             imps.Collected,
-            (t ImportedTypeSymbol) -> !t.TypeArguments.IsDefaultOrEmpty && t.TypeArguments.Any(
-                (a TypeSymbol) -> a is TypeParameterSymbol tp && tp.Name == "K"
-            )
+            (t ImportedTypeSymbol) -> !t.TypeArguments.IsDefaultOrEmpty &&
+                t.TypeArguments.Any((a TypeSymbol) -> a is TypeParameterSymbol tp && tp.Name == "K")
         )
     }
 

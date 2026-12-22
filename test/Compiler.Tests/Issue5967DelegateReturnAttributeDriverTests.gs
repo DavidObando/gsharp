@@ -323,7 +323,7 @@ public delegate Callback(@MarshalAs(UnmanagedType.U1) value bool) bool;`, "callb
     }
 
     shared {
-        private func AssertInvokeRows(dll string, typeName string, expected[]int32) {
+        private func AssertInvokeRows(dll string, typeName string, expected []int32) {
             using let stream = File.OpenRead(dll)
             using let pe = PEReader(stream)
             let metadata = pe.GetMetadataReader()
@@ -340,7 +340,7 @@ public delegate Callback(@MarshalAs(UnmanagedType.U1) value bool) bool;`, "callb
             Assert.NotEmpty(rows[0].GetCustomAttributes())
         }
 
-        private func DiagnosticLocations(output string)[]string {
+        private func DiagnosticLocations(output string) []string {
             let matches = Regex.Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
             Assert.NotEmpty(matches)
             return matches.Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value).ToArray()

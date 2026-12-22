@@ -64,6 +64,105 @@ Console.WriteLine(TryParseFlag[int32]("nope"))`
         Assert.Equal("True${Environment.NewLine}False${Environment.NewLine}", output)
     }
 
+    // Issue #6605: the ASP.NET Request Delegate Generator emits
+    // `T.TryParse(s, provider, out result)` that forwards the caller's out
+    // parameter. Ref-kind arguments in constrained static calls were bound
+    // as plain expressions (GS0236, GS0333, GS0238).
+    @Fact
+    func TryParse_ThroughImportedIParsableConstraint_AcceptsOutArguments() {
+        let source = `package P
+import System
+
+func TryParseExplicit[T IParsable[T]](s string?, provider IFormatProvider?, out result T) bool -> T.TryParse(s, provider, out result)
+
+func ParseInline[T IParsable[T]](s string?) T {
+    if T.TryParse(s, nil, out var parsed) {
+        return parsed
+    }
+    return default(T)
+}
+
+var v int32 = 0
+Console.WriteLine(TryParseExplicit[int32]("42", nil, out v))
+Console.WriteLine(v)
+Console.WriteLine(ParseInline[int64]("7"))`
+        let output = CompileAndRun(source, ignoredErrorScope: "<Program>\\.(TryParseExplicit|ParseInline)$$")
+        Assert.Equal("True${Environment.NewLine}42${Environment.NewLine}7${Environment.NewLine}", output)
+    }
+
+    @Fact
+    func SourceStaticVirtual_WithOutParameter_AcceptsOutArgument() {
+        let source = `package P
+import System
+
+interface IMake[TSelf] {
+    shared {
+        func TryMake(s string, out result TSelf) bool;
+    }
+}
+
+struct Num : IMake[Num] {
+    var V int32
+    shared {
+        func TryMake(s string, out result Num) bool {
+            result = Num{V: s.Length}
+            return true
+        }
+    }
+}
+
+func Make[T IMake[T]](s string, out result T) bool -> T.TryMake(s, out result)
+
+var n = Num{}
+Console.WriteLine(Make[Num]("abc", out n))
+Console.WriteLine(n.V)`
+        let output = CompileAndRun(source, ignoredErrorScope: "<Program>\\.Make$$")
+        Assert.Equal("True${Environment.NewLine}3${Environment.NewLine}", output)
+    }
+
+    @Fact
+    func SourceStaticVirtual_OutArgumentOfWrongStorageType_IsRejected() {
+        let source = `package P
+
+interface IMake[TSelf] {
+    shared {
+        func Set(out result int64) bool;
+    }
+}
+
+func Make[T IMake[T]]() bool {
+    var x int32 = 0
+    return T.Set(out x)
+}`
+        Assert.Contains("GS0154", CompileExpectingFailure(source))
+    }
+
+    @Fact
+    func SourceStaticVirtual_InArgumentToRefParameter_IsRejected() {
+        let source = `package P
+
+interface IMake[TSelf] {
+    shared {
+        func Set(ref result int64) bool;
+    }
+}
+
+func Make[T IMake[T]]() bool {
+    var x int64 = 0
+    return T.Set(in x)
+}`
+        Assert.Contains("GS0235", CompileExpectingFailure(source))
+    }
+
+    @Fact
+    func TryParse_ThroughImportedIParsableConstraint_RejectsInArgumentToOut() {
+        let source = `package P
+import System
+
+func Parse[T IParsable[T]](s string, in result T) bool -> T.TryParse(s, nil, in result)`
+        Assert.Contains("GS9009", CompileExpectingFailure(source))
+    }
+
     @Fact
     func NonExistentStaticMember_OnImportedInterfaceConstraint_IsBindingError() {
         let source = `package P
@@ -82,7 +181,7 @@ var z = Bad[int32]("42")`
 
     shared {
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 return TrustedPlatformAssemblies().ToArray()
             }
         )
@@ -187,7 +286,7 @@ stderr:
             }
         }
 
-        private func BuildCompilerArgs(outPath string, srcPath string)[]string {
+        private func BuildCompilerArgs(outPath string, srcPath string) []string {
             let args = List[string]{"/out:" + outPath, "/target:exe", "/targetframework:net10.0"}
             args.AddRange(BclReferences.Value.Select((reference string) -> ("/reference:" + reference)))
             args.Add(srcPath)

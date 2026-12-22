@@ -128,7 +128,7 @@ func Main() {
             return CompilationArtifacts(directory, outputPath, result.ExitCode, result.Stdout, result.Stderr)
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             let origOut = Console.Out
             let origErr = Console.Error
             using let stdout = StringWriter()

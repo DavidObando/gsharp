@@ -156,10 +156,8 @@ var foo = 2
         let result = compilation.Emit(MemoryStream())
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Message.Contains("foo", StringComparison.Ordinal) && d.Message.Contains(
-                "already declared",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Message.Contains("foo", StringComparison.Ordinal) &&
+                d.Message.Contains("already declared", StringComparison.Ordinal)
         )
     }
 
@@ -193,10 +191,8 @@ Console.WriteLine(nameof($type))
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

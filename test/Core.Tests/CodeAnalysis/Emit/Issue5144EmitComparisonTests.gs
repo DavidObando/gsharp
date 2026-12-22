@@ -854,11 +854,9 @@ open class Issue5144EmitComparisonTests {
 
                 // Field 1: VARARG fnptr (int32, ..., string, bool) -> void  =>  1B 05 03 01 08 41 0E 02
                 let sig1 = BlobBuilder()
-                let fp1 = BlobEncoder(sig1).FieldSignature().FunctionPointer(
-                    SignatureCallingConvention.VarArgs,
-                    FunctionPointerAttributes.None,
-                    0
-                )
+                let fp1 = BlobEncoder(sig1)
+                    .FieldSignature()
+                    .FunctionPointer(SignatureCallingConvention.VarArgs, FunctionPointerAttributes.None, 0)
                 fp1.Parameters(3, out var ret1, out var params1)
                 ret1.Void()
                 params1.AddParameter().Type().Int32()
@@ -869,11 +867,9 @@ open class Issue5144EmitComparisonTests {
 
                 // Field 2: VARARG fnptr (int32, string) -> void (no optional args => no 0x41 sentinel)  =>  1B 05 02 01 08 0E
                 let sig2 = BlobBuilder()
-                let fp2 = BlobEncoder(sig2).FieldSignature().FunctionPointer(
-                    SignatureCallingConvention.VarArgs,
-                    FunctionPointerAttributes.None,
-                    0
-                )
+                let fp2 = BlobEncoder(sig2)
+                    .FieldSignature()
+                    .FunctionPointer(SignatureCallingConvention.VarArgs, FunctionPointerAttributes.None, 0)
                 fp2.Parameters(2, out var ret2, out var params2)
                 ret2.Void()
                 params2.AddParameter().Type().Int32()
@@ -882,11 +878,9 @@ open class Issue5144EmitComparisonTests {
 
                 // Field 3: VARARG fnptr (..., int32) -> void (0 required, 1 optional)  =>  1B 05 01 01 41 08
                 let sig3 = BlobBuilder()
-                let fp3 = BlobEncoder(sig3).FieldSignature().FunctionPointer(
-                    SignatureCallingConvention.VarArgs,
-                    FunctionPointerAttributes.None,
-                    0
-                )
+                let fp3 = BlobEncoder(sig3)
+                    .FieldSignature()
+                    .FunctionPointer(SignatureCallingConvention.VarArgs, FunctionPointerAttributes.None, 0)
                 fp3.Parameters(1, out var ret3, out var params3)
                 ret3.Void()
                 let opt3 = params3.StartVarArgs()
@@ -1023,7 +1017,7 @@ open class Issue5144EmitComparisonTests {
         // so its PublicKeyToken is b03f5f7f11d50a3a) loaded on the net10.0 host:
         // System.Private.CoreLib!System.Object remaps to System.Runtime (host v10 vs target v8)
         // and must produce zero false Q25.typeref disagreements.
-        var realPublicKey[]uint8
+        var realPublicKey []uint8
         {
             using let defaultRes = DefaultHandleResolver()
             let rtMod = defaultRes.ImageSet!!.FindModule("System.Runtime")!!
@@ -1043,7 +1037,8 @@ open class Issue5144EmitComparisonTests {
             Assert.Equal(v8, rtIdentity.Version)
             Assert.Equal(netPkt.ToArray(), rtIdentity.PublicKeyToken.ToArray())
             let disagreements = MetadataSymbolEmitComparison.Compare(resolver, set)
-            let typeRefDisagreements = disagreements.Where((d ModelDisagreement) -> d.Question == "Q25.typeref")
+            let typeRefDisagreements = disagreements
+                .Where((d ModelDisagreement) -> d.Question == "Q25.typeref")
                 .ToList()
             Assert.Empty(typeRefDisagreements)
         } finally {
@@ -1334,11 +1329,9 @@ open class Issue5144EmitComparisonTests {
                     MetadataTokens.MethodDefinitionHandle(1)
                 )
                 let fieldSig = BlobBuilder()
-                let fp = BlobEncoder(fieldSig).FieldSignature().FunctionPointer(
-                    SignatureCallingConvention.Default,
-                    FunctionPointerAttributes.None,
-                    0
-                )
+                let fp = BlobEncoder(fieldSig)
+                    .FieldSignature()
+                    .FunctionPointer(SignatureCallingConvention.Default, FunctionPointerAttributes.None, 0)
                 fp.Parameters(1, out var retEnc, out var paramsEnc)
                 retEnc.CustomModifiers().AddModifier(customMod, isOptional: true)
                 retEnc.Type().Int32()
@@ -1404,7 +1397,7 @@ open class Issue5144EmitComparisonTests {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private func EmitWithMode(source string, mode MetadataModelMode, out disagreements int64)[]uint8 {
+    private func EmitWithMode(source string, mode MetadataModelMode, out disagreements int64) []uint8 {
         using let modeOverride = MetadataModel.Override(mode)
         using let measurements = CompilationMeasurements.Start("test")
         using let resolver = SampleReferences.CreateResolver()
@@ -1430,7 +1423,7 @@ open class Issue5144EmitComparisonTests {
         return SampleReferences.CreateResolver()
     }
 
-    private func HandleResolver(extraRefs[]string) ReferenceResolver {
+    private func HandleResolver(extraRefs []string) ReferenceResolver {
         using let mode = MetadataModel.Override(MetadataModelMode.Handles)
         return ReferenceResolver.WithReferences(extraRefs)
     }
@@ -1440,7 +1433,7 @@ open class Issue5144EmitComparisonTests {
         return module.GetTypeSymbol(handle)
     }
 
-    private func EncodeTypeBytes(set ReferenceImageSet, type TypeSymbol)[]uint8 {
+    private func EncodeTypeBytes(set ReferenceImageSet, type TypeSymbol) []uint8 {
         let mb = MetadataBuilder()
         let emitter = MetadataSymbolEmitter(mb, MetadataRowInterner(mb), MetadataTokenCache(), set)
         let blob = BlobBuilder()
@@ -1456,14 +1449,14 @@ open class Issue5144EmitComparisonTests {
         assemblyName string,
         version Version,
         populate(MetadataBuilder, EntityHandle, EntityHandle) -> void
-    )[]uint8 -> BuildPeImageWithCulture(assemblyName, version, string.Empty, populate)
+    ) []uint8 -> BuildPeImageWithCulture(assemblyName, version, string.Empty, populate)
 
     private func BuildPeImageWithCulture(
         assemblyName string,
         version Version,
         cultureName string,
         populate(MetadataBuilder, EntityHandle, EntityHandle) -> void
-    )[]uint8 {
+    ) []uint8 {
         let mb = MetadataBuilder()
         let moduleHandle = mb.AddModule(
             0,
@@ -1510,7 +1503,7 @@ open class Issue5144EmitComparisonTests {
         return peBlob.ToArray()
     }
 
-    private func BuildSystemRuntimeImage(version Version, publicKey[]uint8)[]uint8 {
+    private func BuildSystemRuntimeImage(version Version, publicKey []uint8) []uint8 {
         let mb = MetadataBuilder()
         let _ = mb.AddModule(
             0,

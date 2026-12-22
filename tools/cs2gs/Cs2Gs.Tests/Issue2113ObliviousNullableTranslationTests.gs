@@ -193,9 +193,8 @@ namespace Demo
                 "Cs2Gs.ObliviousExternalInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libReference).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -230,9 +229,8 @@ namespace Demo
                 "Cs2Gs.EnabledInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Select((r MetadataReference) -> r).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(

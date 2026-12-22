@@ -100,9 +100,8 @@ open class Issue6376CheckedConversionOperatorDeclarationTests {
                 Assert.Equal(9, d.Location!!.GetLineSpan().StartLinePosition.Character + 1)
             }
         )
-        let lines = unsupported.Select(
-            (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
-        )
+        let lines = unsupported
+            .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1)
             .ToArray()
         Assert.Equal([]int32{11, 23}, lines)
         Assert.Equal(1, CountOccurrences(printed, "func operator explicit(v BlockChecked) uint8"))
@@ -147,9 +146,8 @@ open class Issue6376CheckedConversionOperatorDeclarationTests {
                 Assert.Equal(9, d.Location!!.GetLineSpan().StartLinePosition.Character + 1)
             }
         )
-        let lines = unsupported.Select(
-            (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
-        )
+        let lines = unsupported
+            .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1)
             .ToArray()
         Assert.Equal([]int32{5, 6, 13, 14}, lines)
         Assert.Contains("interface 'explicit operator'", unsupported[0].Message!!, StringComparison.Ordinal)
@@ -467,13 +465,13 @@ public static class Program
             Path.Combine(AppContext.BaseDirectory, "..", project, file)
         )
 
-        private func Run(executable string, arguments[]string, directory string) {
+        private func Run(executable string, arguments []string, directory string) {
             let result = ProcessRunner.Run(executable, arguments, directory)
             Assert.False(result.TimedOut, result.Output)
             Assert.True(result.ExitCode == 0, result.Output)
         }
 
-        private func RunProgram(assembly string)[]uint8 {
+        private func RunProgram(assembly string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

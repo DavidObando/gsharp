@@ -88,11 +88,13 @@ Console.WriteLine(value.Value)
         let baseType = packageName + ".Base"
         let intermediateDeclarations = string.Join(
             "\n",
-            Enumerable.Range(1, inheritanceDepth).Select(
-                (
-                    index int32
-                ) -> "open class Middle$index : ${(if index == 1 { baseType } else { "Middle${index - 1}" })} {}"
-            )
+            Enumerable
+                .Range(1, inheritanceDepth)
+                .Select(
+                    (
+                        index int32
+                    ) -> "open class Middle$index : ${(if index == 1 { baseType } else { "Middle${index - 1}" })} {}"
+                )
         )
         let library = (`package ` + "$packageName" + `
 
@@ -482,7 +484,8 @@ stderr:
             )
             try {
                 let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library.GetName()
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library
+                    .GetName()
                     .Name {
                     library
                 } else {
@@ -495,7 +498,7 @@ stderr:
             }
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             let compilation = RunCompiler(args)
             Assert.True(compilation.ExitCode == 0, (`compile failed (` + "${compilation.ExitCode}" + `)
 stdout:
@@ -504,7 +507,7 @@ stderr:
 ` + "${compilation.Stderr}"))
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

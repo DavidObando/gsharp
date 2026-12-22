@@ -436,7 +436,7 @@ run()`
     }
 
     shared {
-        private func RunBytes(assembly string, directory string)[]uint8 {
+        private func RunBytes(assembly string, directory string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -448,7 +448,7 @@ run()`
             return CaptureBytes(process, process.StandardOutput.BaseStream, process.StandardError.BaseStream, 30_000)
         }
 
-        private func CaptureBytes(process Process, stdout Stream, stderr Stream, timeoutMilliseconds int32)[]uint8 {
+        private func CaptureBytes(process Process, stdout Stream, stderr Stream, timeoutMilliseconds int32) []uint8 {
             let capturedOut = MemoryStream()
             let capturedError = MemoryStream()
             using let cancelCapture = CancellationTokenSource()
@@ -499,7 +499,7 @@ run()`
                 }
                 let _ = Task.WhenAny(observed, Task.Delay(1_000)).GetAwaiter().GetResult()
             }
-            let Record = func (name string, task Task) {
+            let Record = func(name string, task Task) {
                 if task.IsFaulted {
                     failures.Add(InvalidOperationException("$name capture faulted", task.Exception))
                 } else if task.IsCanceled {
@@ -578,7 +578,7 @@ run()`
             )
         }
 
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -588,7 +588,7 @@ run()`
             "ExpectedNumericType"
         }
 
-        private func CompileAndRun(source string, ilVerifyIgnored[]string) string {
+        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1026_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

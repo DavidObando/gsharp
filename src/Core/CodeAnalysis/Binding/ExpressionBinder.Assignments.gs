@@ -115,10 +115,10 @@ internal partial class ExpressionBinder {
         if variable is ImplicitStaticFieldVariableSymbol implicitStaticField {
             if implicitStaticField.Field.IsReadOnly &&
                 !IsReadOnlyFieldAssignmentAllowed(
-                implicitStaticField.Field,
-                cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
-                receiverIsThis: false
-            ) {
+                    implicitStaticField.Field,
+                    cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
+                    receiverIsThis: false
+                ) {
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
             }
             reportObsoleteUseIfApplicable(
@@ -213,16 +213,15 @@ internal partial class ExpressionBinder {
             // ADR-0060: an `in` parameter is read-only because of its ref-kind,
             // not because of the standard `let` quality. Report GS0237 with
             // ADR-specific wording instead of the generic "cannot assign to const".
-            if variable is ParameterSymbol inParam && inParam.RefKind == RefKind.In {
+            if variable is ParameterSymbol inParam && RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(syntax.EqualsToken.Location, name)
             } else {
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
             }
         }
         let convertedExpression = conversions.BindConversion(syntax.Expression.Location, boundExpression, variable.Type)
-        if variable is LocalVariableSymbol{RefKind: RefKind.None} local && ManagedReferenceOrigins.IsScopedHandle(
-            convertedExpression
-        ) {
+        if variable is LocalVariableSymbol{RefKind: RefKind.None} local &&
+            ManagedReferenceOrigins.IsScopedHandle(convertedExpression) {
             local.IsScoped = true
             local.HoldsScopedManagedReference = true
         }
@@ -246,9 +245,9 @@ internal partial class ExpressionBinder {
             if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
                 resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                 DelegateRefKindUtilities.TryFindCleanupBlockResultInitializer(
-                block.Statements,
-                resultLocal
-            ) is {} initExpr {
+                    block.Statements,
+                    resultLocal
+                ) is {} initExpr {
                 current = initExpr
                 continue
             }
@@ -319,16 +318,17 @@ internal partial class ExpressionBinder {
         }
         if targetType is {} nonNullTargetType &&
             (
-            syntax is IfExpressionSyntax ||
-                syntax is IfLetExpressionSyntax ||
-                syntax is ConditionalExpressionSyntax ||
-                syntax is SwitchExpressionSyntax ||
-                syntax is BlockExpressionSyntax ||
-                (
-                syntax is BinaryExpressionSyntax binary && binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken
-            ) ||
-                IsNestedLambdaExpression(syntax)
-        ) {
+                syntax is IfExpressionSyntax ||
+                    syntax is IfLetExpressionSyntax ||
+                    syntax is ConditionalExpressionSyntax ||
+                    syntax is SwitchExpressionSyntax ||
+                    syntax is BlockExpressionSyntax ||
+                    (
+                        syntax is BinaryExpressionSyntax binary &&
+                            binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken
+                    ) ||
+                    IsNestedLambdaExpression(syntax)
+            ) {
             return BindExpression(syntax, nonNullTargetType)
         }
         return BindExpression(syntax)
@@ -359,7 +359,8 @@ internal partial class ExpressionBinder {
         receiver BoundExpression,
         location TextLocation
     ) {
-        if property.GetSetMethod(nonPublic: true) is {} setter && ImportedTypeSymbol.IsInitOnlySetter(setter) &&
+        if property.GetSetMethod(nonPublic: true) is {} setter &&
+            ImportedTypeSymbol.IsInitOnlySetter(setter) &&
             !IsInitOnlyAssignmentContext(receiver) {
             Diagnostics.ReportInitOnlyPropertyAssignment(location, property.Name)
         }
@@ -370,11 +371,10 @@ internal partial class ExpressionBinder {
         let inInitContext = fn != nil && (fn.Name == ".ctor" || fn.IsInitOnlySetter)
         let receiverIsThis = receiver == nil ||
             (
-            receiver is BoundVariableExpression bve && fn?.ThisParameter != nil && object.ReferenceEquals(
-                bve.Variable,
-                fn.ThisParameter
+                receiver is BoundVariableExpression bve &&
+                    fn?.ThisParameter != nil &&
+                    object.ReferenceEquals(bve.Variable, fn.ThisParameter)
             )
-        )
         return inInitContext && receiverIsThis
     }
 
@@ -456,11 +456,9 @@ internal partial class ExpressionBinder {
         }
         let receiverIsThis = receiver == nil ||
             (
-            receiver is BoundVariableExpression variableReceiver && object.ReferenceEquals(
-                variableReceiver.Variable,
-                fn.ThisParameter
+                receiver is BoundVariableExpression variableReceiver &&
+                    object.ReferenceEquals(variableReceiver.Variable, fn.ThisParameter)
             )
-        )
         if !receiverIsThis {
             return false
         }
@@ -472,17 +470,16 @@ internal partial class ExpressionBinder {
         if fn.ReceiverType is not StructSymbol constructedType {
             return false
         }
-        if declaringType is StructSymbol declaringStruct && !object.ReferenceEquals(
-            declaringStruct.Definition ?? declaringStruct,
-            constructedType.Definition ?? constructedType
-        ) {
+        if declaringType is StructSymbol declaringStruct &&
+            !object.ReferenceEquals(
+                declaringStruct.Definition ?? declaringStruct,
+                constructedType.Definition ?? constructedType
+            ) {
             return false
         }
         for own in(constructedType.Definition ?? constructedType).Properties {
-            if object.ReferenceEquals(own, property) || object.ReferenceEquals(
-                own.BackingField,
-                property.BackingField
-            ) {
+            if object.ReferenceEquals(own, property) ||
+                object.ReferenceEquals(own.BackingField, property.BackingField) {
                 return true
             }
         }
@@ -683,10 +680,10 @@ internal partial class ExpressionBinder {
         if fieldAccess.Field.IsReadOnly &&
             fieldAccess.StructType is {} fieldDeclaringType &&
             !IsReadOnlyFieldAssignmentAllowed(
-            fieldAccess.Field,
-            fieldDeclaringType,
-            ReceiverExpressionIsThis(fieldAccess.Receiver)
-        ) {
+                fieldAccess.Field,
+                fieldDeclaringType,
+                ReceiverExpressionIsThis(fieldAccess.Receiver)
+            ) {
             return false
         }
         return ReceiverTypeIsReference(fieldAccess.Receiver!!.Type) ||
@@ -798,10 +795,10 @@ internal partial class ExpressionBinder {
         if !(receiverType is StructSymbol) &&
             !receiverType.IsStatedNullable &&
             BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-            receiverType,
-            binderCtx.References,
-            out var clrReceiverType
-        ) {
+                receiverType,
+                binderCtx.References,
+                out var clrReceiverType
+            ) {
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, propertyName)
             if instanceMember is PropertyInfo idxProp && idxProp.GetIndexParameters().Length != 0 {
                 instanceMember = nil
@@ -857,26 +854,26 @@ internal partial class ExpressionBinder {
             )
             if hasInitializerField &&
                 (
-                !hasNearestProperty ||
-                    IsFieldAtLeastAsNearAsProperty(
-                    structSymbol,
-                    Invariant.Required(
-                        fieldDeclaringType,
-                        "a resolved field has a declaring type",
-                        expression: "fieldDeclaringType"
-                    ),
-                    Invariant.Required(
-                        nearestProperty,
-                        "a resolved property has a symbol",
-                        expression: "nearestProperty"
-                    ),
-                    Invariant.Required(
-                        nearestPropertyDeclaringType,
-                        "a resolved property has a declaring type",
-                        expression: "nearestPropertyDeclaringType"
-                    )
-                )
-            ) {
+                    !hasNearestProperty ||
+                        IsFieldAtLeastAsNearAsProperty(
+                            structSymbol,
+                            Invariant.Required(
+                                fieldDeclaringType,
+                                "a resolved field has a declaring type",
+                                expression: "fieldDeclaringType"
+                            ),
+                            Invariant.Required(
+                                nearestProperty,
+                                "a resolved property has a symbol",
+                                expression: "nearestProperty"
+                            ),
+                            Invariant.Required(
+                                nearestPropertyDeclaringType,
+                                "a resolved property has a declaring type",
+                                expression: "nearestPropertyDeclaringType"
+                            )
+                        )
+                ) {
                 field = Invariant.Required(field, "a resolved initializer field has a symbol", expression: "field")
                 fieldDeclaringType = Invariant.Required(
                     fieldDeclaringType,
@@ -1103,13 +1100,13 @@ internal partial class ExpressionBinder {
                 let importedBase = WithFamilyAccess($scope.CreateImportedClassSymbol(importedBaseClr, syntax))
                 if importedBase.TryLookupMember(fieldName, ne: nil, out var inheritedStaticMember) &&
                     TryGetWritableClrMember(
-                    inheritedStaticMember,
-                    userStruct,
-                    out _,
-                    out var inheritedTarget,
-                    out _,
-                    fromDerivedType: true
-                ) {
+                        inheritedStaticMember,
+                        userStruct,
+                        out _,
+                        out var inheritedTarget,
+                        out _,
+                        fromDerivedType: true
+                    ) {
                     let inheritedValue = BindAssignmentRhs(syntax.Value, inheritedTarget)
                     let inheritedConverted = conversions.BindConversion(
                         syntax.Value.Location,
@@ -1244,7 +1241,7 @@ internal partial class ExpressionBinder {
         // initializer already gets. The first conversion site below binds it
         // (exactly once); non-target-typed forms still bind context-free.
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -1343,10 +1340,10 @@ internal partial class ExpressionBinder {
         // proven by the active if-let/null-guard frame.
         var assignmentReceiver = implicitFieldReceiverExpr ??
             BuildNarrowedVariableRead(
-            variable,
-            syntax.FieldIdentifier.Location,
-            NameExpressionSyntax(syntax.SyntaxTree, syntax.Receiver)
-        )
+                variable,
+                syntax.FieldIdentifier.Location,
+                NameExpressionSyntax(syntax.SyntaxTree, syntax.Receiver)
+            )
         assignmentReceiver = PlatformCoercion.InsertCheck(
             assignmentReceiver,
             syntax.Receiver.Location,
@@ -1374,10 +1371,10 @@ internal partial class ExpressionBinder {
         if !(assignmentReceiverType is StructSymbol) &&
             assignmentReceiverType?.IsStatedNullable != true &&
             BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-            assignmentReceiverType,
-            binderCtx.References,
-            out var clrReceiverType
-        ) {
+                assignmentReceiverType,
+                binderCtx.References,
+                out var clrReceiverType
+            ) {
             let fieldName = syntax.FieldIdentifier.ValueText
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, fieldName)
             if instanceMember is PropertyInfo prop && prop.GetIndexParameters().Length != 0 {
@@ -1431,11 +1428,11 @@ internal partial class ExpressionBinder {
                 RefCapabilities.IsReadOnlyValueReference(assignmentReceiver) {
                 if !RefCapabilities.IsReadOnlyValueReference(assignmentReceiver) &&
                     TryReportProtectedClrInstanceMemberWrite(
-                    clrReceiverType,
-                    fieldName,
-                    assignmentReceiver,
-                    syntax.FieldIdentifier.Location
-                ) {
+                        clrReceiverType,
+                        fieldName,
+                        assignmentReceiver,
+                        syntax.FieldIdentifier.Location
+                    ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
@@ -1587,26 +1584,26 @@ internal partial class ExpressionBinder {
                 )
                 if hasTpField &&
                     (
-                    !hasNearestTpProperty ||
-                        IsFieldAtLeastAsNearAsProperty(
-                        tpClassConstraint,
-                        Invariant.Required(
-                            tpFieldDeclaringType,
-                            "a resolved field has a declaring type",
-                            expression: "tpFieldDeclaringType"
-                        ),
-                        Invariant.Required(
-                            nearestTpProperty,
-                            "a resolved property has a symbol",
-                            expression: "nearestTpProperty"
-                        ),
-                        Invariant.Required(
-                            nearestTpPropertyDeclaringType,
-                            "a resolved property has a declaring type",
-                            expression: "nearestTpPropertyDeclaringType"
-                        )
-                    )
-                ) {
+                        !hasNearestTpProperty ||
+                            IsFieldAtLeastAsNearAsProperty(
+                                tpClassConstraint,
+                                Invariant.Required(
+                                    tpFieldDeclaringType,
+                                    "a resolved field has a declaring type",
+                                    expression: "tpFieldDeclaringType"
+                                ),
+                                Invariant.Required(
+                                    nearestTpProperty,
+                                    "a resolved property has a symbol",
+                                    expression: "nearestTpProperty"
+                                ),
+                                Invariant.Required(
+                                    nearestTpPropertyDeclaringType,
+                                    "a resolved property has a declaring type",
+                                    expression: "nearestTpPropertyDeclaringType"
+                                )
+                            )
+                    ) {
                     tpField = Invariant.Required(
                         tpField,
                         "a resolved assignment field has a symbol",
@@ -1619,10 +1616,10 @@ internal partial class ExpressionBinder {
                     )
                     if tpField.IsReadOnly &&
                         !IsReadOnlyFieldAssignmentAllowed(
-                        tpField,
-                        tpFieldDeclaringType,
-                        ReceiverVariableIsThis(variable)
-                    ) {
+                            tpField,
+                            tpFieldDeclaringType,
+                            ReceiverVariableIsThis(variable)
+                        ) {
                         Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, syntax.FieldIdentifier.ValueText)
                     }
                     if !AccessibilityChecker.IsAccessible(tpField.Accessibility, tpFieldDeclaringType, this.function) {
@@ -1699,11 +1696,11 @@ internal partial class ExpressionBinder {
             }
             if tpVarType.InterfaceConstraint is InterfaceSymbol tpIfaceConstraint &&
                 TypeMemberModel.TryGetPropertyWithOwner(
-                tpIfaceConstraint,
-                syntax.FieldIdentifier.ValueText,
-                out var tpIfacePropCandidate,
-                out var tpIfaceOwner
-            ) {
+                    tpIfaceConstraint,
+                    syntax.FieldIdentifier.ValueText,
+                    out var tpIfacePropCandidate,
+                    out var tpIfaceOwner
+                ) {
                 let tpIfaceProp = tpIfacePropCandidate
                 if !tpIfaceProp.HasSetter {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, syntax.FieldIdentifier.ValueText)
@@ -1751,10 +1748,10 @@ internal partial class ExpressionBinder {
             if tpImportedConstraint != nil &&
                 !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-                tpImportedConstraint,
-                binderCtx.References,
-                out var clrConstraintType
-            ) {
+                    tpImportedConstraint,
+                    binderCtx.References,
+                    out var clrConstraintType
+                ) {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     clrConstraintType,
                     syntax.FieldIdentifier.ValueText,
@@ -1839,22 +1836,26 @@ internal partial class ExpressionBinder {
         )
         if !hasAssignmentField ||
             (
-            hasNearestProperty &&
-                !IsFieldAtLeastAsNearAsProperty(
-                structSymbol,
-                Invariant.Required(
-                    fieldDeclaringType,
-                    "a resolved field has a declaring type",
-                    expression: "fieldDeclaringType"
-                ),
-                Invariant.Required(nearestProperty, "a resolved property has a symbol", expression: "nearestProperty"),
-                Invariant.Required(
-                    nearestPropertyDeclaringType,
-                    "a resolved property has a declaring type",
-                    expression: "nearestPropertyDeclaringType"
-                )
-            )
-        ) {
+                hasNearestProperty &&
+                    !IsFieldAtLeastAsNearAsProperty(
+                        structSymbol,
+                        Invariant.Required(
+                            fieldDeclaringType,
+                            "a resolved field has a declaring type",
+                            expression: "fieldDeclaringType"
+                        ),
+                        Invariant.Required(
+                            nearestProperty,
+                            "a resolved property has a symbol",
+                            expression: "nearestProperty"
+                        ),
+                        Invariant.Required(
+                            nearestPropertyDeclaringType,
+                            "a resolved property has a declaring type",
+                            expression: "nearestPropertyDeclaringType"
+                        )
+                    )
+            ) {
             // ADR-0051: check if it's a property.
             if TypeMemberModel.TryGetProperty(
                 structSymbol,
@@ -2162,7 +2163,8 @@ internal partial class ExpressionBinder {
             rhsLocation,
             out _
         )
-        if fallback != nil && !object.ReferenceEquals(left, leftRead) &&
+        if fallback != nil &&
+            !object.ReferenceEquals(left, leftRead) &&
             boundRhs.Syntax is ExpressionSyntax rawRhsSyntax {
             var rhsSyntax = rawRhsSyntax
             while rhsSyntax.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax {
@@ -2255,11 +2257,11 @@ internal partial class ExpressionBinder {
             if staticOwner != nil &&
                 !SourceStaticValueMemberPrecedesInheritedEvent(staticOwner, name) &&
                 TypeMemberModel.TryGetStaticEventIncludingInherited(
-                staticOwner,
-                name,
-                out var staticEv,
-                out var staticEventOwner
-            ) {
+                    staticOwner,
+                    name,
+                    out var staticEv,
+                    out var staticEventOwner
+                ) {
                 if ReportInaccessibleSourceEvent(staticEv, staticEventOwner, bareName, syntax.Value) {
                     return BoundErrorExpression(nil)
                 }
@@ -2396,10 +2398,10 @@ internal partial class ExpressionBinder {
                 !implicitProperty.Property.HasSetter
         ) ||
             (
-            variable is ImplicitStaticPropertyVariableSymbol implicitStaticProperty &&
-                implicitStaticProperty.Property.ReturnRefKind == RefKind.Ref &&
-                !implicitStaticProperty.Property.HasSetter
-        )
+                variable is ImplicitStaticPropertyVariableSymbol implicitStaticProperty &&
+                    implicitStaticProperty.Property.ReturnRefKind == RefKind.Ref &&
+                    !implicitStaticProperty.Property.HasSetter
+            )
         if writableRefProperty {
             return BindRefGetterCompoundAssignment(syntax)
         }
@@ -2490,10 +2492,10 @@ internal partial class ExpressionBinder {
         if variable is ImplicitStaticFieldVariableSymbol implicitStaticField {
             if implicitStaticField.Field.IsReadOnly &&
                 !IsReadOnlyFieldAssignmentAllowed(
-                implicitStaticField.Field,
-                cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
-                receiverIsThis: false
-            ) {
+                    implicitStaticField.Field,
+                    cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
+                    receiverIsThis: false
+                ) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
             }
             if implicitStaticField.InterfaceType is InterfaceSymbol interfaceType {
@@ -2560,7 +2562,7 @@ internal partial class ExpressionBinder {
             )
             return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, propertyAssignment)
         }
-        if variable is ParameterSymbol inParameter && inParameter.RefKind == RefKind.In {
+        if variable is ParameterSymbol inParameter && RefCapabilities.IsReadOnlyParameterKind(inParameter.RefKind) {
             Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParameter.Name)
         } else if variable.IsReadOnly {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
@@ -3128,22 +3130,22 @@ internal partial class ExpressionBinder {
             out var declaringType
         ) &&
             (
-            !hasCompoundProperty ||
-                IsFieldAtLeastAsNearAsProperty(
-                structSym,
-                declaringType,
-                Invariant.Required(
-                    compoundProperty,
-                    "a resolved property has a symbol",
-                    expression: "compoundProperty"
-                ),
-                Invariant.Required(
-                    compoundPropertyDeclaringType,
-                    "a resolved property has a declaring type",
-                    expression: "compoundPropertyDeclaringType"
-                )
+                !hasCompoundProperty ||
+                    IsFieldAtLeastAsNearAsProperty(
+                        structSym,
+                        declaringType,
+                        Invariant.Required(
+                            compoundProperty,
+                            "a resolved property has a symbol",
+                            expression: "compoundProperty"
+                        ),
+                        Invariant.Required(
+                            compoundPropertyDeclaringType,
+                            "a resolved property has a declaring type",
+                            expression: "compoundPropertyDeclaringType"
+                        )
+                    )
             )
-        )
         if !hasCompoundField &&
             hasCompoundProperty &&
             compoundProperty!!.ReturnRefKind == RefKind.Ref &&
@@ -3640,23 +3642,23 @@ internal partial class ExpressionBinder {
                 memberNameSyntax.IdentifierToken.Location
             ) ||
                 TryReportProtectedClrInstanceMemberWrite(
-                clrReceiverType,
-                memberName,
-                boundReceiver,
-                memberNameSyntax.IdentifierToken.Location
-            ) {
+                    clrReceiverType,
+                    memberName,
+                    boundReceiver,
+                    memberNameSyntax.IdentifierToken.Location
+                ) {
                 let _ = BindExpression(syntax.Value)
                 return BoundErrorExpression(nil)
             }
             if includeInherited &&
                 TryReportMissingAssemblyReferenceForMember(
-                memberNameSyntax.IdentifierToken.Location,
-                clrReceiverType,
-                memberName,
-                isStatic: false,
-                canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, boundReceiver),
-                checkHierarchy: true
-            ) {
+                    memberNameSyntax.IdentifierToken.Location,
+                    clrReceiverType,
+                    memberName,
+                    isStatic: false,
+                    canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, boundReceiver),
+                    checkHierarchy: true
+                ) {
                 let _ = BindExpression(syntax.Value)
                 return BoundErrorExpression(nil)
             }
@@ -3669,11 +3671,11 @@ internal partial class ExpressionBinder {
             memberNameSyntax.IdentifierToken.Location
         ) ||
             TryReportProtectedClrInstanceMemberWrite(
-            clrReceiverType,
-            memberName,
-            boundReceiver,
-            memberNameSyntax.IdentifierToken.Location
-        ) {
+                clrReceiverType,
+                memberName,
+                boundReceiver,
+                memberNameSyntax.IdentifierToken.Location
+            ) {
             let _ = BindExpression(syntax.Value)
             return BoundErrorExpression(nil)
         }
@@ -3682,13 +3684,13 @@ internal partial class ExpressionBinder {
                 GetVisibleGetter(compoundProperty, includeInherited) == nil
         ) ||
             !TryGetWritableClrMember(
-            instanceMember,
-            boundReceiver.Type,
-            out _,
-            out var targetSymbol,
-            out _,
-            fromDerivedType: includeInherited
-        ) ||
+                instanceMember,
+                boundReceiver.Type,
+                out _,
+                out var targetSymbol,
+                out _,
+                fromDerivedType: includeInherited
+            ) ||
             RefCapabilities.IsReadOnlyValueReference(boundReceiver) {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, memberName)
             return BoundErrorExpression(nil)
@@ -4358,11 +4360,8 @@ internal partial class ExpressionBinder {
             }
             // Synthesize the local. `out _` gets a fresh anonymous name; `out var`/`out let`
             // honour the user-given identifier.
-            let isReadOnly = syntax.DeclarationKeyword != nil && string.Equals(
-                syntax.DeclarationKeyword.Text,
-                "let",
-                StringComparison.Ordinal
-            )
+            let isReadOnly = syntax.DeclarationKeyword != nil &&
+                string.Equals(syntax.DeclarationKeyword.Text, "let", StringComparison.Ordinal)
             var localName string? = nil
             if syntax.DiscardToken != nil {
                 localName = "<>out_discard_${binderCtx.OutDiscardCounter}"
@@ -4376,10 +4375,9 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             let retriedVariables = binderCtx.RetriedValueVariables
-            let local = if syntax.DiscardToken == nil && retriedVariables != nil && retriedVariables.TryGetValue(
-                syntax,
-                out var existingRetried
-            ) &&
+            let local = if syntax.DiscardToken == nil &&
+                retriedVariables != nil &&
+                retriedVariables.TryGetValue(syntax, out var existingRetried) &&
                 existingRetried is LocalVariableSymbol reusedLocal &&
                 reusedLocal.Name == localName &&
                 reusedLocal.IsReadOnly == isReadOnly &&
@@ -4395,10 +4393,8 @@ internal partial class ExpressionBinder {
                 if syntax.DeclarationIdentifier is not{} resolvedDeclarationIdentifier {
                     return BoundErrorExpression(nil)
                 }
-                if $scope.TryLookupSymbol(localName) is LocalVariableSymbol existing && object.ReferenceEquals(
-                    existing.DeclaringSyntax,
-                    syntax
-                ) {
+                if $scope.TryLookupSymbol(localName) is LocalVariableSymbol existing &&
+                    object.ReferenceEquals(existing.DeclaringSyntax, syntax) {
                     existing.Type = declaredType
                     return BoundAddressOfExpression(syntax, BoundVariableExpression(syntax, existing))
                 }
@@ -4460,11 +4456,9 @@ internal partial class ExpressionBinder {
         // Constructor-owned readonly fields retain their initialization permissions.
         if syntax.RefKindModifier.Text != "in" &&
             (
-            RefCapabilities.IsReadOnlyStorage(operand) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
-                operand,
-                this.function?.ThisParameter
-            )
-        ) &&
+                RefCapabilities.IsReadOnlyStorage(operand) ||
+                    RefCapabilities.IsCapturedValueTypeReceiverStorage(operand, this.function?.ThisParameter)
+            ) &&
             !(operand is BoundFieldAccessExpression && IsWritableStructFieldReceiver(operand)) {
             Diagnostics.ReportCannotTakeAddressOfConstant(
                 syntax.RefKindModifier.Location,
@@ -4772,18 +4766,21 @@ internal partial class ExpressionBinder {
         var deferredBoundArgs = default(ImmutableArray[BoundExpression])
         if rectangular == nil &&
             TryBindMultiIndexUserAssignment(
-            target,
-            indexSyntaxes,
-            (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(valueSyntax, elementType),
-            (elementType TypeSymbol) -> {
-                let _ = conversions.BindConversion(valueSyntax, elementType)
-            },
-            diagnosticLocation,
-            requiresRead: false,
-            &deferredClrOutcome,
-            &deferredBoundArgs,
-            deferNoneApplicable: true
-        ) is {} userIndexAssignment {
+                target,
+                indexSyntaxes,
+                (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                    valueSyntax,
+                    elementType
+                ),
+                (elementType TypeSymbol) -> {
+                    let _ = conversions.BindConversion(valueSyntax, elementType)
+                },
+                diagnosticLocation,
+                requiresRead: false,
+                &deferredClrOutcome,
+                &deferredBoundArgs,
+                deferNoneApplicable: true
+            ) is {} userIndexAssignment {
             return userIndexAssignment
         }
         if rectangular == nil {
@@ -4867,21 +4864,21 @@ internal partial class ExpressionBinder {
             var deferredMemberBoundArgs = default(ImmutableArray[BoundExpression])
             if rectangular == nil &&
                 TryBindMultiIndexUserAssignment(
-                target,
-                syntax.Target.Indices,
-                (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
-                    syntax.Value,
-                    elementType
-                ),
-                (elementType TypeSymbol) -> {
-                    let _ = conversions.BindConversion(syntax.Value, elementType)
-                },
-                syntax.Target.Target.Location,
-                requiresRead: false,
-                &deferredMemberClrOutcome,
-                &deferredMemberBoundArgs,
-                deferNoneApplicable: true
-            ) is {} userIndexAssignment {
+                    target,
+                    syntax.Target.Indices,
+                    (elementType TypeSymbol, _() -> BoundExpression) -> conversions.BindConversion(
+                        syntax.Value,
+                        elementType
+                    ),
+                    (elementType TypeSymbol) -> {
+                        let _ = conversions.BindConversion(syntax.Value, elementType)
+                    },
+                    syntax.Target.Target.Location,
+                    requiresRead: false,
+                    &deferredMemberClrOutcome,
+                    &deferredMemberBoundArgs,
+                    deferNoneApplicable: true
+                ) is {} userIndexAssignment {
                 return userIndexAssignment
             }
             if rectangular == nil {
@@ -5012,7 +5009,7 @@ internal partial class ExpressionBinder {
         }
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -5040,26 +5037,26 @@ internal partial class ExpressionBinder {
             // declaring struct as the owner for the emitted assignment.
             if hasAssignmentField &&
                 (
-                !hasNearestProperty ||
-                    IsFieldAtLeastAsNearAsProperty(
-                    structSym,
-                    Invariant.Required(
-                        declaringType,
-                        "a resolved field has a declaring type",
-                        expression: "declaringType"
-                    ),
-                    Invariant.Required(
-                        nearestProperty,
-                        "a resolved property has a symbol",
-                        expression: "nearestProperty"
-                    ),
-                    Invariant.Required(
-                        nearestPropertyDeclaringType,
-                        "a resolved property has a declaring type",
-                        expression: "nearestPropertyDeclaringType"
-                    )
-                )
-            ) {
+                    !hasNearestProperty ||
+                        IsFieldAtLeastAsNearAsProperty(
+                            structSym,
+                            Invariant.Required(
+                                declaringType,
+                                "a resolved field has a declaring type",
+                                expression: "declaringType"
+                            ),
+                            Invariant.Required(
+                                nearestProperty,
+                                "a resolved property has a symbol",
+                                expression: "nearestProperty"
+                            ),
+                            Invariant.Required(
+                                nearestPropertyDeclaringType,
+                                "a resolved property has a declaring type",
+                                expression: "nearestPropertyDeclaringType"
+                            )
+                        )
+                ) {
                 field = Invariant.Required(field, "a resolved member field has a symbol", expression: "field")
                 declaringType = Invariant.Required(
                     declaringType,
@@ -5366,26 +5363,26 @@ internal partial class ExpressionBinder {
                 )
                 if hasTpField &&
                     (
-                    !hasNearestTpProperty ||
-                        IsFieldAtLeastAsNearAsProperty(
-                        tpClassConstraint,
-                        Invariant.Required(
-                            tpFieldDeclaringType,
-                            "a resolved field has a declaring type",
-                            expression: "tpFieldDeclaringType"
-                        ),
-                        Invariant.Required(
-                            nearestTpProperty,
-                            "a resolved property has a symbol",
-                            expression: "nearestTpProperty"
-                        ),
-                        Invariant.Required(
-                            nearestTpPropertyDeclaringType,
-                            "a resolved property has a declaring type",
-                            expression: "nearestTpPropertyDeclaringType"
-                        )
-                    )
-                ) {
+                        !hasNearestTpProperty ||
+                            IsFieldAtLeastAsNearAsProperty(
+                                tpClassConstraint,
+                                Invariant.Required(
+                                    tpFieldDeclaringType,
+                                    "a resolved field has a declaring type",
+                                    expression: "tpFieldDeclaringType"
+                                ),
+                                Invariant.Required(
+                                    nearestTpProperty,
+                                    "a resolved property has a symbol",
+                                    expression: "nearestTpProperty"
+                                ),
+                                Invariant.Required(
+                                    nearestTpPropertyDeclaringType,
+                                    "a resolved property has a declaring type",
+                                    expression: "nearestTpPropertyDeclaringType"
+                                )
+                            )
+                    ) {
                     tpField = Invariant.Required(tpField, "a resolved member field has a symbol", expression: "tpField")
                     tpFieldDeclaringType = Invariant.Required(
                         tpFieldDeclaringType,
@@ -5394,10 +5391,10 @@ internal partial class ExpressionBinder {
                     )
                     if tpField.IsReadOnly &&
                         !IsReadOnlyFieldAssignmentAllowed(
-                        tpField,
-                        tpFieldDeclaringType,
-                        ReceiverExpressionIsThis(receiver)
-                    ) {
+                            tpField,
+                            tpFieldDeclaringType,
+                            ReceiverExpressionIsThis(receiver)
+                        ) {
                         Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, fieldName)
                     }
                     if !AccessibilityChecker.IsAccessible(tpField.Accessibility, tpFieldDeclaringType, this.function) {
@@ -5465,11 +5462,11 @@ internal partial class ExpressionBinder {
             }
             if tpReceiver.InterfaceConstraint is InterfaceSymbol tpIfaceConstraint &&
                 TypeMemberModel.TryGetPropertyWithOwner(
-                tpIfaceConstraint,
-                fieldName,
-                out var tpIfacePropCandidate,
-                out var tpIfaceOwner
-            ) {
+                    tpIfaceConstraint,
+                    fieldName,
+                    out var tpIfacePropCandidate,
+                    out var tpIfaceOwner
+                ) {
                 let tpIfaceProp = tpIfacePropCandidate
                 if !tpIfaceProp.HasSetter {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, fieldName)
@@ -5517,10 +5514,10 @@ internal partial class ExpressionBinder {
             if tpImportedConstraint != nil &&
                 !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-                tpImportedConstraint,
-                binderCtx.References,
-                out var constraintClrType
-            ) {
+                    tpImportedConstraint,
+                    binderCtx.References,
+                    out var constraintClrType
+                ) {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     constraintClrType,
                     fieldName,
@@ -5630,11 +5627,11 @@ internal partial class ExpressionBinder {
                 RefCapabilities.IsReadOnlyValueReference(receiver) {
                 if !RefCapabilities.IsReadOnlyValueReference(receiver) &&
                     TryReportProtectedClrInstanceMemberWrite(
-                    clrReceiverType,
-                    fieldName,
-                    receiver,
-                    syntax.FieldIdentifier.Location
-                ) {
+                        clrReceiverType,
+                        fieldName,
+                        receiver,
+                        syntax.FieldIdentifier.Location
+                    ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
@@ -5776,12 +5773,8 @@ internal partial class ExpressionBinder {
         out declaredStructOwner StructSymbol?,
         out declaredInterfaceOwner InterfaceSymbol?
     ) bool {
-        if declaredType is StructSymbol structType && TypeMemberModel.TryGetProperty(
-            structType,
-            selectedProperty.Name,
-            out var property,
-            out var owner
-        ) &&
+        if declaredType is StructSymbol structType &&
+            TypeMemberModel.TryGetProperty(structType, selectedProperty.Name, out var property, out var owner) &&
             SamePropertySlot(selectedProperty, property, MemberOperation.Write, receiverType) &&
             object.Equals(property.Type, selectedProperty.Type) {
             declaredProperty = property
@@ -5789,12 +5782,13 @@ internal partial class ExpressionBinder {
             declaredInterfaceOwner = nil
             return true
         }
-        if declaredType is InterfaceSymbol interfaceType && TypeMemberModel.TryGetPropertyWithOwner(
-            interfaceType,
-            selectedProperty.Name,
-            out var interfaceProperty,
-            out var declaredOwner
-        ) &&
+        if declaredType is InterfaceSymbol interfaceType &&
+            TypeMemberModel.TryGetPropertyWithOwner(
+                interfaceType,
+                selectedProperty.Name,
+                out var interfaceProperty,
+                out var declaredOwner
+            ) &&
             declaredOwner is InterfaceSymbol interfaceOwner &&
             SamePropertySlot(selectedProperty, interfaceProperty, MemberOperation.Write, receiverType, interfaceOwner) {
             declaredProperty = interfaceProperty
@@ -5820,12 +5814,12 @@ internal partial class ExpressionBinder {
         let declaredType = path.Root.Type
         let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(declaredType, binderCtx.References) ??
             (
-            if declaredType is StructSymbol structType {
-                GetInheritedClrBaseType(structType)
-            } else {
-                default(Type?)
-            }
-        )
+                if declaredType is StructSymbol structType {
+                    GetInheritedClrBaseType(structType)
+                } else {
+                    default(Type?)
+                }
+            )
         if clrType == nil {
             return (receiver, selectedMember)
         }
@@ -5874,7 +5868,7 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
-        let BindValue = func (targetType TypeSymbol) BoundExpression {
+        let BindValue = func(targetType TypeSymbol) BoundExpression {
             return (
                 if value == nil {
                     (value = BindAssignmentRhs(syntax.Value, targetType))
@@ -6119,14 +6113,12 @@ internal partial class ExpressionBinder {
         // yields the element's previous value.
         var deferredCompoundClrOutcome = ClrIndexerResolutionOutcome.NoneFound
         var deferredCompoundBoundArgs = default(ImmutableArray[BoundExpression])
-        if rectangular == nil && SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-            syntax.OperatorToken.Kind,
-            out var userBaseOperator
-        ) {
+        if rectangular == nil &&
+            SyntaxFacts.TryGetCompoundAssignmentBaseOperator(syntax.OperatorToken.Kind, out var userBaseOperator) {
             let userAssignment BoundExpression? = TryBindMultiIndexUserAssignment(
                 target,
                 syntax.Target.Indices,
-                func (elementType TypeSymbol, readCurrent() -> BoundExpression) BoundExpression {
+                func(elementType TypeSymbol, readCurrent() -> BoundExpression) BoundExpression {
                     let current = readCurrent()
                     let rhs = BindExpression(syntax.Value)
                     if rhs is BoundErrorExpression || rhs.Type == TypeSymbol.Error {
@@ -6449,19 +6441,19 @@ internal partial class ExpressionBinder {
         .Lowering
         .SideEffectSpiller
         .CaptureRuntimeGenericStorageReceiver(
-        storage,
-        storage.Syntax,
-        statements,
-        func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
-            let local = LocalVariableSymbol(
-                "$$postfix$$$role$$${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}",
-                isReadOnly,
-                storageType
-            )
-            $scope.TryDeclareVariable(local)
-            return local
-        }
-    )
+            storage,
+            storage.Syntax,
+            statements,
+            func(role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+                let local = LocalVariableSymbol(
+                    "$$postfix$$$role$$${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}",
+                    isReadOnly,
+                    storageType
+                )
+                $scope.TryDeclareVariable(local)
+                return local
+            }
+        )
 
     private func TrySavePostfixReceiver(
         syntax EventSubscriptionExpressionSyntax,
@@ -6537,9 +6529,8 @@ internal partial class ExpressionBinder {
                 if level.Events.Any((candidate EventSymbol) -> candidate.Name == name) {
                     return false
                 }
-                if level.TryGetField(name, out _) || level.Properties.Any(
-                    (candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name
-                ) {
+                if level.TryGetField(name, out _) ||
+                    level.Properties.Any((candidate PropertySymbol) -> !candidate.IsIndexer && candidate.Name == name) {
                     return true
                 }
             }

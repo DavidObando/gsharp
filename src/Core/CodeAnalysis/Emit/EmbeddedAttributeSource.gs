@@ -176,10 +176,8 @@ internal shared class EmbeddedAttributeSource {
             }
             if !declared.ExplicitConstructors.IsDefaultOrEmpty {
                 for ctor in declared.ExplicitConstructors {
-                    if IsByteConstructor(ctor.Parameters, isArrayCtor) && cache.ExplicitCtorHandles.TryGetValue(
-                        ctor,
-                        out var explicitHandle
-                    ) {
+                    if IsByteConstructor(ctor.Parameters, isArrayCtor) &&
+                        cache.ExplicitCtorHandles.TryGetValue(ctor, out var explicitHandle) {
                         return explicitHandle
                     }
                 }
@@ -210,17 +208,14 @@ internal shared class EmbeddedAttributeSource {
             }
             if !declared.ExplicitConstructors.IsDefaultOrEmpty {
                 for ctor in declared.ExplicitConstructors {
-                    if ctor.Parameters.IsDefaultOrEmpty && cache.ExplicitCtorHandles.TryGetValue(
-                        ctor,
-                        out var explicitHandle
-                    ) {
+                    if ctor.Parameters.IsDefaultOrEmpty &&
+                        cache.ExplicitCtorHandles.TryGetValue(ctor, out var explicitHandle) {
                         return explicitHandle
                     }
                 }
-            } else if !declared.HasPrimaryConstructor && !declared.IsSharedClass && cache.ClassCtorHandles.TryGetValue(
-                declared,
-                out var defaultHandle
-            ) {
+            } else if !declared.HasPrimaryConstructor &&
+                !declared.IsSharedClass &&
+                cache.ClassCtorHandles.TryGetValue(declared, out var defaultHandle) {
                 return defaultHandle
             }
         }
@@ -282,9 +277,9 @@ internal shared class EmbeddedAttributeSource {
         let declared = type as StructSymbol
         return declared != nil &&
             (
-            IsFrameworkAttributeDeclaration(declared, NullableFullName) ||
-                IsFrameworkAttributeDeclaration(declared, NullableContextFullName)
-        )
+                IsFrameworkAttributeDeclaration(declared, NullableFullName) ||
+                    IsFrameworkAttributeDeclaration(declared, NullableContextFullName)
+            )
     }
 
     private func CreateSyntheticTree(text string, suffix string) SyntaxTree {
@@ -303,15 +298,14 @@ internal shared class EmbeddedAttributeSource {
     ) bool {
         for tree in trees {
             let package_ = tree.Root.Members.OfType[PackageSyntax]().FirstOrDefault()
-            if package_ == nil || string.Join(
-                ".",
-                package_.Identifiers.Select((t SyntaxToken) -> t.ValueText)
-            ) != packageName {
+            if package_ == nil ||
+                string.Join(".", package_.Identifiers.Select((t SyntaxToken) -> t.ValueText)) != packageName {
                 continue
             }
             for member in tree.Root.Members {
                 let declaration = member as StructDeclarationSyntax
-                if declaration != nil && activeCode?.IsActive(declaration) != false &&
+                if declaration != nil &&
+                    activeCode?.IsActive(declaration) != false &&
                     declaration.Identifier.ValueText == name &&
                     declaration.TypeParameterList == nil {
                     return true
@@ -407,8 +401,8 @@ internal shared class IsExternalInit {
                     }
                     case typeClause is TypeClauseSyntax when typeClause.ReadOnlyManagedModifier != nil ||
                         typeClause.FunctionParameterRefKindTokens.Any(
-                        (token SyntaxToken?) -> token?.ValueText == "in"
-                    ) {
+                            (token SyntaxToken?) -> token?.ValueText == "in"
+                        ) {
                         return true
                     }
                     case iface is InterfaceDeclarationSyntax when iface.IsProtocol {

@@ -76,17 +76,20 @@ internal class FunctionEmitter {
         }
         let candidates = bodies
             .Where(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) ->
-            !this.independentBodies.ContainsKey(pair.Key) &&
-                (this.cache.MethodHandles.ContainsKey(pair.Key) || this.cache.FunctionHandles.ContainsKey(pair.Key)) &&
-                !this.outer.stateMachines.IteratorKickoffBodies.ContainsKey(pair.Key) &&
-                !this.outer.closures.ClosureInvokeToInfo.ContainsKey(pair.Key) &&
-                IndependentMethodBody.CanPrepare(pair.Key, pair.Value)
-        )
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) ->
+                !this.independentBodies.ContainsKey(pair.Key) &&
+                    (
+                        this.cache.MethodHandles.ContainsKey(pair.Key) ||
+                            this.cache.FunctionHandles.ContainsKey(pair.Key)
+                    ) &&
+                    !this.outer.stateMachines.IteratorKickoffBodies.ContainsKey(pair.Key) &&
+                    !this.outer.closures.ClosureInvokeToInfo.ContainsKey(pair.Key) &&
+                    IndependentMethodBody.CanPrepare(pair.Key, pair.Value)
+            )
             .OrderBy(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
-            SymbolSourceOrderComparer.Instance
-        )
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
+                SymbolSourceOrderComparer.Instance
+            )
             .ToArray()
         CompilationMeasurements.Count("emit.method-bodies.eligible", candidates.Length)
         if candidates.Length < 2 {
@@ -103,10 +106,11 @@ internal class FunctionEmitter {
         if candidates.Length < 8 && largestBody < 8192 {
             return
         }
-        let work = candidates.Select(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) ->
-            IndependentMethodBody(this.outer, pair.Key, pair.Value)
-        )
+        let work = candidates
+            .Select(
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) ->
+                IndependentMethodBody(this.outer, pair.Key, pair.Value)
+            )
             .ToArray()
         planning?.Dispose()
         let activeOverlay = SymbolMemberOverlayContext.Active
@@ -169,14 +173,21 @@ internal class FunctionEmitter {
             if g.MarshalAsMetadata != nil {
                 attrs |= FieldAttributes.HasFieldMarshal
             }
+            attrs |= FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    g.Attributes,
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let handle = this
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: attrs,
-                name: this.emitCtx.Metadata.GetOrAddString(g.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: attrs,
+                    name: this.emitCtx.Metadata.GetOrAddString(g.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if g.IsConst {
                 ConstantFieldMetadataEmitter.Emit(
                     this.emitCtx,
@@ -262,10 +273,10 @@ internal class FunctionEmitter {
                 .emitCtx
                 .MethodBodyStream
                 .AddMethodBody(
-                il,
-                maxStack: MaxStackTracker.ComputeMaxStack(il),
-                localVariablesSignature: localsSignature
-            )
+                    il,
+                    maxStack: MaxStackTracker.ComputeMaxStack(il),
+                    localVariablesSignature: localsSignature
+                )
             capturedSequencePoints = emitter.SequencePoints
             capturedLocals = MethodBodyPlanner.CollectLocalInfo(session.Locals)
             capturedConstants = MethodBodyPlanner.CollectLocalConstantInfo(session.ConstValues)
@@ -298,11 +309,12 @@ internal class FunctionEmitter {
         // the explicit-stub path that emits a managed marshalling wrapper
         // plus a hidden blittable inner P/Invoke.
         if function.IsPInvoke {
-            if Invariant.Required(
-                function.PInvokeMetadata,
-                "a P/Invoke function has P/Invoke metadata",
-                expression: "function.PInvokeMetadata"
-            )
+            if Invariant
+                .Required(
+                    function.PInvokeMetadata,
+                    "a P/Invoke function has P/Invoke metadata",
+                    expression: "function.PInvokeMetadata"
+                )
                 .IsLibraryImport {
                 return this.EmitLibraryImportFunction(function)
             }
@@ -362,11 +374,11 @@ internal class FunctionEmitter {
                 .outer
                 .customAttrEncoder
                 .EmitStringAttribute(
-                handle,
-                "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
-                typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute),
-                NativeProtocolMetadata.FeatureName
-            )
+                    handle,
+                    "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
+                    typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute),
+                    NativeProtocolMetadata.FeatureName
+                )
         }
         return handle
     }
@@ -552,10 +564,10 @@ internal class FunctionEmitter {
                     .emitCtx
                     .MethodBodyStream
                     .AddMethodBody(
-                    il,
-                    maxStack: MaxStackTracker.ComputeMaxStack(il),
-                    localVariablesSignature: localsSignature
-                )
+                        il,
+                        maxStack: MaxStackTracker.ComputeMaxStack(il),
+                        localVariablesSignature: localsSignature
+                    )
                 capturedSequencePoints = emitter.SequencePoints
                 capturedLocals = MethodBodyPlanner.CollectLocalInfo(session.Locals)
                 capturedConstants = MethodBodyPlanner.CollectLocalConstantInfo(session.ConstValues)
@@ -674,57 +686,57 @@ internal class FunctionEmitter {
             }
         )
             .Parameters(
-            signatureParameterCount,
-            (r ReturnTypeEncoder) -> {
-                // Issue #1904: an async entry point signature must be
-                // void/int32/uint32 (function.Type), not the async
-                // builder's Task/Task<T> — the kickoff body above already
-                // blocks on the task and unwraps the result to match.
-                if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
-                    this.outer.EncodeAsyncReturnType(r, runtimeAsyncPlan)
-                } else if asyncPlan != nil &&
-                    !(isEntryPoint && asyncPlan.StateMachine.BuilderInfo.TaskProperty != nil) {
-                    this.outer.EncodeAsyncReturnType(r, asyncPlan)
-                } else {
-                    if function.IsInitOnlySetter {
-                        let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(importedSlot)
-                        if !isExternalInit.IsNil {
-                            r.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
-                        }
-                    }
-                    this.signatures.EncodeReturnSymbol(r, function.Type, function.ReturnRefKind)
-                }
-            },
-            (ps ParametersEncoder) -> {
-                var paramIndex = 0
-                for p in function.EmittedParameters {
-                    if object.ReferenceEquals(p, function.ThisParameter) && !emitsExplicitReceiver {
-                        continue
-                    }
-                    // ADR-0060: encode ref-kind parameters as `T&` (managed pointer).
-                    // The pointee type is encoded via the inner Type() encoder. For `in`,
-                    // emit a modreq(System.Runtime.CompilerServices.IsReadOnlyAttribute) on
-                    // the parameter signature so consumers (e.g. C#) treat the call site as
-                    // readonly. ParameterAttributes (Out / In) are stamped on the per-parameter
-                    // metadata row below. Issue #1610: this encoding is shared with the
-                    // interface abstract / static-virtual slot paths so the interface
-                    // signature and its implementation can never drift apart.
-                    let importedParam = if paramIndex < importedParameters.Length {
-                        importedParameters[paramIndex]
+                signatureParameterCount,
+                (r ReturnTypeEncoder) -> {
+                    // Issue #1904: an async entry point signature must be
+                    // void/int32/uint32 (function.Type), not the async
+                    // builder's Task/Task<T> — the kickoff body above already
+                    // blocks on the task and unwraps the result to match.
+                    if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
+                        this.outer.EncodeAsyncReturnType(r, runtimeAsyncPlan)
+                    } else if asyncPlan != nil &&
+                        !(isEntryPoint && asyncPlan.StateMachine.BuilderInfo.TaskProperty != nil) {
+                        this.outer.EncodeAsyncReturnType(r, asyncPlan)
                     } else {
-                        default(ParameterInfo?)
+                        if function.IsInitOnlySetter {
+                            let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(importedSlot)
+                            if !isExternalInit.IsNil {
+                                r.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
+                            }
+                        }
+                        this.signatures.EncodeReturnSymbol(r, function.Type, function.ReturnRefKind)
                     }
-                    TypeDefEmitter.EncodeParameterSignature(
-                        ps,
-                        p,
-                        this.signatures.EncodeTypeSymbol,
-                        this.outer.wellKnown,
-                        importedParam
-                    )
-                    paramIndex++
+                },
+                (ps ParametersEncoder) -> {
+                    var paramIndex = 0
+                    for p in function.EmittedParameters {
+                        if object.ReferenceEquals(p, function.ThisParameter) && !emitsExplicitReceiver {
+                            continue
+                        }
+                        // ADR-0060: encode ref-kind parameters as `T&` (managed pointer).
+                        // The pointee type is encoded via the inner Type() encoder. For `in`,
+                        // emit a modreq(System.Runtime.CompilerServices.IsReadOnlyAttribute) on
+                        // the parameter signature so consumers (e.g. C#) treat the call site as
+                        // readonly. ParameterAttributes (Out / In) are stamped on the per-parameter
+                        // metadata row below. Issue #1610: this encoding is shared with the
+                        // interface abstract / static-virtual slot paths so the interface
+                        // signature and its implementation can never drift apart.
+                        let importedParam = if paramIndex < importedParameters.Length {
+                            importedParameters[paramIndex]
+                        } else {
+                            default(ParameterInfo?)
+                        }
+                        TypeDefEmitter.EncodeParameterSignature(
+                            ps,
+                            p,
+                            this.signatures.EncodeTypeSymbol,
+                            this.outer.wellKnown,
+                            importedParam
+                        )
+                        paramIndex++
+                    }
                 }
-            }
-        )
+            )
         return sigBlob
     }
 
@@ -827,11 +839,18 @@ internal class FunctionEmitter {
         // `function.Type` is the right input in both cases.
         var returnParamHandle ParameterHandle? = nil
         if ParameterMetadataEmitter.NeedsReturnParameter(nullability, function.Type, function.ReturnRefKind, function) {
-            let returnAttrs = if function.ReturnMarshalAsMetadata == nil {
+            var returnAttrs = if function.ReturnMarshalAsMetadata == nil {
                 ParameterAttributes.None
             } else {
                 ParameterAttributes.HasFieldMarshal
             }
+            returnAttrs |= ParameterAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Return,
+                    PseudoAttributeMetadataKind.Parameter
+                )
+            )
             let returnRow = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, returnAttrs)
             returnParamHandle = returnRow
             if function.ReturnRefKind == RefKind.RefReadOnly {
@@ -889,15 +908,20 @@ internal class FunctionEmitter {
         // sees AggressiveInlining / NoInlining / Synchronized / etc.
         // without a parallel CustomAttribute row. The attribute itself is
         // elided from EmitUserAttributes via KnownAttributes.IsPseudoCustomAttribute.
-        var implAttributes = MethodImplAttributes.IL | MethodImplAttributes.Managed
-        let methodImpl BoundAttribute? = KnownAttributes.FindMethodImpl(function.Attributes)
-        if methodImpl != nil {
-            let opts = KnownAttributes.GetMethodImplOptions(methodImpl)
-            // MethodImplOptions bit positions match MethodImplAttributes
-            // bit positions exactly (ECMA-335 II.23.1.11), so a direct
-            // OR onto the IL|Managed default lands on the correct slot.
-            implAttributes |= MethodImplAttributes(int32(opts))
-        }
+        let emittedMethodAttributes = methodAttributes | MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
+        )
+        var implAttributes = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
+        )
         if isRuntimeAsync && !function.IsAbstract {
             implAttributes |= MethodImplAttributes(RuntimeAsyncCapabilities.MethodImplAsyncFlag)
         }
@@ -905,13 +929,13 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttributes,
-            implAttributes: implAttributes,
-            name: this.emitCtx.Metadata.GetOrAddString(methodName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset: bodyOffset,
-            parameterList: firstParameterHandle
-        )
+                attributes: emittedMethodAttributes,
+                implAttributes: implAttributes,
+                name: this.emitCtx.Metadata.GetOrAddString(methodName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset: bodyOffset,
+                parameterList: firstParameterHandle
+            )
         return handle
     }
 
@@ -935,7 +959,7 @@ internal class FunctionEmitter {
             for var gi = gpRowStart; gi < pendingRows.Count; gi++ {
                 let gpRow = pendingRows[gi]
                 if gpRow.InterfaceConstraintType is {} constraintType {
-                    pendingRows[gi] = gpRow with{
+                    pendingRows[gi] = gpRow with {
                         PreResolvedConstraintHandle = this.memberRefs.GetElementTypeToken(constraintType)
                     }
                 }
@@ -958,14 +982,14 @@ internal class FunctionEmitter {
             .emitCtx
             .Pdb
             ?.RecordMethod(
-            handle,
-            bodyEmission.SequencePoints,
-            bodyEmission.Locals,
-            bodyEmission.Constants,
-            bodyEmission.CodeSize,
-            bodyEmission.LocalsSignature,
-            function.Declaration?.SyntaxTree ?? function.LocalDeclaration?.SyntaxTree
-        )
+                handle,
+                bodyEmission.SequencePoints,
+                bodyEmission.Locals,
+                bodyEmission.Constants,
+                bodyEmission.CodeSize,
+                bodyEmission.LocalsSignature,
+                function.Declaration?.SyntaxTree ?? function.LocalDeclaration?.SyntaxTree
+            )
     }
 
     private func EmitFunctionAttributes(
@@ -995,11 +1019,11 @@ internal class FunctionEmitter {
             .outer
             .customAttrEncoder
             .EmitMethodNullability(
-            handle,
-            parameterMetadata.Nullability,
-            parameterMetadata.ReturnParameterHandle,
-            parameterRows.MoveToImmutable()
-        )
+                handle,
+                parameterMetadata.Nullability,
+                parameterMetadata.ReturnParameterHandle,
+                parameterRows.MoveToImmutable()
+            )
         // ADR-0172 Phase B: stamp [TupleElementNamesAttribute] on the return
         // row and on every parameter whose declared type carries tuple
         // element names, so C# consumers (and re-imports) see `r.line`.
@@ -1064,8 +1088,20 @@ internal class FunctionEmitter {
             function.Accessibility,
             AccessibilityMap.IsTopLevelProgramMember(function)
         )
-        let methodAttrs = visibility | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.PinvokeImpl
-        var implAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed
+        var methodAttrs = visibility | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.PinvokeImpl | MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
+        )
+        var implAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
+        )
         if pInvoke.PreserveSig {
             implAttrs |= MethodImplAttributes.PreserveSig
         }
@@ -1097,6 +1133,9 @@ internal class FunctionEmitter {
                 sequenceNumber++,
                 paramAttrs
             )
+            if p.RefKind == RefKind.In {
+                this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(paramHandle)
+            }
             paramHandles.Add((p, paramHandle))
             parameterRows.Add(paramHandle)
         }
@@ -1104,13 +1143,13 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: methodAttrs,
-            implAttributes: implAttrs,
-            name: this.emitCtx.Metadata.GetOrAddString(function.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: -1,
-            parameterList: firstParamHandle
-        )
+                attributes: methodAttrs,
+                implAttributes: implAttrs,
+                name: this.emitCtx.Metadata.GetOrAddString(function.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: -1,
+                parameterList: firstParamHandle
+            )
         this
             .outer
             .customAttrEncoder
@@ -1128,11 +1167,11 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodImport(
-            methodHandle,
-            importAttrs,
-            this.emitCtx.Metadata.GetOrAddString(pInvoke.EntryPoint ?? function.Name),
-            moduleRef
-        )
+                methodHandle,
+                importAttrs,
+                this.emitCtx.Metadata.GetOrAddString(pInvoke.EntryPoint ?? function.Name),
+                moduleRef
+            )
         // Attach user-written method-target attributes (other than the
         // @DllImport itself, which is fully consumed by the ImplMap row —
         // duplicating it as a CustomAttribute would create a misleading
@@ -1156,11 +1195,18 @@ internal class FunctionEmitter {
         if !needsRow && metadata == nil {
             return nil
         }
-        let attributes = if metadata == nil {
+        var attributes = if metadata == nil {
             ParameterAttributes.None
         } else {
             ParameterAttributes.HasFieldMarshal
         }
+        attributes |= ParameterAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Return,
+                PseudoAttributeMetadataKind.Parameter
+            )
+        )
         let handle = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, attributes)
         return handle
     }
@@ -1216,8 +1262,20 @@ internal class FunctionEmitter {
             function.Accessibility,
             AccessibilityMap.IsTopLevelProgramMember(function)
         )
-        let outerMethodAttrs = outerVisibility | MethodAttributes.HideBySig | MethodAttributes.Static
-        let outerImplAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed
+        var outerMethodAttrs = outerVisibility | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
+        )
+        var outerImplAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                function.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
+        )
         // Allocate outer Parameter rows BEFORE the inner ones so they
         // line up with the outer MethodDef row.
         let outerFirstParam = this.outer.customAttrEncoder.NextParameterHandle()
@@ -1254,6 +1312,9 @@ internal class FunctionEmitter {
                 outerSeq++,
                 outerParamAttrs
             )
+            if p.RefKind == RefKind.In {
+                this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(paramHandle)
+            }
             outerParamHandles.Add((p, paramHandle))
             outerParameterRows.Add(paramHandle)
         }
@@ -1263,22 +1324,22 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: outerMethodAttrs,
-            implAttributes: outerImplAttrs,
-            name: this.emitCtx.Metadata.GetOrAddString(function.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(outerSigBlob),
-            bodyOffset: outerBodyOffset,
-            parameterList: outerFirstParam
-        )
+                attributes: outerMethodAttrs,
+                implAttributes: outerImplAttrs,
+                name: this.emitCtx.Metadata.GetOrAddString(function.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(outerSigBlob),
+                bodyOffset: outerBodyOffset,
+                parameterList: outerFirstParam
+            )
         this
             .outer
             .customAttrEncoder
             .EmitMethodNullability(
-            outerMethodHandle,
-            outerNullability,
-            outerReturnRow,
-            outerParameterRows.MoveToImmutable()
-        )
+                outerMethodHandle,
+                outerNullability,
+                outerReturnRow,
+                outerParameterRows.MoveToImmutable()
+            )
         // Surface unrelated user-written method attributes on the managed
         // wrapper. Attributes that control the native transition belong only
         // on the hidden P/Invoke below.
@@ -1286,11 +1347,11 @@ internal class FunctionEmitter {
             .outer
             .customAttrEncoder
             .EmitUserAttributesExcept(
-            outerMethodHandle,
-            function,
-            AttributeTargetKind.Method,
-            KnownAttributes.IsLibraryImportInnerMethodAttribute
-        )
+                outerMethodHandle,
+                function,
+                AttributeTargetKind.Method,
+                KnownAttributes.IsLibraryImportInnerMethodAttribute
+            )
         if outerReturnRow is {} returnHandle {
             this.outer.customAttrEncoder.EmitUserAttributes(returnHandle, function, AttributeTargetKind.Return)
             this.outer.customAttrEncoder.EmitTupleElementNamesAttribute(returnHandle, function.Type)
@@ -1342,28 +1403,22 @@ internal class FunctionEmitter {
         }
         var innerSeq = 1
         for p in function.Parameters {
-            let innerParamAttrs = if p.MarshalAsMetadata == nil {
-                ParameterAttributes.None
-            } else {
-                ParameterAttributes.HasFieldMarshal
-            }
-            let innerParamHandle = this
-                .emitCtx
-                .Metadata
-                .AddParameter(
-                attributes: innerParamAttrs,
-                name: this.emitCtx.Metadata.GetOrAddString(p.Name ?? string.Empty),
-                sequenceNumber: innerSeq++
+            let innerParamHandle = ParameterMetadataEmitter.AddMarshalledParameter(
+                this.emitCtx,
+                this.memberRefs.GetTypeReference,
+                p,
+                sequenceNumber: innerSeq++,
+                includeDefault: false
             )
             if p.MarshalAsMetadata != nil {
                 this
                     .outer
                     .customAttrEncoder
                     .EmitMarshalDescriptor(
-                    innerParamHandle,
-                    p.MarshalAsMetadata!!,
-                    KnownAttributes.FindMarshalAs(p.Attributes)
-                )
+                        innerParamHandle,
+                        p.MarshalAsMetadata!!,
+                        KnownAttributes.FindMarshalAs(p.Attributes)
+                    )
             }
         }
         let innerName = "<" + function.Name + ">g__PInvoke|0_0"
@@ -1371,13 +1426,13 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: innerMethodAttrs,
-            implAttributes: innerImplAttrs,
-            name: this.emitCtx.Metadata.GetOrAddString(innerName),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(innerSigBlob),
-            bodyOffset: -1,
-            parameterList: innerFirstParam
-        )
+                attributes: innerMethodAttrs,
+                implAttributes: innerImplAttrs,
+                name: this.emitCtx.Metadata.GetOrAddString(innerName),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(innerSigBlob),
+                bodyOffset: -1,
+                parameterList: innerFirstParam
+            )
         // Sanity check: the planned row must match the row we just emitted.
         if innerMethodHandle != innerMethodRef {
             throw InvalidOperationException(
@@ -1388,11 +1443,11 @@ internal class FunctionEmitter {
             .outer
             .customAttrEncoder
             .EmitUserAttributesExcept(
-            innerMethodHandle,
-            function,
-            AttributeTargetKind.Method,
-            (attribute BoundAttribute) -> !KnownAttributes.IsLibraryImportInnerMethodAttribute(attribute)
-        )
+                innerMethodHandle,
+                function,
+                AttributeTargetKind.Method,
+                (attribute BoundAttribute) -> !KnownAttributes.IsLibraryImportInnerMethodAttribute(attribute)
+            )
         // ModuleRef (deduplicated by library name, same cache as @DllImport).
         if !this.cache.PInvokeModuleRefs.TryGetValue(pInvoke.LibraryName, out var moduleRef) {
             moduleRef = this
@@ -1406,11 +1461,11 @@ internal class FunctionEmitter {
             .emitCtx
             .Metadata
             .AddMethodImport(
-            innerMethodHandle,
-            importAttrs,
-            this.emitCtx.Metadata.GetOrAddString(pInvoke.EntryPoint ?? function.Name),
-            moduleRef
-        )
+                innerMethodHandle,
+                importAttrs,
+                this.emitCtx.Metadata.GetOrAddString(pInvoke.EntryPoint ?? function.Name),
+                moduleRef
+            )
         return outerMethodHandle
     }
 
@@ -1442,11 +1497,12 @@ internal class FunctionEmitter {
         // null / IntPtr.Zero respectively, so the stub does not need null
         // guards.
         let marshalType = typeof(Marshal)
-        let isUtf16 = Invariant.Required(
-            function.PInvokeMetadata,
-            "a LibraryImport function has P/Invoke metadata",
-            expression: "function.PInvokeMetadata"
-        )
+        let isUtf16 = Invariant
+            .Required(
+                function.PInvokeMetadata,
+                "a LibraryImport function has P/Invoke metadata",
+                expression: "function.PInvokeMetadata"
+            )
             .StringMarshalling == StringMarshalling.Utf16
         var convertRef = default(MemberReferenceHandle)
         var freeRef = default(MemberReferenceHandle)
@@ -1525,11 +1581,12 @@ internal class FunctionEmitter {
         il.OpCode(ILOpCode.Endfinally)
         il.MarkLabel(finallyEnd)
         if stringParamIndices.Count > 0 {
-            Invariant.Required(
-                il.ControlFlowBuilder,
-                "the encoder for a method body with a protected region is created with a control-flow builder",
-                expression: "il.ControlFlowBuilder"
-            )
+            Invariant
+                .Required(
+                    il.ControlFlowBuilder,
+                    "the encoder for a method body with a protected region is created with a control-flow builder",
+                    expression: "il.ControlFlowBuilder"
+                )
                 .AddFinallyRegion(tryStart, finallyStart, finallyStart, finallyEnd)
         }
         if hasResult {
@@ -1665,16 +1722,17 @@ internal class FunctionEmitter {
                 // slot (private for a sealed type that starts it; otherwise
                 // protected virtual, newslot only when no base slot exists). The
                 // binder only admits the compatible shape (GS0623).
-                let isDataPrintMembers = receiverStruct != nil && receiverStruct.IsData && DataPrintMembersModel.IsSlot(
-                    function
-                )
-                let isVirtualDataPrintMembers = isDataPrintMembers && DataStructSynthesizer.IsPrintMembersVirtual(
-                    Invariant.Required(
-                        receiverStruct,
-                        "a data print-members slot has a receiver",
-                        expression: "receiverStruct"
+                let isDataPrintMembers = receiverStruct != nil &&
+                    receiverStruct.IsData &&
+                    DataPrintMembersModel.IsSlot(function)
+                let isVirtualDataPrintMembers = isDataPrintMembers &&
+                    DataStructSynthesizer.IsPrintMembersVirtual(
+                        Invariant.Required(
+                            receiverStruct,
+                            "a data print-members slot has a receiver",
+                            expression: "receiverStruct"
+                        )
                     )
-                )
                 if receiverIsInterface && function.Accessibility != Accessibility.Private {
                     // ADR-0085 / issue #726: an instance method whose receiver is
                     // an interface is a default-interface method (DIM). Emit it

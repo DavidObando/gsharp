@@ -149,9 +149,8 @@ data class Settings(Retries int32 = 3, Label string = "ready")`))){IsLibrary = t
             return Path.Combine(directory, fileName)
         }
 
-        private func Lines(output string)[]string -> output.ReplaceLineEndings(Environment.NewLine).Split(
-            Environment.NewLine,
-            StringSplitOptions.RemoveEmptyEntries
-        )
+        private func Lines(output string) []string -> output
+            .ReplaceLineEndings(Environment.NewLine)
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
     }
 }

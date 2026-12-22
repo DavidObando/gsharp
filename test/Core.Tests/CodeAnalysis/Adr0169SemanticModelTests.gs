@@ -39,8 +39,9 @@ func Run() {
             .DescendantsAndSelf()
             .OfType[BoundVariableDeclaration]()
             .Single(
-            (d BoundVariableDeclaration) -> d.Initializer is BoundCallExpression call && call.Function.Name == "Cleanup"
-        )
+                (d BoundVariableDeclaration) -> d.Initializer is BoundCallExpression call &&
+                    call.Function.Name == "Cleanup"
+            )
         let selected = Assert.IsType[BoundCallExpression](capture.Initializer)
         let syntax = tree.Root.DescendantNodes().OfType[DeferStatementSyntax]().First().Expression
         Assert.Same(syntax, selected.Syntax)
@@ -58,9 +59,9 @@ func Run() {
                 .DescendantsAndSelf()
                 .OfType[BoundImportedCallExpression]()
                 .Where(
-                (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
-                "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
-            )
+                    (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
+                    "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
+                )
         )
         Assert.Null(authored.LogicalCompletionOperand)
         Assert.NotSame(read.Variable, Assert.IsType[BoundVariableExpression](authored.Arguments[0]).Variable)
@@ -148,7 +149,8 @@ async func Run() { scope { let completed = Make().Tag() let other = Other().Tag(
 `
         let (compilation, model, tree) = CreateQualifierModel(source)
         let conversion = Assert.IsType[BoundConversionExpression](
-            Assert.IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "propertyRead")))
+            Assert
+                .IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "propertyRead")))
                 .Arguments[0]
         )
         let property = Assert.IsType[BoundPropertyAccessExpression](conversion.Expression)
@@ -190,13 +192,16 @@ async func Run() { scope { let completed = Make().Tag() let other = Other().Tag(
         let awaited = Assert.IsType[BoundAwaitExpression](completed.Expression)
         let selected = Assert.IsType[BoundCallExpression](awaited.Expression)
         let other = Assert.IsType[BoundCallExpression](
-            Assert.IsType[BoundAwaitExpression](
-                Assert.IsType[BoundConversionExpression](
-                    Assert.IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "other")))
-                        .Arguments[0]
+            Assert
+                .IsType[BoundAwaitExpression](
+                    Assert
+                        .IsType[BoundConversionExpression](
+                            Assert
+                                .IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "other")))
+                                .Arguments[0]
+                        )
+                        .Expression
                 )
-                    .Expression
-            )
                 .Expression
         )
         let different = BoundCallExpression(selected.Syntax, other.Function, selected.Arguments, selected.ReturnType)
@@ -273,10 +278,12 @@ let authored = cast[object](Make(4)).Tag()
         Assert.Same(positive.Expression, positive.ImplicitConversionOperand)
         let foreignSyntax = QualifierInitializer(tree, "foreign").LeftPart
         let other = Assert.IsType[BoundCallExpression](
-            Assert.IsType[BoundConversionExpression](
-                Assert.IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "different")))
-                    .Arguments[0]
-            )
+            Assert
+                .IsType[BoundConversionExpression](
+                    Assert
+                        .IsType[BoundCallExpression](model.GetBoundNode(QualifierInitializer(tree, "different")))
+                        .Arguments[0]
+                )
                 .Expression
         )
         let replacements = []BoundExpression{
@@ -319,16 +326,15 @@ let authored = cast[object](Make(4)).Tag()
                 Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "System.Runtime.dll"),
                 runtime
             }
-                .Distinct(StringComparer.OrdinalIgnoreCase).Select(
-                (path string) -> Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
-            )
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select((path string) -> Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path))
             let fixture = Microsoft
                 .CodeAnalysis
                 .CSharp
                 .CSharpCompilation
                 .Create(
-                "StaticContextContracts",
-                []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
+                    "StaticContextContracts",
+                    []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
 using Gsharp.Concurrency;
 namespace StaticContextContracts {
     public static class Api<T> {
@@ -337,12 +343,12 @@ namespace StaticContextContracts {
         [Suspending] public static ValueTask<string> Other(int value, Context authored) => new("other");
     }
 }`)},
-                references,
-                Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
-            )
+                    references,
+                    Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
+                )
             {
                 using let stream = File.Create(assemblyPath)
                 let emitted = fixture.Emit(stream)
@@ -354,9 +360,9 @@ namespace StaticContextContracts {
             let from = System.Text.Encoding.UTF8.GetBytes("ctx5035\u0000")
             let to = System.Text.Encoding.UTF8.GetBytes("<>ctx\u0000")
             let offset = Assert.Single(
-                Enumerable.Range(0, bytes.Length - from.Length + 1).Where(
-                    (i int32) -> bytes.AsSpan(i, from.Length).SequenceEqual(from)
-                )
+                Enumerable
+                    .Range(0, bytes.Length - from.Length + 1)
+                    .Where((i int32) -> bytes.AsSpan(i, from.Length).SequenceEqual(from))
             )
             Array.Clear(bytes, offset, from.Length)
             to.CopyTo(bytes, offset)
@@ -462,13 +468,13 @@ async func Run() {
             }
         )
             .Replace(
-            "RESULT",
-            if array {
-                "[]string{\"value\"}"
-            } else {
-                "\"value\""
-            }
-        )
+                "RESULT",
+                if array {
+                    "[]string{\"value\"}"
+                } else {
+                    "\"value\""
+                }
+            )
         let (compilation, model, tree) = CreateQualifierModel(source)
         let expected = compilation
             .GlobalScope
@@ -534,13 +540,13 @@ EXTENSION
             }
         )
             .Replace(
-            "EXTENSION",
-            if extension {
-                "suspend func (receiver Holder) Read(value int32) string -> \"selected\""
-            } else {
-                ""
-            }
-        )
+                "EXTENSION",
+                if extension {
+                    "suspend func (receiver Holder) Read(value int32) string -> \"selected\""
+                } else {
+                    ""
+                }
+            )
         let (compilation, model, tree) = CreateQualifierModel(source)
         let owner = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
         let run = owner.Methods.Single((f FunctionSymbol) -> f.Name == "Run")
@@ -584,41 +590,41 @@ class HolderOWNER_GENERIC {
     }
 }
 `.Replace(
-            "OWNER_GENERIC",
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "METHOD_GENERIC",
-            if generic {
-                "[U]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "CALL_GENERIC",
-            if generic {
-                "[bool]"
-            } else {
-                ""
-            }
-        ).Replace(
-            "TARGET",
-            if generic {
-                "Holder[int32]"
-            } else {
-                "Holder"
-            }
-        ).Replace(
-            "CALLER",
-            if asyncCaller {
-                "async "
-            } else {
-                ""
-            }
-        )
+                "OWNER_GENERIC",
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "METHOD_GENERIC",
+                if generic {
+                    "[U]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "CALL_GENERIC",
+                if generic {
+                    "[bool]"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "TARGET",
+                if generic {
+                    "Holder[int32]"
+                } else {
+                    "Holder"
+                }
+            ).Replace(
+                "CALLER",
+                if asyncCaller {
+                    "async "
+                } else {
+                    ""
+                }
+            )
         let (compilation, model, tree) = CreateQualifierModel(source)
         let owner = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
         let run = owner.Methods.Single((f FunctionSymbol) -> f.Name == "Run")
@@ -709,13 +715,13 @@ CALLER_CLOSE
             }
         )
             .Replace(
-            "CALLER_CLOSE",
-            if blocking {
-                ""
-            } else {
-                "}"
-            }
-        )
+                "CALLER_CLOSE",
+                if blocking {
+                    ""
+                } else {
+                    "}"
+                }
+            )
         let (_, model, tree) = CreateQualifierModel(source)
         let original = CompletionInitializer(model, tree, "first")
         let other = CompletionInitializer(model, tree, "second")
@@ -896,43 +902,43 @@ class Box {
     SHARED_CLOSE
 }
 `.Replace(
-            "DECLARATION",
-            if mode == 0 {
-                "prop Address System.Uri? { get; }"
-            } else if mode == 1 {
-                "var Address System.Uri = System.Uri(\"https://example.test/path\")"
-            } else {
-                "prop Address System.Uri -> System.Uri(\"https://example.test/path\")"
-            }
-        ).Replace(
-            "SHARED_OPEN",
-            if mode > 0 {
-                "shared {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "SHARED_CLOSE",
-            if mode > 0 {
-                "}"
-            } else {
-                ""
-            }
-        ).Replace(
-            "GUARD_OPEN",
-            if mode == 0 {
-                "if Address != nil {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "GUARD_CLOSE",
-            if mode == 0 {
-                "}"
-            } else {
-                ""
-            }
-        )
+                "DECLARATION",
+                if mode == 0 {
+                    "prop Address System.Uri? { get; }"
+                } else if mode == 1 {
+                    "var Address System.Uri = System.Uri(\"https://example.test/path\")"
+                } else {
+                    "prop Address System.Uri -> System.Uri(\"https://example.test/path\")"
+                }
+            ).Replace(
+                "SHARED_OPEN",
+                if mode > 0 {
+                    "shared {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "SHARED_CLOSE",
+                if mode > 0 {
+                    "}"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "GUARD_OPEN",
+                if mode == 0 {
+                    "if Address != nil {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "GUARD_CLOSE",
+                if mode == 0 {
+                    "}"
+                } else {
+                    ""
+                }
+            )
         let (_, model, tree) = CreateQualifierModel(source)
         let root = QualifierInitializer(tree, "first")
         let call = Assert.IsType[BoundImportedInstanceCallExpression](model.GetBoundNode(root))
@@ -982,34 +988,34 @@ class Box {
     }
 }
 `.Replace(
-            "NULLABLE",
-            if narrowed {
-                "?"
-            } else {
-                ""
-            }
-        ).Replace(
-            "FIELD_KIND",
-            if narrowed {
-                "let"
-            } else {
-                "var"
-            }
-        ).Replace(
-            "GUARD_OPEN",
-            if narrowed {
-                "if Address != nil {"
-            } else {
-                ""
-            }
-        ).Replace(
-            "GUARD_CLOSE",
-            if narrowed {
-                "}"
-            } else {
-                ""
-            }
-        )
+                "NULLABLE",
+                if narrowed {
+                    "?"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "FIELD_KIND",
+                if narrowed {
+                    "let"
+                } else {
+                    "var"
+                }
+            ).Replace(
+                "GUARD_OPEN",
+                if narrowed {
+                    "if Address != nil {"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "GUARD_CLOSE",
+                if narrowed {
+                    "}"
+                } else {
+                    ""
+                }
+            )
         let (_, model, tree) = CreateQualifierModel(source)
         let root = QualifierInitializer(tree, "first")
         let call = Assert.IsType[BoundImportedInstanceCallExpression](model.GetBoundNode(root))
@@ -1261,13 +1267,13 @@ func Run() {
             }
         )
             .Replace(
-            "SECOND",
-            if imported {
-                "M.Sign(1)"
-            } else {
-                "Box[int32?].Other(1)"
-            }
-        )
+                "SECOND",
+                if imported {
+                    "M.Sign(1)"
+                } else {
+                    "Box[int32?].Other(1)"
+                }
+            )
         let (_, model, tree) = CreateQualifierModel(source)
         let (_, qualifier, read) = QueryQualifier(model, QualifierInitializer(tree, "first"))
         let (_, _, other) = QueryQualifier(model, QualifierInitializer(tree, "second"))
@@ -1281,7 +1287,8 @@ func Run() {
             Assert.Same(TypeSymbol.Int32, Assert.Single(call.MethodTypeArguments))
             Assert.Same(
                 TypeSymbol.Int32,
-                Assert.IsType[NullableTypeSymbol](Assert.Single(call.StaticGenericOwnerType!!.TypeArguments))
+                Assert
+                    .IsType[NullableTypeSymbol](Assert.Single(call.StaticGenericOwnerType!!.TypeArguments))
                     .UnderlyingType
             )
             replacement = BoundCallExpression(
@@ -1696,7 +1703,7 @@ func Run() { let result = Box[ARGUMENT].Items }
         let foreign = SyntaxTree.Parse(SourceText.From(Source, "foreign.gs"))
         Assert.Same(compilation.GetSemanticModel(tree), compilation.GetSemanticModel(tree))
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return compilation.GetSemanticModel(foreign)
             }
         )
@@ -1810,7 +1817,7 @@ func Helper(item Widget) int32 -> item.First() + item.Second(3)
         Assert.Null(model2.GetDeclaredSymbol(updatedHelper))
         Assert.Null(model2.GetTypeInfo(updatedLiteral).Type)
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return compilation.GetSemanticModel(bodyOnlyTree2)
             }
         )

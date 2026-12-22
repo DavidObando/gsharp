@@ -30,9 +30,9 @@ var m = map[string, int32]{}
 ` + "$probe"))
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0523" && d.Severity == DiagnosticSeverity.Warning && d.Message.Contains(
-                expectedPhrase
-            )
+            (d Diagnostic) -> d.Id == "GS0523" &&
+                d.Severity == DiagnosticSeverity.Warning &&
+                d.Message.Contains(expectedPhrase)
         )
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
         // The comparison still binds and evaluates — GS0523 is advisory.
@@ -51,9 +51,9 @@ var s = []int32{1}
 ` + "$probe"))
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0523" && d.Severity == DiagnosticSeverity.Warning && d.Message.Contains(
-                expectedPhrase
-            )
+            (d Diagnostic) -> d.Id == "GS0523" &&
+                d.Severity == DiagnosticSeverity.Warning &&
+                d.Message.Contains(expectedPhrase)
         )
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
     }
@@ -70,9 +70,9 @@ var c chan[int32] = chan[int32](1)
 c == nil`)
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0523" && d.Severity == DiagnosticSeverity.Warning && d.Message.Contains(
-                "always false"
-            )
+            (d Diagnostic) -> d.Id == "GS0523" &&
+                d.Severity == DiagnosticSeverity.Warning &&
+                d.Message.Contains("always false")
         )
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
     }
@@ -85,9 +85,9 @@ var a = [2]int32{7, 8}
 a != nil`)
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0523" && d.Severity == DiagnosticSeverity.Warning && d.Message.Contains(
-                "always true"
-            )
+            (d Diagnostic) -> d.Id == "GS0523" &&
+                d.Severity == DiagnosticSeverity.Warning &&
+                d.Message.Contains("always true")
         )
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
     }

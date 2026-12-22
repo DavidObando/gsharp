@@ -268,7 +268,8 @@ class DependentBuilder[TPrincipal, TDependent] {
             let loadContext = AssemblyLoadContext(consumerAssemblyName, isCollectible: true)
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)

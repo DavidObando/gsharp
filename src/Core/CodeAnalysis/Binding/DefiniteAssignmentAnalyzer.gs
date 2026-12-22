@@ -359,10 +359,9 @@ internal shared class DefiniteAssignmentAnalyzer {
         protected override func VisitClrPropertyAssignmentExpression(node BoundClrPropertyAssignmentExpression) {
             if node.Receiver != nil &&
                 !(
-                node.Member is System.Reflection.FieldInfo && DefiniteAssignmentAnalyzer.IsValueTypeFieldReceiverChain(
-                    node.Receiver
-                )
-            ) {
+                    node.Member is System.Reflection.FieldInfo &&
+                        DefiniteAssignmentAnalyzer.IsValueTypeFieldReceiverChain(node.Receiver)
+                ) {
                 VisitExpression(node.Receiver)
             }
             VisitExpression(node.Value)
@@ -497,7 +496,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         // Report it instead of swallowing the failure; GS0239 (ref-read)
         // and GS0522 (no-zero-value local use) checks are best-effort and
         // are simply skipped on this rare path.
-        let reportUnanalyzable = func () {
+        let reportUnanalyzable = func() {
             for op in outParams {
                 diagnostics?.ReportOutParameterNotAssigned(
                     function.Declaration?.Location ?? default(TextLocation),
@@ -819,9 +818,8 @@ internal shared class DefiniteAssignmentAnalyzer {
                     // ADR-0225: a later statement of an open body can assign the parameter before the
                     // body falls through its end. An explicit return before the cut is complete.
                     let fallsThrough = endBranch.From.Statements.LastOrDefault()?.Kind != BoundNodeKind.ReturnStatement
-                    let exitIsOpen = fallsThrough && PrefixBindingContext.IsOpen(
-                        function.Declaration?.Body ?? bodySyntax
-                    )
+                    let exitIsOpen = fallsThrough &&
+                        PrefixBindingContext.IsOpen(function.Declaration?.Body ?? bodySyntax)
                     for op in outParams {
                         if !exit.Contains(op) {
                             let pushed = diagnostics.PushPremiseIf(exitIsOpen, PrefixPremise.RestOfBody)
@@ -849,11 +847,9 @@ internal shared class DefiniteAssignmentAnalyzer {
             }
             let exitsFunction = lastStatement?.Kind == BoundNodeKind.ReturnStatement ||
                 (
-                lastStatement is BoundGotoStatement gotoStatement && object.ReferenceEquals(
-                    gotoStatement.Label,
-                    methodExitLabel
+                    lastStatement is BoundGotoStatement gotoStatement &&
+                        object.ReferenceEquals(gotoStatement.Label, methodExitLabel)
                 )
-            )
             if exitsFunction {
                 if diagnostics != nil && !outParams.IsDefaultOrEmpty {
                     for op in outParams {
@@ -871,10 +867,9 @@ internal shared class DefiniteAssignmentAnalyzer {
                 }
                 continue
             }
-            if fallthroughLabel != nil && lastStatement is BoundGotoStatement fallthroughGoto && object.ReferenceEquals(
-                fallthroughGoto.Label,
-                fallthroughLabel
-            ) {
+            if fallthroughLabel != nil &&
+                lastStatement is BoundGotoStatement fallthroughGoto &&
+                object.ReferenceEquals(fallthroughGoto.Label, fallthroughLabel) {
                 fallthroughExits?.Add(HashSet[VariableSymbol](exit))
                 continue
             }
@@ -1423,7 +1418,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         var dispatchReachable = true
         var dispatchAssigned = HashSet[VariableSymbol](assigned)
         var dispatchAliases = Dictionary[VariableSymbol, VariableSymbol](pointerAliases)
-        let ProcessArmHeader = func (index int32) {
+        let ProcessArmHeader = func(index int32) {
             let arm = switchStmt.Arms[index]
             let (patternMatchedAssigned, patternMatchedAliases, patternFailedAssigned, patternFailedAliases) =
             ProcessPattern(arm.Pattern, dispatchAssigned, dispatchAliases, diagnostics, tracked, flowContext)
@@ -1622,9 +1617,10 @@ internal shared class DefiniteAssignmentAnalyzer {
         if tracked is TrackedLocals readTracker && readTracker.RecordingReads && read.Variable != nil {
             readTracker.RecordVariableRead(read, assigned)
         }
-        if diagnostics == nil || read.Variable == nil || !tracked.Contains(read.Variable) || assigned.Contains(
-            read.Variable
-        ) {
+        if diagnostics == nil ||
+            read.Variable == nil ||
+            !tracked.Contains(read.Variable) ||
+            assigned.Contains(read.Variable) {
             return
         }
         let location = read.Syntax?.Location ?? fallbackSyntax?.Location ?? default(TextLocation)
@@ -2370,9 +2366,8 @@ internal shared class DefiniteAssignmentAnalyzer {
                 var matchedAliases = Dictionary[VariableSymbol, VariableSymbol](pointerAliases)
                 let failedAssigned = List[HashSet[VariableSymbol]](propertyPattern.Fields.Length + 1)
                 let failedAliases = List[Dictionary[VariableSymbol, VariableSymbol]](propertyPattern.Fields.Length + 1)
-                if propertyPattern.Type.IsStatedNullable || !ReflectionMetadataEmitter.IsValueTypeSymbol(
-                    propertyPattern.Type
-                ) {
+                if propertyPattern.Type.IsStatedNullable ||
+                    !ReflectionMetadataEmitter.IsValueTypeSymbol(propertyPattern.Type) {
                     failedAssigned.Add(HashSet[VariableSymbol](assigned))
                     failedAliases.Add(Dictionary[VariableSymbol, VariableSymbol](pointerAliases))
                 }
@@ -2406,13 +2401,12 @@ internal shared class DefiniteAssignmentAnalyzer {
                 failedAssigned.Add(HashSet[VariableSymbol](assigned))
                 let failedAliases = List[Dictionary[VariableSymbol, VariableSymbol]](listPattern.Elements.Length + 1)
                 failedAliases.Add(Dictionary[VariableSymbol, VariableSymbol](pointerAliases))
-                let ProcessElement = func (element BoundPattern) {
+                let ProcessElement = func(element BoundPattern) {
                     let (elemMatchedAssigned, elemMatchedAliases, elemFailedAssigned, elemFailedAliases) =
                     ProcessPattern(element, matchedAssigned, matchedAliases, diagnostics, tracked, flowContext)
                     let canFail = if element is BoundSlicePattern sliceElement {
-                        sliceElement.Pattern != nil && BoundSwitchExpressionArm.GetConstantMatch(
-                            sliceElement.Pattern
-                        ) != true
+                        sliceElement.Pattern != nil &&
+                            BoundSwitchExpressionArm.GetConstantMatch(sliceElement.Pattern) != true
                     } else {
                         BoundSwitchExpressionArm.GetConstantMatch(element) != true
                     }
@@ -2496,10 +2490,15 @@ internal shared class DefiniteAssignmentAnalyzer {
         }
         pointerAliases.Clear()
         for pair in branchAliases[0] {
-            if branchAliases.Skip(1).All(
-                (aliases Dictionary[VariableSymbol, VariableSymbol]) -> aliases.TryGetValue(pair.Key, out var target) &&
-                    object.ReferenceEquals(target, pair.Value)
-            ) {
+            if branchAliases
+                .Skip(1)
+                .All(
+                    (aliases Dictionary[VariableSymbol, VariableSymbol]) -> aliases.TryGetValue(
+                        pair.Key,
+                        out var target
+                    ) &&
+                        object.ReferenceEquals(target, pair.Value)
+                ) {
                 pointerAliases.Add(pair.Key, pair.Value)
             }
         }
@@ -2663,9 +2662,9 @@ internal shared class DefiniteAssignmentAnalyzer {
         // let the emitter push a value where the callee expects an address.
         if refKind != RefKind.None &&
             (
-            ConversionClassifier.IsPlainValueArgument(argument) ||
-                ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
-        ) {
+                ConversionClassifier.IsPlainValueArgument(argument) ||
+                    ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+            ) {
             diagnostics?.ReportArgumentMustBePassedByRef(
                 argument.Syntax?.Location ?? callSyntax?.Location ?? default(TextLocation),
                 argumentNumber,
@@ -2680,7 +2679,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         // Issue #4400: an `in` argument — written `in x` or passed implicitly —
         // only lets the callee READ the storage, so it is analyzed exactly as a
         // value read of the operand (the same checks `f(x)` gets).
-        if (refKind is RefKind.In or RefKind.RefReadOnly) && argument is BoundAddressOfExpression inAddress {
+        if RefCapabilities.IsReadOnlyParameterKind(refKind) && argument is BoundAddressOfExpression inAddress {
             ProcessExpression(inAddress.Operand, assigned, diagnostics, pointerAliases, tracked, flowContext)
             return
         }

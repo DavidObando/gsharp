@@ -3,6 +3,7 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.Pipeline
+import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -17,6 +18,629 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Issue6687_NestedInitializers_ProjectTheActualElementSlot(wrapped bool) {
+        let inner = if wrapped {
+            "(new List<string> { \"x\" })"
+        } else {
+            "new List<string> { \"x\" }"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<List<string>> Create() => new List<List<string>> { null!, ` + inner + ` };
+    public static void Main() {
+        var values = Create();
+        Console.Write((values[0] == null) + "|" + values.Count);
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "True|2"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "True|2")
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func Issue6687_NormalParamsBranches_WidenEveryProducer(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? Empty() : Empty()"
+            case 1: "flag switch { true => Empty(), _ => Empty() }"
+            default: "Empty() ?? Empty()"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+public static class P {
+    static string[] Empty() => new string[0];
+    static int Count(params string[] values) => values.Length;
+    static int Run(bool flag) => Count(null!, "x") + Count(` + input + `);
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "4"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "4")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Issue6687_NullCollectionReference_IsNotAnUnsafeProducer(useDefault bool) {
+        let empty = if useDefault {
+            "default"
+        } else {
+            "null"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string>? Create(bool missing) {
+        if (missing) return ` + empty + `;
+        return new List<string> { null! };
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("ok"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.Contains(
+                    "List[string?]?",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Fact
+    func Issue6687_CollectionInitializerArgument_WidensBoundParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(List<string> values) => values.Count;
+    public static void Main() => Console.Write(Count(new List<string> { null! }));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
+    func Issue6687_NullWrite_WidensWriteOnlyStorage() {
+        WithTranslation(`
+#nullable enable
+using System;
+public class Node { }
+public class Holder {
+    private Node Stored = new Node();
+    public void Clear() { Stored = null!; }
+}
+public static class P { public static void Main() { new Holder().Clear(); Console.Write("ok"); } }
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                let loaded = CSharpProjectLoader
+                    .LoadProjectAsync(Path.Combine(directory, "native", "Probe.csproj"), configuration: "Release")
+                    .GetAwaiter()
+                    .GetResult()
+                let compilation = loaded.Compilation
+                let stored = compilation.GetTypeByMetadataName("Holder")!!
+                    .GetMembers("Stored")
+                    .OfType[IFieldSymbol]()
+                    .Single()
+                Assert.True(
+                    ObliviousNullabilityAnalyzer.IsNullArgumentTarget(
+                        compilation,
+                        stored,
+                        []CSharpCompilation{compilation}
+                    )
+                )
+                Assert.Contains(
+                    "Stored Node?",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Fact
+    func Issue6687_NullInitializerAndIncomingParameter_WidenTogether() {
+        WithTranslation(`
+#nullable enable
+using System;
+public class Holder {
+    private string Stored = null!;
+    public Holder(string value) { Stored = value; }
+}
+public static class P { public static void Main() { new Holder(null!); Console.Write("ok"); } }
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func Issue6687_BranchedParamsHandoff_WidensTheProducer(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? xs : xs"
+            case 1: "flag switch { true => xs, _ => xs }"
+            default: "xs ?? xs"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+public static class P {
+    static int Count(params string[] values) => values.Length;
+    static int Relay(bool flag, params string[] xs) => Count(` + input + `);
+    static int Run(bool flag) => Count(null!, "x") + Relay(flag, null!, "y");
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "8"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "8")
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func Issue6687_BranchedConstructionArgument_WidensTheParameter(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? new List<string> { null! } : new List<string>()"
+            case 1: "flag switch { true => new List<string> { null! }, _ => new List<string>() }"
+            default: "(flag ? null : new List<string>()) ?? new List<string> { null! }"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(` + input + `);
+    public static void Main() => Console.Write(Run(true) + "|" + Run(false));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "values List[string?]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1|0"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1|0")
+    }
+
+    @Fact
+    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) {
+        if (!outer && inner) return new List<string> { null! };
+        return outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+    }
+    public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+            })
+    }
+
+    @Fact
+    func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string>? Create(bool missing) {
+        if (missing) return default(List<string>);
+        return new List<string> { null! };
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("True|1"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "List[string?]?",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "default(List[string])",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "True|1"
+                )
+            }, "True|1")
+    }
+
+    @Theory
+    @InlineData("string")
+    @InlineData("List<string>")
+    func Issue6687_TypedArrayDefaultReturn_UsesTheWidenedElement(element string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static ` + element + `[]? Create(bool missing) {
+        if (missing) return default(` + element + `[]);
+        return new ` + element + `[] { null! };
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("ok"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Theory
+    @InlineData("if (missing) return default(Strings); return new List<string> { null! };")
+    @InlineData("return missing ? default(Strings) : new List<string> { null! };")
+    func Issue6687_DerivedTypedDefaultReturn_UsesTheWidenedContract(body string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> {}
+public static class P {
+    static List<string>? Create(bool missing) {
+        ` + body + `
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("ok"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Fact
+    func Issue6687_DerivedTypedDefaultArgument_UsesTheWidenedParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> {}
+public static class P {
+    static void Count(List<string>? xs) { }
+    public static void Main() {
+        Count(default(Strings));
+        Count(new List<string> { null! });
+        Console.Write("ok");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Fact
+    func Issue6687_ObjectInitializerMemberWrite_UsesTheWidenedMember() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Holder {
+    public List<string> Items { get; set; } = new List<string>();
+}
+public static class P {
+    public static void Main() {
+        var empty = new Holder { Items = new List<string>() };
+        var filled = new Holder { Items = new List<string> { null! } };
+        Console.Write(empty.Items.Count + filled.Items.Count);
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
+    func Issue6687_ListConstrainedTypeParameterDefaultReturn_UsesTheWidenedReturn() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string>? Create<T>(bool missing) where T : List<string> {
+        if (missing) return default(T);
+        return new List<string> { null! };
+    }
+    public static void Main() {
+        object? missing = Create<List<string>>(true);
+        object? present = Create<List<string>>(false);
+        Console.Write(missing is null ? "null" : "value");
+        Console.Write(present is null ? "null" : "value");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nullvalue"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "nullvalue")
+    }
+
+    @Fact
+    func Issue6687_OverloadedTypedDefaultArgument_Pins() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> { }
+public static class P {
+    static string Count(List<string>? xs) => "list";
+    static string Count(object? o) => "object";
+    public static void Main() {
+        Console.Write(Count(default(Strings)));
+        Console.Write(Count(new List<string> { null! }));
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "default(Strings)",
+                    printed
+                )
+            })
+    }
+
+    @Fact
+    func Issue6687_TypeParameterDefaultReturn_KeepsTheStructValue() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+public struct Empty : IEnumerable<string> {
+    public IEnumerator<string> GetEnumerator() => new List<string>().GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+public static class P {
+    static IEnumerable<string>? Create<T>(bool missing) where T : IEnumerable<string> {
+        if (missing) return default(T);
+        return new List<string> { null! };
+    }
+    public static void Main() {
+        object? structDefault = Create<Empty>(true);
+        object? classDefault = Create<List<string>>(true);
+        Create<Empty>(false);
+        Console.Write(structDefault is null ? "null" : "value");
+        Console.Write("|");
+        Console.Write(classDefault is null ? "null" : "value");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "value|null"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "value|null")
+    }
+
+    @Fact
+    func Issue6687_ArrayElementConstruction_KeepsTheArrayElementContract() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(params List<string>[] values) => values.Length;
+    static int Run() => Count(null!, new List<string>()) + Count(new List<string>?[] { new List<string> { "x" } });
+    public static void Main() => Console.Write(Run());
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "3"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "3")
+    }
+
     @Theory
     @InlineData(0)
     @InlineData(1)
@@ -271,14 +895,17 @@ namespace Demo {
                 Assert.Contains("Counter.Strict(List[string]{\"ok\"})", compact)
                 Assert.Contains("Counter.Nullable(cast[IEnumerable[string?]](List[string?]{nil,\"x\"}))", compact)
                 Assert.DoesNotContain("!!", printed)
-                let contract = CSharpCompilation.Create(
-                    "ContractProbe",
-                    references: CSharpProjectLoader.RuntimeReferences().Concat(
-                        []MetadataReference{
-                            MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
-                        }
+                let contract = CSharpCompilation
+                    .Create(
+                        "ContractProbe",
+                        references: CSharpProjectLoader
+                            .RuntimeReferences()
+                            .Concat(
+                                []MetadataReference{
+                                    MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
+                                }
+                            )
                     )
-                )
                     .GetTypeByMetadataName("Demo.Counter")!!
                 let strict = cast[INamedTypeSymbol](
                     cast[IMethodSymbol](contract.GetMembers("Strict").Single()).Parameters[0].Type
@@ -539,11 +1166,11 @@ public class Bag<T> : List<string> { }
                 let diagnostics = Regex
                     .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                     .Select(
-                    (match_ Match) -> string.Join(
-                        ",",
-                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        (match_ Match) -> string.Join(
+                            ",",
+                            Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        )
                     )
-                )
                     .ToArray()
                 let expected = []string{
                     "ForwardRead",
@@ -768,9 +1395,9 @@ public static class P {
                         .References
                         .OfType[PortableExecutableReference]()
                         .Single(
-                        (candidate PortableExecutableReference) ->
-                        loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
-                    )
+                            (candidate PortableExecutableReference) ->
+                            loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
+                        )
                     Assert.EndsWith(Path.Combine("ref", "Library.dll"), reference.FilePath)
                     let tree = loaded
                         .Compilation
@@ -865,10 +1492,8 @@ public static class P {
 
         internal func AssertStrictIl(assembly string, additionalReferences ...string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references.Concat(additionalReferences) {

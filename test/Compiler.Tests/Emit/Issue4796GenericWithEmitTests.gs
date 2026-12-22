@@ -128,10 +128,8 @@ public func Bad(original Holder[int32], scoped scopedValue managed[int32]) Holde
         Assert.Equal(int64(0), image.Length)
         let diagnostic = Assert.Single(
             result.Diagnostics.Where(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0604" && d.Message.Contains(
-                    reason,
-                    StringComparison.Ordinal
-                )
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0604" &&
+                    d.Message.Contains(reason, StringComparison.Ordinal)
             )
         )
         Assert.Equal(

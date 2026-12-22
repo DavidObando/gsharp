@@ -135,7 +135,7 @@ public class GlobalGamma { }`)
     /// @param ids The expected diagnostic ids.
     @Theory
     @MemberData("Gsa0004Cases")
-    func TranslatedGsa0004_AgreesWithTheCSharpExpectation(markedSnippet string, ids[]string) -> VerifyTranslated(
+    func TranslatedGsa0004_AgreesWithTheCSharpExpectation(markedSnippet string, ids []string) -> VerifyTranslated(
         "EmitCacheKeyRemapScopeAnalyzer.cs",
         "TranslatedGsa0004",
         markedSnippet,
@@ -150,7 +150,7 @@ public class GlobalGamma { }`)
     /// @param ids The expected diagnostic ids.
     @Theory
     @MemberData("Gsa0003Cases")
-    func TranslatedGsa0003_AgreesWithTheCSharpExpectation(markedSnippet string, ids[]string) -> VerifyTranslated(
+    func TranslatedGsa0003_AgreesWithTheCSharpExpectation(markedSnippet string, ids []string) -> VerifyTranslated(
         "StrongStaticReflectionCacheAnalyzer.cs",
         "TranslatedGsa0003",
         markedSnippet,
@@ -359,7 +359,7 @@ namespace GSharp.Core.CodeAnalysis.Binding
             yield []object{Gsa0003Negative, Array.Empty[string]()}
         }
 
-        private func SplitUnits(source string?)[]string -> source!!.Split(
+        private func SplitUnits(source string?) []string -> source!!.Split(
             SnippetTranslator.UnitSeparator,
             StringSplitOptions.None
         )

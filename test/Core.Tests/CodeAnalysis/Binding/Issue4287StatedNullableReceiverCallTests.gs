@@ -137,9 +137,8 @@ import System.Collections.Generic
 
 ` + "${(if body.Trim().Length == 0 { "0" } else { body.Trim() })}")
 
-        private func Compile(declarations string, body string) ImmutableArray[Diagnostic] -> EmittedOracle.Evaluate(
-            Source(declarations, body)
-        )
+        private func Compile(declarations string, body string) ImmutableArray[Diagnostic] -> EmittedOracle
+            .Evaluate(Source(declarations, body))
             .Diagnostics
     }
 }

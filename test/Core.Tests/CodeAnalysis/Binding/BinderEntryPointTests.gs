@@ -57,10 +57,9 @@ open class BinderEntryPointTests {
         let globalScope = BindSource("var n = args.Length\n")
         Assert.DoesNotContain(
             globalScope.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0125" && d.Message != nil && d.Message.Contains(
-                "'args'",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Id == "GS0125" &&
+                d.Message != nil &&
+                d.Message.Contains("'args'", StringComparison.Ordinal)
         )
     }
 

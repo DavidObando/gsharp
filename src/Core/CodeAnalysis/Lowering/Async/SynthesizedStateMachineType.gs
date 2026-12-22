@@ -180,10 +180,8 @@ class SynthesizedStateMachineType : TypeSymbol {
             let builder = StringBuilder()
             FunctionTypeSymbol.AppendIdentityKey(
                 builder,
-                awaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    awaiterClrType,
-                    NullabilityFreeReason.EmitShape
-                )
+                awaiterTypeSymbol ??
+                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
             )
             return builder.ToString()
         }

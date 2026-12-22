@@ -140,7 +140,7 @@ open class Adr0212ExtensionMemberTests {
     }
 
     shared {
-        private let PackageTrees[]SyntaxTree = []SyntaxTree{
+        private let PackageTrees []SyntaxTree = []SyntaxTree{
             SyntaxTree.Parse(
                 SourceText.From("package Foo\n\nfunc (t string) Greet() string {\n    return t\n}\n", "foo.gs")
             ),
@@ -207,7 +207,7 @@ func Use(xs []int32) {
 }
 `
 
-        private let Trees[]SyntaxTree = []SyntaxTree{
+        private let Trees []SyntaxTree = []SyntaxTree{
             SyntaxTree.Parse(SourceText.From(FileA, "a.gs")),
             SyntaxTree.Parse(SourceText.From(FileB, "b.gs")),
             SyntaxTree.Parse(SourceText.From(FileC, "c.gs"))
@@ -262,7 +262,7 @@ func Use(xs []int32) {
             return Compiled.GetSemanticModel(TreeOf(marker)).LookupMembers(Position(marker), ReceiverOf(marker), name)
         }
 
-        private func Names(compilation Compilation)[]string {
+        private func Names(compilation Compilation) []string {
             let model = compilation.GetSemanticModel(
                 compilation.SyntaxTrees.First((t SyntaxTree) -> t.Text?.FileName == "a.gs")
             )

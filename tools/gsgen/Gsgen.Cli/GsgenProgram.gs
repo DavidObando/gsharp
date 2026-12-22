@@ -33,14 +33,14 @@ shared class GsgenProgram {
     /// logic stays testable in-process without spawning a child process.
     /// @param args The response-file-expanded arguments.
     /// @returns The process exit code.
-    func Main(args[]string) int32 {
+    func Main(args []string) int32 {
         if args.Length == 2 && args[0] == "--generator-worker" {
             let cache = MetadataReferenceCache()
             var contexts IReadOnlyList[WeakReference] = Array.Empty[WeakReference]()
             var stableReferences = true
             return WorkerServer.Run(
                 typeof(GsgenProgram).Assembly.Location,
-                (request[]string) -> RunRequest(request, Console.Out, cache, out contexts, out stableReferences),
+                (request []string) -> RunRequest(request, Console.Out, cache, out contexts, out stableReferences),
                 () -> stableReferences && contexts.All((context WeakReference) -> !context.IsAlive),
                 args[1]
             )
@@ -53,18 +53,18 @@ shared class GsgenProgram {
     /// @param args The response-file-expanded arguments.
     /// @param stdout The sink for diagnostics (the process stdout in production).
     /// @returns 0 on success (even with generator warnings); non-zero on a hard host failure.
-    func Run(args[]string, stdout TextWriter) int32 -> RunRequest(args, stdout, nil, out _, out _)
+    func Run(args []string, stdout TextWriter) int32 -> RunRequest(args, stdout, nil, out _, out _)
 
     /// Runs one request using the worker's bounded, content-validated metadata cache.
     /// @param args Response-file arguments for this request.
     /// @param stdout The request's diagnostics sink.
     /// @param metadataCache Immutable reference images owned by the worker.
     /// @returns The request exit code.
-    func Run(args[]string, stdout TextWriter, metadataCache MetadataReferenceCache) int32 ->
+    func Run(args []string, stdout TextWriter, metadataCache MetadataReferenceCache) int32 ->
     RunRequest(args, stdout, metadataCache, out _, out _)
 
     private func RunRequest(
-        args[]string,
+        args []string,
         stdout TextWriter,
         metadataCache MetadataReferenceCache?,
         out contexts IReadOnlyList[WeakReference],
@@ -146,9 +146,10 @@ shared class GsgenProgram {
             }
             if result != nil {
                 EmitDiagnostics(stdout, result)
-                if result.HostDiagnostics.Count > 0 || result.GeneratorDiagnostics.Any(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                ) {
+                if result.HostDiagnostics.Count > 0 ||
+                    result.GeneratorDiagnostics.Any(
+                        (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+                    ) {
                     return 1
                 }
             }
@@ -179,7 +180,7 @@ shared class GsgenProgram {
             granted = Math.Min(granted, requestGrant)
         }
         let workBudget = CompilationWorkBudget(granted, parsed.WorkerMemoryBudgetMiB)
-        var syntaxTrees[]GsSyntaxTree
+        var syntaxTrees []GsSyntaxTree
         {
             using let sourceLoading = CompilationMeasurements.BeginPhase("generator.source_loading")
             syntaxTrees = GeneratorHostRunner.LoadSyntaxTrees(parsed.GsFiles, workBudget)
@@ -270,11 +271,11 @@ shared class GsgenProgram {
         let docs = parsed
             .CsFiles
             .Select(
-            (path string) -> GeneratedCsDocument(
-                Path.GetFileName(path),
-                Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(path))
+                (path string) -> GeneratedCsDocument(
+                    Path.GetFileName(path),
+                    Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(path))
+                )
             )
-        )
             .ToList()
         // No C# stub is needed — the foreign file(s) are bound together against
         // the project's own reference closure, exactly like generator output.

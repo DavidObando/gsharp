@@ -119,20 +119,20 @@ class Unrelated {
         let tasks = Enumerable
             .Range(10, 8)
             .Select(
-            (n int32) -> Task.Run(
-                () -> {
-                    let editedA = Parse("A.gs", aSource.Replace("return x * y", "return x * y + ${n}"))
-                    let fork = baseComp.Fork(treeA, editedA)
-                    let forkDiags = FormatDiagnostics(fork.GetDiagnostics())
-                    let forkPe = EmitBytes(fork)
-                    let fresh = Compilation(editedA, treeB, treeC){IsLibrary = true}
-                    Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
-                    Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), forkDiags)
-                    Assert.Equal(EmitBytes(fresh), forkPe)
-                    return true
-                }
+                (n int32) -> Task.Run(
+                    () -> {
+                        let editedA = Parse("A.gs", aSource.Replace("return x * y", "return x * y + ${n}"))
+                        let fork = baseComp.Fork(treeA, editedA)
+                        let forkDiags = FormatDiagnostics(fork.GetDiagnostics())
+                        let forkPe = EmitBytes(fork)
+                        let fresh = Compilation(editedA, treeB, treeC){IsLibrary = true}
+                        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+                        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), forkDiags)
+                        Assert.Equal(EmitBytes(fresh), forkPe)
+                        return true
+                    }
+                )
             )
-        )
             .ToArray()
         Task.WaitAll(tasks.Cast[Task]().ToArray())
         Assert.All(tasks, (t Task[bool]) -> Assert.True(t.Result))
@@ -406,10 +406,12 @@ class Unrelated {
         // 1. Add private instance helper and call it from existing method.
         let addedValid = Parse(
             "Service.gs",
-            aSource.Replace("return x + 1", "return Double(x) + 1").Replace(
-                "    shared {",
-                "    private func Double(v int32) int32 {\n        return v * 2\n    }\n\n    shared {"
-            )
+            aSource
+                .Replace("return x + 1", "return Double(x) + 1")
+                .Replace(
+                    "    shared {",
+                    "    private func Double(v int32) int32 {\n        return v * 2\n    }\n\n    shared {"
+                )
         )
         let validFork = baseComp.Fork(treeA, addedValid)
         let validDiags = validFork.GetDiagnostics()
@@ -468,10 +470,12 @@ class Unrelated {
         // 4. Add private static helper inside `shared { ... }`.
         let staticAdded = Parse(
             "Service.gs",
-            aSource.Replace("return x + 2", "return StaticHelper(x) + 2").Replace(
-                "        func StaticRun",
-                "        private func StaticHelper(v int32) int32 {\n            return v * 3\n        }\n\n        func StaticRun"
-            )
+            aSource
+                .Replace("return x + 2", "return StaticHelper(x) + 2")
+                .Replace(
+                    "        func StaticRun",
+                    "        private func StaticHelper(v int32) int32 {\n            return v * 3\n        }\n\n        func StaticRun"
+                )
         )
         let staticFork = baseComp.Fork(treeA, staticAdded)
         let staticFresh = Compilation(staticAdded, treeOuter, treeOther){IsLibrary = true}
@@ -630,9 +634,9 @@ class Unrelated {
                 .Text
                 .ToString()
                 .Replace(
-                "public func Calc(x int32) int32 {\n        return x * 2",
-                "public func Calc(x string) int32 {\n        return x.Length"
-            )
+                    "public func Calc(x int32) int32 {\n        return x * 2",
+                    "public func Calc(x string) int32 {\n        return x.Length"
+                )
         )
         let methodFork = baseComp.Fork(provider, editedMethod)
         let methodDiags = methodFork.GetDiagnostics()
@@ -650,9 +654,9 @@ class Unrelated {
                 .Text
                 .ToString()
                 .Replace(
-                "func TopCalc(x int32) int32 {\n    return x + 1",
-                "func TopCalc(x string) int32 {\n    return x.Length"
-            )
+                    "func TopCalc(x int32) int32 {\n    return x + 1",
+                    "func TopCalc(x string) int32 {\n    return x.Length"
+                )
         )
         let topFork = baseComp.Fork(provider, editedTop)
         let topDiags = topFork.GetDiagnostics()
@@ -1026,7 +1030,8 @@ class Config {
 `)
         let baseComp = Compilation(baseTree){IsLibrary = true}
         let basePeBefore = EmitBytes(baseComp)
-        let baseStaticInitBefore = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Config"))
+        let baseStaticInitBefore = Assert
+            .IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Config"))
             .StaticInitializerStatements
 
         let editedTree = Parse("StaticInit.gs", `package P
@@ -1050,7 +1055,8 @@ class Config {
         Assert.NotEqual(basePeBefore, forkPe)
 
         // Base static initializer statements and emitted bytes must remain unchanged.
-        let baseStaticInitAfter = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Config"))
+        let baseStaticInitAfter = Assert
+            .IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Config"))
             .StaticInitializerStatements
         Assert.Equal(baseStaticInitBefore.Length, baseStaticInitAfter.Length)
         Assert.Equal(basePeBefore, EmitBytes(baseComp))
@@ -1229,20 +1235,20 @@ class Service {
             let tasks = Enumerable
                 .Range(0, 12)
                 .Select(
-                (i int32) -> Task.Run(
-                    () -> {
-                        gate.Wait()
-                        let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
-                        Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
-                        Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
-                        Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
-                        let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
-                        Assert.Same(editedTree, fnView.Declaration!!.SyntaxTree)
-                        Assert.Same(editedTree, fnView.Parameters[0].DeclaringSyntax!!.SyntaxTree)
-                        return structView
-                    }
+                    (i int32) -> Task.Run(
+                        () -> {
+                            gate.Wait()
+                            let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
+                            Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
+                            Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                            Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                            let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
+                            Assert.Same(editedTree, fnView.Declaration!!.SyntaxTree)
+                            Assert.Same(editedTree, fnView.Parameters[0].DeclaringSyntax!!.SyntaxTree)
+                            return structView
+                        }
+                    )
                 )
-            )
                 .ToArray()
             gate.Set()
             Task.WaitAll(tasks.Cast[Task]().ToArray())
@@ -1539,9 +1545,9 @@ func Run() int32 {
     func Fork_ConcurrentMethodFirstAndTypeFirstQueries_AlwaysObserveCompleteContainingTypeMembers() {
         let extraMethods = string.Join(
             "\n",
-            Enumerable.Range(0, 24).Select(
-                (n int32) -> "    func M${n}(v int32) int32 {\n        return v + ${n}\n    }"
-            )
+            Enumerable
+                .Range(0, 24)
+                .Select((n int32) -> "    func M${n}(v int32) int32 {\n        return v + ${n}\n    }")
         )
         let baseTree = Parse(
             "Service.gs",
@@ -1573,26 +1579,26 @@ func Run() int32 {
             let tasks = Enumerable
                 .Range(0, 16)
                 .Select(
-                (i int32) -> Task.Run(
-                    () -> {
-                        gate.Wait()
-                        if i % 2 == 0 {
-                            let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
-                            let owner = Assert.IsType[StructSymbol](fnView.ContainingType)
-                            Assert.Same(editedTree, owner.Declaration!!.SyntaxTree)
-                            Assert.Contains(owner.Methods, (m FunctionSymbol) -> m.Name == "Added")
-                            Assert.DoesNotContain(owner.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
-                            return owner
-                        } else {
-                            let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
-                            Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
-                            Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
-                            Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
-                            return structView
+                    (i int32) -> Task.Run(
+                        () -> {
+                            gate.Wait()
+                            if i % 2 == 0 {
+                                let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
+                                let owner = Assert.IsType[StructSymbol](fnView.ContainingType)
+                                Assert.Same(editedTree, owner.Declaration!!.SyntaxTree)
+                                Assert.Contains(owner.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                                Assert.DoesNotContain(owner.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                                return owner
+                            } else {
+                                let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
+                                Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
+                                Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                                Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                                return structView
+                            }
                         }
-                    }
+                    )
                 )
-            )
                 .ToArray()
             gate.Set()
             Task.WaitAll(tasks.Cast[Task]().ToArray())
@@ -1857,16 +1863,16 @@ class Helper {
         let forks = Enumerable
             .Range(0, 4)
             .Select(
-            (i int32) -> {
-                let edited = Parse(
-                    "Helper.gs",
-                    "package P\nclass Helper {\n    func Run() int32 {\n        return ${i + 10}\n    }\n}\n"
-                )
-                let f = baseComp.Fork(helperTree, edited)
-                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, f.IncrementalReuse!!.Kind)
-                return f
-            }
-        )
+                (i int32) -> {
+                    let edited = Parse(
+                        "Helper.gs",
+                        "package P\nclass Helper {\n    func Run() int32 {\n        return ${i + 10}\n    }\n}\n"
+                    )
+                    let f = baseComp.Fork(helperTree, edited)
+                    Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, f.IncrementalReuse!!.Kind)
+                    return f
+                }
+            )
             .ToArray()
 
         for var round = 0; round < 15; round++ {
@@ -2443,14 +2449,13 @@ class Service {
         Assert.Same(serviceTree, baseFnPtrRet.Declaration!!.SyntaxTree)
     }
 
-    private func ReadSynthesizedDelegateNames(peBytes[]uint8)[]string {
-        return ReadAllTypeDefNames(peBytes).Where(
-            (name string) -> name.StartsWith("<>RefFunc", StringComparison.Ordinal)
-        )
+    private func ReadSynthesizedDelegateNames(peBytes []uint8) []string {
+        return ReadAllTypeDefNames(peBytes)
+            .Where((name string) -> name.StartsWith("<>RefFunc", StringComparison.Ordinal))
             .ToArray()
     }
 
-    private func ReadTypeDefGenericArities(peBytes[]uint8) Dictionary[string, int32] {
+    private func ReadTypeDefGenericArities(peBytes []uint8) Dictionary[string, int32] {
         using let stream = MemoryStream(peBytes)
         using let peReader = PEReader(stream)
         let reader = peReader.GetMetadataReader()
@@ -2462,7 +2467,7 @@ class Service {
         return result
     }
 
-    private func ReadAllTypeDefNames(peBytes[]uint8)[]string {
+    private func ReadAllTypeDefNames(peBytes []uint8) []string {
         using let stream = MemoryStream(peBytes)
         using let peReader = PEReader(stream)
         let reader = peReader.GetMetadataReader()
@@ -2476,20 +2481,20 @@ class Service {
 
     private func Parse(name string, text string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(text, name))
 
-    private func FormatDiagnostics(diagnostics ImmutableArray[Diagnostic])[]string -> diagnostics
+    private func FormatDiagnostics(diagnostics ImmutableArray[Diagnostic]) []string -> diagnostics
         .OrderBy((d Diagnostic) -> d.Location.FileName ?? string.Empty, StringComparer.Ordinal)
         .ThenBy((d Diagnostic) -> d.Location.Span.Start)
         .ThenBy((d Diagnostic) -> d.Location.Span.Length)
         .ThenBy((d Diagnostic) -> d.Id, StringComparer.Ordinal)
         .ThenBy((d Diagnostic) -> d.Message, StringComparer.Ordinal)
         .Select(
-        (
-            d Diagnostic
-        ) -> "${d.Location.FileName ?? ""}:${d.Location.Span.Start}:${d.Location.Span.Length}:${d.Severity}:${d.Id}:${d.Message}"
-    )
+            (
+                d Diagnostic
+            ) -> "${d.Location.FileName ?? ""}:${d.Location.Span.Start}:${d.Location.Span.Length}:${d.Severity}:${d.Id}:${d.Message}"
+        )
         .ToArray()
 
-    private func EmitBytes(compilation Compilation)[]uint8 {
+    private func EmitBytes(compilation Compilation) []uint8 {
         using let stream = MemoryStream()
         let result = compilation.Emit(stream)
         Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString())))

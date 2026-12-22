@@ -145,17 +145,15 @@ Console.WriteLine(echo(default))
     }
 
     shared {
-        private func CompileAndRun(source string, contextName string)[]string {
+        private func CompileAndRun(source string, contextName string) []string {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

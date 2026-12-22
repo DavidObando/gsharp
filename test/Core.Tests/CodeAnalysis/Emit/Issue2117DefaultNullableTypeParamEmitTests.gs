@@ -36,10 +36,10 @@ Console.WriteLine(c.Result)
         SourceNullableKindAssertions.Reject(Source, "T", 3)
         let migrated = Source
             .Replace(
-            "func Make[T]() Task[T?] -> Task.FromResult[T?](default(T?))",
-            "func Make[T class?]() Task[T?] -> Task.FromResult[T?](default(T?))\n" +
-                "func MakeValue[T struct]() Task[T?] -> Task.FromResult[T?](default(T?))"
-        )
+                "func Make[T]() Task[T?] -> Task.FromResult[T?](default(T?))",
+                "func Make[T class?]() Task[T?] -> Task.FromResult[T?](default(T?))\n" +
+                    "func MakeValue[T struct]() Task[T?] -> Task.FromResult[T?](default(T?))"
+            )
             .Replace("Make[int32]()", "MakeValue[int32]()")
             .Replace("Console.WriteLine(c.Result)", "Console.WriteLine(c.Result == nil)")
         let stdout = CompileLoadInvokeCaptureStdout(
@@ -108,7 +108,7 @@ open class SB[T struct] {
     }
 
     shared {
-        private func ContainsSequence(haystack[]uint8, needle[]uint8) bool {
+        private func ContainsSequence(haystack []uint8, needle []uint8) bool {
             for var i = 0; i + needle.Length <= haystack.Length; i++ {
                 var match = true
                 for var j = 0; j < needle.Length; j++ {
@@ -124,17 +124,15 @@ open class SB[T struct] {
             return false
         }
 
-        private func EmitAndGetMethodIl(source string, methodName string)[]uint8 {
+        private func EmitAndGetMethodIl(source string, methodName string) []uint8 {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             using let pe = PEReader(peStream)
@@ -161,10 +159,8 @@ open class SB[T struct] {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

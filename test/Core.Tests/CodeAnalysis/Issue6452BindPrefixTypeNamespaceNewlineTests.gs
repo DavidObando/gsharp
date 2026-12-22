@@ -358,11 +358,11 @@ public class C {
                     let receiverErrors = result
                         .Diagnostics
                         .Where(
-                        (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0157" ||
-                            d.Diagnostic.Id == "GS0158" ||
-                            d.Diagnostic.Id == "GS0125" ||
-                            d.Diagnostic.Id == "GS0124"
-                    )
+                            (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0157" ||
+                                d.Diagnostic.Id == "GS0158" ||
+                                d.Diagnostic.Id == "GS0125" ||
+                                d.Diagnostic.Id == "GS0124"
+                        )
                         .ToList()
                     Assert.True(
                         receiverErrors.Count > 0,

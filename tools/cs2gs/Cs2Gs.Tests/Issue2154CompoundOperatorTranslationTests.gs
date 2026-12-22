@@ -74,10 +74,8 @@ namespace Demo
         let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
         Assert.True(
             result!!.Success,
-            "Translated compound-assignment member access must round-trip-parse. Errors:\n" + string.Join(
-                "\n",
-                result!!.Errors
-            ) +
+            "Translated compound-assignment member access must round-trip-parse. Errors:\n" +
+                string.Join("\n", result!!.Errors) +
                 `
 
 Printed:

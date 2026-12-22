@@ -70,7 +70,7 @@ namespace App;
 
 [Values(new object[] { new Type[] { typeof(Local) }, new object[] { "control" } })]
 public class Local {}`
-        var gsImage[]uint8
+        var gsImage []uint8
         {
             using let resolver = ReferenceResolver.WithReferences([]string{contracts.Path})
             {
@@ -106,10 +106,11 @@ public class Local {}`
             let attributeType Type? = assemblies.Contract.GetType("Issue4369.Contracts.ValuesAttribute")
             let target Type? = assemblies.Subject.GetType("App.Local")
             let argument = Assert.Single(
-                Assert.Single(
-                    target!!.GetCustomAttributesData(),
-                    (item CustomAttributeData) -> item.AttributeType == attributeType
-                )
+                Assert
+                    .Single(
+                        target!!.GetCustomAttributesData(),
+                        (item CustomAttributeData) -> item.AttributeType == attributeType
+                    )
                     .ConstructorArguments
             )
             return Describe(argument)
@@ -122,12 +123,12 @@ public class Local {}`
             return argument.ArgumentType.FullName +
                 ":" +
                 (
-                if argument.Value is Type type {
-                    (type.FullName as object)
-                } else {
-                    argument.Value
-                }
-            )?.ToString()
+                    if argument.Value is Type type {
+                        (type.FullName as object)
+                    } else {
+                        argument.Value
+                    }
+                )?.ToString()
         }
     }
 }

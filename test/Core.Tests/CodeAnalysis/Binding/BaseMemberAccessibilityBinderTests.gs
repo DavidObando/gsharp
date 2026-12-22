@@ -326,7 +326,7 @@ class Derived : Holder {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]BaseMemberAccessibilityBinderTests.DiagnosticInfo
+        Diagnostics []BaseMemberAccessibilityBinderTests.DiagnosticInfo
     ) : IEquatable[BaseMemberAccessibilityBinderTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -436,11 +436,10 @@ namespace BaseAccess.Named
                         .Diagnostics
                         .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
                         .Select(
-                        (d GSharp.Core.CodeAnalysis.Diagnostic) -> BaseMemberAccessibilityBinderTests.DiagnosticInfo(
-                            d.Id,
-                            d.Message
+                            (
+                                d GSharp.Core.CodeAnalysis.Diagnostic
+                            ) -> BaseMemberAccessibilityBinderTests.DiagnosticInfo(d.Id, d.Message)
                         )
-                    )
                         .ToArray()
                 )
             } finally {
@@ -455,9 +454,8 @@ namespace BaseAccess.Named
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

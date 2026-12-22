@@ -125,7 +125,7 @@ public static class Ob
             return path
         }
 
-        private func RunGscWith(workingDirectory string, arguments[]string)(Exit int32, Output string, Error string) {
+        private func RunGscWith(workingDirectory string, arguments []string)(Exit int32, Output string, Error string) {
             let originalCwd = Directory.GetCurrentDirectory()
             Directory.SetCurrentDirectory(workingDirectory)
             using let outWriter = StringWriter()

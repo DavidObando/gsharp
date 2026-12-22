@@ -126,13 +126,10 @@ partial class Binder {
         // ADR-0176 (#3897): a lambda / local-function body is emitted as its own
         // method, so the enclosing catch handlers are not in scope for a
         // `rethrow` written inside it.
-        let BindNestedFunctionBodyForLambdas = func (syntax BlockStatementSyntax) BoundStatement {
+        let BindNestedFunctionBodyForLambdas = func(syntax BlockStatementSyntax) BoundStatement {
             return Statements.BindNestedFunctionBody(syntax)
         }
-        let BindLambdaBodyExpressionForLambdas = func (
-            syntax ExpressionSyntax,
-            targetType TypeSymbol?
-        ) BoundExpression {
+        let BindLambdaBodyExpressionForLambdas = func(syntax ExpressionSyntax, targetType TypeSymbol?) BoundExpression {
             return Statements.BindNestedFunctionBody(
                 () -> {
                     if syntax !is BlockExpressionSyntax {
@@ -274,7 +271,7 @@ partial class Binder {
                 arguments ImmutableArray[BoundExpression],
                 ce CallExpressionSyntax,
                 @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out result BoundExpression?,
-                explicitTypeArgs[]?Type,
+                explicitTypeArgs []?Type,
                 typeArgSymbols ImmutableArray[TypeSymbol],
                 argumentNames ImmutableArray[string],
                 allowProtectedInherited bool
@@ -458,7 +455,7 @@ partial class Binder {
                 return Declarations.BindTypeParameterList(syntax)
             }
         )
-        let BindExpressionWithTargetTypeForStatements = func (
+        let BindExpressionWithTargetTypeForStatements = func(
             syntax ExpressionSyntax,
             targetType TypeSymbol
         ) BoundExpression {
@@ -544,10 +541,10 @@ partial class Binder {
             bindRefArgumentExpression: (refArg RefArgumentExpressionSyntax) ->
             Expressions.BindRefArgumentExpression(refArg, parameter: nil)
         )
-        let BindTypeOfExpressionForDeclarations = func (syntax TypeOfExpressionSyntax) BoundExpression {
+        let BindTypeOfExpressionForDeclarations = func(syntax TypeOfExpressionSyntax) BoundExpression {
             return Expressions.BindTypeOfExpression(syntax)
         }
-        let BindExpressionForDeclarations = func (syntax ExpressionSyntax) BoundExpression {
+        let BindExpressionForDeclarations = func(syntax ExpressionSyntax) BoundExpression {
             if syntax is RefArgumentExpressionSyntax refArgument {
                 return Expressions.BindRefArgumentExpression(refArgument, parameter: nil)
             }
@@ -630,11 +627,11 @@ partial class Binder {
                 enclosingBlock SyntaxNode?
             ) -> Statements
                 .BindStatementList(
-                syntax,
-                trailingStatement: trailing,
-                trailingSyntax: trailingSyntax,
-                enclosingBlock: enclosingBlock
-            ),
+                    syntax,
+                    trailingStatement: trailing,
+                    trailingSyntax: trailingSyntax,
+                    enclosingBlock: enclosingBlock
+                ),
             bindLocalVariable: (
                 identifier SyntaxToken,
                 isReadOnly bool,
@@ -855,10 +852,8 @@ partial class Binder {
                                 // Issue #2044: a base class's private property must
                                 // not be exposed as a bare name inside a derived
                                 // type's methods (private is not inherited).
-                                if prop.Accessibility == Accessibility.Private && !object.ReferenceEquals(
-                                    t,
-                                    receiverStruct
-                                ) {
+                                if prop.Accessibility == Accessibility.Private &&
+                                    !object.ReferenceEquals(t, receiverStruct) {
                                     continue
                                 }
                                 if seenMembers.Add(prop.Name) {
@@ -886,7 +881,8 @@ partial class Binder {
                                 if evt.IsFieldLike &&
                                     !evt.HasExplicitInterfaceClause &&
                                     evt.BackingField != nil &&
-                                    !paramNames.Contains(evt.Name) && seenMembers.Add(evt.Name) {
+                                    !paramNames.Contains(evt.Name) &&
+                                    seenMembers.Add(evt.Name) {
                                     $scope.TryDeclareVariable(
                                         ImplicitFieldVariableSymbol(function.ThisParameter!!, t, evt.BackingField!!)
                                     )
@@ -916,13 +912,15 @@ partial class Binder {
                 let isOuterOwner = !object.ReferenceEquals(owner, lexicalOwner)
                 if owner is InterfaceSymbol ownerInterface {
                     for field in ownerInterface.StaticFields.Concat(ownerInterface.ConstFields) {
-                        if paramNames.Contains(field.Name) || !seenMembers.Add(field.Name) ||
+                        if paramNames.Contains(field.Name) ||
+                            !seenMembers.Add(field.Name) ||
                             (
-                            isOuterOwner && !object.ReferenceEquals(
-                                memberLookup.FindLexicalMemberOwner(lexicalOwner!!, field.Name),
-                                ownerInterface
-                            )
-                        ) {
+                                isOuterOwner &&
+                                    !object.ReferenceEquals(
+                                        memberLookup.FindLexicalMemberOwner(lexicalOwner!!, field.Name),
+                                        ownerInterface
+                                    )
+                            ) {
                             continue
                         }
                         $scope.TryDeclareVariable(ImplicitStaticFieldVariableSymbol(ownerInterface, field))
@@ -933,13 +931,15 @@ partial class Binder {
                 }
                 if !ownerStruct.StaticFields.IsDefaultOrEmpty {
                     for fld in ownerStruct.StaticFields {
-                        if paramNames.Contains(fld.Name) || !seenMembers.Add(fld.Name) ||
+                        if paramNames.Contains(fld.Name) ||
+                            !seenMembers.Add(fld.Name) ||
                             (
-                            isOuterOwner && !object.ReferenceEquals(
-                                memberLookup.FindLexicalMemberOwner(lexicalOwner!!, fld.Name),
-                                ownerStruct
-                            )
-                        ) {
+                                isOuterOwner &&
+                                    !object.ReferenceEquals(
+                                        memberLookup.FindLexicalMemberOwner(lexicalOwner!!, fld.Name),
+                                        ownerStruct
+                                    )
+                            ) {
                             continue
                         }
                         $scope.TryDeclareVariable(ImplicitStaticFieldVariableSymbol(ownerStruct, fld))
@@ -950,13 +950,15 @@ partial class Binder {
                 // as the compile-time constant value by the emitter/interpreter.
                 if !ownerStruct.ConstFields.IsDefaultOrEmpty {
                     for fld in ownerStruct.ConstFields {
-                        if paramNames.Contains(fld.Name) || !seenMembers.Add(fld.Name) ||
+                        if paramNames.Contains(fld.Name) ||
+                            !seenMembers.Add(fld.Name) ||
                             (
-                            isOuterOwner && !object.ReferenceEquals(
-                                memberLookup.FindLexicalMemberOwner(lexicalOwner!!, fld.Name),
-                                ownerStruct
-                            )
-                        ) {
+                                isOuterOwner &&
+                                    !object.ReferenceEquals(
+                                        memberLookup.FindLexicalMemberOwner(lexicalOwner!!, fld.Name),
+                                        ownerStruct
+                                    )
+                            ) {
                             continue
                         }
                         $scope.TryDeclareVariable(ImplicitStaticFieldVariableSymbol(ownerStruct, fld))
@@ -964,15 +966,16 @@ partial class Binder {
                 }
                 if !ownerStruct.StaticProperties.IsDefaultOrEmpty {
                     for prop in ownerStruct.StaticProperties {
-                        if prop.HasExplicitInterfaceClause || paramNames.Contains(prop.Name) || !seenMembers.Add(
-                            prop.Name
-                        ) ||
+                        if prop.HasExplicitInterfaceClause ||
+                            paramNames.Contains(prop.Name) ||
+                            !seenMembers.Add(prop.Name) ||
                             (
-                            isOuterOwner && !object.ReferenceEquals(
-                                memberLookup.FindLexicalMemberOwner(lexicalOwner!!, prop.Name),
-                                ownerStruct
-                            )
-                        ) {
+                                isOuterOwner &&
+                                    !object.ReferenceEquals(
+                                        memberLookup.FindLexicalMemberOwner(lexicalOwner!!, prop.Name),
+                                        ownerStruct
+                                    )
+                            ) {
                             continue
                         }
                         $scope.TryDeclareVariable(ImplicitStaticPropertyVariableSymbol(ownerStruct, prop))
@@ -1008,13 +1011,15 @@ partial class Binder {
                         if !evt.IsFieldLike ||
                             evt.HasExplicitInterfaceClause ||
                             evt.BackingField == nil ||
-                            paramNames.Contains(evt.Name) || !seenMembers.Add(evt.Name) ||
+                            paramNames.Contains(evt.Name) ||
+                            !seenMembers.Add(evt.Name) ||
                             (
-                            isOuterOwner && !object.ReferenceEquals(
-                                memberLookup.FindLexicalMemberOwner(lexicalOwner!!, evt.Name),
-                                ownerStruct
-                            )
-                        ) {
+                                isOuterOwner &&
+                                    !object.ReferenceEquals(
+                                        memberLookup.FindLexicalMemberOwner(lexicalOwner!!, evt.Name),
+                                        ownerStruct
+                                    )
+                            ) {
                             continue
                         }
                         $scope.TryDeclareVariable(ImplicitStaticFieldVariableSymbol(ownerStruct, evt.BackingField!!))
@@ -1109,9 +1114,10 @@ partial class Binder {
             let _ = $scope.GetLatestRichAnonymousObjectPlans().TryGetValue(classSymbol, out existing)
         }
         // Rebind methods that require synthesized types and bodies from the current binding.
-        if existing != nil && !classSymbol.Methods.Any(
-            (method FunctionSymbol) -> method.Declaration?.Body is {} body && ContainsSyntheticBodySideEffects(body)
-        ) {
+        if existing != nil &&
+            !classSymbol.Methods.Any(
+                (method FunctionSymbol) -> method.Declaration?.Body is {} body && ContainsSyntheticBodySideEffects(body)
+            ) {
             return BindRichAnonymousObjectFromPlan(syntax, classSymbol, existing)
         }
         let (outerToClassTypeParameters, classToOuterTypeParameters) = BuildRichTypeParameterMaps(classSymbol)
@@ -1434,21 +1440,21 @@ partial class Binder {
             .Select((field FieldSymbol) -> field.Type)
             .Concat(parameters.Select((parameter ParameterSymbol) -> parameter.Type))
             .Concat(
-            classSymbol.Methods.SelectMany(
-                (method FunctionSymbol) -> method
-                    .Parameters
-                    .Select((parameter ParameterSymbol) -> parameter.Type)
-                    .Append(method.Type)
+                classSymbol.Methods.SelectMany(
+                    (method FunctionSymbol) -> method
+                        .Parameters
+                        .Select((parameter ParameterSymbol) -> parameter.Type)
+                        .Append(method.Type)
+                )
             )
-        )
             .Concat(classSymbol.Interfaces.Cast[TypeSymbol]())
         let ownMethodTypeParameters = classSymbol
             .Methods
             .SelectMany(
-            func (method FunctionSymbol) IEnumerable[TypeParameterSymbol] {
-                return method.TypeParameters
-            }
-        )
+                func(method FunctionSymbol) IEnumerable[TypeParameterSymbol] {
+                    return method.TypeParameters
+                }
+            )
             .ToHashSet(ReferenceEqualityComparer.Instance)
         let referencedTypeParameters = SynthesizedClosureReifier
             .CollectOrdered(referencedTypes)
@@ -1584,14 +1590,12 @@ partial class Binder {
             classSymbol.TypeParameters.Length
         let shellTypeParameters = classSymbol.TypeParameters.Take(shellTypeParameterCount).ToImmutableArray()
         if !shellTypeParameters.IsDefaultOrEmpty && classToOuterTypeParameters.Count == shellTypeParameters.Length {
-            let argumentsForConstruction = shellTypeParameters.Select(
-                (parameter TypeParameterSymbol) -> classToOuterTypeParameters[parameter]
-            )
+            let argumentsForConstruction = shellTypeParameters
+                .Select((parameter TypeParameterSymbol) -> classToOuterTypeParameters[parameter])
                 .ToImmutableArray()
             let shellParameters = shellTypeParameters.ToHashSet(ReferenceEqualityComparer.Instance)
-            let appendedParameters = referencedTypeParameters.Where(
-                (parameter TypeParameterSymbol) -> !shellParameters.Contains(parameter)
-            )
+            let appendedParameters = referencedTypeParameters
+                .Where((parameter TypeParameterSymbol) -> !shellParameters.Contains(parameter))
                 .ToImmutableArray()
             if !classSymbol.ReifiedFromTypeParameters.IsDefaultOrEmpty {
                 return StructSymbol.Construct(
@@ -1638,11 +1642,9 @@ partial class Binder {
     ) {
         if function?.Type is StructSymbol inferredReturn &&
             (
-            object.ReferenceEquals(inferredReturn, classSymbol) || object.ReferenceEquals(
-                inferredReturn.Definition,
-                classSymbol
-            )
-        ) &&
+                object.ReferenceEquals(inferredReturn, classSymbol) ||
+                    object.ReferenceEquals(inferredReturn.Definition, classSymbol)
+            ) &&
             function!!.Declaration is {Type: nil, Body: {Statements: {Length: 1}}} declaration &&
             declaration.Body!!.Statements[0] is ReturnStatementSyntax{Expression: var returned} &&
             object.ReferenceEquals(returned, syntax) {
@@ -1684,10 +1686,8 @@ partial class Binder {
             classSymbol.TypeParameters.Length
         for classParameter in classSymbol.TypeParameters.Take(shellParameterCount) {
             var match TypeParameterSymbol? = nil
-            if binderCtx.CurrentTypeParameters == nil || !binderCtx.CurrentTypeParameters!!.TryGetValue(
-                classParameter.Name,
-                out match
-            ) {
+            if binderCtx.CurrentTypeParameters == nil ||
+                !binderCtx.CurrentTypeParameters!!.TryGetValue(classParameter.Name, out match) {
                 match = outer.LastOrDefault((candidate TypeParameterSymbol) -> candidate.Name == classParameter.Name)
             }
             if match == nil {
@@ -1747,12 +1747,12 @@ partial class Binder {
             let captures = node
                 .CapturedVariables
                 .Select(
-                (variable VariableSymbol) -> if $map.TryGetValue(variable, out var replacement) {
-                    replacement
-                } else {
-                    variable
-                }
-            )
+                    (variable VariableSymbol) -> if $map.TryGetValue(variable, out var replacement) {
+                        replacement
+                    } else {
+                        variable
+                    }
+                )
                 .ToImmutableArray()
             return node.WithRewritten(body, captures, closedArg)
         }
@@ -1894,14 +1894,15 @@ partial class Binder {
                         $scope.References,
                         allowSymbolicErasure: true
                     ) is Type importedSource {
-                        let importedCandidates = GetImportedSourceEvents(importedSource).Where(
-                            (candidate EventInfo) -> candidate.Name == slot.Name &&
-                                ImportedEventMetadataSupported(candidate) &&
-                                EventContractsMatch(
-                                contract,
-                                CreateImportedAdapterContractEvent(candidate, sourceMemberType)
+                        let importedCandidates = GetImportedSourceEvents(importedSource)
+                            .Where(
+                                (candidate EventInfo) -> candidate.Name == slot.Name &&
+                                    ImportedEventMetadataSupported(candidate) &&
+                                    EventContractsMatch(
+                                        contract,
+                                        CreateImportedAdapterContractEvent(candidate, sourceMemberType)
+                                    )
                             )
-                        )
                             .ToArray()
                         if importedCandidates.Length == 0 {
                             if !eventRequired {
@@ -1953,11 +1954,12 @@ partial class Binder {
                         }
                         continue
                     }
-                    let candidates = GetUserSourceAdapterEvents(sourceMemberType).Where(
-                        (candidate(Owner TypeSymbol, Event EventSymbol)) -> candidate.Event.Name == slot.Name &&
-                            candidate.Event.Accessibility == Accessibility.Public &&
-                            EventContractsMatch(contract, candidate.Event, candidate.Owner)
-                    )
+                    let candidates = GetUserSourceAdapterEvents(sourceMemberType)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Event EventSymbol)) -> candidate.Event.Name == slot.Name &&
+                                candidate.Event.Accessibility == Accessibility.Public &&
+                                EventContractsMatch(contract, candidate.Event, candidate.Owner)
+                        )
                         .ToImmutableArray()
                     if candidates.Length == 0 {
                         if !eventRequired {
@@ -2026,22 +2028,23 @@ partial class Binder {
                         $scope.References,
                         allowSymbolicErasure: true
                     ) is Type importedSource {
-                        let importedCandidates = GetImportedSourceProperties(importedSource).Where(
-                            (candidate PropertyInfo) -> candidate.Name == slot.Name &&
-                                ImportedPropertyMetadataSupported(candidate) &&
-                                (
-                                !readOnlyHandle ||
+                        let importedCandidates = GetImportedSourceProperties(importedSource)
+                            .Where(
+                                (candidate PropertyInfo) -> candidate.Name == slot.Name &&
+                                    ImportedPropertyMetadataSupported(candidate) &&
                                     (
-                                    !contract.HasSetter &&
-                                        candidate.GetMethod != nil &&
-                                        RefCapabilities.IsReadOnlyMethod(candidate.GetMethod!!)
-                                )
-                            ) &&
-                                PropertyContractsMatch(
-                                contract,
-                                CreateImportedAdapterContractProperty(candidate, sourceMemberType)
+                                        !readOnlyHandle ||
+                                            (
+                                                !contract.HasSetter &&
+                                                    candidate.GetMethod != nil &&
+                                                    RefCapabilities.IsReadOnlyMethod(candidate.GetMethod!!)
+                                            )
+                                    ) &&
+                                    PropertyContractsMatch(
+                                        contract,
+                                        CreateImportedAdapterContractProperty(candidate, sourceMemberType)
+                                    )
                             )
-                        )
                             .ToArray()
                         if importedCandidates.Length == 0 {
                             let importedRequired = slot.GetterSymbol?.IsAbstract == true ||
@@ -2085,13 +2088,14 @@ partial class Binder {
                         }
                         continue
                     }
-                    let candidates = GetUserSourceAdapterProperties(sourceMemberType).Where(
-                        (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
-                            .Property
-                            .Name == slot.Name &&
-                            candidate.Property.Accessibility == Accessibility.Public &&
-                            PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
-                    )
+                    let candidates = GetUserSourceAdapterProperties(sourceMemberType)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
+                                .Property
+                                .Name == slot.Name &&
+                                candidate.Property.Accessibility == Accessibility.Public &&
+                                PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
+                        )
                         .ToImmutableArray()
                     if candidates.Length == 0 {
                         let required = slot.GetterSymbol?.IsAbstract == true || slot.SetterSymbol?.IsAbstract == true
@@ -2144,17 +2148,17 @@ partial class Binder {
                         let importedCandidates = MemberLookup
                             .SafeGetMethodsIncludingSelfAndInterfaces(importedSource, slot.Name)
                             .Where(
-                            (candidate MethodInfo) -> candidate.IsPublic &&
-                                !candidate.IsStatic &&
-                                ImportedMethodMetadataSupported(candidate) &&
-                                !TryDescribeUnsupportedImportedAdapterConstraints(candidate, out _) &&
-                                (!readOnlyHandle || RefCapabilities.IsReadOnlyMethod(candidate)) &&
-                                MethodContractsMatch(
-                                slot,
-                                CreateImportedAdapterContractMethod(candidate, sourceMemberType),
-                                sourceMemberType
+                                (candidate MethodInfo) -> candidate.IsPublic &&
+                                    !candidate.IsStatic &&
+                                    ImportedMethodMetadataSupported(candidate) &&
+                                    !TryDescribeUnsupportedImportedAdapterConstraints(candidate, out _) &&
+                                    (!readOnlyHandle || RefCapabilities.IsReadOnlyMethod(candidate)) &&
+                                    MethodContractsMatch(
+                                        slot,
+                                        CreateImportedAdapterContractMethod(candidate, sourceMemberType),
+                                        sourceMemberType
+                                    )
                             )
-                        )
                             .ToArray()
                         if importedCandidates.Length == 0 {
                             if rawSlot.Declaration?.Body != nil {
@@ -2195,13 +2199,14 @@ partial class Binder {
                         registry.MethodBodies[importedGenerated.Method] = importedGenerated.Body
                         continue
                     }
-                    let candidates = GetUserSourceAdapterMethods(sourceMemberType, slot.Name).Where(
-                        (candidate(Owner TypeSymbol, Method FunctionSymbol)) -> MethodContractsMatch(
-                            slot,
-                            candidate.Method,
-                            candidate.Owner
+                    let candidates = GetUserSourceAdapterMethods(sourceMemberType, slot.Name)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Method FunctionSymbol)) -> MethodContractsMatch(
+                                slot,
+                                candidate.Method,
+                                candidate.Owner
+                            )
                         )
-                    )
                         .ToImmutableArray()
                     if candidates.Length == 0 {
                         if rawSlot.Declaration?.Body != nil {
@@ -2244,25 +2249,27 @@ partial class Binder {
             }
             for var i = 0; i < unmatchedDefaults.Count; i++ {
                 let current = unmatchedDefaults[i]
-                let conflicts = unmatchedDefaults.Where(
-                    (candidate(Owner InterfaceSymbol, Slot FunctionSymbol)) -> UserAdapterSlotsEquivalent(
-                        current.Slot,
-                        candidate.Slot
+                let conflicts = unmatchedDefaults
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot FunctionSymbol)) -> UserAdapterSlotsEquivalent(
+                            current.Slot,
+                            candidate.Slot
+                        )
                     )
-                )
                     .ToArray()
                 if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                     continue
                 }
-                let mostSpecific = conflicts.Where(
-                    (candidate(Owner InterfaceSymbol, Slot FunctionSymbol)) -> conflicts.All(
-                        (other(Owner InterfaceSymbol, Slot FunctionSymbol)) -> object.ReferenceEquals(
-                            candidate.Owner,
-                            other.Owner
-                        ) ||
-                            candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                let mostSpecific = conflicts
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot FunctionSymbol)) -> conflicts.All(
+                            (other(Owner InterfaceSymbol, Slot FunctionSymbol)) -> object.ReferenceEquals(
+                                candidate.Owner,
+                                other.Owner
+                            ) ||
+                                candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                        )
                     )
-                )
                     .ToArray()
                 if mostSpecific.Length != 1 {
                     Diagnostics.ReportStructuralAdaptation(
@@ -2276,25 +2283,27 @@ partial class Binder {
             }
             for var i = 0; i < unmatchedDefaultProperties.Count; i++ {
                 let current = unmatchedDefaultProperties[i]
-                let conflicts = unmatchedDefaultProperties.Where(
-                    (candidate(Owner InterfaceSymbol, Slot PropertySymbol)) -> UserAdapterPropertySlotsEquivalent(
-                        current.Slot,
-                        candidate.Slot
+                let conflicts = unmatchedDefaultProperties
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot PropertySymbol)) -> UserAdapterPropertySlotsEquivalent(
+                            current.Slot,
+                            candidate.Slot
+                        )
                     )
-                )
                     .ToArray()
                 if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                     continue
                 }
-                let mostSpecific = conflicts.Where(
-                    (candidate(Owner InterfaceSymbol, Slot PropertySymbol)) -> conflicts.All(
-                        (other(Owner InterfaceSymbol, Slot PropertySymbol)) -> object.ReferenceEquals(
-                            candidate.Owner,
-                            other.Owner
-                        ) ||
-                            candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                let mostSpecific = conflicts
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot PropertySymbol)) -> conflicts.All(
+                            (other(Owner InterfaceSymbol, Slot PropertySymbol)) -> object.ReferenceEquals(
+                                candidate.Owner,
+                                other.Owner
+                            ) ||
+                                candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                        )
                     )
-                )
                     .ToArray()
                 if mostSpecific.Length != 1 {
                     Diagnostics.ReportStructuralAdaptation(
@@ -2308,23 +2317,29 @@ partial class Binder {
             }
             for var i = 0; i < unmatchedDefaultEvents.Count; i++ {
                 let current = unmatchedDefaultEvents[i]
-                let conflicts = unmatchedDefaultEvents.Where(
-                    (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> current.Slot.Name == candidate.Slot.Name &&
-                        AdapterTypesMatch(current.Slot.Type, candidate.Slot.Type)
-                )
+                let conflicts = unmatchedDefaultEvents
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> current
+                            .Slot
+                            .Name == candidate
+                            .Slot
+                            .Name &&
+                            AdapterTypesMatch(current.Slot.Type, candidate.Slot.Type)
+                    )
                     .ToArray()
                 if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                     continue
                 }
-                let mostSpecific = conflicts.Where(
-                    (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> conflicts.All(
-                        (other(Owner InterfaceSymbol, Slot EventSymbol)) -> object.ReferenceEquals(
-                            candidate.Owner,
-                            other.Owner
-                        ) ||
-                            candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                let mostSpecific = conflicts
+                    .Where(
+                        (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> conflicts.All(
+                            (other(Owner InterfaceSymbol, Slot EventSymbol)) -> object.ReferenceEquals(
+                                candidate.Owner,
+                                other.Owner
+                            ) ||
+                                candidate.Owner.SelfAndAllBaseInterfaces().Contains(other.Owner)
+                        )
                     )
-                )
                     .ToArray()
                 if mostSpecific.Length != 1 {
                     Diagnostics.ReportStructuralAdaptation(
@@ -2340,7 +2355,7 @@ partial class Binder {
                 syntax,
                 target,
                 userTarget.SelfAndAllBaseInterfaces().SelectMany(
-                    func (candidate InterfaceSymbol) IEnumerable[TypeSymbol] {
+                    func(candidate InterfaceSymbol) IEnumerable[TypeSymbol] {
                         return candidate.BaseClrInterfaces
                     }
                 ),
@@ -2380,22 +2395,22 @@ partial class Binder {
             .Fields
             .Select((field FieldSymbol) -> field.Type)
             .Concat(
-            adapter.Methods.SelectMany(
-                (method FunctionSymbol) -> method
-                    .Parameters
-                    .Select((parameter ParameterSymbol) -> parameter.Type)
-                    .Append(method.Type)
+                adapter.Methods.SelectMany(
+                    (method FunctionSymbol) -> method
+                        .Parameters
+                        .Select((parameter ParameterSymbol) -> parameter.Type)
+                        .Append(method.Type)
+                )
             )
-        )
             .Concat(adapter.Interfaces.Cast[TypeSymbol]())
             .Concat(adapter.ImplementedClrInterfaces)
         let adapterMethodTypeParameters = adapter
             .Methods
             .SelectMany(
-            func (method FunctionSymbol) IEnumerable[TypeParameterSymbol] {
-                return method.TypeParameters
-            }
-        )
+                func(method FunctionSymbol) IEnumerable[TypeParameterSymbol] {
+                    return method.TypeParameters
+                }
+            )
             .ToHashSet(ReferenceEqualityComparer.Instance)
         let adapterTypeParameters = SynthesizedClosureReifier
             .CollectOrdered(adapterReferencedTypes)
@@ -2409,10 +2424,10 @@ partial class Binder {
         registry.Types.Add(adapter)
         if !handleMode &&
             (
-            IsReferenceTypeForConstraint(sourceMemberType) ||
-                sourceMemberType is TypeParameterSymbol &&
-                sourceMemberType.HasValueTypeConstraint == false
-        ) {
+                IsReferenceTypeForConstraint(sourceMemberType) ||
+                    sourceMemberType is TypeParameterSymbol &&
+                    sourceMemberType.HasValueTypeConstraint == false
+            ) {
             let saved = LocalVariableSymbol("<>adaptSource${registry.Counter}", isReadOnly: true, source.Type)
             let read = BoundVariableExpression(syntax, saved)
             let throwIfNull = Invariant.Required(
@@ -2537,12 +2552,12 @@ partial class Binder {
                         let candidates = MemberLookup
                             .SafeGetMethodsIncludingSelfAndInterfaces(sourceClr, slot.Name)
                             .Where(
-                            (candidate MethodInfo) -> candidate.IsPublic &&
-                                !candidate.IsStatic &&
-                                ImportedMethodMetadataSupported(candidate) &&
-                                (!readOnlyHandle || RefCapabilities.IsReadOnlyMethod(candidate)) &&
-                                ImportedMethodContractsMatch(slot, slotOwner, candidate, sourceMemberType)
-                        )
+                                (candidate MethodInfo) -> candidate.IsPublic &&
+                                    !candidate.IsStatic &&
+                                    ImportedMethodMetadataSupported(candidate) &&
+                                    (!readOnlyHandle || RefCapabilities.IsReadOnlyMethod(candidate)) &&
+                                    ImportedMethodContractsMatch(slot, slotOwner, candidate, sourceMemberType)
+                            )
                             .ToArray()
                         if candidates.Length == 0 {
                             if !slot.IsAbstract {
@@ -2582,13 +2597,14 @@ partial class Binder {
                         continue
                     }
                     let contract = CreateImportedAdapterContractMethod(slot, slotOwner)
-                    let userCandidates = GetUserSourceAdapterMethods(sourceMemberType, slot.Name).Where(
-                        (candidate(Owner TypeSymbol, Method FunctionSymbol)) -> MethodContractsMatch(
-                            contract,
-                            candidate.Method,
-                            candidate.Owner
+                    let userCandidates = GetUserSourceAdapterMethods(sourceMemberType, slot.Name)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Method FunctionSymbol)) -> MethodContractsMatch(
+                                contract,
+                                candidate.Method,
+                                candidate.Owner
+                            )
                         )
-                    )
                         .ToImmutableArray()
                     if userCandidates.Length == 0 {
                         if !slot.IsAbstract {
@@ -2651,19 +2667,20 @@ partial class Binder {
                         $scope.References,
                         allowSymbolicErasure: true
                     ) is Type sourceClr {
-                        let candidates = GetImportedSourceProperties(sourceClr).Where(
-                            (candidate PropertyInfo) -> candidate.Name == slot.Name &&
-                                ImportedPropertyMetadataSupported(candidate) &&
-                                (
-                                !readOnlyHandle ||
+                        let candidates = GetImportedSourceProperties(sourceClr)
+                            .Where(
+                                (candidate PropertyInfo) -> candidate.Name == slot.Name &&
+                                    ImportedPropertyMetadataSupported(candidate) &&
                                     (
-                                    !slot.CanWrite && candidate.GetMethod != nil && RefCapabilities.IsReadOnlyMethod(
-                                        candidate.GetMethod!!
-                                    )
-                                )
-                            ) &&
-                                ImportedPropertyContractsMatch(slot, slotOwner, candidate, sourceMemberType)
-                        )
+                                        !readOnlyHandle ||
+                                            (
+                                                !slot.CanWrite &&
+                                                    candidate.GetMethod != nil &&
+                                                    RefCapabilities.IsReadOnlyMethod(candidate.GetMethod!!)
+                                            )
+                                    ) &&
+                                    ImportedPropertyContractsMatch(slot, slotOwner, candidate, sourceMemberType)
+                            )
                             .ToArray()
                         if candidates.Length == 0 {
                             if !required {
@@ -2705,13 +2722,14 @@ partial class Binder {
                         continue
                     }
                     let contract = CreateImportedAdapterContractProperty(slot, slotOwner)
-                    let userCandidates = GetUserSourceAdapterProperties(sourceMemberType).Where(
-                        (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
-                            .Property
-                            .Name == slot.Name &&
-                            candidate.Property.Accessibility == Accessibility.Public &&
-                            PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
-                    )
+                    let userCandidates = GetUserSourceAdapterProperties(sourceMemberType)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
+                                .Property
+                                .Name == slot.Name &&
+                                candidate.Property.Accessibility == Accessibility.Public &&
+                                PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
+                        )
                         .ToImmutableArray()
                     if userCandidates.Length == 0 {
                         if !required {
@@ -2776,11 +2794,12 @@ partial class Binder {
                         $scope.References,
                         allowSymbolicErasure: true
                     ) is Type sourceClr {
-                        let candidates = GetImportedSourceEvents(sourceClr).Where(
-                            (candidate EventInfo) -> candidate.Name == slot.Name &&
-                                ImportedEventMetadataSupported(candidate) &&
-                                ImportedEventContractsMatch(slot, slotOwner, candidate, sourceMemberType)
-                        )
+                        let candidates = GetImportedSourceEvents(sourceClr)
+                            .Where(
+                                (candidate EventInfo) -> candidate.Name == slot.Name &&
+                                    ImportedEventMetadataSupported(candidate) &&
+                                    ImportedEventContractsMatch(slot, slotOwner, candidate, sourceMemberType)
+                            )
                             .ToArray()
                         if candidates.Length == 0 {
                             if slot.AddMethod is {IsAbstract: false} && slot.RemoveMethod is {IsAbstract: false} {
@@ -2832,11 +2851,12 @@ partial class Binder {
                         continue
                     }
                     let contract = CreateImportedAdapterContractEvent(slot, slotOwner)
-                    let userCandidates = GetUserSourceAdapterEvents(sourceMemberType).Where(
-                        (candidate(Owner TypeSymbol, Event EventSymbol)) -> candidate.Event.Name == slot.Name &&
-                            candidate.Event.Accessibility == Accessibility.Public &&
-                            EventContractsMatch(contract, candidate.Event, candidate.Owner)
-                    )
+                    let userCandidates = GetUserSourceAdapterEvents(sourceMemberType)
+                        .Where(
+                            (candidate(Owner TypeSymbol, Event EventSymbol)) -> candidate.Event.Name == slot.Name &&
+                                candidate.Event.Accessibility == Accessibility.Public &&
+                                EventContractsMatch(contract, candidate.Event, candidate.Owner)
+                        )
                         .ToImmutableArray()
                     if userCandidates.Length == 0 {
                         if slot.AddMethod is {IsAbstract: false} && slot.RemoveMethod is {IsAbstract: false} {
@@ -2880,20 +2900,25 @@ partial class Binder {
             }
         }
         for current in unmatchedDefaults {
-            let conflicts = unmatchedDefaults.Where(
-                (candidate(Owner Type, Slot MethodInfo)) -> current.Slot.Name == candidate.Slot.Name &&
-                    ImportedMethodContractsMatch(current.Slot, candidate.Slot)
-            )
+            let conflicts = unmatchedDefaults
+                .Where(
+                    (candidate(Owner Type, Slot MethodInfo)) -> current.Slot.Name == candidate.Slot.Name &&
+                        ImportedMethodContractsMatch(current.Slot, candidate.Slot)
+                )
                 .ToArray()
             if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                 continue
             }
-            let mostSpecific = conflicts.Where(
-                (candidate(Owner Type, Slot MethodInfo)) -> conflicts.All(
-                    (other(Owner Type, Slot MethodInfo)) -> ClrTypeUtilities.AreSame(candidate.Owner, other.Owner) ||
-                        other.Owner.IsAssignableFrom(candidate.Owner)
+            let mostSpecific = conflicts
+                .Where(
+                    (candidate(Owner Type, Slot MethodInfo)) -> conflicts.All(
+                        (other(Owner Type, Slot MethodInfo)) -> ClrTypeUtilities.AreSame(
+                            candidate.Owner,
+                            other.Owner
+                        ) ||
+                            other.Owner.IsAssignableFrom(candidate.Owner)
+                    )
                 )
-            )
                 .ToArray()
             if mostSpecific.Length != 1 {
                 Diagnostics.ReportStructuralAdaptation(
@@ -2906,22 +2931,27 @@ partial class Binder {
             }
         }
         for current in unmatchedDefaultProperties {
-            let conflicts = unmatchedDefaultProperties.Where(
-                (candidate(Owner Type, Slot PropertyInfo)) -> ImportedPropertySlotsEquivalent(
-                    current.Slot,
-                    candidate.Slot
+            let conflicts = unmatchedDefaultProperties
+                .Where(
+                    (candidate(Owner Type, Slot PropertyInfo)) -> ImportedPropertySlotsEquivalent(
+                        current.Slot,
+                        candidate.Slot
+                    )
                 )
-            )
                 .ToArray()
             if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                 continue
             }
-            let mostSpecific = conflicts.Where(
-                (candidate(Owner Type, Slot PropertyInfo)) -> conflicts.All(
-                    (other(Owner Type, Slot PropertyInfo)) -> ClrTypeUtilities.AreSame(candidate.Owner, other.Owner) ||
-                        other.Owner.IsAssignableFrom(candidate.Owner)
+            let mostSpecific = conflicts
+                .Where(
+                    (candidate(Owner Type, Slot PropertyInfo)) -> conflicts.All(
+                        (other(Owner Type, Slot PropertyInfo)) -> ClrTypeUtilities.AreSame(
+                            candidate.Owner,
+                            other.Owner
+                        ) ||
+                            other.Owner.IsAssignableFrom(candidate.Owner)
+                    )
                 )
-            )
                 .ToArray()
             if mostSpecific.Length != 1 {
                 Diagnostics.ReportStructuralAdaptation(
@@ -2934,19 +2964,24 @@ partial class Binder {
             }
         }
         for current in unmatchedDefaultEvents {
-            let conflicts = unmatchedDefaultEvents.Where(
-                (candidate(Owner Type, Slot EventInfo)) -> ImportedEventSlotsEquivalent(current.Slot, candidate.Slot)
-            )
+            let conflicts = unmatchedDefaultEvents
+                .Where(
+                    (candidate(Owner Type, Slot EventInfo)) -> ImportedEventSlotsEquivalent(
+                        current.Slot,
+                        candidate.Slot
+                    )
+                )
                 .ToArray()
             if conflicts.Length < 2 || !object.ReferenceEquals(conflicts[0].Slot, current.Slot) {
                 continue
             }
-            let mostSpecific = conflicts.Where(
-                (candidate(Owner Type, Slot EventInfo)) -> conflicts.All(
-                    (other(Owner Type, Slot EventInfo)) -> ClrTypeUtilities.AreSame(candidate.Owner, other.Owner) ||
-                        other.Owner.IsAssignableFrom(candidate.Owner)
+            let mostSpecific = conflicts
+                .Where(
+                    (candidate(Owner Type, Slot EventInfo)) -> conflicts.All(
+                        (other(Owner Type, Slot EventInfo)) -> ClrTypeUtilities.AreSame(candidate.Owner, other.Owner) ||
+                            other.Owner.IsAssignableFrom(candidate.Owner)
+                    )
                 )
-            )
                 .ToArray()
             if mostSpecific.Length != 1 {
                 Diagnostics.ReportStructuralAdaptation(
@@ -2997,7 +3032,8 @@ partial class Binder {
             nil,
             receiver,
             sourceMethod,
-            parameters.Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
+            parameters
+                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                 .ToImmutableArray(),
             contract.Type
         ){MethodTypeArguments = method.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()}
@@ -3039,13 +3075,14 @@ partial class Binder {
                 slotOwner
             )
         }
-        let parameters = slotParameters.Select(
-            (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
-                parameter,
-                GetImportedAdapterMethodType(slotOwner, slot, index, typeParameters),
-                "arg${parameter.Position}"
+        let parameters = slotParameters
+            .Select(
+                (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
+                    parameter,
+                    GetImportedAdapterMethodType(slotOwner, slot, index, typeParameters),
+                    "arg${parameter.Position}"
+                )
             )
-        )
             .ToImmutableArray()
         let returnType = GetImportedAdapterMethodType(slotOwner, slot, parameterIndex: nil, typeParameters)
         let method = FunctionSymbol(
@@ -3066,9 +3103,8 @@ partial class Binder {
         }
         method.TypeParameters = typeParameters
         let receiver = AdapterSourceReceiver(adapter, method, sourceField, sourceMemberType, handleMode)
-        let arguments = parameters.Select(
-            (parameter ParameterSymbol) -> cast[BoundExpression](BoundVariableExpression(nil, parameter))
-        )
+        let arguments = parameters
+            .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
             .ToImmutableArray()
         let callableSourceMethod = if sourceMethod.IsGenericMethodDefinition {
             sourceMethod.MakeGenericMethod(sourceMethod.GetGenericArguments())
@@ -3091,13 +3127,13 @@ partial class Binder {
         let typeParameters = method
             .GetGenericArguments()
             .Select(
-            (parameter Type, index int32) -> TypeParameterSymbol(
-                parameter.Name,
-                index,
-                TypeParameterConstraint.Any,
-                TypeParameterVariance.None
-            ){IsMethodTypeParameter = true}
-        )
+                (parameter Type, index int32) -> TypeParameterSymbol(
+                    parameter.Name,
+                    index,
+                    TypeParameterConstraint.Any,
+                    TypeParameterVariance.None
+                ){IsMethodTypeParameter = true}
+            )
             .ToImmutableArray()
         if !typeParameters.IsDefaultOrEmpty {
             ApplyImportedGenericConstraints(
@@ -3115,12 +3151,12 @@ partial class Binder {
         let parameters = method
             .GetParameters()
             .Select(
-            (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
-                parameter,
-                GetImportedAdapterMethodType(owner, method, index, typeParameters),
-                "arg${parameter.Position}"
+                (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
+                    parameter,
+                    GetImportedAdapterMethodType(owner, method, index, typeParameters),
+                    "arg${parameter.Position}"
+                )
             )
-        )
             .ToImmutableArray()
         let contract = FunctionSymbol(
             method.Name,
@@ -3140,12 +3176,12 @@ partial class Binder {
         let indexParameters = property
             .GetIndexParameters()
             .Select(
-            (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
-                parameter,
-                MemberLookup.GetIndexerParameterTypeSymbol(owner, property, index),
-                "arg${parameter.Position}"
+                (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
+                    parameter,
+                    MemberLookup.GetIndexerParameterTypeSymbol(owner, property, index),
+                    "arg${parameter.Position}"
+                )
             )
-        )
             .ToImmutableArray()
         var propertyType = MemberLookup.GetClrPropertyTypeSymbol(owner, property)
         if propertyType is ByRefTypeSymbol byRef {
@@ -3261,9 +3297,8 @@ partial class Binder {
                             "a matched getter contract has a source getter",
                             expression: "sourceProperty.GetterSymbol"
                         ),
-                        indexParameters.Select(
-                            (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                        )
+                        indexParameters
+                            .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                             .ToImmutableArray(),
                         contract.Type
                     )
@@ -3454,11 +3489,8 @@ partial class Binder {
         }
         if sourceMemberType is StructSymbol sourceStruct {
             let results = ImmutableArray.CreateBuilder[(Owner TypeSymbol, Method FunctionSymbol)]()
-            let effectiveMethods = TypeMemberModel.GetMethods(
-                sourceStruct,
-                name,
-                MemberQuery.Instance(MemberKinds.Method)
-            )
+            let effectiveMethods = TypeMemberModel
+                .GetMethods(sourceStruct, name, MemberQuery.Instance(MemberKinds.Method))
                 .ToHashSet()
             for ancestor in sourceStruct.GetHierarchy() {
                 for method in ancestor.GetDeclaredInstanceMethods() {
@@ -3486,9 +3518,9 @@ partial class Binder {
             return object.ReferenceEquals(method, inheritedMethod)
         }
         // Equal contracts on unrelated constructed owners retain independent dispatch slots (ADR-0189).
-        return owner.SelfAndAllBaseInterfaces().Any(
-            (ancestor InterfaceSymbol) -> object.ReferenceEquals(ancestor, inheritedOwner)
-        ) &&
+        return owner
+            .SelfAndAllBaseInterfaces()
+            .Any((ancestor InterfaceSymbol) -> object.ReferenceEquals(ancestor, inheritedOwner)) &&
             BoundScope.FunctionSignaturesEqual(method, inheritedMethod) &&
             MethodContractsMatch(GetUserAdapterMethodContract(owner, method), inheritedMethod, inheritedOwner) &&
             MethodContractsMatch(GetUserAdapterMethodContract(inheritedOwner, inheritedMethod), method, owner)
@@ -3524,9 +3556,9 @@ partial class Binder {
         for var i = 0; i < target.Parameters.Length; i++ {
             if !target.Parameters[i].HasSameRefContract(source.Parameters[i]) ||
                 !AdapterTypesMatch(
-                target.Parameters[i].Type,
-                SubstituteType(source.Parameters[i].Type, substitutions, $scope.References!!.MapClrTypeToReferences)
-            ) {
+                    target.Parameters[i].Type,
+                    SubstituteType(source.Parameters[i].Type, substitutions, $scope.References!!.MapClrTypeToReferences)
+                ) {
                 return false
             }
         }
@@ -3612,11 +3644,9 @@ partial class Binder {
         source MethodInfo,
         sourceOwner TypeSymbol
     ) bool {
-        if target.IsGenericMethodDefinition != source.IsGenericMethodDefinition || target.GetGenericArguments()
-            .Length != source
-            .GetGenericArguments().Length || RefCapabilities.GetReturnRefKind(
-            target
-        ) != RefCapabilities.GetReturnRefKind(source) ||
+        if target.IsGenericMethodDefinition != source.IsGenericMethodDefinition ||
+            target.GetGenericArguments().Length != source.GetGenericArguments().Length ||
+            RefCapabilities.GetReturnRefKind(target) != RefCapabilities.GetReturnRefKind(source) ||
             HasAdapterMethodUnscopedRef(target) != HasAdapterMethodUnscopedRef(source) ||
             !AdapterParameterMetadataSupported(target.ReturnParameter) ||
             !AdapterParameterMetadataSupported(source.ReturnParameter) ||
@@ -3628,18 +3658,6 @@ partial class Binder {
         let methodTypeParameters = target
             .GetGenericArguments()
             .Select(
-            (parameter Type, index int32) -> TypeParameterSymbol(
-                parameter.Name,
-                index,
-                TypeParameterConstraint.Any,
-                TypeParameterVariance.None
-            ){IsMethodTypeParameter = true}
-        )
-            .ToImmutableArray()
-        if !methodTypeParameters.IsDefaultOrEmpty {
-            let sourceTypeParameters = source
-                .GetGenericArguments()
-                .Select(
                 (parameter Type, index int32) -> TypeParameterSymbol(
                     parameter.Name,
                     index,
@@ -3647,6 +3665,18 @@ partial class Binder {
                     TypeParameterVariance.None
                 ){IsMethodTypeParameter = true}
             )
+            .ToImmutableArray()
+        if !methodTypeParameters.IsDefaultOrEmpty {
+            let sourceTypeParameters = source
+                .GetGenericArguments()
+                .Select(
+                    (parameter Type, index int32) -> TypeParameterSymbol(
+                        parameter.Name,
+                        index,
+                        TypeParameterConstraint.Any,
+                        TypeParameterVariance.None
+                    ){IsMethodTypeParameter = true}
+                )
                 .ToImmutableArray()
             ApplyImportedGenericConstraints(
                 target.GetGenericArguments(),
@@ -3756,8 +3786,8 @@ partial class Binder {
                     imported
                         .TypeArguments
                         .Select(
-                        (argument TypeSymbol) -> RemapImportedMethodTypeParameters(argument, methodTypeParameters)
-                    )
+                            (argument TypeSymbol) -> RemapImportedMethodTypeParameters(argument, methodTypeParameters)
+                        )
                         .ToImmutableArray()
                 )
             }
@@ -3772,9 +3802,8 @@ partial class Binder {
                         RemapImportedMethodTypeParameters(platformUnderlying, methodTypeParameters)
                     )
                 }
-                if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
-                    out var annotatedFlags
-                ) {
+                if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                    type.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
                     return NullabilityAnnotatedTypeSymbol(
                         RemapImportedMethodTypeParameters(annotatedBase, methodTypeParameters),
                         annotatedFlags
@@ -3856,9 +3885,8 @@ partial class Binder {
             )
             return false
         }
-        if NativeProtocolSafety.ContainsSavedProtocol(sourceMemberType) || NativeProtocolSafety.ContainsSavedProtocol(
-            source.Type
-        ) {
+        if NativeProtocolSafety.ContainsSavedProtocol(sourceMemberType) ||
+            NativeProtocolSafety.ContainsSavedProtocol(source.Type) {
             Diagnostics.ReportNativeProtocol(
                 syntax.Location,
                 "native protocol values cannot escape through nominal adapt bridges"
@@ -3883,7 +3911,8 @@ partial class Binder {
             )
             return false
         }
-        if sourceMemberType == TypeSymbol.Void || TypeSymbol.ContainsNeverType(sourceMemberType) ||
+        if sourceMemberType == TypeSymbol.Void ||
+            TypeSymbol.ContainsNeverType(sourceMemberType) ||
             sourceMemberType is StructSymbol{IsSharedClass: true} ||
             MemberLookupHandleQueries.IsImportedStaticClass(sourceMemberType) {
             Diagnostics.ReportStructuralAdaptation(
@@ -4112,11 +4141,12 @@ partial class Binder {
             if syntax.IsManagedFunctionPointer {
                 if !binderCtx.InUnsafeContext {
                     Diagnostics.ReportUnmanagedPointerOutsideUnsafe(
-                        Invariant.Required(
-                            syntax.ManagedFunctionPointerStarToken,
-                            "the parser sets the star token whenever IsManagedFunctionPointer (ManagedFunctionPointerFuncKeyword) is set",
-                            expression: "syntax.ManagedFunctionPointerStarToken"
-                        )
+                        Invariant
+                            .Required(
+                                syntax.ManagedFunctionPointerStarToken,
+                                "the parser sets the star token whenever IsManagedFunctionPointer (ManagedFunctionPointerFuncKeyword) is set",
+                                expression: "syntax.ManagedFunctionPointerStarToken"
+                            )
                             .Location
                     )
                     return nil
@@ -4236,11 +4266,12 @@ partial class Binder {
             if syntax.IsAsyncFunction {
                 if IsTaskShapedReturn(ret) {
                     Diagnostics.ReportAsyncFunctionTypeClauseHasExplicitTaskReturn(
-                        Invariant.Required(
-                            fnReturnTypeClauseSyntax,
-                            "ret is task-shaped only when it was bound from an explicit return-type clause above",
-                            expression: "fnReturnTypeClauseSyntax"
-                        )
+                        Invariant
+                            .Required(
+                                fnReturnTypeClauseSyntax,
+                                "ret is task-shaped only when it was bound from an explicit return-type clause above",
+                                expression: "fnReturnTypeClauseSyntax"
+                            )
                             .Location,
                         ret.Name
                     )
@@ -4267,9 +4298,8 @@ partial class Binder {
             // to a compiler-synthesized delegate (cached per shape, emitted
             // through the ADR-0059 named-delegate path) instead of a
             // FunctionTypeSymbol.
-            if !syntax.FunctionParameterRefKindTokens.IsDefaultOrEmpty && syntax.FunctionParameterRefKindTokens.Any(
-                (token SyntaxToken?) -> token != nil
-            ) {
+            if !syntax.FunctionParameterRefKindTokens.IsDefaultOrEmpty &&
+                syntax.FunctionParameterRefKindTokens.Any((token SyntaxToken?) -> token != nil) {
                 let boundParamTypes = paramTypes.MoveToImmutable()
                 let refParameters = ImmutableArray.CreateBuilder[ParameterSymbol](boundParamTypes.Length)
                 for var i = 0; i < boundParamTypes.Length; i++ {
@@ -4288,11 +4318,13 @@ partial class Binder {
                     }
                     refParameters.Add(ParameterSymbol("arg$i", boundParamTypes[i], refKind: refKind))
                 }
-                return $scope.GetSynthesizedRefDelegateCache().GetOrCreate(
-                    refParameters.MoveToImmutable(),
-                    ret ?? TypeSymbol.Void,
-                    $scope.GetCurrentDeclaringPackageName()
-                )
+                return $scope
+                    .GetSynthesizedRefDelegateCache()
+                    .GetOrCreate(
+                        refParameters.MoveToImmutable(),
+                        ret ?? TypeSymbol.Void,
+                        $scope.GetCurrentDeclaringPackageName()
+                    )
             }
             let variadicFlags = if anyVariadic {
                 variadicFlagsBuilder.MoveToImmutable()
@@ -4351,11 +4383,12 @@ partial class Binder {
                 TupleElementNameValidation.Validate(
                     Diagnostics,
                     names,
-                    (i int32) -> Invariant.Required(
-                        tupleElements[i].TupleElementNameToken,
-                        "validation only visits named elements",
-                        expression: "tupleElements[i].TupleElementNameToken"
-                    )
+                    (i int32) -> Invariant
+                        .Required(
+                            tupleElements[i].TupleElementNameToken,
+                            "validation only visits named elements",
+                            expression: "tupleElements[i].TupleElementNameToken"
+                        )
                         .Location
                 )
             }
@@ -4614,22 +4647,25 @@ partial class Binder {
                 // it may not be dereferenced/indexed/advanced (the binder
                 // rejects those — GS0403) but it round-trips through
                 // `nint`/`IntPtr` and casts to/from typed pointers `*T`.
-                let location = Invariant.Required(
-                    syntax.PointerPointeeType,
-                    "IsPointer implies the parser set PointerPointeeType",
-                    expression: "syntax.PointerPointeeType"
-                )
+                let location = Invariant
+                    .Required(
+                        syntax.PointerPointeeType,
+                        "IsPointer implies the parser set PointerPointeeType",
+                        expression: "syntax.PointerPointeeType"
+                    )
                     .Location
                 if $scope.IsDeferringUserGenericConstraintChecks() {
-                    $scope.GetPendingUserGenericConstraintChecks().Add(
-                        PendingUserGenericConstraintCheck(
-                            Diagnostics,
-                            ImmutableArray[TypeParameterSymbol].Empty,
-                            ImmutableArray.Create[TypeSymbol](pointeeType),
-                            location,
-                            () -> ReportIllegalUnmanagedPointee(pointeeType, location)
+                    $scope
+                        .GetPendingUserGenericConstraintChecks()
+                        .Add(
+                            PendingUserGenericConstraintCheck(
+                                Diagnostics,
+                                ImmutableArray[TypeParameterSymbol].Empty,
+                                ImmutableArray.Create[TypeSymbol](pointeeType),
+                                location,
+                                () -> ReportIllegalUnmanagedPointee(pointeeType, location)
+                            )
                         )
-                    )
                 } else {
                     ReportIllegalUnmanagedPointee(pointeeType, location)
                 }
@@ -4657,21 +4693,24 @@ partial class Binder {
             expression: "syntax.Identifier"
         )
         let topLevelTypeArgumentCount = if syntax.HasTypeArguments {
-            Invariant.Required(
-                syntax.TypeArguments,
-                "HasTypeArguments implies the parser set TypeArguments",
-                expression: "syntax.TypeArguments"
-            )
+            Invariant
+                .Required(
+                    syntax.TypeArguments,
+                    "HasTypeArguments implies the parser set TypeArguments",
+                    expression: "syntax.TypeArguments"
+                )
                 .Count
         } else {
             0
         }
-        if !syntax.HasQualifier && syntax.HasTypeArguments && $scope.TryLookupImportedGenericClass(
-            identifierToken.ValueText,
-            topLevelTypeArgumentCount,
-            out var clrOpenType,
-            out var genericAmbiguity
-        ) &&
+        if !syntax.HasQualifier &&
+            syntax.HasTypeArguments &&
+            $scope.TryLookupImportedGenericClass(
+                identifierToken.ValueText,
+                topLevelTypeArgumentCount,
+                out var clrOpenType,
+                out var genericAmbiguity
+            ) &&
             ImportedGenericTypeHasPrecedence(identifierToken.ValueText, topLevelTypeArgumentCount, clrOpenType) {
             if genericAmbiguity != nil {
                 Diagnostics.ReportAmbiguousImportedTypeReference(
@@ -4728,11 +4767,10 @@ partial class Binder {
             }
             try {
                 let closed = clrOpenType.MakeGenericType(clrArgs)
-                if hasSymbolicArg || clrOpenType.FullName?.StartsWith(
-                    "System.Tuple`",
-                    StringComparison.Ordinal
-                ) == true ||
-                    NativeSliceTypes.IsDefinition(closed, out _) || ManagedReferenceTypes.IsDefinition(closed, out _) {
+                if hasSymbolicArg ||
+                    clrOpenType.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
+                    NativeSliceTypes.IsDefinition(closed, out _) ||
+                    ManagedReferenceTypes.IsDefinition(closed, out _) {
                     // #313 / #671: keep the symbolic type arguments alongside
                     // the type-erased closed CLR shape so call-site inference,
                     // return-type substitution, and user-type emit can recover
@@ -4794,11 +4832,12 @@ partial class Binder {
             // list, prefer the matching generic definition; without one, prefer
             // the arity-0 type.
             let requestedArity = if syntax.HasTypeArguments {
-                Invariant.Required(
-                    syntax.TypeArguments,
-                    "HasTypeArguments implies the parser set TypeArguments",
-                    expression: "syntax.TypeArguments"
-                )
+                Invariant
+                    .Required(
+                        syntax.TypeArguments,
+                        "HasTypeArguments implies the parser set TypeArguments",
+                        expression: "syntax.TypeArguments"
+                    )
                     .Count
             } else {
                 0
@@ -5036,7 +5075,8 @@ partial class Binder {
     }
 
     private func ReportIllegalUnmanagedPointee(pointeeType TypeSymbol, location TextLocation) bool {
-        if pointeeType == TypeSymbol.Void || TypeSymbol.IsLegalPointeeType(pointeeType) ||
+        if pointeeType == TypeSymbol.Void ||
+            TypeSymbol.IsLegalPointeeType(pointeeType) ||
             pointeeType is PointerTypeSymbol ||
             BlittableDetector.IsBlittableValueStructPointee(pointeeType) ||
             (pointeeType is TypeParameterSymbol && pointeeType.HasUnmanagedConstraint == true) {
@@ -5056,12 +5096,10 @@ partial class Binder {
         try {
             if syntax.ReadOnlySpanModifier != nil &&
                 (
-                syntax.HasQualifier || syntax.Identifier is not{} spanIdentifier || !binderCtx.CanUseSpanAlias(
-                    $scope,
-                    spanIdentifier,
-                    function
-                )
-            ) {
+                    syntax.HasQualifier ||
+                        syntax.Identifier is not{} spanIdentifier ||
+                        !binderCtx.CanUseSpanAlias($scope, spanIdentifier, function)
+                ) {
                 Diagnostics.ReportNativeSpanType(
                     syntax.ReadOnlySpanModifier!!.Location,
                     "readonly requires the unshadowed native span alias; use System.ReadOnlySpan[T] explicitly when span is shadowed"
@@ -5213,12 +5251,8 @@ partial class Binder {
         }
         if !$scope.IsExplicitTypeAliasName(name) {
             for arity in $scope.GetImportedGenericClassArities(name) {
-                if arity != excludedArity && $scope.TryLookupImportedGenericClass(
-                    name,
-                    arity,
-                    out var importedOpen,
-                    out _
-                ) &&
+                if arity != excludedArity &&
+                    $scope.TryLookupImportedGenericClass(name, arity, out var importedOpen, out _) &&
                     ImportedGenericTypeHasPrecedence(name, arity, importedOpen) {
                     return arity
                 }
@@ -5239,14 +5273,14 @@ partial class Binder {
         @NotNullWhen(true) out declaringContainer Type?
     ) bool -> $scope
         .TryResolveNestedClrType(
-        containingType,
-        nestedName,
-        out nestedType,
-        out declaringContainer,
-        CanAccessProtectedClrNestedType
-    )
+            containingType,
+            nestedName,
+            out nestedType,
+            out declaringContainer,
+            CanAccessProtectedClrNestedType
+        )
 
-    private func GetOuterPrefixGenericArities(segmentTexts[]string, outerLen int32) ImmutableArray[int32] {
+    private func GetOuterPrefixGenericArities(segmentTexts []string, outerLen int32) ImmutableArray[int32] {
         if outerLen == 1 {
             return $scope.GetImportedGenericClassArities(segmentTexts[0])
         }
@@ -5272,7 +5306,7 @@ partial class Binder {
     }
 
     private func TryFindQualifiedClrTypeClauseExpectedArity(
-        segmentTexts[]string,
+        segmentTexts []string,
         outerLen int32,
         excludedArity int32,
         out expectedArity int32
@@ -5312,11 +5346,11 @@ partial class Binder {
         for arity in $scope.GetNestedClrGenericArities(parent, lastName) {
             if arity != excludedArity &&
                 TryResolveNestedClrTypeInBinder(
-                parent,
-                lastName + "`" + arity.ToString(),
-                out var candidate,
-                out var candidateDeclaring
-            ) {
+                    parent,
+                    lastName + "`" + arity.ToString(),
+                    out var candidate,
+                    out var candidateDeclaring
+                ) {
                 let enclosingArity = if candidateDeclaring.IsGenericType {
                     candidateDeclaring.GetGenericArguments().Length
                 } else {
@@ -5353,11 +5387,11 @@ partial class Binder {
         for arity in $scope.GetNestedClrGenericArities(importedBase, nestedName) {
             if arity != excludedArity &&
                 TryResolveNestedClrTypeInBinder(
-                importedBase,
-                nestedName + "`" + arity.ToString(),
-                out var candidate,
-                out var declaring
-            ) {
+                    importedBase,
+                    nestedName + "`" + arity.ToString(),
+                    out var candidate,
+                    out var declaring
+                ) {
                 let enclosingArity = if declaring.IsGenericType {
                     declaring.GetGenericArguments().Length
                 } else {
@@ -5386,7 +5420,7 @@ partial class Binder {
 
     private func TryResolveUserNestedTypeChain(
         syntax TypeClauseSyntax,
-        segmentTexts[]string,
+        segmentTexts []string,
         out failureHandled bool
     ) TypeSymbol? {
         failureHandled = false
@@ -5395,7 +5429,7 @@ partial class Binder {
         }
         // SegmentHasTypeArguments(i) true implies GetSegmentTypeArguments(i)
         // is non-null (both read the same underlying per-segment slot).
-        let SegmentTypeArguments = func (index int32) GSharp
+        let SegmentTypeArguments = func(index int32) GSharp
             .Core
             .CodeAnalysis
             .Syntax
@@ -5442,15 +5476,13 @@ partial class Binder {
                 if $scope.TryLookupQualifiedSourceType(candidateQualifiedName, headArity, out var exactHead) &&
                     !binderCtx.HasUnclosedEnclosingTypeParameters(exactHead, function) {
                     headDef = exactHead
-                } else if headHasArgs && !$scope.TryResolveType(
-                    candidateQualifiedName + "`" + headArity.ToString(),
-                    out _
-                ) &&
+                } else if headHasArgs &&
+                    !$scope.TryResolveType(candidateQualifiedName + "`" + headArity.ToString(), out _) &&
                     $scope.TryLookupQualifiedSourceType(
-                    candidateQualifiedName,
-                    preferredArity: -1,
-                    out var fallbackHead
-                ) &&
+                        candidateQualifiedName,
+                        preferredArity: -1,
+                        out var fallbackHead
+                    ) &&
                     !binderCtx.HasUnclosedEnclosingTypeParameters(fallbackHead, function) {
                     headDef = fallbackHead
                 }
@@ -5487,10 +5519,10 @@ partial class Binder {
                     if !blockedByHiding &&
                         previousDefinition is StructSymbol prevStruct &&
                         MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                        TypeMemberModel.GetNearestImportedBase(prevStruct),
-                        $scope.References,
-                        allowSymbolicErasure: true
-                    ) is {} importedBaseClr {
+                            TypeMemberModel.GetNearestImportedBase(prevStruct),
+                            $scope.References,
+                            allowSymbolicErasure: true
+                        ) is {} importedBaseClr {
                         let metaName = if requestedArity > 0 {
                             segmentTexts[i] + "`" + requestedArity.ToString()
                         } else {
@@ -5508,22 +5540,23 @@ partial class Binder {
                         out nested,
                         out resolvedOwner
                     ) {
-                        if !blockedByHiding && syntax.SegmentHasTypeArguments(i) &&
+                        if !blockedByHiding &&
+                            syntax.SegmentHasTypeArguments(i) &&
                             previousDefinition is StructSymbol fallbackPrevStruct &&
                             MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                            TypeMemberModel.GetNearestImportedBase(fallbackPrevStruct),
-                            $scope.References,
-                            allowSymbolicErasure: true
-                        ) is {} fallbackClrBase &&
+                                TypeMemberModel.GetNearestImportedBase(fallbackPrevStruct),
+                                $scope.References,
+                                allowSymbolicErasure: true
+                            ) is {} fallbackClrBase &&
                             (
-                            TryFindInheritedImportedClrNestedGenericArity(
-                                fallbackPrevStruct,
-                                segmentTexts[i],
-                                requestedArity,
-                                out _
-                            ) ||
-                                TryResolveNestedClrTypeInBinder(fallbackClrBase, segmentTexts[i], out _, out _)
-                        ) {
+                                TryFindInheritedImportedClrNestedGenericArity(
+                                    fallbackPrevStruct,
+                                    segmentTexts[i],
+                                    requestedArity,
+                                    out _
+                                ) ||
+                                    TryResolveNestedClrTypeInBinder(fallbackClrBase, segmentTexts[i], out _, out _)
+                            ) {
                             candidateImportedTailIndex = i
                             break
                         }
@@ -5547,7 +5580,7 @@ partial class Binder {
         if headIndex < 0 {
             return nil
         }
-        let ResolvedDefinition = func (index int32) TypeSymbol {
+        let ResolvedDefinition = func(index int32) TypeSymbol {
             return Invariant.Required(
                 definitions[index],
                 "the segment-resolution loop above populates definitions[headIndex..end]",
@@ -5606,11 +5639,11 @@ partial class Binder {
                     GetOpenGenericTypeArity(segmentDef) != segmentArgs.Count &&
                     ResolvedDefinition(i - 1) is StructSymbol prevStruct &&
                     TryFindInheritedImportedClrNestedGenericArity(
-                    prevStruct,
-                    segmentTexts[i],
-                    segmentArgs.Count,
-                    out var inheritedClrExpectedArity
-                ) &&
+                        prevStruct,
+                        segmentTexts[i],
+                        segmentArgs.Count,
+                        out var inheritedClrExpectedArity
+                    ) &&
                     (expectedArity == 0 || inheritedClrExpectedArity < expectedArity) {
                     expectedArity = inheritedClrExpectedArity
                 }
@@ -5871,11 +5904,12 @@ partial class Binder {
         // HasTypeArguments implies the parser set TypeArguments.
         let qualifiedTypeArguments = syntax.TypeArguments
         let targetArity = if syntax.HasTypeArguments {
-            Invariant.Required(
-                qualifiedTypeArguments,
-                "HasTypeArguments implies the parser set TypeArguments",
-                expression: "qualifiedTypeArguments"
-            )
+            Invariant
+                .Required(
+                    qualifiedTypeArguments,
+                    "HasTypeArguments implies the parser set TypeArguments",
+                    expression: "qualifiedTypeArguments"
+                )
                 .Count
         } else {
             0
@@ -5995,7 +6029,8 @@ partial class Binder {
                 let exactArityMatch = if targetArity == 0 {
                     !walked.IsGenericTypeDefinition || walked.GetGenericArguments().Length == enclosingArity
                 } else {
-                    walked.IsGenericTypeDefinition && walked.GetGenericArguments().Length == enclosingArity +
+                    walked.IsGenericTypeDefinition &&
+                        walked.GetGenericArguments().Length == enclosingArity +
                         targetArity
                 }
                 if exactArityMatch {
@@ -6131,7 +6166,7 @@ partial class Binder {
     /// type. Honors aliases and the active import set for one-segment
     /// prefixes, and the active import set as a namespace prefix for
     /// multi-segment prefixes.
-    private func TryResolveOuterPrefix(segmentTexts[]string, outerLen int32, lastSegmentArity int32 = 0) Type? {
+    private func TryResolveOuterPrefix(segmentTexts []string, outerLen int32, lastSegmentArity int32 = 0) Type? {
         if outerLen == 1 {
             let symbol = LookupType(
                 segmentTexts[0],
@@ -6179,7 +6214,7 @@ partial class Binder {
     /// Returns `null` when any segment fails to resolve.
     private func WalkNestedSegments(
         container Type,
-        segmentTexts[]string,
+        segmentTexts []string,
         start int32,
         end int32,
         targetArity int32,
@@ -6261,7 +6296,7 @@ partial class Binder {
         clrType Type,
         syntax TypeClauseSyntax,
         targetArity int32,
-        segmentTexts[]string,
+        segmentTexts []string,
         outerLen int32,
         parentContainer Type? = nil,
         parentSymbolic ImportedTypeSymbol? = nil,
@@ -6289,19 +6324,15 @@ partial class Binder {
             enclosingClrArgs = projectedClr
         }
         if targetArity == 0 {
-            if clrType.IsGenericTypeDefinition && enclosingClrArgs.Length > 0 && clrType.GetGenericArguments()
-                .Length == enclosingClrArgs
-                .Length {
+            if clrType.IsGenericTypeDefinition &&
+                enclosingClrArgs.Length > 0 &&
+                clrType.GetGenericArguments().Length == enclosingClrArgs.Length {
                 try {
                     let closedPlain = clrType.MakeGenericType(enclosingClrArgs)
-                    if enclosingHasSymbolic || clrType.FullName?.StartsWith(
-                        "System.Tuple`",
-                        StringComparison.Ordinal
-                    ) == true ||
-                        NativeSliceTypes.IsDefinition(closedPlain, out _) || ManagedReferenceTypes.IsDefinition(
-                        closedPlain,
-                        out _
-                    ) {
+                    if enclosingHasSymbolic ||
+                        clrType.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
+                        NativeSliceTypes.IsDefinition(closedPlain, out _) ||
+                        ManagedReferenceTypes.IsDefinition(closedPlain, out _) {
                         return ImportedTypeSymbol.GetConstructed(closedPlain, clrType, enclosingSymbolicArgs)
                     }
                     return ResolveClrTypeClauseSymbol(closedPlain)
@@ -6334,7 +6365,8 @@ partial class Binder {
         } else {
             syntax.DottedName
         }
-        if !clrType.IsGenericTypeDefinition || clrType.GetGenericArguments().Length != enclosingClrArgs.Length +
+        if !clrType.IsGenericTypeDefinition ||
+            clrType.GetGenericArguments().Length != enclosingClrArgs.Length +
             targetArity {
             BindTypeClauseArgumentsForRejectionRecovery(typeArguments)
             var expectedArity = 0
@@ -6393,8 +6425,10 @@ partial class Binder {
         }
         try {
             let closed = clrType.MakeGenericType(clrArgs)
-            if hasSymbolicArg || clrType.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
-                NativeSliceTypes.IsDefinition(closed, out _) || ManagedReferenceTypes.IsDefinition(closed, out _) {
+            if hasSymbolicArg ||
+                clrType.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
+                NativeSliceTypes.IsDefinition(closed, out _) ||
+                ManagedReferenceTypes.IsDefinition(closed, out _) {
                 return ImportedTypeSymbol.GetConstructed(closed, clrType, symbolicArgs.MoveToImmutable())
             }
             return ResolveClrTypeClauseSymbol(closed)
@@ -6419,7 +6453,7 @@ partial class Binder {
     /// (cref:Type.MakeGenericType(Type[])) over the cumulative argument vector
     /// (outer segment's arguments followed, in source order, by each nested segment's own
     /// arguments) — matching how reflection orders (cref:Type.GetGenericArguments).
-    private func BindPerSegmentClrQualifiedTypeName(syntax TypeClauseSyntax, segmentTexts[]string) TypeSymbol? {
+    private func BindPerSegmentClrQualifiedTypeName(syntax TypeClauseSyntax, segmentTexts []string) TypeSymbol? {
         let segmentCount = segmentTexts.Length
         // Greedy longest-prefix: segments[0..outerLen-1] form a (possibly generic)
         // outer type name; segments[outerLen..] are nested types of it. Type
@@ -6437,11 +6471,12 @@ partial class Binder {
                 continue
             }
             let outerArity = if syntax.SegmentHasTypeArguments(outerLen - 1) {
-                Invariant.Required(
-                    syntax.GetSegmentTypeArguments(outerLen - 1),
-                    "SegmentHasTypeArguments(outerLen - 1) was true, and both read the same per-segment slot",
-                    expression: "syntax.GetSegmentTypeArguments(outerLen - 1)"
-                )
+                Invariant
+                    .Required(
+                        syntax.GetSegmentTypeArguments(outerLen - 1),
+                        "SegmentHasTypeArguments(outerLen - 1) was true, and both read the same per-segment slot",
+                        expression: "syntax.GetSegmentTypeArguments(outerLen - 1)"
+                    )
                     .Count
             } else {
                 0
@@ -6463,11 +6498,12 @@ partial class Binder {
             }
         }
         Diagnostics.ReportUndefinedType(
-            Invariant.Required(
-                syntax.Identifier,
-                "a dotted-qualifier type clause has a head Identifier",
-                expression: "syntax.Identifier"
-            )
+            Invariant
+                .Required(
+                    syntax.Identifier,
+                    "a dotted-qualifier type clause has a head Identifier",
+                    expression: "syntax.Identifier"
+                )
                 .Location,
             syntax.DottedName
         )
@@ -6476,7 +6512,7 @@ partial class Binder {
 
     private func TryConstructPerSegmentClrNestedType(
         syntax TypeClauseSyntax,
-        segmentTexts[]string,
+        segmentTexts []string,
         outerClrType Type,
         firstArgSegment int32,
         segmentCount int32,
@@ -6582,7 +6618,7 @@ partial class Binder {
 
     private func TryConstructClrNestedTail(
         syntax TypeClauseSyntax,
-        segmentTexts[]string,
+        segmentTexts []string,
         initialClr Type,
         initialSymbolic ImportedTypeSymbol?,
         startSegment int32,
@@ -6623,11 +6659,11 @@ partial class Binder {
                     for candidateArity in $scope.GetNestedClrGenericArities(currentClr, name) {
                         if candidateArity != ownArity &&
                             TryResolveNestedClrTypeInBinder(
-                            currentClr,
-                            name + "`" + candidateArity.ToString(),
-                            out var otherDef,
-                            out var otherDeclaring
-                        ) {
+                                currentClr,
+                                name + "`" + candidateArity.ToString(),
+                                out var otherDef,
+                                out var otherDeclaring
+                            ) {
                             let otherEnclosing = if otherDeclaring.IsGenericType {
                                 otherDeclaring.GetGenericArguments().Length
                             } else {
@@ -6678,11 +6714,11 @@ partial class Binder {
                     for candidateArity in $scope.GetNestedClrGenericArities(currentClr, name) {
                         if candidateArity != ownArity &&
                             TryResolveNestedClrTypeInBinder(
-                            currentClr,
-                            name + "`" + candidateArity.ToString(),
-                            out var otherDef,
-                            out var otherDeclaring
-                        ) {
+                                currentClr,
+                                name + "`" + candidateArity.ToString(),
+                                out var otherDef,
+                                out var otherDeclaring
+                            ) {
                             let otherEnclosing = if otherDeclaring.IsGenericType {
                                 otherDeclaring.GetGenericArguments().Length
                             } else {
@@ -6760,11 +6796,10 @@ partial class Binder {
             try {
                 let closed = nestedDef.MakeGenericType(combinedClr)
                 currentClr = closed
-                currentSymbolic = if combinedHasSymbolic || nestedDef.FullName?.StartsWith(
-                    "System.Tuple`",
-                    StringComparison.Ordinal
-                ) == true ||
-                    NativeSliceTypes.IsDefinition(closed, out _) || ManagedReferenceTypes.IsDefinition(closed, out _) {
+                currentSymbolic = if combinedHasSymbolic ||
+                    nestedDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
+                    NativeSliceTypes.IsDefinition(closed, out _) ||
+                    ManagedReferenceTypes.IsDefinition(closed, out _) {
                     ImportedTypeSymbol.GetConstructed(closed, nestedDef, finalSymbolic)
                 } else {
                     nil
@@ -6782,7 +6817,7 @@ partial class Binder {
     /// CLR type, honoring aliases and imports like (cref:TryResolveOuterPrefix) but
     /// driving the trailing segment's arity from [`arity`](paramref) so a constructed
     /// generic outer (`List[int32]` → `List`1`) resolves to its OPEN definition.
-    private func TryResolveOuterPrefixWithArity(segmentTexts[]string, outerLen int32, arity int32) Type? {
+    private func TryResolveOuterPrefixWithArity(segmentTexts []string, outerLen int32, arity int32) Type? {
         if outerLen == 1 {
             if arity > 0 {
                 if $scope.TryLookupImportedGenericClass(segmentTexts[0], arity, out var imported) &&
@@ -6859,10 +6894,11 @@ partial class Binder {
         // both spellings; see its remarks for why this is a representation
         // change and not a rule change.
         let resolvedTypeClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(type, $scope.References)
-        if TypeSymbol.RequiresSymbolicProjection(type) || resolvedTypeClr == nil || TypeSymbol.ContainsTupleType(
-            type
-        ) ||
-            TypeSymbol.ContainsSourceArrayShape(type) || MemberLookup.ContainsReferenceTuple(type) {
+        if TypeSymbol.RequiresSymbolicProjection(type) ||
+            resolvedTypeClr == nil ||
+            TypeSymbol.ContainsTupleType(type) ||
+            TypeSymbol.ContainsSourceArrayShape(type) ||
+            MemberLookup.ContainsReferenceTuple(type) {
             hasSymbolicArgument = true
             // Issue #2919 follow-up: a nullable source enum keeps the same
             // caller-selected leaf surrogate as the bare enum. A caller that
@@ -6891,7 +6927,8 @@ partial class Binder {
                 MemberLookup.TryProjectErasedClrType(type, $scope.References, out var projected) {
                 return $scope.MapClrTypeToReferences(projected)!!
             }
-            return if TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type) ||
+            return if TypeSymbol.ContainsTypeParameter(type) ||
+                TypeSymbol.ContainsSameCompilationUserType(type) ||
                 resolvedTypeClr == nil {
                 $scope.MapClrTypeToReferences(erasedArgument)!!
             } else {
@@ -7171,10 +7208,8 @@ partial class Binder {
     private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, clrType Type?) {
-        if clrType != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(
-            clrType,
-            out var unsupported
-        ) {
+        if clrType != nil &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(clrType, out var unsupported) {
             Diagnostics.ReportUnsupportedCompilerFeatureRequired(
                 location,
                 unsupported.SymbolName,
@@ -7184,11 +7219,12 @@ partial class Binder {
     }
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, type TypeSymbol?) {
-        if type != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
-            type,
-            out var unsupported,
-            includeTypeArguments: false
-        ) {
+        if type != nil &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
+                type,
+                out var unsupported,
+                includeTypeArguments: false
+            ) {
             Diagnostics.ReportUnsupportedCompilerFeatureRequired(
                 location,
                 unsupported.SymbolName,
@@ -7216,10 +7252,8 @@ partial class Binder {
         }
         if !processingUseSiteChecks {
             // Preserve the premise at the selected-candidate hook, while call frames are still active.
-            if PrefixBindingContext.Current != nil && Diagnostics.GetReportPremise(
-                location,
-                DiagnosticDescriptors.ObsoleteUse
-            ) is {} premise {
+            if PrefixBindingContext.Current != nil &&
+                Diagnostics.GetReportPremise(location, DiagnosticDescriptors.ObsoleteUse) is {} premise {
                 useSitePremises ??= Dictionary[(TextLocation, object), PrefixPremise]()
                 useSitePremises!![(location, target)] = premise
             }
@@ -7233,10 +7267,11 @@ partial class Binder {
 
         if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out var obsolete) &&
             !(
-            string.IsNullOrEmpty(obsolete.DiagnosticId) && string.IsNullOrEmpty(obsolete.UrlFormat) &&
-                target is ConstructorInfo constructor &&
-                RequiredMembersMetadata.IsSyntheticObsolete(constructor, obsolete.Message, obsolete.IsError)
-        ) {
+                string.IsNullOrEmpty(obsolete.DiagnosticId) &&
+                    string.IsNullOrEmpty(obsolete.UrlFormat) &&
+                    target is ConstructorInfo constructor &&
+                    RequiredMembersMetadata.IsSyntheticObsolete(constructor, obsolete.Message, obsolete.IsError)
+            ) {
             let customId = obsolete.DiagnosticId
             let obsoleteId = if string.IsNullOrWhiteSpace(customId) {
                 "GS0204"
@@ -7404,9 +7439,8 @@ partial class Binder {
         if options.SeverityOptions is {} severity && severity.SuppressesAttributeUseSite(diagnosticId) {
             return true
         }
-        return options.DiagnosticSuppressions is {} suppressions && suppressions.IsSuppressed(
-            Diagnostic(location, diagnosticId, DiagnosticSeverity.Error, string.Empty)
-        )
+        return options.DiagnosticSuppressions is {} suppressions &&
+            suppressions.IsSuppressed(Diagnostic(location, diagnosticId, DiagnosticSeverity.Error, string.Empty))
     }
 
     private func TryGetUseSiteAttribute(
@@ -7536,10 +7570,8 @@ partial class Binder {
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
-        let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(
-            (location, target),
-            out var premise
-        ) {
+        let captured = if useSitePremises is {} capturedPremises &&
+            capturedPremises.TryGetValue((location, target), out var premise) {
             premise
         } else {
             nil
@@ -7572,9 +7604,9 @@ partial class Binder {
             for pending in pendingUseSites {
                 requiresUseSiteTarget = nil
                 let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
-                if !interceptors.IsDefaultOrEmpty && pending.Call is {} call && InvocationInterception.Key(
-                    call.Syntax
-                ) is {} key {
+                if !interceptors.IsDefaultOrEmpty &&
+                    pending.Call is {} call &&
+                    InvocationInterception.Key(call.Syntax) is {} key {
                     let target = InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
                     let keys = interceptionUseSiteKeys ?? HashSet[string](StringComparer.Ordinal)
                     interceptionUseSiteKeys = keys
@@ -7659,10 +7691,8 @@ partial class Binder {
                 default: ImmutableArray[PropertySymbol].Empty
             }
             for property in properties {
-                if object.ReferenceEquals(property.GetterSymbol, selected) || object.ReferenceEquals(
-                    property.SetterSymbol,
-                    selected
-                ) {
+                if object.ReferenceEquals(property.GetterSymbol, selected) ||
+                    object.ReferenceEquals(property.SetterSymbol, selected) {
                     QueueUseSite(location, property, property.Name)
                 }
             }
@@ -7717,11 +7747,9 @@ partial class Binder {
     }
 
     private func LookupType(identifier SyntaxToken, preferredArity int32) TypeSymbol? {
-        if preferredArity <= 0 && identifier.Text == "bytestring" && binderCtx.CanUseIntrinsicAlias(
-            $scope,
-            identifier,
-            function
-        ) {
+        if preferredArity <= 0 &&
+            identifier.Text == "bytestring" &&
+            binderCtx.CanUseIntrinsicAlias($scope, identifier, function) {
             if !ByteStringTypes.TryResolveDefinition($scope.References!!, out var byteStringType) {
                 Diagnostics.ReportByteStringRuntime(identifier.Location)
                 return TypeSymbol.Error
@@ -7859,13 +7887,13 @@ partial class Binder {
                 out importedTypeAmbiguity
             ) &&
                 binderCtx.ImportedTypeOverridesSourceType(
-                $scope,
-                name,
-                aliased,
-                preferredArity,
-                function,
-                importedType.ClassType
-            ) {
+                    $scope,
+                    name,
+                    aliased,
+                    preferredArity,
+                    function,
+                    importedType.ClassType
+                ) {
                 if $scope.TryCreateSemanticAggregate(importedType.ClassType, out var importedAggregate) {
                     return importedAggregate
                 }
@@ -7880,11 +7908,8 @@ partial class Binder {
             importedTypeAmbiguity = nil
             return aliased
         }
-        if name.IndexOf('.') >= 0 && $scope.TryLookupQualifiedSourceType(
-            name,
-            preferredArity,
-            out var qualifiedSourceType
-        ) {
+        if name.IndexOf('.') >= 0 &&
+            $scope.TryLookupQualifiedSourceType(name, preferredArity, out var qualifiedSourceType) {
             return qualifiedSourceType
         }
         if ambiguousAcrossImportedPackages {
@@ -8344,16 +8369,16 @@ partial class Binder {
                 let coverage = result.StructuralAdapters.CollectedProtocolCoverage!!
                 let fingerprint = string.Join(
                     "\n",
-                    coverage.OrderBy((item KeyValuePair[string, bool]) -> item.Key, StringComparer.Ordinal).Select(
-                        (item KeyValuePair[string, bool]) -> item.Key + ":" + item.Value.ToString()
-                    )
+                    coverage
+                        .OrderBy((item KeyValuePair[string, bool]) -> item.Key, StringComparer.Ordinal)
+                        .Select((item KeyValuePair[string, bool]) -> item.Key + ":" + item.Value.ToString())
                 )
                 if result.StructuralAdapters.ProtocolCoverage is {} previousCoverage &&
                     previousCoverage.Count == coverage.Count &&
                     coverage.All(
-                    (item KeyValuePair[string, bool]) -> previousCoverage.TryGetValue(item.Key, out var value) &&
-                        value == item.Value
-                ) {
+                        (item KeyValuePair[string, bool]) -> previousCoverage.TryGetValue(item.Key, out var value) &&
+                            value == item.Value
+                    ) {
                     return result
                 }
                 if !seen.Add(fingerprint) {
@@ -8514,7 +8539,7 @@ partial class Binder {
             // declaration is only disambiguated by an import declared in `tree`
             // itself — never a sibling file's import, which issue #2395 already
             // documents as leaking compilation-wide.
-            let RunWithPackage = func (pkg PackageSymbol, tree SyntaxTree, action() -> void) {
+            let RunWithPackage = func(pkg PackageSymbol, tree SyntaxTree, action() -> void) {
                 let previousPackage = binder.$scope.SetCurrentDeclaringPackage(pkg?.Name)
                 let previousTree = binder.$scope.SetCurrentReferencingSyntaxTree(tree)
                 try {
@@ -8640,11 +8665,12 @@ partial class Binder {
                     )
                 }
             }
-            let structDeclarations = mergedStructDeclarations.Concat(
-                richAnonymousClasses.Select(
-                    (r(Node AnonymousClassExpressionSyntax, Declaration StructDeclarationSyntax)) -> r.Declaration
+            let structDeclarations = mergedStructDeclarations
+                .Concat(
+                    richAnonymousClasses.Select(
+                        (r(Node AnonymousClassExpressionSyntax, Declaration StructDeclarationSyntax)) -> r.Declaration
+                    )
                 )
-            )
                 .ToList()
             let declaredStructs = List[(Syntax StructDeclarationSyntax, Symbol StructSymbol)]()
             let syntheticDeclToSymbol = Dictionary[StructDeclarationSyntax, StructSymbol]()
@@ -8740,7 +8766,8 @@ partial class Binder {
             // work — so such cycles can no longer be rejected by declaration order
             // and must be detected explicitly here.
             binder.declarations.DetectClassInheritanceCycles(
-                declaredStructs.Where((d(Syntax StructDeclarationSyntax, Symbol StructSymbol)) -> d.Symbol.IsClass)
+                declaredStructs
+                    .Where((d(Syntax StructDeclarationSyntax, Symbol StructSymbol)) -> d.Symbol.IsClass)
                     .Select((d(Syntax StructDeclarationSyntax, Symbol StructSymbol)) -> d.Symbol)
             )
             // Issue #4183 (Copilot finding on PR #4192): drain default-parameter-
@@ -8797,8 +8824,10 @@ partial class Binder {
                     .binderCtx
                     .Services
                     .SetInterceptors(
-                    InvocationInterceptorLowerer.CandidateFunctions(interceptorContexts.Values.OfType[FunctionSymbol]())
-                )
+                        InvocationInterceptorLowerer.CandidateFunctions(
+                            interceptorContexts.Values.OfType[FunctionSymbol]()
+                        )
+                    )
             }
             // Issue #1085 / #1194: now that every type body is bound (explicit
             // constructors populated) AND every top-level function is declared,
@@ -8839,6 +8868,10 @@ partial class Binder {
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
+            binder.declarations.ValidateComImportMembers(
+                binder.$scope.GetDeclaredStructs(),
+                binder.$scope.GetDeclaredInterfaces()
+            )
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
@@ -9088,13 +9121,11 @@ partial class Binder {
                 "file-level declaration",
                 AttributeTargets.Assembly
             )
-            let boundAssemblyAttributes = boundFileAttributes.Where(
-                (attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly
-            )
+            let boundAssemblyAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
                 .ToImmutableArray()
-            let boundModuleAttributes = boundFileAttributes.Where(
-                (attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module
-            )
+            let boundModuleAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
                 .ToImmutableArray()
             // Issue #4065: top-level statements do not pass through
             // AnalyzeFunctionBody, so reject any unresolved method group retained
@@ -10204,10 +10235,8 @@ partial class Binder {
             // anchor most nodes precisely; nodes synthesized during binding or
             // per-member lowering inherit the nearest anchored ancestor here.
             for (function, body) in functionBodies {
-                if effectiveBodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
-                    function,
-                    out var baseBody
-                ) &&
+                if effectiveBodyOptions.BaseProgram is {} baseProgram &&
+                    baseProgram.Functions.TryGetValue(function, out var baseBody) &&
                     object.ReferenceEquals(baseBody, body) {
                     continue
                 }
@@ -10227,10 +10256,8 @@ partial class Binder {
             // the whole call graph; the entry point's body is one of the bodies.
             using let analysisPhase = CompilationMeasurements.BeginPhase("bodies.whole-program-analyses")
             CompilationMeasurements.Count("bodies.whole-program-analyzer-sweeps")
-            let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore && functionBodies.TryGetValue(
-                entryBefore,
-                out var entryBodyBefore
-            ) &&
+            let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore &&
+                functionBodies.TryGetValue(entryBefore, out var entryBodyBefore) &&
                 object.ReferenceEquals(entryBodyBefore, statement)
             // The root scope already fell back to ReferenceResolver.Default() when
             // the caller passed none; inference must see the same references the
@@ -10313,10 +10340,8 @@ partial class Binder {
             )
             diagnostics.AddRange(managedReferenceDiagnostics.ToImmutableArray())
             analysisPhase?.Dispose()
-            if entryBodyWasTheStatementBlock && functionBodies.TryGetValue(
-                globalScope.EntryPoint!!,
-                out var inferredEntryBody
-            ) {
+            if entryBodyWasTheStatementBlock &&
+                functionBodies.TryGetValue(globalScope.EntryPoint!!, out var inferredEntryBody) {
                 // The synthesized top-level block IS the entry point's body; a user
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
@@ -10595,7 +10620,8 @@ partial class Binder {
                 )
             }
             parentScope.GetBindingServices().AttributeUseSiteOptions = bodyOptions
-            parentScope.GetBindingServices()
+            parentScope
+                .GetBindingServices()
                 .AttributeUseSiteContexts = CreateUseSiteContexts(
                 globalScope.Structs,
                 globalScope.Interfaces,
@@ -10605,11 +10631,13 @@ partial class Binder {
                 globalScope.Variables
             )
             if globalScope.InterceptorFunctions.IsDefault {
-                parentScope.GetBindingServices().SetInterceptors(
-                    InvocationInterceptorLowerer.CandidateFunctions(
-                        parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+                parentScope
+                    .GetBindingServices()
+                    .SetInterceptors(
+                        InvocationInterceptorLowerer.CandidateFunctions(
+                            parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+                        )
                     )
-                )
             } else {
                 let services = parentScope.GetBindingServices()
                 services.AttributeUseSiteInterceptors = globalScope.InterceptorFunctions
@@ -10705,8 +10733,8 @@ partial class Binder {
             for protocol in globalScope.Interfaces.Where((item InterfaceSymbol) -> item.IsProtocol) {
                 NativeProtocolOperations.GetOrCreate(parentScope, protocol)
             }
-            if parentScope.References is {} nativeReferences && !parentScope.GetStructuralAdapterRegistry()
-                .HasFixedArrayValidationFailure {
+            if parentScope.References is {} nativeReferences &&
+                !parentScope.GetStructuralAdapterRegistry().HasFixedArrayValidationFailure {
                 for assembly in nativeReferences.Assemblies.OrderBy(
                     (item Assembly) -> item.FullName,
                     StringComparer.Ordinal
@@ -10808,16 +10836,12 @@ partial class Binder {
                     baseProgram != nil &&
                     (!CallCandidateRecorder.IsEnabled || baseProgram.RecordedMemberGroups) &&
                     baseProgram.BodyDiagnostics is {} baseBodyDiags &&
-                    baseProgram.Functions.TryGetValue(member, out var baseBody) && baseBodyDiags.TryGetValue(
-                    member,
-                    out var baseDiags
-                ) &&
+                    baseProgram.Functions.TryGetValue(member, out var baseBody) &&
+                    baseBodyDiags.TryGetValue(member, out var baseDiags) &&
                     !baseDiags.IsDefault {
                     RecordBodyDiagnostics(parentScope, member, baseDiags)
-                    if baseProgram.BodyFailedCalls is {} baseFailedCalls && baseFailedCalls.TryGetValue(
-                        member,
-                        out var reusedFailedCalls
-                    ) {
+                    if baseProgram.BodyFailedCalls is {} baseFailedCalls &&
+                        baseFailedCalls.TryGetValue(member, out var reusedFailedCalls) {
                         CallCandidateRecorder.ReplayFailedCalls(reusedFailedCalls)
                         RecordBodyFailedCalls(parentScope, member, reusedFailedCalls)
                     }
@@ -10827,13 +10851,16 @@ partial class Binder {
                     CompilationMeasurements.Count("bodies.cache-hits")
                     return baseBody
                 }
-                if !isDirty && cacheable && cache != nil && cache.TryReuse(
-                    member,
-                    bodySyntax,
-                    out var reusedBody,
-                    out var reusedDiagnostics,
-                    out var reusedFailedCalls
-                ) {
+                if !isDirty &&
+                    cacheable &&
+                    cache != nil &&
+                    cache.TryReuse(
+                        member,
+                        bodySyntax,
+                        out var reusedBody,
+                        out var reusedDiagnostics,
+                        out var reusedFailedCalls
+                    ) {
                     RecordBodyDiagnostics(parentScope, member, reusedDiagnostics)
                     RecordBodyFailedCalls(parentScope, member, reusedFailedCalls)
                     AppendBodyDiagnostics(diagnostics, reusedDiagnostics, member)
@@ -10890,10 +10917,8 @@ partial class Binder {
                 if !owner.Properties.IsDefaultOrEmpty {
                     for prop in owner.Properties {
                         if (
-                            object.ReferenceEquals(prop.GetterSymbol, member) || object.ReferenceEquals(
-                                prop.SetterSymbol,
-                                member
-                            )
+                            object.ReferenceEquals(prop.GetterSymbol, member) ||
+                                object.ReferenceEquals(prop.SetterSymbol, member)
                         ) &&
                             prop.Declaration is {} propDecl {
                             for accessor in propDecl.Accessors {
@@ -10907,10 +10932,8 @@ partial class Binder {
                 if !owner.Events.IsDefaultOrEmpty {
                     for ev in owner.Events {
                         if (
-                            object.ReferenceEquals(ev.AddMethodSymbol, member) || object.ReferenceEquals(
-                                ev.RemoveMethodSymbol,
-                                member
-                            )
+                            object.ReferenceEquals(ev.AddMethodSymbol, member) ||
+                                object.ReferenceEquals(ev.RemoveMethodSymbol, member)
                         ) &&
                             ev.Declaration is {} evDecl {
                             for accessor in evDecl.Accessors {
@@ -11050,8 +11073,8 @@ partial class Binder {
             member FunctionSymbol,
             failedCalls ImmutableArray[BoundErrorExpression]
         ) {
-            if !failedCalls.IsDefaultOrEmpty && parentScope.GetBindingServices()
-                .RecordedBodyFailedCalls is {} recorded {
+            if !failedCalls.IsDefaultOrEmpty &&
+                parentScope.GetBindingServices().RecordedBodyFailedCalls is {} recorded {
                 recorded[member] = failedCalls
             }
         }
@@ -11076,12 +11099,13 @@ partial class Binder {
             member FunctionSymbol
         ) {
             for diagnostic in bodyDiagnostics {
-                if member.NullableSequenceSpecialization != NullableSequenceSpecializationKind.None && diagnostics.Any(
-                    (existing Diagnostic) -> existing.Id == diagnostic.Id &&
-                        existing.Severity == diagnostic.Severity &&
-                        existing.Message == diagnostic.Message &&
-                        existing.Location.CompareTo(diagnostic.Location) == 0
-                ) {
+                if member.NullableSequenceSpecialization != NullableSequenceSpecializationKind.None &&
+                    diagnostics.Any(
+                        (existing Diagnostic) -> existing.Id == diagnostic.Id &&
+                            existing.Severity == diagnostic.Severity &&
+                            existing.Message == diagnostic.Message &&
+                            existing.Location.CompareTo(diagnostic.Location) == 0
+                    ) {
                     continue
                 }
                 diagnostics.Add(diagnostic)
@@ -11110,8 +11134,8 @@ partial class Binder {
             parentScope BoundScope
         ) bool -> function.Declaration is {Type: nil, Body: {Statements: {Length: 1}}} declaration &&
             declaration.Body!!.Statements[0] is ReturnStatementSyntax{
-            Expression: AnonymousClassExpressionSyntax anonymous
-        } &&
+                Expression: AnonymousClassExpressionSyntax anonymous
+            } &&
             parentScope.GetRichAnonymousClassMap().ContainsKey(anonymous)
 
         private func GetDeclaredBodyFunctions(globalScope BoundGlobalScope) List[
@@ -11147,9 +11171,9 @@ partial class Binder {
             budget CompilationWorkBudget?
         ) Dictionary[FunctionSymbol, BodyBindResult] {
             let results = Dictionary[FunctionSymbol, BodyBindResult]()
-            if budget == nil || budget.MaxWorkers <= 1 || globalScope.Interfaces.Any(
-                (item InterfaceSymbol) -> item.IsProtocol
-            ) ||
+            if budget == nil ||
+                budget.MaxWorkers <= 1 ||
+                globalScope.Interfaces.Any((item InterfaceSymbol) -> item.IsProtocol) ||
                 parentScope.GetStructuralAdapterRegistry().ProtocolOperations.Count > 0 {
                 return results
             }
@@ -11157,8 +11181,9 @@ partial class Binder {
             let jobs = List[(Function FunctionSymbol, Owner StructSymbol?)]()
             let seen = HashSet[FunctionSymbol]()
             var largestBody int64 = 0
-            let add = func (function FunctionSymbol, owner StructSymbol?) {
-                if owner != nil && parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(owner, out var plan) &&
+            let add = func(function FunctionSymbol, owner StructSymbol?) {
+                if owner != nil &&
+                    parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(owner, out var plan) &&
                     plan.MethodBodies.ContainsKey(function) {
                     return
                 }
@@ -11166,7 +11191,8 @@ partial class Binder {
                     if !bodyOptions.IsDirty(body.SyntaxTree, function) &&
                         bodyOptions.BaseProgram is {} baseProgram &&
                         (!CallCandidateRecorder.IsEnabled || baseProgram.RecordedMemberGroups) &&
-                        baseProgram.Functions.ContainsKey(function) && !ContainsSyntheticBodySideEffects(body) {
+                        baseProgram.Functions.ContainsKey(function) &&
+                        !ContainsSyntheticBodySideEffects(body) {
                         return
                     }
                     jobs.Add((function, owner))
@@ -11457,9 +11483,8 @@ partial class Binder {
                         binder.$scope.ConditionalCompilation
                     )
                 )
-                let staticInitBodies = initBlocks.Select(
-                    (b StaticInitializerBlockSyntax) -> cast[StatementSyntax](b.Body)
-                )
+                let staticInitBodies = initBlocks
+                    .Select((b StaticInitializerBlockSyntax) -> cast[StatementSyntax](b.Body))
                     .ToImmutableArray()
                 let boundBlocks = binder.statements.BindStatementList(
                     staticInitBodies,
@@ -11601,10 +11626,9 @@ partial class Binder {
                     }
                     let bound = binder.expressions.BindExpression(expression)
                     let type TypeSymbol? = bound?.Type
-                    return if type == nil || object.ReferenceEquals(type, TypeSymbol.Error) || object.ReferenceEquals(
-                        type,
-                        TypeSymbol.Void
-                    ) {
+                    return if type == nil ||
+                        object.ReferenceEquals(type, TypeSymbol.Error) ||
+                        object.ReferenceEquals(type, TypeSymbol.Void) {
                         default(TypeSymbol?)
                     } else {
                         type
@@ -11805,9 +11829,14 @@ partial class Binder {
                     let matchingIndexers = if name == nil {
                         allIndexerCandidates
                     } else {
-                        allIndexerCandidates.Where(
-                            (idx ImportedExtensionIndexer) -> string.Equals(idx.Name, name, StringComparison.Ordinal)
-                        )
+                        allIndexerCandidates
+                            .Where(
+                                (idx ImportedExtensionIndexer) -> string.Equals(
+                                    idx.Name,
+                                    name,
+                                    StringComparison.Ordinal
+                                )
+                            )
                             .ToList()
                     }
                     let importedIndexers = FilterImportedExtensionIndexers(matchingIndexers, receiverType, references)
@@ -11901,15 +11930,12 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[ImportedExtensionIndexer].Empty
             }
-            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
-                receiverType
-            ) is {} liftedClr &&
+            let liftedProbe = if receiverType.IsStatedNullable &&
+                NullableLifting.GetEffectiveClrType(receiverType) is {} liftedClr &&
                 (
-                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
-                    liftedClr,
-                    probeClr
-                )
-            ) {
+                    !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) ||
+                        !ClrTypeUtilities.AreSame(liftedClr, probeClr)
+                ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -11924,35 +11950,27 @@ partial class Binder {
                 }
                 try {
                     let matchedDirect = (
-                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
-                            primaryAccessor,
-                            probe,
-                            nil,
-                            nil
-                        )
+                        hasErasedReceiverPart ||
+                            ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, probe, nil, nil)
                     ) &&
                         AcceptsSymbolicExtensionReceiver(
-                        primaryAccessor,
-                        receiverType,
-                        matchedLifted: false,
-                        allowUnresolvedArgumentTypeParameters: true
-                    )
+                            primaryAccessor,
+                            receiverType,
+                            matchedLifted: false,
+                            allowUnresolvedArgumentTypeParameters: true
+                        )
                     let matchedLifted = !matchedDirect &&
                         liftedProbe != nil &&
                         (
-                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
-                            primaryAccessor,
-                            liftedProbe,
-                            nil,
-                            nil
-                        )
-                    ) &&
+                            hasErasedReceiverPart ||
+                                ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil)
+                        ) &&
                         AcceptsSymbolicExtensionReceiver(
-                        primaryAccessor,
-                        receiverType,
-                        matchedLifted: true,
-                        allowUnresolvedArgumentTypeParameters: true
-                    )
+                            primaryAccessor,
+                            receiverType,
+                            matchedLifted: true,
+                            allowUnresolvedArgumentTypeParameters: true
+                        )
                     if matchedDirect || matchedLifted {
                         imported.Add(candidate)
                     }
@@ -11973,15 +11991,12 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[ImportedExtensionProperty].Empty
             }
-            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
-                receiverType
-            ) is {} liftedClr &&
+            let liftedProbe = if receiverType.IsStatedNullable &&
+                NullableLifting.GetEffectiveClrType(receiverType) is {} liftedClr &&
                 (
-                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
-                    liftedClr,
-                    probeClr
-                )
-            ) {
+                    !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) ||
+                        !ClrTypeUtilities.AreSame(liftedClr, probeClr)
+                ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -12056,10 +12071,11 @@ partial class Binder {
                     if bound == nil {
                         // Issue #6388: preserve argument-inferred block type parameters as open symbols
                         // during indexer enumeration while requiring all receiver-mentioned parameters to bind.
-                        if !allowUnresolvedArgumentTypeParameters || ClrOverloadResolution.MentionsGenericParameter(
-                            parameters[0].ParameterType,
-                            methodTypeParams[i]
-                        ) {
+                        if !allowUnresolvedArgumentTypeParameters ||
+                            ClrOverloadResolution.MentionsGenericParameter(
+                                parameters[0].ParameterType,
+                                methodTypeParams[i]
+                            ) {
                             return false
                         }
                         clrTypeArgs[i] = methodTypeParams[i]
@@ -12111,15 +12127,12 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[MethodInfo].Empty
             }
-            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
-                receiverType
-            ) is {} liftedClr &&
+            let liftedProbe = if receiverType.IsStatedNullable &&
+                NullableLifting.GetEffectiveClrType(receiverType) is {} liftedClr &&
                 (
-                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
-                    liftedClr,
-                    probeClr
-                )
-            ) {
+                    !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) ||
+                        !ClrTypeUtilities.AreSame(liftedClr, probeClr)
+                ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -12133,13 +12146,9 @@ partial class Binder {
                 try {
                     if ClrOverloadResolution.MayAcceptExtensionReceiver(candidate, probe, nil, nil) ||
                         (
-                        liftedProbe != nil && ClrOverloadResolution.MayAcceptExtensionReceiver(
-                            candidate,
-                            liftedProbe,
-                            nil,
-                            nil
-                        )
-                    ) {
+                            liftedProbe != nil &&
+                                ClrOverloadResolution.MayAcceptExtensionReceiver(candidate, liftedProbe, nil, nil)
+                        ) {
                         imported.Add(candidate)
                     }
                 } catch (ex Exception) when !(ex is OutOfMemoryException) {
@@ -12158,9 +12167,8 @@ partial class Binder {
             receiverType TypeSymbol,
             references ReferenceResolver? = nil
         ) TypeSymbol? {
-            if MemberLookupHandleQueries.HasLegacyClrType(receiverType) && !TypeSymbol.ContainsSameCompilationUserType(
-                receiverType
-            ) {
+            if MemberLookupHandleQueries.HasLegacyClrType(receiverType) &&
+                !TypeSymbol.ContainsSameCompilationUserType(receiverType) {
                 return receiverType
             }
             var projected Type? = nil
@@ -12214,7 +12222,8 @@ partial class Binder {
                         if TryProjectMetadataReceiverToClrType(arg, resolver, out var mappedArg) && mappedArg != nil {
                             clrArgs[i] = mappedArg
                         } else if MemberLookupHandleQueries.TryGetLegacyClrType(arg, out var rawArgClr) &&
-                            resolver.TryMapClrTypeToReferences(rawArgClr, out var remappedArg) && remappedArg != nil {
+                            resolver.TryMapClrTypeToReferences(rawArgClr, out var remappedArg) &&
+                            remappedArg != nil {
                             clrArgs[i] = remappedArg
                         } else if resolver.TryResolveType(
                             "System.Object",
@@ -12256,7 +12265,8 @@ partial class Binder {
                 }
                 default {
                     if MemberLookupHandleQueries.TryGetLegacyClrType(unwrapped, out var builtInClr) &&
-                        resolver.TryMapClrTypeToReferences(builtInClr, out var mapped) && mapped != nil {
+                        resolver.TryMapClrTypeToReferences(builtInClr, out var mapped) &&
+                        mapped != nil {
                         clrType = mapped
                         return true
                     }
@@ -12301,12 +12311,12 @@ partial class Binder {
             let parameters = method
                 .Parameters
                 .Select(
-                (parameter ParameterSymbol) -> ParameterSymbol(
-                    parameter,
-                    StructSymbol.SubstituteTypeParameters(parameter.Type, classToOuterTypeParameters)!!,
-                    parameter.DeclaringSyntax
+                    (parameter ParameterSymbol) -> ParameterSymbol(
+                        parameter,
+                        StructSymbol.SubstituteTypeParameters(parameter.Type, classToOuterTypeParameters)!!,
+                        parameter.DeclaringSyntax
+                    )
                 )
-            )
                 .ToImmutableArray()
             let binding = FunctionSymbol(
                 method.Name,
@@ -12363,9 +12373,8 @@ partial class Binder {
             }
             method.TypeParameters = slot.TypeParameters
             let receiver = AdapterSourceReceiver(adapter, method, sourceField, sourceMemberType, handleMode)
-            let arguments = parameters.Select(
-                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, syntax)
-            )
+            let arguments = parameters
+                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, syntax))
                 .ToImmutableArray()
             let call = BoundUserInstanceCallExpression(syntax, receiver, sourceMethod, arguments, slot.Type){
                 MethodTypeArguments = slot.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
@@ -12416,7 +12425,8 @@ partial class Binder {
                 receiver,
                 callableSourceMethod,
                 slot.Type,
-                parameters.Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, syntax))
+                parameters
+                    .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, syntax))
                     .ToImmutableArray(),
                 callableSourceMethod.GetParameters().Select(GetAdapterRefKind).ToImmutableArray(),
                 typeArgumentSymbols: slot.TypeParameters.Cast[TypeSymbol?]().ToImmutableArray()
@@ -12523,9 +12533,8 @@ partial class Binder {
                                 "a matched getter contract has a source getter",
                                 expression: "sourceProperty.GetterSymbol"
                             ),
-                            indexParameters.Select(
-                                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                            )
+                            indexParameters
+                                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                                 .ToImmutableArray(),
                             slot.Type
                         )
@@ -12652,9 +12661,8 @@ partial class Binder {
                             nil,
                             receiver,
                             sourceProperty,
-                            indexParameters.Select(
-                                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                            )
+                            indexParameters
+                                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                                 .ToImmutableArray(),
                             slot.Type
                         )
@@ -12691,9 +12699,8 @@ partial class Binder {
                             nil,
                             receiver,
                             sourceProperty,
-                            indexParameters.Select(
-                                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                            )
+                            indexParameters
+                                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                                 .ToImmutableArray(),
                             BoundVariableExpression(nil, value),
                             slot.Type
@@ -12726,13 +12733,14 @@ partial class Binder {
             sourceProperty PropertyInfo
         )(Property PropertySymbol, Bodies Dictionary[FunctionSymbol, BoundBlockStatement]) {
             let slotParameters = slot.GetIndexParameters()
-            let indexParameters = slotParameters.Select(
-                (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
-                    parameter,
-                    MemberLookup.GetIndexerParameterTypeSymbol(slotOwner, slot, index),
-                    "arg${parameter.Position}"
+            let indexParameters = slotParameters
+                .Select(
+                    (parameter ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
+                        parameter,
+                        MemberLookup.GetIndexerParameterTypeSymbol(slotOwner, slot, index),
+                        "arg${parameter.Position}"
+                    )
                 )
-            )
                 .ToImmutableArray()
             var propertyType = MemberLookup.GetClrPropertyTypeSymbol(slotOwner, slot)
             if propertyType is ByRefTypeSymbol byRefType {
@@ -12782,9 +12790,8 @@ partial class Binder {
                             nil,
                             receiver,
                             sourceProperty,
-                            indexParameters.Select(
-                                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                            )
+                            indexParameters
+                                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                                 .ToImmutableArray(),
                             propertyType
                         )
@@ -12821,9 +12828,8 @@ partial class Binder {
                             nil,
                             receiver,
                             sourceProperty,
-                            indexParameters.Select(
-                                (parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil)
-                            )
+                            indexParameters
+                                .Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
                                 .ToImmutableArray(),
                             BoundVariableExpression(nil, value),
                             propertyType
@@ -13058,14 +13064,14 @@ partial class Binder {
         }
 
         private func ForwardAdapterParameter(parameter ParameterSymbol, syntax SyntaxNode?) BoundExpression {
-            if parameter.RefKind == RefKind.None {
+            if !RefCapabilities.IsByRefKind(parameter.RefKind) {
                 return BoundVariableExpression(syntax, parameter)
             }
             return BoundAddressOfExpression(
                 syntax,
                 BoundVariableExpression(syntax, parameter),
                 unmanaged: false,
-                isReadOnly: parameter.RefKind == RefKind.In
+                isReadOnly: RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)
             )
         }
 
@@ -13139,7 +13145,10 @@ partial class Binder {
                 return false
             }
             for var i = 0; i < left.Parameters.Length; i++ {
-                if left.Parameters[i].RefKind != right.Parameters[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    left.Parameters[i].RefKind,
+                    right.Parameters[i].RefKind
+                ) ||
                     !AdapterTypesMatch(left.Parameters[i].Type, right.Parameters[i].Type) {
                     return false
                 }
@@ -13153,28 +13162,26 @@ partial class Binder {
         ) bool -> left.Name == right.Name &&
             AdapterTypesMatch(left.Type, right.Type) &&
             (
-            (left.GetterSymbol == nil && right.GetterSymbol == nil) ||
-                (
-                left.GetterSymbol != nil &&
-                    right.GetterSymbol != nil &&
-                    UserAdapterSlotsEquivalent(left.GetterSymbol!!, right.GetterSymbol!!)
-            )
-        ) &&
+                (left.GetterSymbol == nil && right.GetterSymbol == nil) ||
+                    (
+                        left.GetterSymbol != nil &&
+                            right.GetterSymbol != nil &&
+                            UserAdapterSlotsEquivalent(left.GetterSymbol!!, right.GetterSymbol!!)
+                    )
+            ) &&
             (
-            (left.SetterSymbol == nil && right.SetterSymbol == nil) ||
-                (
-                left.SetterSymbol != nil &&
-                    right.SetterSymbol != nil &&
-                    UserAdapterSlotsEquivalent(left.SetterSymbol!!, right.SetterSymbol!!)
+                (left.SetterSymbol == nil && right.SetterSymbol == nil) ||
+                    (
+                        left.SetterSymbol != nil &&
+                            right.SetterSymbol != nil &&
+                            UserAdapterSlotsEquivalent(left.SetterSymbol!!, right.SetterSymbol!!)
+                    )
             )
-        )
 
         private func ImportedMethodContractsMatch(target MethodInfo, source MethodInfo) bool {
-            if target.IsGenericMethodDefinition != source.IsGenericMethodDefinition || target.GetGenericArguments()
-                .Length != source
-                .GetGenericArguments().Length || RefCapabilities.GetReturnRefKind(
-                target
-            ) != RefCapabilities.GetReturnRefKind(source) ||
+            if target.IsGenericMethodDefinition != source.IsGenericMethodDefinition ||
+                target.GetGenericArguments().Length != source.GetGenericArguments().Length ||
+                RefCapabilities.GetReturnRefKind(target) != RefCapabilities.GetReturnRefKind(source) ||
                 !AdapterParameterMetadataSupported(target.ReturnParameter) ||
                 !AdapterParameterMetadataSupported(source.ReturnParameter) ||
                 !AdapterParameterMetadataMatches(target.ReturnParameter, source.ReturnParameter) ||
@@ -13270,9 +13277,11 @@ partial class Binder {
                 if (
                     targetParameters[i].GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint
                 ) != 0 &&
-                    ClrNullability.GetGenericParameterTypeSymbol(targetParameters[i])
-                    .ReferenceNullability != ClrNullability
-                    .GetGenericParameterTypeSymbol(sourceParameters[i]).ReferenceNullability {
+                    ClrNullability
+                        .GetGenericParameterTypeSymbol(targetParameters[i])
+                        .ReferenceNullability != ClrNullability
+                        .GetGenericParameterTypeSymbol(sourceParameters[i])
+                        .ReferenceNullability {
                     return false
                 }
                 let targetConstraints = targetParameters[i].GetGenericParameterConstraints()
@@ -13424,21 +13433,23 @@ partial class Binder {
                     (target.DeclaringMethod != nil) == (source.DeclaringMethod != nil)
             }
             if target.IsArray || source.IsArray {
-                return target.IsArray && source.IsArray && target.GetArrayRank() == source.GetArrayRank() &&
+                return target.IsArray &&
+                    source.IsArray &&
+                    target.GetArrayRank() == source.GetArrayRank() &&
                     ImportedAdapterTypesMatch(RequiredAdapterElementType(target), RequiredAdapterElementType(source))
             }
             if target.IsGenericType || source.IsGenericType {
-                if !target.IsGenericType || !source.IsGenericType || !ClrTypeUtilities.AreSame(
-                    target.GetGenericTypeDefinition(),
-                    source.GetGenericTypeDefinition()
-                ) {
+                if !target.IsGenericType ||
+                    !source.IsGenericType ||
+                    !ClrTypeUtilities.AreSame(target.GetGenericTypeDefinition(), source.GetGenericTypeDefinition()) {
                     return false
                 }
                 let targetArguments = target.GetGenericArguments()
                 let sourceArguments = source.GetGenericArguments()
-                return targetArguments.Length == sourceArguments.Length && targetArguments.Zip(sourceArguments).All(
-                    (pair(First Type, Second Type)) -> ImportedAdapterTypesMatch(pair.First, pair.Second)
-                )
+                return targetArguments.Length == sourceArguments.Length &&
+                    targetArguments
+                        .Zip(sourceArguments)
+                        .All((pair(First Type, Second Type)) -> ImportedAdapterTypesMatch(pair.First, pair.Second))
             }
             return ClrTypeUtilities.AreSame(target, source)
         }
@@ -13490,10 +13501,8 @@ partial class Binder {
                             allClr = false
                             break
                         }
-                        clrArguments[i] = if clr.FullName is string fullName && definition.Assembly.GetType(
-                            fullName,
-                            throwOnError: false
-                        ) is Type projected {
+                        clrArguments[i] = if clr.FullName is string fullName &&
+                            definition.Assembly.GetType(fullName, throwOnError: false) is Type projected {
                             projected
                         } else {
                             clr
@@ -13545,7 +13554,7 @@ partial class Binder {
         )
 
         private func CreateImportedMethodTypeParameterMap(
-            source[]Type,
+            source []Type,
             target ImmutableArray[TypeParameterSymbol],
             declaringType Type? = nil,
             owner TypeSymbol? = nil
@@ -13555,12 +13564,14 @@ partial class Binder {
                 var openDeclaring Type? = nil
                 var declaringArguments = ImmutableArray[TypeSymbol].Empty
                 let importedOwner = MemberLookup.GetProjectionReceiverImportedType(owner)
-                if importedOwner != nil && declaringType != nil && MemberLookup.TryGetSymbolicDeclaringContext(
-                    importedOwner,
-                    declaringType,
-                    out openDeclaring,
-                    out declaringArguments
-                ) &&
+                if importedOwner != nil &&
+                    declaringType != nil &&
+                    MemberLookup.TryGetSymbolicDeclaringContext(
+                        importedOwner,
+                        declaringType,
+                        out openDeclaring,
+                        out declaringArguments
+                    ) &&
                     openDeclaring != nil {
                     let openParameters = openDeclaring.GetGenericArguments()
                     for var i = 0; i < openParameters.Length && i < declaringArguments.Length; i++ {
@@ -13596,13 +13607,14 @@ partial class Binder {
             if declaringType == nil {
                 return
             }
-            if owner != nil && MemberLookup.GetProjectionReceiverImportedType(owner) is {} importedOwner &&
+            if owner != nil &&
+                MemberLookup.GetProjectionReceiverImportedType(owner) is {} importedOwner &&
                 MemberLookup.TryGetSymbolicDeclaringContext(
-                importedOwner,
-                declaringType,
-                out var contextDef,
-                out var declaringArgs
-            ) &&
+                    importedOwner,
+                    declaringType,
+                    out var contextDef,
+                    out var declaringArgs
+                ) &&
                 contextDef != nil {
                 let openParams = contextDef.GetGenericArguments()
                 for var r = 0; r < Math.Min(openParams.Length, declaringArgs.Length); r++ {
@@ -13646,9 +13658,9 @@ partial class Binder {
             if parameter.DeclaringType is {IsGenericType: true, IsGenericTypeDefinition: false} closedDeclaring &&
                 parameter.DeclaringMethod is MethodInfo declaringMethod &&
                 MemberLookup.TryGetOpenMethodOnDeclaringType(
-                closedDeclaring.GetGenericTypeDefinition(),
-                declaringMethod
-            ) is MethodInfo openMethod {
+                    closedDeclaring.GetGenericTypeDefinition(),
+                    declaringMethod
+                ) is MethodInfo openMethod {
                 let openArgs = openMethod.GetGenericArguments()
                 if uint32(parameter.GenericParameterPosition) < uint32(openArgs.Length) {
                     openParameter = openArgs[parameter.GenericParameterPosition]
@@ -13698,8 +13710,9 @@ partial class Binder {
                             }
                         }
                         if !ancestor.TypeArguments.IsDefaultOrEmpty {
-                            for var i = 0; i < ancestorDefinition.TypeParameters.Length &&
-                                i < ancestor.TypeArguments.Length; i++ {
+                            for var i = 0;
+                                i < ancestorDefinition.TypeParameters.Length && i < ancestor.TypeArguments.Length;
+                                i++ {
                                 substitutions.TryAdd(ancestorDefinition.TypeParameters[i], ancestor.TypeArguments[i])
                             }
                         }
@@ -13718,8 +13731,9 @@ partial class Binder {
                         }
                     }
                     if !sourceInterface.TypeArguments.IsDefaultOrEmpty {
-                        for var i = 0; i < ifaceDefinition.TypeParameters.Length &&
-                            i < sourceInterface.TypeArguments.Length; i++ {
+                        for var i = 0;
+                            i < ifaceDefinition.TypeParameters.Length && i < sourceInterface.TypeArguments.Length;
+                            i++ {
                             substitutions.TryAdd(ifaceDefinition.TypeParameters[i], sourceInterface.TypeArguments[i])
                         }
                     }
@@ -13728,10 +13742,9 @@ partial class Binder {
         }
 
         private func GetUserAdapterMethodContract(owner InterfaceSymbol, slot FunctionSymbol) FunctionSymbol {
-            if slot.TypeParameters.IsDefaultOrEmpty || owner.Definition == nil || object.ReferenceEquals(
-                owner.Definition,
-                owner
-            ) ||
+            if slot.TypeParameters.IsDefaultOrEmpty ||
+                owner.Definition == nil ||
+                object.ReferenceEquals(owner.Definition, owner) ||
                 (owner.TypeArguments.IsDefaultOrEmpty && owner.EnclosingTypeArguments.IsDefaultOrEmpty) {
                 return slot
             }
@@ -13752,10 +13765,8 @@ partial class Binder {
                 } else {
                     owner.SubstituteMemberType(parameter.ClrInterfaceConstraint!!)
                 }
-                if !object.ReferenceEquals(reference, parameter.ConstraintReferenceType) || !object.ReferenceEquals(
-                    classBound,
-                    parameter.ClassConstraint
-                ) ||
+                if !object.ReferenceEquals(reference, parameter.ConstraintReferenceType) ||
+                    !object.ReferenceEquals(classBound, parameter.ClassConstraint) ||
                     !object.ReferenceEquals(clrInterfaceBound, parameter.ClrInterfaceConstraint) {
                     changed = true
                     break
@@ -13824,11 +13835,11 @@ partial class Binder {
             let substitutedParameters = slot
                 .Parameters
                 .Select(
-                (parameter ParameterSymbol) -> ParameterSymbol(
-                    parameter,
-                    SubstituteType(parameter.Type, methodSubstitutions)
+                    (parameter ParameterSymbol) -> ParameterSymbol(
+                        parameter,
+                        SubstituteType(parameter.Type, methodSubstitutions)
+                    )
                 )
-            )
                 .ToImmutableArray()
             let substitutedReturn = SubstituteType(slot.Type, methodSubstitutions)
             let cloneMethod = FunctionSymbol(
@@ -13926,7 +13937,7 @@ partial class Binder {
         }
 
         private func ApplyImportedGenericConstraints(
-            source[]Type,
+            source []Type,
             target ImmutableArray[TypeParameterSymbol],
             $map IReadOnlyDictionary[Type, TypeSymbol],
             owner TypeSymbol? = nil
@@ -13968,7 +13979,8 @@ partial class Binder {
                     } else if mappedNullable && mappedNullableUnderlying is InterfaceSymbol nullableUserInterface {
                         target[i].InterfaceConstraint = nullableUserInterface
                         target[i].HasNullableInterfaceConstraint = true
-                    } else if constraint.IsInterface || MetadataTypeSymbolQueries.IsImportedInterface(mapped) ||
+                    } else if constraint.IsInterface ||
+                        MetadataTypeSymbolQueries.IsImportedInterface(mapped) ||
                         (mappedNullable && MetadataTypeSymbolQueries.IsImportedInterface(mappedNullableUnderlying)) {
                         target[i].ClrInterfaceConstraint = mapped
                     } else {
@@ -13990,9 +14002,9 @@ partial class Binder {
                 (target.HasSetter && target.IsInitOnly != source.IsInitOnly) ||
                 (target.HasGetter && (!source.HasGetter || source.GetterAccessibility != Accessibility.Public)) ||
                 (
-                target.HasGetter &&
-                    (target.GetterSymbol?.HasUnscopedRef == true) != (source.GetterSymbol?.HasUnscopedRef == true)
-            ) ||
+                    target.HasGetter &&
+                        (target.GetterSymbol?.HasUnscopedRef == true) != (source.GetterSymbol?.HasUnscopedRef == true)
+                ) ||
                 (target.HasSetter && (!source.HasSetter || source.SetterAccessibility != Accessibility.Public)) ||
                 !AdapterTypesMatch(target.Type, sourceType) {
                 return false
@@ -14071,8 +14083,11 @@ partial class Binder {
             let parameters = accessor
                 .Parameters
                 .Select(
-                (parameter ParameterSymbol) -> ParameterSymbol(parameter, owner.SubstituteMemberType(parameter.Type))
-            )
+                    (parameter ParameterSymbol) -> ParameterSymbol(
+                        parameter,
+                        owner.SubstituteMemberType(parameter.Type)
+                    )
+                )
                 .ToImmutableArray()
             let clone = FunctionSymbol(
                 accessor.Name,
@@ -14092,7 +14107,7 @@ partial class Binder {
             return clone
         }
 
-        private func GetImportedSourceProperties(source Type)[]PropertyInfo {
+        private func GetImportedSourceProperties(source Type) []PropertyInfo {
             let properties = List[PropertyInfo]()
             let containers = if source.IsInterface {
                 source.GetInterfaces().Prepend(source)
@@ -14109,7 +14124,7 @@ partial class Binder {
             return properties.ToArray()
         }
 
-        private func GetImportedSourceEvents(source Type)[]EventInfo {
+        private func GetImportedSourceEvents(source Type) []EventInfo {
             let events = List[EventInfo]()
             let containers = if source.IsInterface {
                 source.GetInterfaces().Prepend(source)
@@ -14132,9 +14147,9 @@ partial class Binder {
         ) bool -> left.MetadataToken == right.MetadataToken &&
             left.Module.ModuleVersionId == right.Module.ModuleVersionId &&
             ClrTypeUtilities.AreSame(
-            left.ReflectedType ?? left.DeclaringType,
-            right.ReflectedType ?? right.DeclaringType
-        )
+                left.ReflectedType ?? left.DeclaringType,
+                right.ReflectedType ?? right.DeclaringType
+            )
 
         private func ImportedPropertyContractsMatch(
             target PropertyInfo,
@@ -14145,24 +14160,26 @@ partial class Binder {
             if (target.CanRead && source.GetMethod?.IsPublic != true) ||
                 (target.CanWrite && source.SetMethod?.IsPublic != true) ||
                 (
-                target.GetMethod != nil && source.GetMethod != nil && RefCapabilities.GetReturnRefKind(
-                    target.GetMethod
-                ) != RefCapabilities.GetReturnRefKind(source.GetMethod)
-            ) ||
+                    target.GetMethod != nil &&
+                        source.GetMethod != nil &&
+                        RefCapabilities.GetReturnRefKind(target.GetMethod) != RefCapabilities.GetReturnRefKind(
+                            source.GetMethod
+                        )
+                ) ||
                 (
-                target.GetMethod != nil &&
-                    source.GetMethod != nil &&
-                    !AdapterMethodMetadataMatches(target.GetMethod!!, source.GetMethod!!)
-            ) ||
+                    target.GetMethod != nil &&
+                        source.GetMethod != nil &&
+                        !AdapterMethodMetadataMatches(target.GetMethod!!, source.GetMethod!!)
+                ) ||
                 (
-                target.SetMethod != nil &&
-                    source.SetMethod != nil &&
-                    !AdapterMethodMetadataMatches(target.SetMethod!!, source.SetMethod!!)
-            ) ||
+                    target.SetMethod != nil &&
+                        source.SetMethod != nil &&
+                        !AdapterMethodMetadataMatches(target.SetMethod!!, source.SetMethod!!)
+                ) ||
                 !AdapterTypesMatch(
-                MemberLookup.GetClrPropertyTypeSymbol(targetOwner, target),
-                MemberLookup.GetClrPropertyTypeSymbol(sourceOwner, source)
-            ) {
+                    MemberLookup.GetClrPropertyTypeSymbol(targetOwner, target),
+                    MemberLookup.GetClrPropertyTypeSymbol(sourceOwner, source)
+                ) {
                 return false
             }
             let targetParameters = target.GetIndexParameters()
@@ -14196,24 +14213,26 @@ partial class Binder {
             if (target.CanRead && source.GetMethod?.IsPublic != true) ||
                 (target.CanWrite && source.SetMethod?.IsPublic != true) ||
                 (
-                target.GetMethod != nil && source.GetMethod != nil && RefCapabilities.GetReturnRefKind(
-                    target.GetMethod
-                ) != RefCapabilities.GetReturnRefKind(source.GetMethod)
-            ) ||
+                    target.GetMethod != nil &&
+                        source.GetMethod != nil &&
+                        RefCapabilities.GetReturnRefKind(target.GetMethod) != RefCapabilities.GetReturnRefKind(
+                            source.GetMethod
+                        )
+                ) ||
                 (
-                target.GetMethod != nil &&
-                    source.GetMethod != nil &&
-                    !AdapterMethodMetadataMatches(target.GetMethod!!, source.GetMethod!!)
-            ) ||
+                    target.GetMethod != nil &&
+                        source.GetMethod != nil &&
+                        !AdapterMethodMetadataMatches(target.GetMethod!!, source.GetMethod!!)
+                ) ||
                 (
-                target.SetMethod != nil &&
-                    source.SetMethod != nil &&
-                    !AdapterMethodMetadataMatches(target.SetMethod!!, source.SetMethod!!)
-            ) ||
+                    target.SetMethod != nil &&
+                        source.SetMethod != nil &&
+                        !AdapterMethodMetadataMatches(target.SetMethod!!, source.SetMethod!!)
+                ) ||
                 !AdapterTypesMatch(
-                ClrNullability.GetPropertyTypeSymbol(target),
-                ClrNullability.GetPropertyTypeSymbol(source)
-            ) {
+                    ClrNullability.GetPropertyTypeSymbol(target),
+                    ClrNullability.GetPropertyTypeSymbol(source)
+                ) {
                 return false
             }
             let targetParameters = target.GetIndexParameters()
@@ -14259,9 +14278,9 @@ partial class Binder {
             AdapterMethodMetadataMatches(target.AddMethod!!, source.AddMethod!!) &&
             AdapterMethodMetadataMatches(target.RemoveMethod!!, source.RemoveMethod!!) &&
             AdapterTypesMatch(
-            MemberLookup.GetClrEventHandlerTypeSymbol(targetOwner, target),
-            MemberLookup.GetClrEventHandlerTypeSymbol(sourceOwner, source)
-        )
+                MemberLookup.GetClrEventHandlerTypeSymbol(targetOwner, target),
+                MemberLookup.GetClrEventHandlerTypeSymbol(sourceOwner, source)
+            )
 
         private func ImportedEventContractsMatch(target EventInfo, source EventInfo) bool -> source
             .AddMethod
@@ -14274,9 +14293,9 @@ partial class Binder {
             target.EventHandlerType != nil &&
             source.EventHandlerType != nil &&
             AdapterTypesMatch(
-            MemberLookup.GetClrEventHandlerTypeSymbol(target),
-            MemberLookup.GetClrEventHandlerTypeSymbol(source)
-        )
+                MemberLookup.GetClrEventHandlerTypeSymbol(target),
+                MemberLookup.GetClrEventHandlerTypeSymbol(source)
+            )
 
         private func ImportedEventSlotsEquivalent(left EventInfo, right EventInfo) bool -> left.Name == right.Name &&
             left.EventHandlerType != nil &&
@@ -14296,16 +14315,14 @@ partial class Binder {
             ImportedPropertyContractsMatch(left, right) &&
             ImportedPropertyContractsMatch(right, left)
 
-        private func AdapterTypesMatch(left TypeSymbol, right TypeSymbol) bool -> Conversion.ClassifyNonStructural(
-            left,
-            right
-        )
+        private func AdapterTypesMatch(left TypeSymbol, right TypeSymbol) bool -> Conversion
+            .ClassifyNonStructural(left, right)
             .IsIdentity &&
             NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))
 
-        private func IsAdapterScoped(parameter ParameterInfo) bool -> parameter.GetCustomAttributesData().Any(
-            (attribute CustomAttributeData) -> KnownAttributes.IsScopedRef(attribute.AttributeType)
-        )
+        private func IsAdapterScoped(parameter ParameterInfo) bool -> parameter
+            .GetCustomAttributesData()
+            .Any((attribute CustomAttributeData) -> KnownAttributes.IsScopedRef(attribute.AttributeType))
 
         private func AdapterMethodMetadataMatches(target MethodInfo, source MethodInfo) bool {
             if HasAdapterMethodUnscopedRef(target) != HasAdapterMethodUnscopedRef(source) ||
@@ -14314,12 +14331,15 @@ partial class Binder {
             }
             let targetParameters = target.GetParameters()
             let sourceParameters = source.GetParameters()
-            return targetParameters.Length == sourceParameters.Length && targetParameters.Zip(sourceParameters).All(
-                (pair(First ParameterInfo, Second ParameterInfo)) -> AdapterParameterMetadataMatches(
-                    pair.First,
-                    pair.Second
-                )
-            )
+            return targetParameters.Length == sourceParameters.Length &&
+                targetParameters
+                    .Zip(sourceParameters)
+                    .All(
+                        (pair(First ParameterInfo, Second ParameterInfo)) -> AdapterParameterMetadataMatches(
+                            pair.First,
+                            pair.Second
+                        )
+                    )
         }
 
         private func AdapterParameterMetadataMatches(
@@ -14328,21 +14348,40 @@ partial class Binder {
         ) bool -> AdapterParameterMetadataSupported(target) &&
             AdapterParameterMetadataSupported(source) &&
             (
-            // Parameter ref-safety defaults do not apply to return metadata.
-            if target.Position < 0 {
-                HasAdapterUnscopedRef(target) == HasAdapterUnscopedRef(source) &&
-                    IsAdapterScoped(target) == IsAdapterScoped(source)
-            } else {
-                RefCapabilities.ImportedParameterContractsMatch(
-                    target,
-                    ClrNullability.GetParameterTypeSymbol(target),
-                    source,
-                    ClrNullability.GetParameterTypeSymbol(source)
+                // Parameter ref-safety defaults do not apply to return metadata.
+                if target.Position < 0 {
+                    HasAdapterUnscopedRef(target) == HasAdapterUnscopedRef(source) &&
+                        IsAdapterScoped(target) == IsAdapterScoped(source)
+                } else {
+                    RefCapabilities.ImportedParameterContractsMatch(
+                        target,
+                        ClrNullability.GetParameterTypeSymbol(target),
+                        source,
+                        ClrNullability.GetParameterTypeSymbol(source)
+                    )
+                }
+            ) &&
+            AdapterRequiredParameterModifiersMatch(target, source) &&
+            AdapterModifierSequenceMatches(target.GetOptionalCustomModifiers(), source.GetOptionalCustomModifiers())
+
+        private func AdapterRequiredParameterModifiersMatch(target ParameterInfo, source ParameterInfo) bool {
+            let targetModifiers = target.GetRequiredCustomModifiers()
+            let sourceModifiers = source.GetRequiredCustomModifiers()
+            if target.Position >= 0 &&
+                source.Position >= 0 &&
+                RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(target)) &&
+                RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(source)) {
+                return AdapterModifierSequenceMatches(
+                    targetModifiers
+                        .Where((modifier Type) -> modifier.FullName != "System.Runtime.InteropServices.InAttribute")
+                        .ToArray(),
+                    sourceModifiers
+                        .Where((modifier Type) -> modifier.FullName != "System.Runtime.InteropServices.InAttribute")
+                        .ToArray()
                 )
             }
-        ) &&
-            AdapterModifierSequenceMatches(target.GetRequiredCustomModifiers(), source.GetRequiredCustomModifiers()) &&
-            AdapterModifierSequenceMatches(target.GetOptionalCustomModifiers(), source.GetOptionalCustomModifiers())
+            return AdapterModifierSequenceMatches(targetModifiers, sourceModifiers)
+        }
 
         private func ImportedMethodMetadataSupported(method MethodInfo) bool -> AdapterParameterMetadataSupported(
             method.ReturnParameter
@@ -14352,86 +14391,75 @@ partial class Binder {
         private func ImportedPropertyMetadataSupported(property PropertyInfo) bool -> (
             property.GetMethod == nil ||
                 (
-                ImportedMethodMetadataSupported(property.GetMethod!!) && !property.GetMethod!!.GetParameters().Any(
-                    IsAdapterScoped
+                    ImportedMethodMetadataSupported(property.GetMethod!!) &&
+                        !property.GetMethod!!.GetParameters().Any(IsAdapterScoped)
                 )
-            )
         ) &&
             (
-            property.SetMethod == nil ||
-                (
-                ImportedMethodMetadataSupported(property.SetMethod!!) && !property.SetMethod!!.GetParameters().Any(
-                    IsAdapterScoped
-                )
+                property.SetMethod == nil ||
+                    (
+                        ImportedMethodMetadataSupported(property.SetMethod!!) &&
+                            !property.SetMethod!!.GetParameters().Any(IsAdapterScoped)
+                    )
             )
-        )
 
         private func ImportedEventMetadataSupported(eventInfo EventInfo) bool -> (
             eventInfo.AddMethod == nil ||
                 (
-                ImportedMethodMetadataSupported(eventInfo.AddMethod!!) && !eventInfo.AddMethod!!.GetParameters().Any(
-                    IsAdapterScoped
+                    ImportedMethodMetadataSupported(eventInfo.AddMethod!!) &&
+                        !eventInfo.AddMethod!!.GetParameters().Any(IsAdapterScoped)
                 )
-            )
         ) &&
             (
-            eventInfo.RemoveMethod == nil ||
-                (
-                ImportedMethodMetadataSupported(eventInfo.RemoveMethod!!) && !eventInfo.RemoveMethod!!.GetParameters()
-                    .Any(IsAdapterScoped)
+                eventInfo.RemoveMethod == nil ||
+                    (
+                        ImportedMethodMetadataSupported(eventInfo.RemoveMethod!!) &&
+                            !eventInfo.RemoveMethod!!.GetParameters().Any(IsAdapterScoped)
+                    )
             )
-        )
 
         private func AdapterParameterMetadataSupported(parameter ParameterInfo) bool -> parameter
-            .GetOptionalCustomModifiers().Length == 0 && parameter.GetRequiredCustomModifiers().All(
-            (modifier Type) -> (
-                modifier.FullName is "System.Runtime.InteropServices.InAttribute" or
-                    "System.Runtime.CompilerServices.IsReadOnlyAttribute" or
-                    "System.Runtime.CompilerServices.IsExternalInit"
-            )
-        )
+            .GetOptionalCustomModifiers()
+            .Length == 0 &&
+            parameter
+                .GetRequiredCustomModifiers()
+                .All(
+                    (modifier Type) -> (
+                        modifier.FullName is "System.Runtime.InteropServices.InAttribute" or
+                            "System.Runtime.CompilerServices.IsReadOnlyAttribute" or
+                            "System.Runtime.CompilerServices.IsExternalInit"
+                    )
+                )
 
         private func AdapterModifierSequenceMatches(
-            target[]Type,
-            source[]Type
+            target []Type,
+            source []Type
         ) bool -> target.Length == source.Length &&
             target.Zip(source).All((pair(First Type, Second Type)) -> ClrTypeUtilities.AreSame(pair.First, pair.Second))
 
         private func HasAdapterMethodUnscopedRef(method MethodInfo) bool -> RefCapabilities.HasUnscopedRef(method) ||
             HasAdapterUnscopedRef(method.ReturnParameter)
 
-        private func HasAdapterUnscopedRef(parameter ParameterInfo) bool -> parameter.GetCustomAttributesData().Any(
-            (attribute CustomAttributeData) -> KnownAttributes.IsUnscopedRef(attribute.AttributeType)
-        )
+        private func HasAdapterUnscopedRef(parameter ParameterInfo) bool -> parameter
+            .GetCustomAttributesData()
+            .Any((attribute CustomAttributeData) -> KnownAttributes.IsUnscopedRef(attribute.AttributeType))
 
-        private func HasAdapterUnmanagedConstraint(parameter Type) bool -> parameter.GetCustomAttributesData().Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
-        )
+        private func HasAdapterUnmanagedConstraint(parameter Type) bool -> parameter
+            .GetCustomAttributesData()
+            .Any(
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
+            )
 
         private func IsAdapterInitOnly(setter MethodInfo) bool -> setter
             .ReturnParameter
             .GetRequiredCustomModifiers()
             .Any((modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit")
 
-        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-            RefKind.None
-        } else {
-            (
-                if parameter.IsOut && !parameter.IsIn {
-                    RefKind.Out
-                } else {
-                    (
-                        if parameter.IsIn && !parameter.IsOut {
-                            RefKind.In
-                        } else {
-                            RefKind.Ref
-                        }
-                    )
-                }
-            )
-        }
+        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(
+            parameter
+        )
 
         private func FormatAdapterSlot(
             slot FunctionSymbol
@@ -14499,15 +14527,13 @@ partial class Binder {
                 enclosingTypeParameters = enclosingTypeParameters.Add(declaredTypeParameters)
             }
             inUnsafeContext |= switch node {
-                case structDecl is StructDeclarationSyntax: structDecl.IsUnsafe || unsafeMergedSpans?.Contains(
-                    (structDecl.SyntaxTree.Text, structDecl.Span)
-                ) == true
+                case structDecl is StructDeclarationSyntax: structDecl.IsUnsafe ||
+                    unsafeMergedSpans?.Contains((structDecl.SyntaxTree.Text, structDecl.Span)) == true
                 case funcDecl is FunctionDeclarationSyntax: funcDecl.IsUnsafe ||
                     (
-                    funcDecl.Body != nil && unsafeMergedSpans?.Contains(
-                        (funcDecl.Body.SyntaxTree.Text, funcDecl.Body.Span)
-                    ) == true
-                )
+                        funcDecl.Body != nil &&
+                            unsafeMergedSpans?.Contains((funcDecl.Body.SyntaxTree.Text, funcDecl.Body.Span)) == true
+                    )
                 case BlockStatementSyntax{IsUnsafe: true}: true
                 default: false
             }
@@ -14568,7 +14594,7 @@ partial class Binder {
             inUnsafeContext bool = false
         ) StructDeclarationSyntax {
             let position = syntax.ObjectKeyword.Position
-            let Tok = func (kind SyntaxKind, text string) SyntaxToken {
+            let Tok = func(kind SyntaxKind, text string) SyntaxToken {
                 return SyntaxToken(tree, kind, position, text, nil)
             }
             let identifier = Tok(SyntaxKind.IdentifierToken, "<>AnonClass$index")
@@ -14618,11 +14644,12 @@ partial class Binder {
                     SyntaxToken(
                         tree,
                         SyntaxKind.IdentifierToken,
-                        Invariant.Required(
-                            syntaxBaseTypeClause.Identifier,
-                            "a base-type clause with a non-empty DottedName has an Identifier",
-                            expression: "syntaxBaseTypeClause.Identifier"
-                        )
+                        Invariant
+                            .Required(
+                                syntaxBaseTypeClause.Identifier,
+                                "a base-type clause with a non-empty DottedName has an Identifier",
+                                expression: "syntaxBaseTypeClause.Identifier"
+                            )
                             .Position,
                         syntaxBaseTypeClause.DottedName,
                         nil
@@ -14644,11 +14671,12 @@ partial class Binder {
                             SyntaxToken(
                                 tree,
                                 SyntaxKind.IdentifierToken,
-                                Invariant.Required(
-                                    addl.Identifier,
-                                    "an additional base-type clause is always a named type reference with an identifier",
-                                    expression: "addl.Identifier"
-                                )
+                                Invariant
+                                    .Required(
+                                        addl.Identifier,
+                                        "an additional base-type clause is always a named type reference with an identifier",
+                                        expression: "addl.Identifier"
+                                    )
                                     .Position,
                                 addl.DottedName,
                                 nil
@@ -14730,7 +14758,7 @@ partial class Binder {
                     nodes.Add(parameter)
                 }
             }
-            let Tok = func (kind SyntaxKind, text string) SyntaxToken {
+            let Tok = func(kind SyntaxKind, text string) SyntaxToken {
                 return SyntaxToken(tree, kind, position, text, nil)
             }
             return TypeParameterListSyntax(
@@ -15032,8 +15060,8 @@ partial class Binder {
         /// it.
         /// @returns The flattened enclosing type-argument vector, or `default`.
         private func CollectConstructedEnclosingArguments(
-            constructedSegments[]TypeSymbol,
-            inheritedDeclaringContainers[]StructSymbol?,
+            constructedSegments []TypeSymbol,
+            inheritedDeclaringContainers []StructSymbol?,
             startIndex int32,
             deepestIndex int32
         ) ImmutableArray[TypeSymbol] {
@@ -15043,9 +15071,9 @@ partial class Binder {
                 let seg = constructedSegments[i]
                 if seg is StructSymbol nestedConstruction &&
                     (
-                    inheritedDeclaringContainers[i] != nil ||
-                        !nestedConstruction.EnclosingTypeArguments.IsDefaultOrEmpty
-                ) {
+                        inheritedDeclaringContainers[i] != nil ||
+                            !nestedConstruction.EnclosingTypeArguments.IsDefaultOrEmpty
+                    ) {
                     builder?.Clear()
                     if !nestedConstruction.EnclosingTypeArguments.IsDefaultOrEmpty {
                         builder ??= ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -15098,10 +15126,8 @@ partial class Binder {
             openDefinition Type? = nil,
             index int32 = 0
         ) bool {
-            if !TypeSymbol.IsByRefLike(argument) || ClrTypeUtilities.GenericParameterAllowsByRefLike(
-                openDefinition,
-                index
-            ) {
+            if !TypeSymbol.IsByRefLike(argument) ||
+                ClrTypeUtilities.GenericParameterAllowsByRefLike(openDefinition, index) {
                 return false
             }
             let reason = "be used as a generic type argument"
@@ -15155,7 +15181,7 @@ partial class Binder {
         internal func ReportUnsatisfiedGenericTypeConstraint(
             diagnostics DiagnosticBag,
             openDefinition Type?,
-            clrArgs[]?Type,
+            clrArgs []?Type,
             symbolicArgs ImmutableArray[TypeSymbol],
             location TextLocation,
             bindingScope BoundScope? = nil,
@@ -15188,22 +15214,24 @@ partial class Binder {
                 // Headers cannot validate incomplete source constructor or interface contracts.
                 let capturedArgs = clrArgs.ToArray()
                 let capturedReferences = declaringScope.References
-                declaringScope.GetPendingUserGenericConstraintChecks().Add(
-                    PendingUserGenericConstraintCheck(
-                        diagnostics,
-                        ImmutableArray[TypeParameterSymbol].Empty,
-                        symbolicArgs,
-                        location,
-                        () -> ReportUnsatisfiedGenericTypeConstraint(
+                declaringScope
+                    .GetPendingUserGenericConstraintChecks()
+                    .Add(
+                        PendingUserGenericConstraintCheck(
                             diagnostics,
-                            openDefinition,
-                            capturedArgs,
+                            ImmutableArray[TypeParameterSymbol].Empty,
                             symbolicArgs,
                             location,
-                            references: capturedReferences
+                            () -> ReportUnsatisfiedGenericTypeConstraint(
+                                diagnostics,
+                                openDefinition,
+                                capturedArgs,
+                                symbolicArgs,
+                                location,
+                                references: capturedReferences
+                            )
                         )
                     )
-                )
                 return false
             }
             var anyOpen = false
@@ -15335,12 +15363,13 @@ partial class Binder {
                 // A metadata load failure did not disprove the constraint.
                 return false
             }
-            if failedConstraint != nil && object.ReferenceEquals(failedConstraint, failedParameter) &&
+            if failedConstraint != nil &&
+                object.ReferenceEquals(failedConstraint, failedParameter) &&
                 MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
-                openDefinition,
-                effectiveReferences,
-                out var missingBoundRef
-            ) {
+                    openDefinition,
+                    effectiveReferences,
+                    out var missingBoundRef
+                ) {
                 let missingBoundMessage = string.Format(
                     CultureInfo.CurrentCulture,
                     DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
@@ -15773,10 +15802,10 @@ partial class Binder {
             for var i = 0; i < typeArgs.Length; i++ {
                 let declared TypeParameterSymbol? = declaredParameters[i]
                 let typeArgument TypeSymbol? = typeArgs[i]
-                if declared == nil || typeArgument == nil || typeArgument == TypeSymbol.Error || object.ReferenceEquals(
-                    declared,
-                    typeArgument
-                ) {
+                if declared == nil ||
+                    typeArgument == nil ||
+                    typeArgument == TypeSymbol.Error ||
+                    object.ReferenceEquals(declared, typeArgument) {
                     continue
                 }
                 // The OPEN half of the question belongs to
@@ -15852,9 +15881,9 @@ partial class Binder {
             let parameters = EnumerateForwardedParameterChain(argument)
             if declared.HasValueTypeConstraint &&
                 !AnyParameter(
-                parameters,
-                (p TypeParameterSymbol) -> p.HasValueTypeConstraint || p.HasUnmanagedConstraint
-            ) {
+                    parameters,
+                    (p TypeParameterSymbol) -> p.HasValueTypeConstraint || p.HasUnmanagedConstraint
+                ) {
                 failedConstraint = "struct"
                 return false
             }
@@ -15883,12 +15912,12 @@ partial class Binder {
             }
             if declared.HasDefaultConstructorConstraint &&
                 !(
-                argument.HasDefaultConstructorConstraint ||
-                    AnyParameter(
-                    parameters,
-                    (p TypeParameterSymbol) -> p.HasValueTypeConstraint || p.HasUnmanagedConstraint
-                )
-            ) {
+                    argument.HasDefaultConstructorConstraint ||
+                        AnyParameter(
+                            parameters,
+                            (p TypeParameterSymbol) -> p.HasValueTypeConstraint || p.HasUnmanagedConstraint
+                        )
+                ) {
                 failedConstraint = "new()"
                 return false
             }
@@ -15896,14 +15925,14 @@ partial class Binder {
                 failedConstraint = "comparable"
                 return false
             }
-            if declared.EffectiveClassConstraint is {} classBound && !TypeSymbol.ContainsTypeParameter(classBound) &&
+            if declared.EffectiveClassConstraint is {} classBound &&
+                !TypeSymbol.ContainsTypeParameter(classBound) &&
                 !AnyBound(argument, (candidate TypeSymbol) -> SatisfiesClassConstraint(candidate, classBound)) {
                 failedConstraint = SymbolDisplay.ToTypeDisplayString(classBound)
                 return false
             }
-            if declared.InterfaceConstraint is {} userInterfaceBound && !TypeSymbol.ContainsTypeParameter(
-                userInterfaceBound
-            ) {
+            if declared.InterfaceConstraint is {} userInterfaceBound &&
+                !TypeSymbol.ContainsTypeParameter(userInterfaceBound) {
                 let allowNullableInterface = declared.HasNullableInterfaceConstraint
                 if !AnyBound(
                     argument,
@@ -15918,13 +15947,12 @@ partial class Binder {
                     return false
                 }
             }
-            if declared.ClrInterfaceConstraint is {} clrInterfaceBound && !TypeSymbol.ContainsTypeParameter(
-                clrInterfaceBound
-            ) &&
+            if declared.ClrInterfaceConstraint is {} clrInterfaceBound &&
+                !TypeSymbol.ContainsTypeParameter(clrInterfaceBound) &&
                 !AnyBound(
-                argument,
-                (candidate TypeSymbol) -> SatisfiesClrInterfaceConstraint(candidate, clrInterfaceBound, declared)
-            ) {
+                    argument,
+                    (candidate TypeSymbol) -> SatisfiesClrInterfaceConstraint(candidate, clrInterfaceBound, declared)
+                ) {
                 failedConstraint = SymbolDisplay.ToTypeDisplayString(clrInterfaceBound)
                 return false
             }
@@ -16101,10 +16129,8 @@ partial class Binder {
             location TextLocation
         ) bool {
             for existing in diagnostics {
-                if string.Equals(existing.Id, id, StringComparison.Ordinal) && object.ReferenceEquals(
-                    existing.Location.Text,
-                    location.Text
-                ) &&
+                if string.Equals(existing.Id, id, StringComparison.Ordinal) &&
+                    object.ReferenceEquals(existing.Location.Text, location.Text) &&
                     existing.Location.Span.Start == location.Span.Start &&
                     existing.Location.Span.Length == location.Span.Length &&
                     string.Equals(existing.Message, message, StringComparison.Ordinal) {
@@ -16251,6 +16277,7 @@ partial class Binder {
             case RefKind.Ref: "ref"
             case RefKind.Out: "out"
             case RefKind.In: "in"
+            case RefKind.RefReadOnly: "ref readonly"
             default: "none"
         }
 
@@ -16312,8 +16339,9 @@ partial class Binder {
         ) bool -> expression is BoundConstructorChainingExpression ||
             (expression is BoundBlockExpression block && IsConstructorChainingExpression(block.Expression)) ||
             (
-            expression is BoundConversionExpression conversion && IsConstructorChainingExpression(conversion.Expression)
-        ) ||
+                expression is BoundConversionExpression conversion &&
+                    IsConstructorChainingExpression(conversion.Expression)
+            ) ||
             (expression is BoundSpillSequenceExpression spill && IsConstructorChainingExpression(spill.Value))
 
         /// ADR-0065 §2: recursively descends into a single-statement block to find
@@ -16382,7 +16410,8 @@ partial class Binder {
                 // leaves the type parameter un-inferred, so the candidate is
                 // rejected and the `(...)->void` overload wins unambiguously.
                 // A nested throw-only result supplies no emittable type argument (issue #5273).
-                if argumentType == TypeSymbol.Void || TypeSymbol.ContainsNeverType(argumentType) ||
+                if argumentType == TypeSymbol.Void ||
+                    TypeSymbol.ContainsNeverType(argumentType) ||
                     TypeSymbol.ContainsNullLiteralType(argumentType) {
                     return
                 }
@@ -16412,12 +16441,8 @@ partial class Binder {
                     substitution,
                     MemberLookup.SymbolicInferenceBoundKind.Exact
                 )
-            } else if parameterType is ChannelTypeSymbol pc && ChannelTypeSymbol.TryGetChannelShape(
-                argumentType,
-                out var argumentElement,
-                out _,
-                out _
-            ) {
+            } else if parameterType is ChannelTypeSymbol pc &&
+                ChannelTypeSymbol.TryGetChannelShape(argumentType, out var argumentElement, out _, out _) {
                 // ADR-0174 D2/D9: `T` in `chan[T]` — including a directional
                 // parameter taking a bidirectional argument, since `chan[int32]`
                 // converts to `in chan[int32]` and the element is what is being
@@ -16517,10 +16542,8 @@ partial class Binder {
                         }
                     }
                 }
-            } else if parameterType is FunctionTypeSymbol pf && MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                argumentType,
-                out var af
-            ) &&
+            } else if parameterType is FunctionTypeSymbol pf &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(argumentType, out var af) &&
                 pf.ParameterTypes.Length == af.ParameterTypes.Length {
                 // Infer type parameters that appear inside a delegate parameter,
                 // e.g. `f func(T) U` matched against `func(int32) bool` yields
@@ -16547,13 +16570,13 @@ partial class Binder {
                 if TryFindUserGenericArguments(argumentType, userParamDef, out var userArgArgs) &&
                     userParamArgs.Length == userArgArgs.Length {
                     let parameters = switch userParamDef {
-                        case structure is StructSymbol: StructSymbol.CollectEnclosingTypeParameters(structure).AddRange(
-                            structure.DeclaredTypeParameters
-                        )
+                        case structure is StructSymbol: StructSymbol
+                            .CollectEnclosingTypeParameters(structure)
+                            .AddRange(structure.DeclaredTypeParameters)
                         case enumSym is EnumSymbol: StructSymbol.CollectEnclosingTypeParameters(enumSym)
-                        case iface is InterfaceSymbol: StructSymbol.CollectEnclosingTypeParameters(iface).AddRange(
-                            iface.DeclaredTypeParameters
-                        )
+                        case iface is InterfaceSymbol: StructSymbol
+                            .CollectEnclosingTypeParameters(iface)
+                            .AddRange(iface.DeclaredTypeParameters)
                         case del is DelegateTypeSymbol: del.TypeParameters
                         default: ImmutableArray[TypeParameterSymbol].Empty
                     }
@@ -16577,21 +16600,19 @@ partial class Binder {
         ) {
             // A lambda's CLR delegate can be unavailable across reflection contexts.
             // Infer from its symbolic signature instead of its CLR projection.
-            if argumentType is FunctionTypeSymbol && MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                parameterType,
-                out var parameterFunction
-            ) {
+            if argumentType is FunctionTypeSymbol &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(parameterType, out var parameterFunction) {
                 InferTypeArgumentsCore(parameterFunction, argumentType, substitution, boundKind)
                 return
             }
             var foundProjection = false
             if parameterType.OpenDefinition is {} openDefinition &&
                 TryFindUniqueGenericProjection(
-                argumentType,
-                openDefinition,
-                out var mappedArguments,
-                out foundProjection
-            ) {
+                    argumentType,
+                    openDefinition,
+                    out var mappedArguments,
+                    out foundProjection
+                ) {
                 if mappedArguments.Length == parameterType.TypeArguments.Length {
                     for var i = 0; i < parameterType.TypeArguments.Length; i++ {
                         InferTypeArgumentsCore(
@@ -16645,11 +16666,11 @@ partial class Binder {
                         let arguments = current
                             .GetGenericArguments()
                             .Select(
-                            (argument Type) -> TypeSymbol.FromClrTypeWithoutNullability(
-                                argument,
-                                NullabilityFreeReason.TypeStructure
+                                (argument Type) -> TypeSymbol.FromClrTypeWithoutNullability(
+                                    argument,
+                                    NullabilityFreeReason.TypeStructure
+                                )
                             )
-                        )
                             .ToImmutableArray()
                         if !foundProjection {
                             projection = arguments
@@ -16713,14 +16734,12 @@ partial class Binder {
                 } else if current is SequenceTypeSymbol seq && openDefinition.IsSameAs(typeof(IEnumerable[_])) {
                     currentProjection = ImmutableArray.Create(seq.ElementType)
                     currentFound = true
-                } else if current is AsyncSequenceTypeSymbol aseq && openDefinition.IsSameAs(
-                    typeof(IAsyncEnumerable[_])
-                ) {
+                } else if current is AsyncSequenceTypeSymbol aseq &&
+                    openDefinition.IsSameAs(typeof(IAsyncEnumerable[_])) {
                     currentProjection = ImmutableArray.Create(aseq.ElementType)
                     currentFound = true
-                } else if current is MapTypeSymbol && MemberLookup.GetProjectionReceiverImportedType(
-                    current
-                ) is {} mapProjection {
+                } else if current is MapTypeSymbol &&
+                    MemberLookup.GetProjectionReceiverImportedType(current) is {} mapProjection {
                     currentAgrees = MemberLookup.TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
                         mapProjection,
                         openDefinition,
@@ -16932,9 +16951,8 @@ partial class Binder {
                 return false
             }
             return openDefinition.IsSameAs(typeof(System.Collections.Generic.IEnumerable[_])) ||
-                openDefinition.IsSameAs(typeof(System.Collections.Generic.ICollection[_])) || openDefinition.IsSameAs(
-                typeof(System.Collections.Generic.IList[_])
-            ) ||
+                openDefinition.IsSameAs(typeof(System.Collections.Generic.ICollection[_])) ||
+                openDefinition.IsSameAs(typeof(System.Collections.Generic.IList[_])) ||
                 openDefinition.IsSameAs(typeof(System.Collections.Generic.IReadOnlyCollection[_])) ||
                 openDefinition.IsSameAs(typeof(System.Collections.Generic.IReadOnlyList[_]))
         }
@@ -17006,7 +17024,9 @@ partial class Binder {
             // assignment conversions (GS0155 "Cannot convert 'Holder' to 'Holder'").
             // Recurses so nested generics (`Holder[Holder[T]]`,
             // `Dictionary[K, List[V]]`) are substituted too.
-            if type is StructSymbol ss && ss.Definition != nil && !object.ReferenceEquals(ss.Definition, ss) &&
+            if type is StructSymbol ss &&
+                ss.Definition != nil &&
+                !object.ReferenceEquals(ss.Definition, ss) &&
                 !ss.TypeArguments.IsDefaultOrEmpty {
                 return StructSymbol.SubstituteConstructionArguments(
                     ss,
@@ -17040,10 +17060,9 @@ partial class Binder {
             }
             // Issue #1250: same recursion for a constructed generic user interface
             // type appearing in a member signature (`IBox[T]` → `IBox[int32]`).
-            if type is InterfaceSymbol ifaceType && ifaceType.Definition != nil && !object.ReferenceEquals(
-                ifaceType.Definition,
-                ifaceType
-            ) &&
+            if type is InterfaceSymbol ifaceType &&
+                ifaceType.Definition != nil &&
+                !object.ReferenceEquals(ifaceType.Definition, ifaceType) &&
                 !ifaceType.TypeArguments.IsDefaultOrEmpty {
                 return InterfaceSymbol.SubstituteConstructionArguments(ifaceType, substituteEnclosingType, mapClrType)
             }
@@ -17073,10 +17092,9 @@ partial class Binder {
             // the (wrong, open) declared type of the receiving local/field and
             // the (correct, closed) value actually produced by the `call`
             // instruction failed ilverify with `StackUnexpected`.
-            if type is DelegateTypeSymbol del && del.Definition != nil && !object.ReferenceEquals(
-                del.Definition,
-                del
-            ) &&
+            if type is DelegateTypeSymbol del &&
+                del.Definition != nil &&
+                !object.ReferenceEquals(del.Definition, del) &&
                 !del.TypeArguments.IsDefaultOrEmpty {
                 let newDelegateArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var delegateChanged = false
@@ -17189,10 +17207,8 @@ partial class Binder {
                             !originalNullableTp.HasValueTypeConstraint
                         let clr Type? = if preserveErasedNullableTypeParameter {
                             (
-                                if originalNullableTp != nil && substitution.TryGetValue(
-                                    originalNullableTp,
-                                    out var actualType
-                                ) &&
+                                if originalNullableTp != nil &&
+                                    substitution.TryGetValue(originalNullableTp, out var actualType) &&
                                     actualType.IsStatedNullable {
                                     NullableLifting.GetEffectiveClrType(substitutedArgs[i])
                                 } else {
@@ -17221,9 +17237,9 @@ partial class Binder {
                                 StringComparison.Ordinal
                             ) == true ||
                                 substitutedArgs.Any(
-                                (a TypeSymbol) -> TypeSymbol.ContainsTupleType(a) ||
-                                    TypeSymbol.ContainsSourceArrayShape(a)
-                            ) {
+                                    (a TypeSymbol) -> TypeSymbol.ContainsTupleType(a) ||
+                                        TypeSymbol.ContainsSourceArrayShape(a)
+                                ) {
                                 return ImportedTypeSymbol.GetConstructed(closed, it.OpenDefinition, substitutedArgs)
                             }
                             return TypeSymbol.FromClrTypeWithoutNullability(
@@ -17279,7 +17295,7 @@ partial class Binder {
             return type
         }
 
-        private func FormatClrTypes(types[]Type) string {
+        private func FormatClrTypes(types []Type) string {
             let text = [types.Length]string
             for var i = 0; i < types.Length; i++ {
                 text[i] = types[i].ToString()
@@ -17314,10 +17330,9 @@ partial class Binder {
             typeArgument = PlatformTypeSymbol.StripTopLevel(typeArgument)
             // Issue #4043: the dependent bound, checked against the sibling's
             // resolved argument.
-            if tp.TypeParameterBound is {} dependentBound && substitution != nil && substitution.TryGetValue(
-                dependentBound,
-                out var boundArgument
-            ) &&
+            if tp.TypeParameterBound is {} dependentBound &&
+                substitution != nil &&
+                substitution.TryGetValue(dependentBound, out var boundArgument) &&
                 boundArgument != nil &&
                 !object.ReferenceEquals(boundArgument, dependentBound) &&
                 !SatisfiesDependentBound(typeArgument, boundArgument, tp) {
@@ -17449,9 +17464,9 @@ partial class Binder {
                 !SatisfiesNotNullConstraint(typeArgument) {
                 return false
             }
-            if tp != nil && tp.HasNullableClassBound && typeArgument.TryGetReferenceNullableUnderlying(
-                out var refNullableArg
-            ) {
+            if tp != nil &&
+                tp.HasNullableClassBound &&
+                typeArgument.TryGetReferenceNullableUnderlying(out var refNullableArg) {
                 typeArgument = refNullableArg
             }
             if typeArgument == nil {
@@ -17480,9 +17495,8 @@ partial class Binder {
                 }
             }
             if boundArgument is InterfaceSymbol userInterface {
-                return ImplementsInterface(typeArgument, userInterface) || TypeSymbol.ContainsTypeParameter(
-                    typeArgument
-                )
+                return ImplementsInterface(typeArgument, userInterface) ||
+                    TypeSymbol.ContainsTypeParameter(typeArgument)
             }
             if MetadataTypeSymbolQueries.IsImportedInterface(boundArgument) {
                 // Review finding (#4068): a SAME-COMPILATION class or struct that
@@ -17548,7 +17562,8 @@ partial class Binder {
             // the standard array element interfaces (`IEnumerable<T>`, `IList<T>`, etc.) and non-generic
             // array interfaces (`IEnumerable`, `IList`, `ICollection`, `ICloneable`, ...).
             if typeArgument is SliceTypeSymbol or ArrayTypeSymbol {
-                if boundInterfaceClr.IsGenericType && Conversion.IsArrayElementInterface(openDefinition) &&
+                if boundInterfaceClr.IsGenericType &&
+                    Conversion.IsArrayElementInterface(openDefinition) &&
                     expected.Length == 1 &&
                     ConversionMetadataHelpers.GetElementPositions(typeArgument) is {Length: 1} elemPositions {
                     let openParams = openDefinition.GetGenericArguments()
@@ -17569,10 +17584,8 @@ partial class Binder {
                     }
                     return false
                 }
-                if !boundInterfaceClr.IsGenericType && ClrTypeUtilities.IsAssignableByName(
-                    boundInterfaceClr,
-                    typeof([]object)
-                ) {
+                if !boundInterfaceClr.IsGenericType &&
+                    ClrTypeUtilities.IsAssignableByName(boundInterfaceClr, typeof([]object)) {
                     return true
                 }
             }
@@ -17736,9 +17749,8 @@ partial class Binder {
             if effectiveClassConstraint is StructSymbol classDef {
                 let constraintDef = classDef.Definition ?? classDef
                 let constraintArgs = Conversion.GetEffectiveStructTypeArguments(classDef)
-                let checkConstructedArguments = !constraintArgs.IsDefaultOrEmpty && !constraintArgs.Any(
-                    TypeSymbol.ContainsTypeParameter
-                )
+                let checkConstructedArguments = !constraintArgs.IsDefaultOrEmpty &&
+                    !constraintArgs.Any(TypeSymbol.ContainsTypeParameter)
                 if typeArgument is StructSymbol argClass {
                     for current in argClass.GetHierarchy() {
                         let currentDef = current.Definition ?? current
@@ -17748,8 +17760,8 @@ partial class Binder {
                         if !object.ReferenceEquals(currentDef, constraintDef) {
                             continue
                         }
-                        if !checkConstructedArguments || Conversion.GetEffectiveStructTypeArguments(current)
-                            .IsDefaultOrEmpty ||
+                        if !checkConstructedArguments ||
+                            Conversion.GetEffectiveStructTypeArguments(current).IsDefaultOrEmpty ||
                             SameConstructedStruct(current, classDef) {
                             return true
                         }
@@ -17759,12 +17771,13 @@ partial class Binder {
             }
             // Handle-backed imported reference class constraint.
             if DeclarationBinderHandleQueries.TryGetMetadataDefinition(effectiveClassConstraint, out _) {
-                if typeArgument != nil && MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
-                    typeArgument,
-                    effectiveClassConstraint,
-                    out var metaAssignable,
-                    requireBaseOnly: true
-                ) {
+                if typeArgument != nil &&
+                    MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                        typeArgument,
+                        effectiveClassConstraint,
+                        out var metaAssignable,
+                        requireBaseOnly: true
+                    ) {
                     return metaAssignable
                 }
             }
@@ -17879,10 +17892,10 @@ partial class Binder {
                 if TryGetImportedGenericDefinitionAndArguments(current, out var currentOpen, out _) &&
                     currentOpen != nil &&
                     string.Equals(
-                    currentOpen.FullName ?? currentOpen.Name,
-                    openTargetDefName,
-                    StringComparison.Ordinal
-                ) {
+                        currentOpen.FullName ?? currentOpen.Name,
+                        openTargetDefName,
+                        StringComparison.Ordinal
+                    ) {
                     let alignedActual = GetClrSlotAlignedArguments(current)
                     if alignedActual.Length == expectedPositions.Length {
                         let openParameters = currentOpen.GetGenericArguments()
@@ -18102,10 +18115,10 @@ partial class Binder {
                     if ctor != nil &&
                         ctor.IsPublic &&
                         CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                        ctor,
-                        out _,
-                        checkDeclaringType: false
-                    ) {
+                            ctor,
+                            out _,
+                            checkDeclaringType: false
+                        ) {
                         return false
                     }
                 } catch {
@@ -18358,11 +18371,11 @@ partial class Binder {
                 out var leftElem
             ) &&
                 MemberLookupHandleQueries.TryGetImportedArrayShape(
-                right,
-                out var rightRank,
-                out var rightSz,
-                out var rightElem
-            ) {
+                    right,
+                    out var rightRank,
+                    out var rightSz,
+                    out var rightElem
+                ) {
                 return leftSz == rightSz &&
                     leftRank == rightRank &&
                     leftElem != nil &&
@@ -18383,9 +18396,8 @@ partial class Binder {
             }
             if ConversionMetadataHelpers.GetElementPositions(left).IsDefaultOrEmpty &&
                 ConversionMetadataHelpers.GetElementPositions(right).IsDefaultOrEmpty {
-                if ConversionMetadataHelpers.IsHandleBackedType(left) || ConversionMetadataHelpers.IsHandleBackedType(
-                    right
-                ) {
+                if ConversionMetadataHelpers.IsHandleBackedType(left) ||
+                    ConversionMetadataHelpers.IsHandleBackedType(right) {
                     return DeclarationBinderHandleQueries.AreSameImportedType(left, right)
                 }
                 if MemberLookupHandleQueries.TryGetLegacyClrType(left, out var leftLeafClr) &&
@@ -18402,7 +18414,8 @@ partial class Binder {
 
         internal func GetClrSlotAlignedArguments(type TypeSymbol) ImmutableArray[TypeSymbol] {
             let positions = ConversionMetadataHelpers.GetElementPositions(type)
-            if positions.Length < 8 || !MemberLookupHandleQueries.TryGetLegacyClrType(type, out var clr) ||
+            if positions.Length < 8 ||
+                !MemberLookupHandleQueries.TryGetLegacyClrType(type, out var clr) ||
                 !clr.IsGenericType ||
                 clr.IsGenericTypeDefinition {
                 return positions
@@ -18440,8 +18453,9 @@ partial class Binder {
                     restClr.GetGenericTypeDefinition(),
                     PackTupleClrSlotArguments(restClr, flatPositions, startIndex + 7)
                 )
-            } else if restCount >= 2 && restClr.IsGenericType && restClr.GetGenericTypeDefinition()
-                .FullName is {} restDefName &&
+            } else if restCount >= 2 &&
+                restClr.IsGenericType &&
+                restClr.GetGenericTypeDefinition().FullName is {} restDefName &&
                 restDefName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
                 let restElements = ImmutableArray.CreateBuilder[TypeSymbol](restCount)
                 for var i = startIndex + 7; i < flatPositions.Length; i++ {
@@ -18488,15 +18502,15 @@ partial class Binder {
                     }
                     let natural = MemberLookupHandleQueries.GetReflectionTypeOrNull(fn) ??
                         MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                        FunctionTypeSymbol.Get(
-                            erased.MoveToImmutable(),
-                            if isVoid {
-                                TypeSymbol.Void
-                            } else {
-                                TypeSymbol.Object
-                            }
+                            FunctionTypeSymbol.Get(
+                                erased.MoveToImmutable(),
+                                if isVoid {
+                                    TypeSymbol.Void
+                                } else {
+                                    TypeSymbol.Object
+                                }
+                            )
                         )
-                    )
                     if natural is {IsGenericType: true} generic {
                         openDefinition = generic.GetGenericTypeDefinition()
                     }
@@ -18550,11 +18564,8 @@ partial class Binder {
             if openClr.IsGenericType {
                 let openDef = openClr.GetGenericTypeDefinition()
                 let openArgs = openClr.GetGenericArguments()
-                if openArgs.Length == 1 && string.Equals(
-                    openDef.FullName,
-                    "System.Nullable`1",
-                    StringComparison.Ordinal
-                ) {
+                if openArgs.Length == 1 &&
+                    string.Equals(openDef.FullName, "System.Nullable`1", StringComparison.Ordinal) {
                     if ProjectOpenClrTypeWithArguments(openArgs[0], outerArguments) is {} innerSym {
                         return NullableLifting.WrapValueTypeNullable(innerSym)
                     }
@@ -18604,10 +18615,8 @@ partial class Binder {
             if strippedArgument is TypeParameterSymbol argTp {
                 let argProvesNotNull = SatisfiesNotNullConstraint(argTp)
                 for (chainParam, crossedNullable) in EnumerateForwardedParameterChainWithNullability(argTp) {
-                    if chainParam.ClrInterfaceConstraint is {} paramClrIface && !object.ReferenceEquals(
-                        paramClrIface,
-                        typeArgument
-                    ) {
+                    if chainParam.ClrInterfaceConstraint is {} paramClrIface &&
+                        !object.ReferenceEquals(paramClrIface, typeArgument) {
                         let bound = if crossedNullable && !argProvesNotNull {
                             NullableTypeSymbol.Get(paramClrIface)
                         } else {
@@ -18617,10 +18626,8 @@ partial class Binder {
                             return true
                         }
                     }
-                    if chainParam.InterfaceConstraint is {} paramIface && !object.ReferenceEquals(
-                        paramIface,
-                        typeArgument
-                    ) {
+                    if chainParam.InterfaceConstraint is {} paramIface &&
+                        !object.ReferenceEquals(paramIface, typeArgument) {
                         let bound TypeSymbol = if (chainParam.HasNullableInterfaceConstraint || crossedNullable) &&
                             !argProvesNotNull {
                             NullableTypeSymbol.Get(paramIface)
@@ -18631,10 +18638,8 @@ partial class Binder {
                             return true
                         }
                     }
-                    if chainParam.EffectiveClassConstraint is {} paramClass && !object.ReferenceEquals(
-                        paramClass,
-                        typeArgument
-                    ) {
+                    if chainParam.EffectiveClassConstraint is {} paramClass &&
+                        !object.ReferenceEquals(paramClass, typeArgument) {
                         let bound = if crossedNullable && !argProvesNotNull {
                             NullableTypeSymbol.Get(paramClass)
                         } else {
@@ -18664,25 +18669,24 @@ partial class Binder {
             // cannot appear. Only consulted when the argument has NO CLR type,
             // which is exactly the case the reflective walk cannot see, so nothing
             // that walk already answers changes.
-            if typeArgument != nil && DeclarationBinderHandleQueries.TryGetMetadataDefinition(
-                effectiveConstraint,
-                out _
-            ) &&
+            if typeArgument != nil &&
+                DeclarationBinderHandleQueries.TryGetMetadataDefinition(effectiveConstraint, out _) &&
                 MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
-                typeArgument,
-                effectiveConstraint,
-                out var metaIfaceOk,
-                requireBaseOnly: false,
-                tp: tp,
-                originalTypeArgument: typeArgument
-            ) &&
+                    typeArgument,
+                    effectiveConstraint,
+                    out var metaIfaceOk,
+                    requireBaseOnly: false,
+                    tp: tp,
+                    originalTypeArgument: typeArgument
+                ) &&
                 metaIfaceOk {
                 return true
             }
-            return typeArgument != nil && !MemberLookupHandleQueries.HasLegacyClrType(typeArgument) &&
+            return typeArgument != nil &&
+                !MemberLookupHandleQueries.HasLegacyClrType(typeArgument) &&
                 MemberLookupHandleQueries.GetReflectionTypeOrNull(effectiveConstraint, allowSymbolicErasure: true) is {
-                IsInterface: true
-            } constraintInterfaceClr &&
+                    IsInterface: true
+                } constraintInterfaceClr &&
                 SourceSymbolImplementsImportedInterface(typeArgument, effectiveConstraint, constraintInterfaceClr, tp)
         }
 
@@ -18711,24 +18715,18 @@ partial class Binder {
             // interface trivially satisfies the constraint.
             if typeArgument is TypeParameterSymbol argTp {
                 for chainParam in EnumerateForwardedParameterChain(argTp) {
-                    if chainParam.ClrInterfaceConstraint is {} paramClrIface && !object.ReferenceEquals(
-                        paramClrIface,
-                        typeArgument
-                    ) &&
+                    if chainParam.ClrInterfaceConstraint is {} paramClrIface &&
+                        !object.ReferenceEquals(paramClrIface, typeArgument) &&
                         SatisfiesClrInterfaceConstraint(paramClrIface, constraint, tp) {
                         return true
                     }
-                    if chainParam.InterfaceConstraint is {} paramIface && !object.ReferenceEquals(
-                        paramIface,
-                        typeArgument
-                    ) &&
+                    if chainParam.InterfaceConstraint is {} paramIface &&
+                        !object.ReferenceEquals(paramIface, typeArgument) &&
                         SatisfiesClrInterfaceConstraint(paramIface, constraint, tp) {
                         return true
                     }
-                    if chainParam.ClassConstraint is {} paramClass && !object.ReferenceEquals(
-                        paramClass,
-                        typeArgument
-                    ) &&
+                    if chainParam.ClassConstraint is {} paramClass &&
+                        !object.ReferenceEquals(paramClass, typeArgument) &&
                         SatisfiesClrInterfaceConstraint(paramClass, constraint, tp) {
                         return true
                     }
@@ -18787,11 +18785,12 @@ partial class Binder {
                 if typeArgClr.IsGenericType && !typeArgClr.IsGenericTypeDefinition {
                     let openTypeArgClr = typeArgClr.GetGenericTypeDefinition()
                     for openCandidate in EnumerateSelfAndInterfaces(openTypeArgClr) {
-                        if !openCandidate.IsGenericType || !string.Equals(
-                            openCandidate.GetGenericTypeDefinition().FullName,
-                            openDefName,
-                            StringComparison.Ordinal
-                        ) {
+                        if !openCandidate.IsGenericType ||
+                            !string.Equals(
+                                openCandidate.GetGenericTypeDefinition().FullName,
+                                openDefName,
+                                StringComparison.Ordinal
+                            ) {
                             continue
                         }
                         let openCandidateArgs = openCandidate.GetGenericArguments()
@@ -18819,15 +18818,17 @@ partial class Binder {
                     }
                     return false
                 }
-                if typeArgClr.IsArray && typeArgClr.GetArrayRank() == 1 &&
+                if typeArgClr.IsArray &&
+                    typeArgClr.GetArrayRank() == 1 &&
                     typeArgPositions.Length == 1 &&
                     constraintPositions.Length == 1 {
                     for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
-                        if !candidate.IsGenericType || !string.Equals(
-                            candidate.GetGenericTypeDefinition().FullName,
-                            openDefName,
-                            StringComparison.Ordinal
-                        ) {
+                        if !candidate.IsGenericType ||
+                            !string.Equals(
+                                candidate.GetGenericTypeDefinition().FullName,
+                                openDefName,
+                                StringComparison.Ordinal
+                            ) {
                             continue
                         }
                         let openParameters = candidate.GetGenericTypeDefinition().GetGenericArguments()
@@ -18854,11 +18855,12 @@ partial class Binder {
             }
             let constraintClrArgs = constraintClr.GetGenericArguments()
             for candidate in EnumerateSelfAndInterfaces(typeArgClr) {
-                if !candidate.IsGenericType || !string.Equals(
-                    candidate.GetGenericTypeDefinition().FullName,
-                    openDefName,
-                    StringComparison.Ordinal
-                ) {
+                if !candidate.IsGenericType ||
+                    !string.Equals(
+                        candidate.GetGenericTypeDefinition().FullName,
+                        openDefName,
+                        StringComparison.Ordinal
+                    ) {
                     continue
                 }
                 if GenericConstraintArgumentsMatch(
@@ -18885,9 +18887,9 @@ partial class Binder {
         }
 
         private func GenericConstraintArgumentsMatch(
-            candidateArgs[]Type,
+            candidateArgs []Type,
             constraintArgs ImmutableArray[TypeSymbol],
-            constraintClrArgs[]Type,
+            constraintClrArgs []Type,
             tp TypeParameterSymbol?,
             typeArgument TypeSymbol?,
             typeArgClr Type
@@ -18931,11 +18933,8 @@ partial class Binder {
                 } else {
                     constraintClrArgs[i].FullName
                 }
-                if expectedName == nil || !string.Equals(
-                    candidateArgs[i].FullName,
-                    expectedName,
-                    StringComparison.Ordinal
-                ) {
+                if expectedName == nil ||
+                    !string.Equals(candidateArgs[i].FullName, expectedName, StringComparison.Ordinal) {
                     return false
                 }
             }
@@ -18994,11 +18993,9 @@ partial class Binder {
         ) TypeSymbol {
             if !TypeSymbol.ContainsTypeParameter(constraint) &&
                 !(
-                constraint is (StructSymbol or InterfaceSymbol) && !StructSymbol.CollectEnclosingTypeParameters(
-                    constraint
-                )
-                    .IsDefaultOrEmpty
-            ) {
+                    constraint is (StructSymbol or InterfaceSymbol) &&
+                        !StructSymbol.CollectEnclosingTypeParameters(constraint).IsDefaultOrEmpty
+                ) {
                 return constraint
             }
             let subst = Dictionary[TypeParameterSymbol, TypeSymbol]()
@@ -19100,7 +19097,7 @@ partial class Binder {
             binder Binder,
             functions ImmutableArray[FunctionSymbol],
             structs ImmutableArray[StructSymbol],
-            globalStatements[]GlobalStatementSyntax,
+            globalStatements []GlobalStatementSyntax,
             syntaxTrees ImmutableArray[SyntaxTree],
             entryPointPackage PackageSymbol,
             synthesizedEntryPoint FunctionSymbol?
@@ -19117,15 +19114,15 @@ partial class Binder {
                 let packagesWithTopLevel = syntaxTrees
                     .Where((st SyntaxTree) -> st.Root.Members.OfType[GlobalStatementSyntax]().Any())
                     .Select(
-                    (st SyntaxTree) -> {
-                        let pkgSyntax PackageSyntax? = st.Root.Members.OfType[PackageSyntax]().FirstOrDefault()
-                        return if pkgSyntax != nil {
-                            string.Concat(pkgSyntax.IdentifiersWithDots.Select((t SyntaxToken) -> t.ValueText))
-                        } else {
-                            "Default"
+                        (st SyntaxTree) -> {
+                            let pkgSyntax PackageSyntax? = st.Root.Members.OfType[PackageSyntax]().FirstOrDefault()
+                            return if pkgSyntax != nil {
+                                string.Concat(pkgSyntax.IdentifiersWithDots.Select((t SyntaxToken) -> t.ValueText))
+                            } else {
+                                "Default"
+                            }
                         }
-                    }
-                )
+                    )
                     .Distinct(StringComparer.Ordinal)
                     .ToArray()
                 if packagesWithTopLevel.Length > 1 {
@@ -19141,10 +19138,10 @@ partial class Binder {
                     binder.Diagnostics.ReportTopLevelStatementsConflictWithMain(
                         Invariant
                             .Required(
-                            explicitMain.Declaration,
-                            "a user-declared Main function has a source declaration",
-                            expression: "explicitMain.Declaration"
-                        )
+                                explicitMain.Declaration,
+                                "a user-declared Main function has a source declaration",
+                                expression: "explicitMain.Declaration"
+                            )
                             .Identifier
                             .Location
                     )
@@ -19175,7 +19172,7 @@ partial class Binder {
 
         private func ResolveEntryPointPackage(
             packageByTree Dictionary[SyntaxTree, PackageSymbol],
-            globalStatements[]GlobalStatementSyntax,
+            globalStatements []GlobalStatementSyntax,
             functions ImmutableArray[FunctionSymbol],
             packagesInOrder ImmutableArray[PackageSymbol].Builder
         ) PackageSymbol {

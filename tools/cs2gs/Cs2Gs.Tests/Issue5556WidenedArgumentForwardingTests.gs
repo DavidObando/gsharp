@@ -114,12 +114,12 @@ public partial class Holder {
     private void Use() => Sink(stored);
     private static partial void Sink(Node value);
 ` + (
-                    if prepopulated {
-                        "    private static void Forward(Node value) { }\n"
-                    } else {
-                        ""
-                    }
-                ) + `
+                        if prepopulated {
+                            "    private static void Forward(Node value) { }\n"
+                        } else {
+                            ""
+                        }
+                    ) + `
     private static int Argument() { trace += "a"; return 1; }
     public static void Main() {
         try { new Holder(null!).Use(); }
@@ -605,7 +605,7 @@ public class Holder {
             directory string,
             printed string,
             compiled ProcessRunResult,
-            precedingErrors[]?string = nil
+            precedingErrors []?string = nil
         ) {
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.NotEqual(0, compiled.ExitCode)
@@ -619,14 +619,15 @@ public class Holder {
             let errors = Regex
                 .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                 .Select(
-                (match_ Match) -> string.Join(
-                    ",",
-                    Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                    (match_ Match) -> string.Join(
+                        ",",
+                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                    )
                 )
-            )
                 .ToArray()
             Assert.NotEmpty(errors)
-            let expected = (precedingErrors ?? []string{}).Concat([]string{"$line,$column,$line,${column + 3},GS0154"})
+            let expected = (precedingErrors ?? []string{})
+                .Concat([]string{"$line,$column,$line,${column + 3},GS0154"})
                 .ToArray()
             Assert.True(expected.SequenceEqual(errors), compiled.Output + "\n" + printed)
         }

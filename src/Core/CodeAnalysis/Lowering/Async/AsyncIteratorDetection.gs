@@ -93,9 +93,9 @@ shared class AsyncIteratorDetection {
         if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var fullName, out var typeArgs) &&
             typeArgs.Length == 1 &&
             (
-            fullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                fullName == "System.Collections.Generic.IAsyncEnumerator`1"
-        ) {
+                fullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
+                    fullName == "System.Collections.Generic.IAsyncEnumerator`1"
+            ) {
             return typeArgs[0]
         }
         return nil

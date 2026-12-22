@@ -167,11 +167,13 @@ partial class Q {
     // type the back-translation would have shortened to `Regex`.
     @Fact
     func DifferentlySpelledHeader_IsCopiedIntoTheImplementingPart() {
-        let userSource = UserSourceTemplate.Replace("ARGUMENTS", "\"\\\\d+\"", StringComparison.Ordinal).Replace(
-            "private partial func Digits() Regex;",
-            "private partial func Digits() System.Text.RegularExpressions.Regex;",
-            StringComparison.Ordinal
-        )
+        let userSource = UserSourceTemplate
+            .Replace("ARGUMENTS", "\"\\\\d+\"", StringComparison.Ordinal)
+            .Replace(
+                "private partial func Digits() Regex;",
+                "private partial func Digits() System.Text.RegularExpressions.Regex;",
+                StringComparison.Ordinal
+            )
         let run = this.GenerateAndCompile([]string{userSource}, RegexGenerator())
         Assert.Contains(
             "private partial func Digits() System.Text.RegularExpressions.Regex -> Digits_0.Instance",
@@ -803,11 +805,9 @@ HEADER GitHubUrl(Owner string, Name string, PrNumber int32?) {
         let run = this.GenerateAndCompile([]string{userSource}, RegexGenerator())
         let userPart = run.File("RegexGenerator.g.cs")
         Assert.Contains(
-            header.Replace("public ", string.Empty, StringComparison.Ordinal).Replace(
-                "sealed ",
-                string.Empty,
-                StringComparison.Ordinal
-            ) +
+            header
+                .Replace("public ", string.Empty, StringComparison.Ordinal)
+                .Replace("sealed ", string.Empty, StringComparison.Ordinal) +
                 " GitHubUrl",
             userPart,
             StringComparison.Ordinal
@@ -1015,7 +1015,9 @@ partial data class Point(X int32) {
 
     /// A generator that adds the same fixed documents to every compilation.
     private class FixedSourceGenerator : IIncrementalGenerator {
-        private let documents[](HintName string, Source string) = System.Array.Empty[(HintName string, Source string)]()
+        private let documents [](HintName string, Source string) = System
+            .Array
+            .Empty[(HintName string, Source string)]()
 
         init(documents ...(HintName string, Source string)) {
             this.documents = documents
@@ -1053,8 +1055,8 @@ partial data class Point(X int32) {
                     method.Body == nil &&
                     method.ExpressionBody == nil &&
                     method.Modifiers.Any(
-                    (modifier Microsoft.CodeAnalysis.SyntaxToken) -> modifier.ValueText == "partial"
-                ),
+                        (modifier Microsoft.CodeAnalysis.SyntaxToken) -> modifier.ValueText == "partial"
+                    ),
                 (syntaxContext GeneratorSyntaxContext, _ CancellationToken) -> cast[IMethodSymbol](
                     syntaxContext.SemanticModel.GetDeclaredSymbol(syntaxContext.Node)
                 )
@@ -1070,12 +1072,12 @@ partial data class Point(X int32) {
                         let names = method
                             .Parameters
                             .Select(
-                            (parameter IParameterSymbol) -> if this.renameParameters {
-                                parameter.Name + "Renamed"
-                            } else {
-                                parameter.Name
-                            }
-                        )
+                                (parameter IParameterSymbol) -> if this.renameParameters {
+                                    parameter.Name + "Renamed"
+                                } else {
+                                    parameter.Name
+                                }
+                            )
                             .ToList()
                         // A string parameter is restated with the default "a b"
                         // (single space), whatever the definition says.
@@ -1107,13 +1109,14 @@ partial data class Point(X int32) {
                         let typeParameters = if method.ContainingType.TypeParameters.Length == 0 {
                             string.Empty
                         } else {
-                            "<" + string.Join(
-                                ", ",
-                                method
-                                    .ContainingType
-                                    .TypeParameters
-                                    .Select((parameter ITypeParameterSymbol) -> parameter.Name)
-                            ) +
+                            "<" +
+                                string.Join(
+                                    ", ",
+                                    method
+                                        .ContainingType
+                                        .TypeParameters
+                                        .Select((parameter ITypeParameterSymbol) -> parameter.Name)
+                                ) +
                                 ">"
                         }
                         builder
@@ -1171,11 +1174,9 @@ partial class P {
 
         private func CountOccurrences(text string, value string) int32 {
             var count = 0
-            for var index = text.IndexOf(value, StringComparison.Ordinal); index >= 0; index = text.IndexOf(
-                value,
-                index + value.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = text.IndexOf(value, StringComparison.Ordinal);
+                index >= 0;
+                index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal) {
                 count++
             }
             return count
@@ -1187,19 +1188,20 @@ partial class P {
             .Concat(compilation.BoundProgram.Diagnostics)
             .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
             .Select(
-            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> (
-                "${diagnostic.Id} ${diagnostic.Location.Text?.FileName}:${diagnostic.Location.StartLine + 1}: " +
-                    diagnostic.Message
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> (
+                    "${diagnostic.Id} ${diagnostic.Location.Text?.FileName}:${diagnostic.Location.StartLine + 1}: " +
+                        diagnostic.Message
+                )
             )
-        )
             .Distinct(StringComparer.Ordinal)
             .ToList()
 
-        private func ParseUser(userSources IReadOnlyList[string]) List[GsSyntaxTree] -> userSources.Select(
-            (source string, index int32) -> GsSyntaxTree.Parse(
-                SourceText.From(source, "User" + index.ToString() + ".gs")
+        private func ParseUser(userSources IReadOnlyList[string]) List[GsSyntaxTree] -> userSources
+            .Select(
+                (source string, index int32) -> GsSyntaxTree.Parse(
+                    SourceText.From(source, "User" + index.ToString() + ".gs")
+                )
             )
-        )
             .ToList()
     }
 }

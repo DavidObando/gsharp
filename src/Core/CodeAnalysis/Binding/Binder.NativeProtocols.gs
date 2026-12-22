@@ -19,16 +19,16 @@ partial class Binder {
         concrete is not ByRefTypeSymbol &&
         !TypeSymbol.IsByRefLike(concrete) &&
         (
-        if concrete is StructSymbol owned {
-            !owned.IsGenericDefinition &&
-                owned.TypeArguments.IsDefaultOrEmpty &&
-                owned.EnclosingTypeArguments.IsDefaultOrEmpty &&
-                !owned.IsRefStruct &&
-                (!owned.IsClass || !owned.IsOpen && !owned.IsSealedHierarchy)
-        } else {
-            MemberLookupHandleQueries.IsSupportedNativeProtocolImportedPayload(concrete)
-        }
-    )
+            if concrete is StructSymbol owned {
+                !owned.IsGenericDefinition &&
+                    owned.TypeArguments.IsDefaultOrEmpty &&
+                    owned.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                    !owned.IsRefStruct &&
+                    (!owned.IsClass || !owned.IsOpen && !owned.IsSealedHierarchy)
+            } else {
+                MemberLookupHandleQueries.IsSupportedNativeProtocolImportedPayload(concrete)
+            }
+        )
 
     private func CanConvertNativeProtocol(source TypeSymbol, target TypeSymbol) bool {
         let protocol = NativeProtocolOperations.GetProtocol(target)!!
@@ -53,12 +53,12 @@ partial class Binder {
             (entry NativeProtocolEntryPlan) -> entry.SourceType == source
         ) ??
             Binder($scope, function: nil).CreateNativeProtocolEntry(
-            nil,
-            source,
-            protocol,
-            default(TextLocation),
-            speculative: true
-        )
+                nil,
+                source,
+                protocol,
+                default(TextLocation),
+                speculative: true
+            )
         return plan != nil && plan.Protocols.Contains(protocol)
     }
 
@@ -192,9 +192,11 @@ partial class Binder {
             plan = CreateNativeProtocolEntry(source.Syntax, concrete, protocol, location)
         }
         if plan == nil || !plan.Protocols.Contains(protocol) {
-            if plan != nil && testOnly && plan.Decisions.Any(
-                (decision NativeProtocolDecision) -> decision.Protocol == protocol && !decision.Positive
-            ) {
+            if plan != nil &&
+                testOnly &&
+                plan.Decisions.Any(
+                    (decision NativeProtocolDecision) -> decision.Protocol == protocol && !decision.Positive
+                ) {
                 return NativeProtocolOperations.NegativeProbe($scope, source, protocol)
             }
             Diagnostics.ReportNativeProtocol(
@@ -271,9 +273,9 @@ partial class Binder {
             .Distinct()
             .OrderBy((item TypeSymbol) -> item.ToDisplayString(DisplayFormat.FullyQualified), StringComparer.Ordinal)
             .ThenBy(
-            (item TypeSymbol) -> MemberLookupHandleQueries.GetAssemblyFullNameOrEmpty(item),
-            StringComparer.Ordinal
-        ) {
+                (item TypeSymbol) -> MemberLookupHandleQueries.GetAssemblyFullNameOrEmpty(item),
+                StringComparer.Ordinal
+            ) {
             let selected = List[
                 (
                     Slot FunctionSymbol,
@@ -288,31 +290,33 @@ partial class Binder {
                 if protocol is InterfaceSymbol owned {
                     owned.Methods.Select((slot FunctionSymbol) -> (Slot: slot, ImportedSlot: default(MethodInfo?)))
                 } else {
-                    MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!.GetMethods()
+                    MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!
+                        .GetMethods()
                         .Select(
-                        (slot MethodInfo) -> (
-                            Slot: CreateImportedAdapterContractMethod(slot, protocol),
-                            ImportedSlot: cast[MethodInfo?](slot)
+                            (slot MethodInfo) -> (
+                                Slot: CreateImportedAdapterContractMethod(slot, protocol),
+                                ImportedSlot: cast[MethodInfo?](slot)
+                            )
                         )
-                    )
                 }
             ).ToImmutableArray()
-            let contractSlots = slots.Select((item(Slot FunctionSymbol, ImportedSlot MethodInfo?)) -> item.Slot)
+            let contractSlots = slots
+                .Select((item(Slot FunctionSymbol, ImportedSlot MethodInfo?)) -> item.Slot)
                 .ToImmutableArray()
             for (slot, importedSlot) in slots {
                 if MemberLookupHandleQueries.GetReflectionTypeOrNull(concrete, $scope.References) is {} importedSource {
                     let importedInstances = MemberLookup
                         .SafeGetMethodsIncludingSelfAndInterfaces(importedSource, slot.Name)
                         .Where(
-                        (method MethodInfo) -> method.IsPublic &&
-                            !method.IsStatic &&
-                            ImportedMethodMetadataSupported(method) &&
-                            NativeProtocolSignaturesMatch(
-                            slot,
-                            CreateImportedAdapterContractMethod(method, concrete),
-                            0
+                            (method MethodInfo) -> method.IsPublic &&
+                                !method.IsStatic &&
+                                ImportedMethodMetadataSupported(method) &&
+                                NativeProtocolSignaturesMatch(
+                                    slot,
+                                    CreateImportedAdapterContractMethod(method, concrete),
+                                    0
+                                )
                         )
-                    )
                         .ToArray()
                     if importedInstances.Length > 1 {
                         Diagnostics.ReportNativeProtocol(
@@ -329,10 +333,10 @@ partial class Binder {
                 let instances = TypeMemberModel
                     .GetMethods(concrete, slot.Name, MemberQuery.Instance(MemberKinds.Method))
                     .Where(
-                    (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
-                        method.ExplicitInterfaceClauseTarget == nil &&
-                        NativeProtocolSignaturesMatch(slot, method, 0)
-                )
+                        (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
+                            method.ExplicitInterfaceClauseTarget == nil &&
+                            NativeProtocolSignaturesMatch(slot, method, 0)
+                    )
                     .ToImmutableArray()
                 if instances.Length > 1 {
                     Diagnostics.ReportNativeProtocol(
@@ -348,43 +352,43 @@ partial class Binder {
                 let extensions = $scope
                     .TryLookupExtensionFunctions(concrete, slot.Name)
                     .Where(
-                    (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
-                        method.Parameters.Length > 0 &&
-                        method.Parameters[0].RefKind == RefKind.None &&
-                        method.Parameters[0].Type == concrete &&
-                        NativeProtocolSignaturesMatch(slot, method, 1)
-                )
+                        (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
+                            method.Parameters.Length > 0 &&
+                            method.Parameters[0].RefKind == RefKind.None &&
+                            method.Parameters[0].Type == concrete &&
+                            NativeProtocolSignaturesMatch(slot, method, 1)
+                    )
                     .Distinct()
                     .ToImmutableArray()
                 let importedExtensionCandidates = memberLookup
                     .CollectImportedExtensionMethods(slot.Name)
                     .Where(
-                    (method MethodInfo) -> method.IsPublic &&
-                        method.IsStatic &&
-                        method.DeclaringType?.IsVisible == true &&
-                        method.GetParameters().Length > 0
-                )
+                        (method MethodInfo) -> method.IsPublic &&
+                            method.IsStatic &&
+                            method.DeclaringType?.IsVisible == true &&
+                            method.GetParameters().Length > 0
+                    )
                     .ToArray()
                 let importedExtensions = importedExtensionCandidates
                     .Where((method MethodInfo) -> ImportedMethodMetadataSupported(method) && !method.IsGenericMethod)
                     .Select(
-                    (method MethodInfo) -> (
-                        Method: method,
-                        Symbol: CreateImportedAdapterContractMethod(
-                            method,
-                            TypeSymbol.FromClrTypeWithoutNullability(
-                                method.DeclaringType!!,
-                                NullabilityFreeReason.ResolvedTypeName
+                        (method MethodInfo) -> (
+                            Method: method,
+                            Symbol: CreateImportedAdapterContractMethod(
+                                method,
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    method.DeclaringType!!,
+                                    NullabilityFreeReason.ResolvedTypeName
+                                )
                             )
                         )
                     )
-                )
                     .Where(
-                    (item(Method MethodInfo, Symbol FunctionSymbol)) ->
-                    item.Symbol.Parameters[0].RefKind == RefKind.None &&
-                        item.Symbol.Parameters[0].Type == concrete &&
-                        NativeProtocolSignaturesMatch(slot, item.Symbol, 1)
-                )
+                        (item(Method MethodInfo, Symbol FunctionSymbol)) ->
+                        item.Symbol.Parameters[0].RefKind == RefKind.None &&
+                            item.Symbol.Parameters[0].Type == concrete &&
+                            NativeProtocolSignaturesMatch(slot, item.Symbol, 1)
+                    )
                     .ToArray()
                 if extensions.Length + importedExtensions.Length > 1 {
                     Diagnostics.ReportNativeProtocol(
@@ -398,70 +402,78 @@ partial class Binder {
                     continue
                 }
                 if extensions.Length == 0 {
-                    let unsupported = TypeMemberModel.GetMethods(
-                        concrete,
-                        slot.Name,
-                        MemberQuery.Instance(MemberKinds.Method)
-                    )
+                    let unsupported = TypeMemberModel
+                        .GetMethods(concrete, slot.Name, MemberQuery.Instance(MemberKinds.Method))
                         .Any(
-                        (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
-                            (
-                            method.IsAsyncOrSuspending ||
-                                method.IsGeneric ||
-                                method.ReturnRefKind != RefKind.None ||
-                                method.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None)
-                        )
-                    ) ||
-                        $scope.TryLookupExtensionFunctions(concrete, slot.Name).Any(
-                        (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
-                            (
-                            method.IsAsyncOrSuspending ||
-                                method.IsGeneric ||
-                                method.ReturnRefKind != RefKind.None ||
-                                method.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None)
-                        )
-                    ) ||
-                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                        concrete,
-                        $scope.References
-                    ) is {} importedConcrete &&
-                        MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedConcrete, slot.Name).Any(
-                        (method MethodInfo) -> method.IsPublic &&
-                            !method.IsStatic &&
-                            (
-                            !ImportedMethodMetadataSupported(method) ||
-                                method.IsGenericMethod ||
-                                method.ReturnType.IsByRef ||
-                                method.GetParameters().Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
-                        )
-                    ) ||
-                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                        concrete,
-                        $scope.References
-                    ) is {} importedReceiver &&
-                        importedExtensionCandidates.Any(
-                        (method MethodInfo) -> {
-                            let receiver = method.GetParameters()[0].ParameterType
-                            let shape = if receiver.IsByRef {
-                                receiver.GetElementType()
-                            } else {
-                                receiver
-                            }
-                            // An open receiver may apply after inference; it is not negative evidence.
-                            return shape != nil &&
+                            (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
                                 (
-                                shape.ContainsGenericParameters || ClrTypeUtilities.AreSame(shape, importedReceiver)
-                            ) &&
-                                (
-                                !ImportedMethodMetadataSupported(method) ||
-                                    method.IsGenericMethod ||
-                                    method.ReturnType.IsByRef ||
-                                    method.GetParameters().Any(
-                                    (parameter ParameterInfo) -> parameter.ParameterType.IsByRef
+                                    method.IsAsyncOrSuspending ||
+                                        method.IsGeneric ||
+                                        method.ReturnRefKind != RefKind.None ||
+                                        method.Parameters.Any(
+                                            (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None
+                                        )
                                 )
-                            )
-                        }
-                    )
+                        ) ||
+                        $scope
+                            .TryLookupExtensionFunctions(concrete, slot.Name)
+                            .Any(
+                                (method FunctionSymbol) -> method.Accessibility == Accessibility.Public &&
+                                    (
+                                        method.IsAsyncOrSuspending ||
+                                            method.IsGeneric ||
+                                            method.ReturnRefKind != RefKind.None ||
+                                            method.Parameters.Any(
+                                                (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None
+                                            )
+                                    )
+                            ) ||
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                            concrete,
+                            $scope.References
+                        ) is {} importedConcrete &&
+                        MemberLookup
+                            .SafeGetMethodsIncludingSelfAndInterfaces(importedConcrete, slot.Name)
+                            .Any(
+                                (method MethodInfo) -> method.IsPublic &&
+                                    !method.IsStatic &&
+                                    (
+                                        !ImportedMethodMetadataSupported(method) ||
+                                            method.IsGenericMethod ||
+                                            method.ReturnType.IsByRef ||
+                                            method
+                                                .GetParameters()
+                                                .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
+                                    )
+                            ) ||
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                            concrete,
+                            $scope.References
+                        ) is {} importedReceiver &&
+                        importedExtensionCandidates.Any(
+                            (method MethodInfo) -> {
+                                let receiver = method.GetParameters()[0].ParameterType
+                                let shape = if receiver.IsByRef {
+                                    receiver.GetElementType()
+                                } else {
+                                    receiver
+                                }
+                                // An open receiver may apply after inference; it is not negative evidence.
+                                return shape != nil &&
+                                    (
+                                        shape.ContainsGenericParameters ||
+                                            ClrTypeUtilities.AreSame(shape, importedReceiver)
+                                    ) &&
+                                    (
+                                        !ImportedMethodMetadataSupported(method) ||
+                                            method.IsGenericMethod ||
+                                            method.ReturnType.IsByRef ||
+                                            method
+                                                .GetParameters()
+                                                .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
+                                    )
+                            }
+                        )
                     if unsupported {
                         Diagnostics.ReportNativeProtocol(
                             location,
@@ -480,25 +492,27 @@ partial class Binder {
                 )
                 continue
             }
-            if NativeProtocolMetadata.IsPublic(protocol) && selected.Any(
-                (
-                    witness(
-                        Slot FunctionSymbol,
-                        Target FunctionSymbol?,
-                        ImportedTarget MethodInfo?,
-                        ImportedSlot MethodInfo?,
-                        Extension bool
-                    )
-                ) ->
-                witness.Target is {} target &&
+            if NativeProtocolMetadata.IsPublic(protocol) &&
+                selected.Any(
                     (
-                    target.StaticOwnerType is {} owner && !NativeProtocolMetadata.IsPublic(owner) ||
-                        target.ReceiverType is {} receiver &&
-                        !NativeProtocolMetadata.IsPublic(receiver)
-                ) ||
-                    witness.ImportedTarget is {} importedTarget &&
-                    importedTarget.DeclaringType?.IsVisible != true
-            ) {
+                        witness(
+                            Slot FunctionSymbol,
+                            Target FunctionSymbol?,
+                            ImportedTarget MethodInfo?,
+                            ImportedSlot MethodInfo?,
+                            Extension bool
+                        )
+                    ) ->
+                    witness.Target is {} target &&
+                        (
+                            target.StaticOwnerType is {} owner &&
+                                !NativeProtocolMetadata.IsPublic(owner) ||
+                                target.ReceiverType is {} receiver &&
+                                !NativeProtocolMetadata.IsPublic(receiver)
+                        ) ||
+                        witness.ImportedTarget is {} importedTarget &&
+                        importedTarget.DeclaringType?.IsVisible != true
+                ) {
                 if protocol != required {
                     // Omitted authority is unknown evidence, never a negative conformance record.
                     continue
@@ -513,18 +527,24 @@ partial class Binder {
                 NativeProtocolDecision(
                     protocol,
                     true,
-                    selected.Select(
-                        (
-                            witness(
-                                Slot FunctionSymbol,
-                                Target FunctionSymbol?,
-                                ImportedTarget MethodInfo?,
-                                ImportedSlot MethodInfo?,
-                                Extension bool
+                    selected
+                        .Select(
+                            (
+                                witness(
+                                    Slot FunctionSymbol,
+                                    Target FunctionSymbol?,
+                                    ImportedTarget MethodInfo?,
+                                    ImportedSlot MethodInfo?,
+                                    Extension bool
+                                )
+                            ) ->
+                            NativeProtocolWitness(
+                                witness.Slot,
+                                witness.Target,
+                                witness.ImportedTarget,
+                                witness.Extension
                             )
-                        ) ->
-                        NativeProtocolWitness(witness.Slot, witness.Target, witness.ImportedTarget, witness.Extension)
-                    )
+                        )
                         .ToImmutableArray(),
                     contractSlots
                 )
@@ -581,16 +601,18 @@ partial class Binder {
                 methods.Add(generated.Method)
                 if witness.Extension {
                     let receiver = AdapterSourceReceiver(entry, generated.Method, saved, concrete, handleMode: false)
-                    let arguments = ImmutableArray.Create(receiver).AddRange(
-                        generated
-                            .Method
-                            .Parameters
-                            .Select(
-                            (parameter ParameterSymbol) -> cast[BoundExpression](
-                                BoundVariableExpression(syntax, parameter)
-                            )
+                    let arguments = ImmutableArray
+                        .Create(receiver)
+                        .AddRange(
+                            generated
+                                .Method
+                                .Parameters
+                                .Select(
+                                    (parameter ParameterSymbol) -> cast[BoundExpression](
+                                        BoundVariableExpression(syntax, parameter)
+                                    )
+                                )
                         )
-                    )
                     let call BoundExpression = if witness.ImportedTarget is {} importedExtension {
                         BoundClrStaticCallExpression(syntax, importedExtension, witness.Slot.Type, arguments)
                     } else {
@@ -633,9 +655,8 @@ partial class Binder {
             let support = StructSymbol(
                 "<>ProtocolBridges${registry.Counter++}",
                 ImmutableArray[FieldSymbol].Empty,
-                if NativeProtocolMetadata.IsPublic(plan.SourceType) && plan.Protocols.Any(
-                    (protocol TypeSymbol) -> NativeProtocolMetadata.IsPublic(protocol)
-                ) {
+                if NativeProtocolMetadata.IsPublic(plan.SourceType) &&
+                    plan.Protocols.Any((protocol TypeSymbol) -> NativeProtocolMetadata.IsPublic(protocol)) {
                     Accessibility.Public
                 } else {
                     Accessibility.Internal
@@ -650,9 +671,8 @@ partial class Binder {
             support.IsNativeProtocolSupport = true
             for var index = 0; index < plan.Protocols.Length; index++ {
                 let protocol = plan.Protocols[index]
-                let accessibility = if NativeProtocolMetadata.IsPublic(protocol) && NativeProtocolMetadata.IsPublic(
-                    plan.SourceType
-                ) {
+                let accessibility = if NativeProtocolMetadata.IsPublic(protocol) &&
+                    NativeProtocolMetadata.IsPublic(plan.SourceType) {
                     Accessibility.Public
                 } else {
                     Accessibility.Internal

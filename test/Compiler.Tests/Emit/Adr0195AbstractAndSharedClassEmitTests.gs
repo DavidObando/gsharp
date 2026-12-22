@@ -131,7 +131,7 @@ stderr:
         var tempDir string? = nil
         try {
             let error = Assert.ThrowsAny[XunitException](
-                func () object? {
+                func() object? {
                     return CompileToDll("func Main() { Missing() }", out tempDir)
                 }
             )

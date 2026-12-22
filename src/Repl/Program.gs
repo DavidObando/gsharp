@@ -23,7 +23,7 @@ import GSharp.CommandLine
 
 /// Entry point for the G# TUI REPL.
 shared class Program {
-    func Main(args[]string) int32 {
+    func Main(args []string) int32 {
         if args.Length == 0 {
             let envChoice = EngineChoiceFromEnvironment()
             if !IsValidEngineChoice(envChoice) {

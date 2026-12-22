@@ -74,7 +74,8 @@ open class HotReloadArtifactsTaskTests {
             Assert.Equal(1, MetadataTokens.GetRowNumber(moduleInitializerHandle))
             Assert.Equal(".cctor", reader.GetString(moduleInitializer.Name))
             Assert.NotEqual(0, moduleInitializer.RelativeVirtualAddress)
-            let moduleInitializerIl[]?uint8 = peReader.GetMethodBody(moduleInitializer.RelativeVirtualAddress)
+            let moduleInitializerIl []?uint8 = peReader
+                .GetMethodBody(moduleInitializer.RelativeVirtualAddress)
                 .GetILBytes()
             Assert.Equal(6, moduleInitializerIl!!.Length)
             Assert.Equal(0x28, int32(moduleInitializerIl!![0]))
@@ -87,7 +88,7 @@ open class HotReloadArtifactsTaskTests {
             Assert.Equal("__GsharpHotReloadBootstrap", reader.GetString(initializerType.Name))
             Assert.Equal("Initialize", reader.GetString(initializer.Name))
             Assert.NotEqual(0, initializer.RelativeVirtualAddress)
-            let initializerIl[]?uint8 = peReader.GetMethodBody(initializer.RelativeVirtualAddress).GetILBytes()
+            let initializerIl []?uint8 = peReader.GetMethodBody(initializer.RelativeVirtualAddress).GetILBytes()
             Assert.Equal(16, initializerIl!!.Length)
             Assert.Equal(0x28, int32(initializerIl!![0]))
             Assert.Equal(0x72, int32(initializerIl!![5]))
@@ -130,7 +131,7 @@ open class HotReloadArtifactsTaskTests {
     }
 
     shared {
-        private func Emit(source string, references ReferenceResolver)[]uint8 {
+        private func Emit(source string, references ReferenceResolver) []uint8 {
             let compilation = Compilation(references, SyntaxTree.Parse(source)){
                 AssemblyName = "HotReloadBootstrapTests",
                 IsLibrary = true,
@@ -154,7 +155,7 @@ open class HotReloadArtifactsTaskTests {
             return peStream.ToArray()
         }
 
-        private func ReadInlineToken(il[]?uint8, offset int32) int32 {
+        private func ReadInlineToken(il []?uint8, offset int32) int32 {
             Assert.InRange(offset, 0, il!!.Length - 4)
             return BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(offset, 4))
         }

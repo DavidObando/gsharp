@@ -180,7 +180,7 @@ Console.WriteLine(total)`
                 let outPath = Path.Combine(tempDir, "test.dll")
                 File.WriteAllText(srcPath, source)
                 let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                let Ref = func (name string) string {
+                let Ref = func(name string) string {
                     return "/r:" + Path.Combine(runtimeDir, name)
                 }
                 using let compileOut = StringWriter()

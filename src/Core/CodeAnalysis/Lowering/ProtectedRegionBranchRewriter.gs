@@ -102,7 +102,7 @@ internal shared class ProtectedRegionBranchRewriter {
                     selectors[branch.Target] = selector
                     plan.RoutedTargets.Add(branch.Target)
                 }
-                let EntryLabel = func (tryStatement BoundTryStatement) BoundLabel {
+                let EntryLabel = func(tryStatement BoundTryStatement) BoundLabel {
                     if !plan.EntryLabels.TryGetValue(tryStatement, out var label) {
                         label = BoundLabel("<>ai_seh_entry_" + nextEntry.ToString())
                         nextEntry++

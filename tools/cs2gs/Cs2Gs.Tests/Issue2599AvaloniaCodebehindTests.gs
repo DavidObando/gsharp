@@ -65,7 +65,8 @@ class Issue2599AvaloniaCodebehindTests : IDisposable {
         Assert.DoesNotContain("__asyncVoid_", codebehind, StringComparison.Ordinal)
         Assert.Contains("base.OnLoaded(e)", codebehind, StringComparison.Ordinal)
         let generated = File.ReadAllText(
-            Directory.GetFiles(Path.Combine(appDirectory, "obj"), "*LibraryView*.g.gs", SearchOption.AllDirectories)
+            Directory
+                .GetFiles(Path.Combine(appDirectory, "obj"), "*LibraryView*.g.gs", SearchOption.AllDirectories)
                 .Single()
         )
         Assert.Contains("var booksGrid DataGrid?", generated, StringComparison.Ordinal)

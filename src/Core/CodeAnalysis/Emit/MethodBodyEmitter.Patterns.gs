@@ -239,8 +239,9 @@ internal partial class MethodBodyEmitter {
             }
             let loadForCompare() -> void = if compareType == TypeSymbol.Object &&
                 (
-                MethodBodyHandleQueries.IsValueType(outType) || outType.StripTopLevelPlatform() is TypeParameterSymbol
-            ) {
+                    MethodBodyHandleQueries.IsValueType(outType) ||
+                        outType.StripTopLevelPlatform() is TypeParameterSymbol
+                ) {
                 () -> {
                     this.il.LoadLocal(outSlot)
                     this.il.OpCode(ILOpCode.Box)
@@ -272,9 +273,9 @@ internal partial class MethodBodyEmitter {
             loadValue()
             if valueType.StripTopLevelPlatform() is TypeParameterSymbol ||
                 (
-                valueType.TryGetStatedNullableUnderlying(out var nilTpUnderlying) &&
-                    nilTpUnderlying is TypeParameterSymbol
-            ) {
+                    valueType.TryGetStatedNullableUnderlying(out var nilTpUnderlying) &&
+                        nilTpUnderlying is TypeParameterSymbol
+                ) {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(this.ResolveElementTypeToken(valueType))
             }
@@ -330,7 +331,8 @@ internal partial class MethodBodyEmitter {
                 this.il.Token(this.ResolveElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
-            if isValueNullable || MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
+            if isValueNullable ||
+                MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
                 cp.Value.Type.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(
@@ -584,8 +586,8 @@ internal partial class MethodBodyEmitter {
                         } else {
                             let clrField = resolvedClr.GetField(fieldName) ??
                                 throw InvalidOperationException(
-                                "ValueTuple type '${resolvedClr.FullName}' has no public field '$fieldName'."
-                            )
+                                    "ValueTuple type '${resolvedClr.FullName}' has no public field '$fieldName'."
+                                )
                             this.il.Token(this.outer.memberRefs.GetFieldReference(clrField))
                         }
                     } else {
@@ -624,8 +626,8 @@ internal partial class MethodBodyEmitter {
                         wantSetter: false
                     ) ??
                         throw InvalidOperationException(
-                        "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public getter."
-                    )
+                            "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public getter."
+                        )
                     loadReceiver()
                     this.il.OpCode(
                         if receiverIsValueType {
@@ -1092,8 +1094,8 @@ internal partial class MethodBodyEmitter {
             wantSetter: false
         ) ??
             throw InvalidOperationException(
-            "Indexable list pattern length property '${lengthProperty.Name}' has no public getter."
-        )
+                "Indexable list pattern length property '${lengthProperty.Name}' has no public getter."
+            )
         let indexerProperty = Invariant.Required(
             lp.IndexerProperty,
             "the dispatcher enters the indexable path only when an indexer was resolved at bind time",
@@ -1104,7 +1106,7 @@ internal partial class MethodBodyEmitter {
             wantSetter: false
         ) ??
             throw InvalidOperationException("Indexable list pattern indexer has no public getter.")
-        let EmitLength = func () {
+        let EmitLength = func() {
             loadReceiver()
             this.il.OpCode(
                 if receiverIsValueType {
@@ -1115,7 +1117,7 @@ internal partial class MethodBodyEmitter {
             )
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(lengthGetter, lp.Type))
         }
-        let EmitElementAt = func (loadIndex() -> void) {
+        let EmitElementAt = func(loadIndex() -> void) {
             loadReceiver()
             loadIndex()
             this.il.OpCode(
@@ -1132,7 +1134,7 @@ internal partial class MethodBodyEmitter {
                 this.EmitErasedObjectReturnWidening(itemGetter.ReturnType, lp.ElementType)
             }
         }
-        let EmitElementPattern = func (index int32, loadIndex() -> void) {
+        let EmitElementPattern = func(index int32, loadIndex() -> void) {
             let element = lp.Elements[index]
             if lp.ElementVariables[index] is not{} value {
                 this.EmitPattern(element, () -> EmitElementAt(loadIndex), lp.ElementType, failLabel)
@@ -1200,12 +1202,12 @@ internal partial class MethodBodyEmitter {
             var subsliceToken EntityHandle
             if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(lp.Type) &&
                 MethodBodyHandleQueries.TryFindMetadataMethod(
-                lp.Type,
-                "Subslice",
-                paramCount: 2,
-                requirePublicInstance: false,
-                out var mdSubslice
-            ) {
+                    lp.Type,
+                    "Subslice",
+                    paramCount: 2,
+                    requirePublicInstance: false,
+                    out var mdSubslice
+                ) {
                 subsliceToken = this.GetMetadataTokenResolverFor(lp.Type).ResolveMethodToken(mdSubslice, lp.Type)
             } else {
                 let clrType = MetadataTypeSymbolQueries.GetRequiredReflectionType(
@@ -1213,9 +1215,9 @@ internal partial class MethodBodyEmitter {
                     this.outer.emitCtx.References,
                     "the enclosing TryGetElement success establishes the native CLR type"
                 )
-                let subslice = clrType.GetMethods().Single(
-                    (method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2
-                )
+                let subslice = clrType
+                    .GetMethods()
+                    .Single((method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2)
                 subsliceToken = this.outer.memberRefs.GetMethodEntityHandle(subslice, lp.Type)
             }
             loadReceiver()

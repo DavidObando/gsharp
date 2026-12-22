@@ -30,19 +30,21 @@ class BoundInterpolatedStringExpression : BoundExpression {
         recorder.Member(handler.Constructor)
         for part in Parts {
             if part.IsLiteral {
-                if part.Literal is {Length: > 0} && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
-                    handler.HandlerClrType,
-                    out var appendLiteral
-                ) {
+                if part.Literal is {Length: > 0} &&
+                    InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
+                        handler.HandlerClrType,
+                        out var appendLiteral
+                    ) {
                     recorder.Member(appendLiteral)
                 }
-            } else if part.Value is {} hole && InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
-                handler.HandlerClrType,
-                part,
-                hole.Type,
-                out var appendFormatted,
-                out _
-            ) {
+            } else if part.Value is {} hole &&
+                InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
+                    handler.HandlerClrType,
+                    part,
+                    hole.Type,
+                    out var appendFormatted,
+                    out _
+                ) {
                 if part.HoleSyntax is {} syntax {
                     recorder.At(syntax.Location).Member(appendFormatted)
                 } else {

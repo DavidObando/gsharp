@@ -350,7 +350,7 @@ stdout:
 ` + "$compileOut" + `
 stderr:
 ` + "$compileErr"))
-            let extraRefs[]?string = if helperPath != nil {
+            let extraRefs []?string = if helperPath != nil {
                 []string{helperPath}
             } else {
                 default([]?string)

@@ -1248,9 +1248,9 @@ public class Probe {
             context.Diagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
                 d.Message!!.StartsWith(
-                "kind=constructed-generic-member | target=Holder<string>.Field",
-                StringComparison.Ordinal
-            )
+                    "kind=constructed-generic-member | target=Holder<string>.Field",
+                    StringComparison.Ordinal
+                )
         )
         Assert.Contains("nullableString!!", text, StringComparison.Ordinal)
     }
@@ -1920,9 +1920,9 @@ public class ConsumerProbe {
         let receiverDiagnostics = context
             .Diagnostics
             .Where(
-            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
-                diagnostic.Message!!.Contains("fixed receiver storage", StringComparison.Ordinal)
-        )
+                (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
+                    diagnostic.Message!!.Contains("fixed receiver storage", StringComparison.Ordinal)
+            )
             .ToArray()
         Assert.True(
             receiverDiagnostics.Length == 52,

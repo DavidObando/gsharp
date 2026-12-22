@@ -256,7 +256,7 @@ public func MeasureLength(text string) nint -> NativeStrLen(text)`
             source string,
             witnessSource string,
             expectedStdout string,
-            extraRefs[]string
+            extraRefs []string
         ) {
             let tempDir = Directory.CreateTempSubdirectory("gs_i5144_e2e_").FullName
             try {
@@ -299,8 +299,8 @@ public func MeasureLength(text string) nint -> NativeStrLen(text)`
             srcPath string,
             outPath string,
             target string,
-            extraRefs[]string
-        )[]uint8 {
+            extraRefs []string
+        ) []uint8 {
             using let override_ = MetadataModel.Override(mode)
             let args = List[string]{
                 "/out:" + outPath,

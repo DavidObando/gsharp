@@ -357,13 +357,13 @@ interface IContract {
             .Diagnostics
             .Where((d Diagnostic) -> d.Id == "GS0264")
             .Select(
-            (d Diagnostic) -> (
-                d.Location.StartLine + 1,
-                d.Location.StartCharacter + 1,
-                d.Location.EndLine + 1,
-                d.Location.EndCharacter + 1
+                (d Diagnostic) -> (
+                    d.Location.StartLine + 1,
+                    d.Location.StartCharacter + 1,
+                    d.Location.EndLine + 1,
+                    d.Location.EndCharacter + 1
+                )
             )
-        )
             .OrderBy((span(int32, int32, int32, int32)) -> span)
             .ToArray()
         Assert.Equal(

@@ -36,7 +36,7 @@ func FormatPercent(value float64) string {
             )
         )
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return handlerType.GetMethod("AppendLiteral", []Type{typeof(string)})
             }
         )
@@ -147,7 +147,7 @@ let value = String.Create(CultureInfo.InvariantCulture, "Oahu")`
         }
 
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
                 let dotnetRoot = Directory.GetParent(runtimeDirectory)!!.Parent!!.Parent!!.FullName
                 let tfm = "net${Environment.Version.Major}.0"

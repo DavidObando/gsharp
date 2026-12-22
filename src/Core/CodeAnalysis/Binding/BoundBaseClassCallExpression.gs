@@ -70,12 +70,14 @@ class BoundBaseClassCallExpression : BoundExpression {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
-    override prop Type TypeSymbol -> returnTypeOverride ?? Invariant.Required(
-        Method,
-        "the property-accessor form (Method null) is only constructed with a returnTypeOverride, so a null override means this is the method form",
-        expression: "Method"
-    )
-        .Type
+    override prop Type TypeSymbol -> returnTypeOverride ??
+        Invariant
+            .Required(
+                Method,
+                "the property-accessor form (Method null) is only constructed with a returnTypeOverride, so a null override means this is the method form",
+                expression: "Method"
+            )
+            .Type
 
     /// Gets the implicit `this` receiver — a (cref:BoundVariableExpression) reading the enclosing method's
     /// first parameter.

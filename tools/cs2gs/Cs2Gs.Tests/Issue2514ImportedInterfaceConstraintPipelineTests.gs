@@ -77,15 +77,15 @@ class Issue2514ImportedInterfaceConstraintPipelineTests {
                             app.AppId +
                                 " should compile and verify through default --via-sdk/gsc. Stages: " +
                                 string.Join(
-                                "; ",
-                                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                            )
+                                    "; ",
+                                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
+                                )
                         )
                         Assert.Equal(3, app.Stages.Count)
                         Assert.All(app.Stages, (stage StageResult) -> Assert.Equal("passed", stage.Status))
                     }
                 )
-                let RunDirectory = func (appId string) string {
+                let RunDirectory = func(appId string) string {
                     return Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(appId))
                 }
                 let consumerDirectory = RunDirectory("test/Consumer")
@@ -93,10 +93,12 @@ class Issue2514ImportedInterfaceConstraintPipelineTests {
                 this.output.WriteLine("FULL Consumer.gs:\n" + emitted)
                 for app in result.Apps {
                     this.output.WriteLine(
-                        app.AppId + ": " + string.Join(
-                            "; ",
-                            app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                        )
+                        app.AppId +
+                            ": " +
+                            string.Join(
+                                "; ",
+                                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
+                            )
                     )
                     this.output.WriteLine(File.ReadAllText(Path.Combine(RunDirectory(app.AppId), "ilverify.log")))
                 }

@@ -27,8 +27,8 @@ shared class NullableLifting {
     func GetEffectiveClrType(typeSymbol TypeSymbol?) Type? {
         if typeSymbol is NullableTypeSymbol nullable &&
             TryMakeNullableClrType(
-            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(nullable.UnderlyingType)
-        ) is {} nullableClr {
+                MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(nullable.UnderlyingType)
+            ) is {} nullableClr {
             return nullableClr
         }
         // Issue #4422: the address of value-type `int32?` storage is a
@@ -44,10 +44,11 @@ shared class NullableLifting {
     }
 
     internal func TryMakeNullableClrType(underlying Type?) Type? {
-        if underlying == nil || !ClrTypeUtilities.SafeIsValueType(underlying) || ClrTypeUtilities.IsByRefLike(
-            underlying
-        ) ||
-            ClrTypeUtilities.AreSame(underlying, typeof(void)) || IsValueTypeNullableClr(underlying) {
+        if underlying == nil ||
+            !ClrTypeUtilities.SafeIsValueType(underlying) ||
+            ClrTypeUtilities.IsByRefLike(underlying) ||
+            ClrTypeUtilities.AreSame(underlying, typeof(void)) ||
+            IsValueTypeNullableClr(underlying) {
             return nil
         }
         try {
@@ -250,15 +251,14 @@ shared class NullableLifting {
         return IsUserValueTypeNullable(nullable) ||
             (nullable.UnderlyingType is TupleTypeSymbol tuple && !MetadataTypeSymbolQueries.HasLegacyClrType(tuple)) ||
             (
-            nullable.UnderlyingType is ImportedTypeSymbol imported && ClrTypeUtilities.SafeIsValueType(
-                imported.OpenDefinition
-            ) &&
-                !imported.TypeArguments.IsDefaultOrEmpty
-        ) ||
+                nullable.UnderlyingType is ImportedTypeSymbol imported &&
+                    ClrTypeUtilities.SafeIsValueType(imported.OpenDefinition) &&
+                    !imported.TypeArguments.IsDefaultOrEmpty
+            ) ||
             (nullable.UnderlyingType is MetadataTypeSymbol metaDef && metaDef.Kinds.IsValueType) ||
             (
-            nullable.UnderlyingType is ConstructedMetadataTypeSymbol conMeta && conMeta.Definition.Kinds.IsValueType
-        ) ||
+                nullable.UnderlyingType is ConstructedMetadataTypeSymbol conMeta && conMeta.Definition.Kinds.IsValueType
+            ) ||
             (nullable.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint)
     }
 

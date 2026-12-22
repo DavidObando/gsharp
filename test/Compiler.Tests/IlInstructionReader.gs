@@ -17,7 +17,7 @@ internal shared class IlInstructionReader {
         .Select((field FieldInfo) -> OpCode(field.GetValue(nil)!!))
         .ToDictionary((opcode OpCode) -> opcode.Value)
 
-    func Read(il[]?uint8)[]IlInstruction {
+    func Read(il []?uint8) []IlInstruction {
         let instructions = List[IlInstruction]()
         var offset = 0
         while offset < il!!.Length {

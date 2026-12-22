@@ -106,13 +106,8 @@ partial class CSharpToGSharpTranslator {
                 gotoIndex,
                 earliestSourceStart
             )
-            return proof != nil && this.AssignmentNarrowingSurvivesToRead(
-                symbol,
-                proof,
-                expression,
-                effectiveTarget,
-                $scope
-            )
+            return proof != nil &&
+                this.AssignmentNarrowingSurvivesToRead(symbol, proof, expression, effectiveTarget, $scope)
         }
 
         private func FindFirstNodeStartAtOrAfter(
@@ -340,9 +335,10 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 var transferredLoopBody = false
-                let nativePost = step.Statement is ForStatementSyntax nativeLoop && nativeLoop.Incrementors.Any(
-                    (incrementor ExpressionSyntax) -> incrementor.Span.Contains(effectiveTarget.Span)
-                ) &&
+                let nativePost = step.Statement is ForStatementSyntax nativeLoop &&
+                    nativeLoop.Incrementors.Any(
+                        (incrementor ExpressionSyntax) -> incrementor.Span.Contains(effectiveTarget.Span)
+                    ) &&
                     !this.ForRequiresWhileLowering(nativeLoop)
                 for child in step.Statement.ChildNodes() {
                     if child.SpanStart >= effectiveTarget.SpanStart {
@@ -430,17 +426,15 @@ partial class CSharpToGSharpTranslator {
                             child is ExpressionSyntax condition &&
                             object.ReferenceEquals(conditional.Condition, condition) &&
                             (
-                            (
-                                conditional.Statement.Span.Contains(effectiveTarget.Span) && this.IsNonNullCheckOf(
-                                    condition,
-                                    symbol
-                                )
-                            ) ||
                                 (
-                                conditional.Else?.Statement.Span.Contains(effectiveTarget.Span) == true &&
-                                    this.IsNullCheckOf(condition, symbol)
-                            )
-                        ) {
+                                    conditional.Statement.Span.Contains(effectiveTarget.Span) &&
+                                        this.IsNonNullCheckOf(condition, symbol)
+                                ) ||
+                                    (
+                                        conditional.Else?.Statement.Span.Contains(effectiveTarget.Span) == true &&
+                                            this.IsNullCheckOf(condition, symbol)
+                                    )
+                            ) {
                             proof = condition
                         }
                     } else {
@@ -474,7 +468,8 @@ partial class CSharpToGSharpTranslator {
                         }
                         break
                     }
-                    if object.ReferenceEquals(body, $scope) || this.IsClosureBoundary(parent) ||
+                    if object.ReferenceEquals(body, $scope) ||
+                        this.IsClosureBoundary(parent) ||
                         parent is StatementSyntax or
                         BaseMethodDeclarationSyntax or
                         AccessorDeclarationSyntax {
@@ -512,21 +507,19 @@ partial class CSharpToGSharpTranslator {
                     []SyntaxNode{ancestor}
                 }
                 if cleanups.Any(
-                    (node SyntaxNode) -> node.SpanStart < continuation.SpanStart && this.CleanupCompletesAfterProof(
-                        node,
-                        continuation,
-                        continuation,
-                        readPosition: body.Span.End
-                    ) &&
+                    (node SyntaxNode) -> node.SpanStart < continuation.SpanStart &&
+                        this.CleanupCompletesAfterProof(
+                            node,
+                            continuation,
+                            continuation,
+                            readPosition: body.Span.End
+                        ) &&
                         this.ExecutionEffectInvalidatesAssignmentNarrowing(node, closureAssigned, byReference)
                 ) ||
                     (
-                    ancestor is LockStatementSyntax && this.ExecutionEffectInvalidatesAssignmentNarrowing(
-                        ancestor,
-                        closureAssigned,
-                        byReference
-                    )
-                ) {
+                        ancestor is LockStatementSyntax &&
+                            this.ExecutionEffectInvalidatesAssignmentNarrowing(ancestor, closureAssigned, byReference)
+                    ) {
                     proof = nil
                 }
                 if ancestor is TryStatementSyntax guarded && guarded.Finally is {} finalization {
@@ -579,36 +572,33 @@ partial class CSharpToGSharpTranslator {
                             proof,
                             requireRuntimeNonNullProof
                         )
-                    } else if proof != nil && !this.AssignmentNarrowingSurvivesToRead(
-                        symbol,
-                        proof,
-                        use,
-                        use,
-                        initializer,
-                        readPosition: initializer.Span.End
-                    ) {
+                    } else if proof != nil &&
+                        !this.AssignmentNarrowingSurvivesToRead(
+                            symbol,
+                            proof,
+                            use,
+                            use,
+                            initializer,
+                            readPosition: initializer.Span.End
+                        ) {
                         proof = nil
                     }
-                    if proof != nil && !this.ExpressionHasCoalescingAssignment(initializer.Value) &&
+                    if proof != nil &&
+                        !this.ExpressionHasCoalescingAssignment(initializer.Value) &&
                         this.AssignmentRegionInvalidatesNarrowing(
-                        symbol,
-                        initializer,
-                        initializer.SpanStart,
-                        initializer.Span.End
-                    ) {
+                            symbol,
+                            initializer,
+                            initializer.SpanStart,
+                            initializer.Span.End
+                        ) {
                         proof = nil
                     }
                 }
                 return proof
             }
             if statement is LabeledStatementSyntax labeled {
-                let incoming = if inherited != nil && this.AssignmentNarrowingSurvivesToRead(
-                    symbol,
-                    inherited,
-                    use,
-                    labeled,
-                    $scope
-                ) {
+                let incoming = if inherited != nil &&
+                    this.AssignmentNarrowingSurvivesToRead(symbol, inherited, use, labeled, $scope) {
                     inherited
                 } else {
                     default(SyntaxNode?)
@@ -634,14 +624,15 @@ partial class CSharpToGSharpTranslator {
                         requireRuntimeNonNullProof
                     )
                 }
-                return if proof != nil && this.AssignmentNarrowingSurvivesToRead(
-                    symbol,
-                    proof,
-                    use,
-                    use,
-                    block,
-                    readPosition: System.Math.Max(use.SpanStart, block.Span.End)
-                ) {
+                return if proof != nil &&
+                    this.AssignmentNarrowingSurvivesToRead(
+                        symbol,
+                        proof,
+                        use,
+                        use,
+                        block,
+                        readPosition: System.Math.Max(use.SpanStart, block.Span.End)
+                    ) {
                     proof
                 } else {
                     default(SyntaxNode?)
@@ -724,9 +715,9 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ExpressionHasCoalescingAssignment(expression SyntaxNode) bool ->
-        expression.DescendantNodesAndSelf((node SyntaxNode) -> !this.IsClosureBoundary(node)).Any(
-            (node SyntaxNode) -> node.IsKind(SyntaxKind.CoalesceAssignmentExpression)
-        )
+        expression
+            .DescendantNodesAndSelf((node SyntaxNode) -> !this.IsClosureBoundary(node))
+            .Any((node SyntaxNode) -> node.IsKind(SyntaxKind.CoalesceAssignmentExpression))
 
         private func IsStatementCondition(expression ExpressionSyntax) bool -> switch expression.Parent {
             case conditional is IfStatementSyntax: object.ReferenceEquals(conditional.Condition, expression)
@@ -751,11 +742,11 @@ partial class CSharpToGSharpTranslator {
             }
             if assignment != nil {
                 if this.BindsTo(assignment.Left, symbol) {
-                    if !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && !assignment.IsKind(
-                        SyntaxKind.CoalesceAssignmentExpression
-                    ) {
+                    if !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                        !assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
                         // Compound stores use the narrowed read type, except delegate combination's nullable storage.
-                        return if !requireRuntimeNonNullProof && this.AssignmentStoreUsesNarrowedReadType(assignment) &&
+                        return if !requireRuntimeNonNullProof &&
+                            this.AssignmentStoreUsesNarrowedReadType(assignment) &&
                             this.AssignmentNarrowingReachesEntry(symbol, inherited, assignment.Left, $scope) {
                             cast[SyntaxNode](statement)
                         } else {
@@ -765,28 +756,26 @@ partial class CSharpToGSharpTranslator {
                     if assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) &&
                         inherited != nil &&
                         this.AssignmentNarrowingSurvivesToRead(
-                        symbol,
-                        inherited,
-                        assignment.Left,
-                        assignment.Left,
-                        $scope
-                    ) &&
+                            symbol,
+                            inherited,
+                            assignment.Left,
+                            assignment.Left,
+                            $scope
+                        ) &&
                         !this.AssignmentRegionInvalidatesNarrowing(
-                        symbol,
-                        assignment.Right,
-                        assignment.Right.SpanStart,
-                        assignment.Right.Span.End
-                    ) {
+                            symbol,
+                            assignment.Right,
+                            assignment.Right.SpanStart,
+                            assignment.Right.Span.End
+                        ) {
                         return statement
                     }
                     let coalescing = assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression)
                     let staticProof = if coalescing {
                         this.CoalesceAssignmentResultIsStaticallyNonNull(assignment)
                     } else {
-                        !this.AssignmentHasNullableTargetTypedRhs(assignment) && this.GSharpAssignmentRhsProvesNonNull(
-                            assignment.Right,
-                            allowPlatform: true
-                        )
+                        !this.AssignmentHasNullableTargetTypedRhs(assignment) &&
+                            this.GSharpAssignmentRhsProvesNonNull(assignment.Right, allowPlatform: true)
                     }
                     let value ExpressionSyntax = if coalescing {
                         assignment
@@ -802,12 +791,13 @@ partial class CSharpToGSharpTranslator {
                 }
                 if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
                     Unparenthesize(assignment.Right) is AssignmentExpressionSyntax nested {
-                    let entry = if inherited != nil && !this.AssignmentRegionInvalidatesNarrowing(
-                        symbol,
-                        assignment.Left,
-                        assignment.Left.SpanStart,
-                        assignment.Left.Span.End
-                    ) {
+                    let entry = if inherited != nil &&
+                        !this.AssignmentRegionInvalidatesNarrowing(
+                            symbol,
+                            assignment.Left,
+                            assignment.Left.SpanStart,
+                            assignment.Left.Span.End
+                        ) {
                         inherited
                     } else {
                         default(SyntaxNode?)
@@ -820,14 +810,15 @@ partial class CSharpToGSharpTranslator {
                         entry,
                         requireRuntimeNonNullProof
                     )
-                    return if proof != nil && this.AssignmentNarrowingSurvivesToRead(
-                        symbol,
-                        proof,
-                        use,
-                        use,
-                        statement,
-                        readPosition: System.Math.Max(use.SpanStart, statement.Span.End)
-                    ) {
+                    return if proof != nil &&
+                        this.AssignmentNarrowingSurvivesToRead(
+                            symbol,
+                            proof,
+                            use,
+                            use,
+                            statement,
+                            readPosition: System.Math.Max(use.SpanStart, statement.Span.End)
+                        ) {
                         cast[SyntaxNode](statement)
                     } else {
                         default(SyntaxNode?)
@@ -835,20 +826,21 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             // Reuse guard invalidation for writes, escaped closures, by-reference storage and enclosing filters.
-            return if inherited != nil && !this.AssignmentRegionInvalidatesNarrowing(
-                symbol,
-                statement,
-                statement.SpanStart,
-                statement.Span.End
-            ) &&
+            return if inherited != nil &&
+                !this.AssignmentRegionInvalidatesNarrowing(
+                    symbol,
+                    statement,
+                    statement.SpanStart,
+                    statement.Span.End
+                ) &&
                 this.AssignmentNarrowingSurvivesToRead(
-                symbol,
-                inherited,
-                use,
-                use,
-                statement,
-                readPosition: System.Math.Max(use.SpanStart, statement.Span.End)
-            ) {
+                    symbol,
+                    inherited,
+                    use,
+                    use,
+                    statement,
+                    readPosition: System.Math.Max(use.SpanStart, statement.Span.End)
+                ) {
                 inherited
             } else {
                 default(SyntaxNode?)
@@ -864,9 +856,8 @@ partial class CSharpToGSharpTranslator {
         proof != nil && this.AssignmentNarrowingSurvivesToRead(symbol, proof, expression, expression, $scope)
 
         private func AssignmentStoreUsesNarrowedReadType(assignment AssignmentExpressionSyntax) bool ->
-        !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && !assignment.IsKind(
-            SyntaxKind.CoalesceAssignmentExpression
-        ) &&
+        !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+            !assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) &&
             this.GetDeclaredValueType(assignment.Left)?.TypeKind != TypeKind.Delegate
 
         private func GetGSharpInitializerMutationProof(
@@ -896,12 +887,13 @@ partial class CSharpToGSharpTranslator {
             if node is ExpressionSyntax expression &&
                 this.context.SemanticModel.GetConversion(expression).IsUserDefined {
                 // gsc exports no inner assignment facts through conversion calls. Keep only unaffected incoming provenance.
-                return if proof != nil && !node.Span.Contains(proof.Span) &&
+                return if proof != nil &&
+                    !node.Span.Contains(proof.Span) &&
                     !this.ExecutionEffectInvalidatesAssignmentNarrowing(
-                    node,
-                    this.IsClosureAssignedVariable(symbol),
-                    this.IsByReferenceVariable(symbol)
-                ) {
+                        node,
+                        this.IsClosureAssignedVariable(symbol),
+                        this.IsByReferenceVariable(symbol)
+                    ) {
                     proof
                 } else {
                     default(SyntaxNode?)
@@ -923,12 +915,8 @@ partial class CSharpToGSharpTranslator {
             if this.IsClosureBoundary(node) || this.IsDroppedStatementOrLoopClause(node) {
                 return inherited
             }
-            if node is ExpressionSyntax expression && !this.AssignmentNarrowingReachesEntry(
-                symbol,
-                inherited,
-                expression,
-                $scope
-            ) {
+            if node is ExpressionSyntax expression &&
+                !this.AssignmentNarrowingReachesEntry(symbol, inherited, expression, $scope) {
                 inherited = nil
             }
             if node is ConditionalExpressionSyntax conditional {
@@ -946,8 +934,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 if before != nil &&
                     (
-                    conditional.WhenTrue.Span.Contains(before.Span) || conditional.WhenFalse.Span.Contains(before.Span)
-                ) {
+                        conditional.WhenTrue.Span.Contains(before.Span) ||
+                            conditional.WhenFalse.Span.Contains(before.Span)
+                    ) {
                     return this.GetGSharpInitializerMutationProof(
                         if conditional.WhenTrue.Span.Contains(before.Span) {
                             conditional.WhenTrue
@@ -1022,12 +1011,13 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 // gsc exports discriminant assignments, not assignments that occur only in switch arms.
-                return if proof != nil && !this.AssignmentRegionInvalidatesNarrowing(
-                    symbol,
-                    switched,
-                    switched.GoverningExpression.Span.End,
-                    switched.Span.End
-                ) {
+                return if proof != nil &&
+                    !this.AssignmentRegionInvalidatesNarrowing(
+                        symbol,
+                        switched,
+                        switched.GoverningExpression.Span.End,
+                        switched.Span.End
+                    ) {
                     proof
                 } else {
                     default(SyntaxNode?)
@@ -1035,9 +1025,10 @@ partial class CSharpToGSharpTranslator {
             }
             if node is BinaryExpressionSyntax binary &&
                 (
-                binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression) ||
-                    binary.IsKind(SyntaxKind.CoalesceExpression)
-            ) {
+                    binary.IsKind(SyntaxKind.LogicalAndExpression) ||
+                        binary.IsKind(SyntaxKind.LogicalOrExpression) ||
+                        binary.IsKind(SyntaxKind.CoalesceExpression)
+                ) {
                 return this.GetGSharpOptionalOperandMutationProof(
                     binary.Left,
                     binary.Right,
@@ -1080,9 +1071,8 @@ partial class CSharpToGSharpTranslator {
                     operation = operation.Parent
                 }
             }
-            if node is AssignmentExpressionSyntax coalescing && coalescing.IsKind(
-                SyntaxKind.CoalesceAssignmentExpression
-            ) {
+            if node is AssignmentExpressionSyntax coalescing &&
+                coalescing.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
                 let proof = this.GetGSharpOptionalOperandMutationProof(
                     coalescing.Left,
                     coalescing.Right,
@@ -1114,12 +1104,13 @@ partial class CSharpToGSharpTranslator {
             // Syntax children follow operand evaluation order. Apply each node's own effect after its operands.
             for child in node.ChildNodes() {
                 if !appliedEffect && effectEnd <= child.SpanStart && (before == nil || effectEnd <= before.SpanStart) {
-                    if proof != nil && this.NodeInvalidatesAssignmentNarrowing(
-                        node,
-                        symbol,
-                        this.IsClosureAssignedVariable(symbol),
-                        this.IsByReferenceVariable(symbol)
-                    ) {
+                    if proof != nil &&
+                        this.NodeInvalidatesAssignmentNarrowing(
+                            node,
+                            symbol,
+                            this.IsClosureAssignedVariable(symbol),
+                            this.IsByReferenceVariable(symbol)
+                        ) {
                         proof = nil
                     }
                     appliedEffect = true
@@ -1153,21 +1144,19 @@ partial class CSharpToGSharpTranslator {
             let completesEffect = !appliedEffect &&
                 proof != nil &&
                 (
-                node is not AssignmentExpressionSyntax || this.AssignmentStoreCompletesAfterProof(
-                    node,
-                    proof,
-                    includeReferenceStorageWrites: true
+                    node is not AssignmentExpressionSyntax ||
+                        this.AssignmentStoreCompletesAfterProof(node, proof, includeReferenceStorageWrites: true)
                 )
-            )
             return if proof != nil &&
                 (
-                !completesEffect || !this.NodeInvalidatesAssignmentNarrowing(
-                    node,
-                    symbol,
-                    this.IsClosureAssignedVariable(symbol),
-                    this.IsByReferenceVariable(symbol)
-                )
-            ) {
+                    !completesEffect ||
+                        !this.NodeInvalidatesAssignmentNarrowing(
+                            node,
+                            symbol,
+                            this.IsClosureAssignedVariable(symbol),
+                            this.IsByReferenceVariable(symbol)
+                        )
+                ) {
                 proof
             } else {
                 default(SyntaxNode?)
@@ -1247,12 +1236,13 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             // A skipped operand establishes no facts. A possible write or call can still invalidate an incoming fact.
-            return if proof != nil && !this.AssignmentRegionInvalidatesNarrowing(
-                symbol,
-                conditionalOperand,
-                conditionalOperand.SpanStart,
-                conditionalOperand.Span.End
-            ) {
+            return if proof != nil &&
+                !this.AssignmentRegionInvalidatesNarrowing(
+                    symbol,
+                    conditionalOperand,
+                    conditionalOperand.SpanStart,
+                    conditionalOperand.Span.End
+                ) {
                 proof
             } else {
                 default(SyntaxNode?)
@@ -1277,9 +1267,8 @@ partial class CSharpToGSharpTranslator {
                 let declaration = loop.Declaration
                 let isDeclaration = declaration != nil && declaration.Span.Contains(proof.Span)
                 if (
-                    !isDeclaration && !loop.Initializers.Any(
-                        (initializer ExpressionSyntax) -> initializer.Span.Contains(proof.Span)
-                    )
+                    !isDeclaration &&
+                        !loop.Initializers.Any((initializer ExpressionSyntax) -> initializer.Span.Contains(proof.Span))
                 ) ||
                     !loop.Span.Contains(effectiveTarget.Span) {
                     continue
@@ -1343,14 +1332,15 @@ partial class CSharpToGSharpTranslator {
             }
             let closureAssigned = this.IsClosureAssignedVariable(symbol)
             let byReference = this.IsByReferenceVariable(symbol)
-            return $scope.DescendantNodesAndSelf(
-                (node SyntaxNode) -> !this.IsClosureBoundary(node) && !this.IsDroppedStatementOrLoopClause(node)
-            )
+            return $scope
+                .DescendantNodesAndSelf(
+                    (node SyntaxNode) -> !this.IsClosureBoundary(node) && !this.IsDroppedStatementOrLoopClause(node)
+                )
                 .Any(
-                (node SyntaxNode) -> node.SpanStart >= start &&
-                    node.Span.End <= end &&
-                    this.NodeInvalidatesAssignmentNarrowing(node, symbol, closureAssigned, byReference)
-            )
+                    (node SyntaxNode) -> node.SpanStart >= start &&
+                        node.Span.End <= end &&
+                        this.NodeInvalidatesAssignmentNarrowing(node, symbol, closureAssigned, byReference)
+                )
         }
 
         private func NodeInvalidatesAssignmentNarrowing(
@@ -1359,11 +1349,8 @@ partial class CSharpToGSharpTranslator {
             closureAssigned bool,
             byReference bool
         ) bool ->
-        this.SyntaxNodeWritesSymbol(node, symbol) || this.ExecutionEffectInvalidatesAssignmentNarrowing(
-            node,
-            closureAssigned,
-            byReference
-        )
+        this.SyntaxNodeWritesSymbol(node, symbol) ||
+            this.ExecutionEffectInvalidatesAssignmentNarrowing(node, closureAssigned, byReference)
 
         private func ExecutionEffectInvalidatesAssignmentNarrowing(
             node SyntaxNode,
@@ -1380,14 +1367,13 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             return (
-                this.WritableReferenceArgumentTarget(node) is {} receiver && this.WritableReferenceMayInvalidateAnyRoot(
-                    receiver
-                )
+                this.WritableReferenceArgumentTarget(node) is {} receiver &&
+                    this.WritableReferenceMayInvalidateAnyRoot(receiver)
             ) ||
                 arguments.Arguments.Any(
-                (argument ArgumentSyntax) -> this.WritableReferenceArgumentTarget(argument) is {} target &&
-                    this.WritableReferenceMayInvalidateAnyRoot(target)
-            )
+                    (argument ArgumentSyntax) -> this.WritableReferenceArgumentTarget(argument) is {} target &&
+                        this.WritableReferenceMayInvalidateAnyRoot(target)
+                )
         }
 
         // A value local or parameter that the translator emits as `var` (a reassigned parameter gets a `var` shadow).
@@ -1403,9 +1389,9 @@ partial class CSharpToGSharpTranslator {
                 symbol is ILocalSymbol{RefKind: RefKind.None} or
                 IParameterSymbol{RefKind: RefKind.None} &&
                 this.IsSymbolReassigned(
-                symbol,
-                this.EnclosingFlowScope(declaration) ?? declaration.SyntaxTree.GetRoot()
-            )
+                    symbol,
+                    this.EnclosingFlowScope(declaration) ?? declaration.SyntaxTree.GetRoot()
+                )
         }
 
         private let anyRootInvalidations Dictionary[(SemanticModel, SyntaxNode), HashSet[SyntaxNode]] = Dictionary[
@@ -1446,11 +1432,12 @@ partial class CSharpToGSharpTranslator {
             }
             return this.WritesThroughStorage(stripped, isArgument: true) &&
                 !(
-                stripped is ElementAccessExpressionSyntax element && this.context.GetRawCSharpExpressionType(
-                    element.Expression,
-                    RawRoslynTypeReason.SyntaxDispatch
-                ) is IArrayTypeSymbol
-            ) &&
+                    stripped is ElementAccessExpressionSyntax element &&
+                        this.context.GetRawCSharpExpressionType(
+                            element.Expression,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ) is IArrayTypeSymbol
+                ) &&
                 !this.IsSameStableAccessPath(stripped, stripped)
         }
 
@@ -1463,15 +1450,15 @@ partial class CSharpToGSharpTranslator {
         node is AssignmentExpressionSyntax assignment &&
             assignment.Right.Span.Contains(proof.Span) &&
             (
-            this.context.GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol ||
-                this.context.SemanticModel.GetConversion(assignment.Right).IsUserDefined ||
-                this
-                .context
-                .SemanticModel
-                .GetOperation(assignment) is ICompoundAssignmentOperation{OperatorMethod: not nil} ||
-                this.NodeRunsStaticTypeInitializer(assignment.Left) ||
-                (includeReferenceStorageWrites && this.NodeMayWriteReferenceStorage(assignment))
-        )
+                this.context.GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol ||
+                    this.context.SemanticModel.GetConversion(assignment.Right).IsUserDefined ||
+                    this
+                        .context
+                        .SemanticModel
+                        .GetOperation(assignment) is ICompoundAssignmentOperation{OperatorMethod: not nil} ||
+                    this.NodeRunsStaticTypeInitializer(assignment.Left) ||
+                    (includeReferenceStorageWrites && this.NodeMayWriteReferenceStorage(assignment))
+            )
 
         private func EffectCompletesBetween(
             node SyntaxNode,
@@ -1483,16 +1470,16 @@ partial class CSharpToGSharpTranslator {
         ) bool ->
         EvaluationEffectEnd(node) <= (readPosition ?? use.SpanStart) &&
             (
-            node.SpanStart >= proof.Span.End ||
-                (node.Span.Contains(proof.Span) && EvaluationEffectEnd(node) > proof.Span.End) ||
-                (
-                includeDirectStores &&
-                    node is AssignmentExpressionSyntax assignment &&
-                    assignment.Right.Span.Contains(proof.Span)
-            ) ||
-                this.AssignmentStoreCompletesAfterProof(node, proof, includeReferenceStorageWrites) ||
-                this.CleanupCompletesAfterProof(node, proof, use, readPosition)
-        )
+                node.SpanStart >= proof.Span.End ||
+                    (node.Span.Contains(proof.Span) && EvaluationEffectEnd(node) > proof.Span.End) ||
+                    (
+                        includeDirectStores &&
+                            node is AssignmentExpressionSyntax assignment &&
+                            assignment.Right.Span.Contains(proof.Span)
+                    ) ||
+                    this.AssignmentStoreCompletesAfterProof(node, proof, includeReferenceStorageWrites) ||
+                    this.CleanupCompletesAfterProof(node, proof, use, readPosition)
+            )
 
         private func CleanupCompletesAfterProof(
             node SyntaxNode,
@@ -1506,7 +1493,8 @@ partial class CSharpToGSharpTranslator {
                 case usingStatement is UsingStatementSyntax: usingStatement
                 default: default(SyntaxNode?)
             }
-            return cleanupScope != nil && cleanupScope.Span.Contains(proof.Span) &&
+            return cleanupScope != nil &&
+                cleanupScope.Span.Contains(proof.Span) &&
                 cleanupScope.Span.End <= (readPosition ?? use.SpanStart)
         }
 
@@ -1520,7 +1508,8 @@ partial class CSharpToGSharpTranslator {
             let target = this.context.GetSymbolInfo(assignment.Left).Symbol
             let type = this.GetAssignmentTargetType(assignment.Left, target)
             // gsc target-types bare conditionals and switches, but binds parenthesized values without the assignment target.
-            return NullabilityImportAdapter.IsDeclaredNullable(type) || this.IsTranslatorWidenedDeclaration(target) ||
+            return NullabilityImportAdapter.IsDeclaredNullable(type) ||
+                this.IsTranslatorWidenedDeclaration(target) ||
                 this.PatternLocalUsesNullableStorage(assignment.Left)
         }
 
@@ -1544,19 +1533,20 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(List[ExpressionSyntax]?)
             }
-            return operands != nil && operands.Count > 0 && operands.All(
-                (operand ExpressionSyntax) -> this.GSharpAssignmentRhsProvesNonNull(
-                    operand,
-                    allowPlatform: false,
-                    recoverNullableArms: true
+            return operands != nil &&
+                operands.Count > 0 &&
+                operands.All(
+                    (operand ExpressionSyntax) -> this.GSharpAssignmentRhsProvesNonNull(
+                        operand,
+                        allowPlatform: false,
+                        recoverNullableArms: true
+                    )
                 )
-            )
         }
 
         private func GSharpNestedAssignmentProvesNonNull(value ExpressionSyntax) bool {
-            if Unparenthesize(value) is not AssignmentExpressionSyntax assigned || !assigned.IsKind(
-                SyntaxKind.SimpleAssignmentExpression
-            ) ||
+            if Unparenthesize(value) is not AssignmentExpressionSyntax assigned ||
+                !assigned.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
                 this.AssignmentHasNullableTargetTypedRhs(assigned) {
                 return false
             }
@@ -1564,8 +1554,10 @@ partial class CSharpToGSharpTranslator {
             // Match gsc's BoundAssignmentExpression and source BoundFieldAssignmentExpression recovery.
             let recoverable = IsDirectVariableAssignmentTarget(target) ||
                 (
-                target is IFieldSymbol field && this.IsSourceSymbol(field) && field.ContainingType?.IsTupleType != true
-            )
+                    target is IFieldSymbol field &&
+                        this.IsSourceSymbol(field) &&
+                        field.ContainingType?.IsTupleType != true
+                )
             return recoverable && this.GSharpAssignmentRhsProvesNonNull(assigned.Right, allowPlatform: false)
         }
 
@@ -1575,20 +1567,17 @@ partial class CSharpToGSharpTranslator {
             if this.context.SemanticModel.GetConversion(value).IsUserDefined {
                 return false
             }
-            if unwrapped is AssignmentExpressionSyntax assigned && assigned.IsKind(
-                SyntaxKind.SimpleAssignmentExpression
-            ) {
+            if unwrapped is AssignmentExpressionSyntax assigned &&
+                assigned.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                 return this.AssignmentResultHasNonNullStaticType(assigned) ||
                     (allowPlatform && this.GSharpExpressionHasPlatformTopLevel(assigned.Left))
             }
-            if unwrapped is AssignmentExpressionSyntax coalescing && coalescing.IsKind(
-                SyntaxKind.CoalesceAssignmentExpression
-            ) {
+            if unwrapped is AssignmentExpressionSyntax coalescing &&
+                coalescing.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
                 return this.CoalesceAssignmentResultIsStaticallyNonNull(coalescing)
             }
-            if unwrapped is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
-                SyntaxKind.SuppressNullableWarningExpression
-            ) {
+            if unwrapped is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 // A nullable sink erases C#'s suppression. It does not emit the runtime check that could narrow G#.
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
@@ -1610,9 +1599,10 @@ partial class CSharpToGSharpTranslator {
             }
             if this.ComposedValueOperands(unwrapped) is {} operands {
                 // Match ExpressionBinder.GetAssignedValueType: composed expressions with platform arms do not narrow.
-                return operands.Count > 0 && operands.All(
-                    (operand ExpressionSyntax) -> this.GSharpValueHasNonNullType(operand, allowPlatform: false)
-                )
+                return operands.Count > 0 &&
+                    operands.All(
+                        (operand ExpressionSyntax) -> this.GSharpValueHasNonNullType(operand, allowPlatform: false)
+                    )
             }
             return this.GSharpExpressionIsStaticallyNonNull(unwrapped) ||
                 (allowPlatform && this.GSharpExpressionHasPlatformTopLevel(unwrapped))
@@ -1659,7 +1649,8 @@ partial class CSharpToGSharpTranslator {
         private func TryGetInferredLocalPlatformTopLevel(local ILocalSymbol) bool {
             if this.state.FixedGenericLocalStorage.Contains(local) ||
                 this.state.EmittedLocalTypeClauses.Contains(local) ||
-                this.StoresObliviousContainerElements(local) || this.ShouldPromoteToNullableReference(local) {
+                this.StoresObliviousContainerElements(local) ||
+                this.ShouldPromoteToNullableReference(local) {
                 return false
             }
             if !(
@@ -1697,27 +1688,23 @@ partial class CSharpToGSharpTranslator {
             }
             if unwrapped is AssignmentExpressionSyntax assigned {
                 return (
-                    assigned.IsKind(SyntaxKind.CoalesceAssignmentExpression) && this.GSharpValueHasRuntimeNonNullProof(
-                        assigned.Left
-                    )
+                    assigned.IsKind(SyntaxKind.CoalesceAssignmentExpression) &&
+                        this.GSharpValueHasRuntimeNonNullProof(assigned.Left)
                 ) ||
                     (
-                    (
-                        assigned.IsKind(SyntaxKind.SimpleAssignmentExpression) || assigned.IsKind(
-                            SyntaxKind.CoalesceAssignmentExpression
-                        )
-                    ) &&
-                        this.GSharpValueHasRuntimeNonNullProof(assigned.Right)
-                )
+                        (
+                            assigned.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                                assigned.IsKind(SyntaxKind.CoalesceAssignmentExpression)
+                        ) &&
+                            this.GSharpValueHasRuntimeNonNullProof(assigned.Right)
+                    )
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                return this.GSharpValueHasRuntimeNonNullProof(coalesce.Left) || this.GSharpValueHasRuntimeNonNullProof(
-                    coalesce.Right
-                )
+                return this.GSharpValueHasRuntimeNonNullProof(coalesce.Left) ||
+                    this.GSharpValueHasRuntimeNonNullProof(coalesce.Right)
             }
-            if unwrapped is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
-                SyntaxKind.SuppressNullableWarningExpression
-            ) {
+            if unwrapped is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
                     this.GSharpExpressionIsStaticallyNonNull(suppression.Operand) {
@@ -1727,9 +1714,8 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if this.ComposedValueOperands(unwrapped, includeConvertedNonNullCoalesceAssignment: true) is {} operands {
-                return operands.Count > 0 && operands.All(
-                    (operand ExpressionSyntax) -> this.GSharpValueHasRuntimeNonNullProof(operand)
-                )
+                return operands.Count > 0 &&
+                    operands.All((operand ExpressionSyntax) -> this.GSharpValueHasRuntimeNonNullProof(operand))
             }
             if this.context.GetRawCSharpExpressionType(unwrapped, RawRoslynTypeReason.SyntaxDispatch) is {
                 IsValueType: true
@@ -1739,9 +1725,9 @@ partial class CSharpToGSharpTranslator {
             }
             // A non-null contract or checked reference cast can still return nil. Conditional indexing must test it.
             return (
-                unwrapped is LiteralExpressionSyntax && !IsNullOrSuppressedNull(unwrapped) && !unwrapped.IsKind(
-                    SyntaxKind.DefaultLiteralExpression
-                )
+                unwrapped is LiteralExpressionSyntax &&
+                    !IsNullOrSuppressedNull(unwrapped) &&
+                    !unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression)
             ) ||
                 unwrapped is ObjectCreationExpressionSyntax ||
                 unwrapped is ImplicitObjectCreationExpressionSyntax ||
@@ -1752,10 +1738,10 @@ partial class CSharpToGSharpTranslator {
                 unwrapped is TypeOfExpressionSyntax ||
                 unwrapped is ThrowExpressionSyntax ||
                 this.IsGSharpFlowNarrowedLocal(
-                unwrapped,
-                requireRoslynFlowNotNull: false,
-                requireRuntimeNonNullProof: true
-            )
+                    unwrapped,
+                    requireRoslynFlowNotNull: false,
+                    requireRuntimeNonNullProof: true
+                )
         }
     }
 }

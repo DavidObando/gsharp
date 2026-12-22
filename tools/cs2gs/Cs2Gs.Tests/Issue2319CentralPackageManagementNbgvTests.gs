@@ -95,10 +95,8 @@ open class Issue2319CentralPackageManagementNbgvTests {
         // before the fix this failed restore with NU1008.
         Assert.True(
             appResult.Succeeded,
-            "Expected the --via-sdk build to succeed for the CPM+nbgv fixture. AppResult: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the --via-sdk build to succeed for the CPM+nbgv fixture. AppResult: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

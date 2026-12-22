@@ -200,6 +200,131 @@ namespace Demo
         Assert.DoesNotContain("=", printed, StringComparison.Ordinal)
     }
 
+    /// Issue #6638: an enum member's attributes go through the shared attribute
+    /// translation, so `[Obsolete(..., true)]` stays in metadata and still
+    /// rejects a use of the member.
+    @Fact
+    func ObsoleteErrorMemberAttribute_SurvivesAndRejectsUse() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    public enum Mode { [Obsolete("use Fast", true)] Slow, Fast }
+
+    public static class C
+    {
+        public static void Run()
+        {
+            var o = (ObsoleteAttribute)typeof(Mode).GetField("Slow").GetCustomAttributes(typeof(ObsoleteAttribute), false)[0];
+            Console.WriteLine(o.Message + "," + o.IsError);
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        Assert.Equal("use Fast,True", CompileAndRun(printed, "C.Run()").Trim())
+        let (exit, output) = CompileOnly(printed, "let m = Mode.Slow")
+        Assert.True(exit != 0, output)
+        Assert.Contains("GS0204", output, StringComparison.Ordinal)
+        Assert.Contains("use Fast", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ObsoleteWarningMemberAttribute_SurvivesAndWarnsOnUse() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    public enum Mode { Slow, [Obsolete("prefer Slow")] Fast = 5 }
+
+    public static class C
+    {
+        public static void Run()
+        {
+            var o = (ObsoleteAttribute)typeof(Mode).GetField("Fast").GetCustomAttributes(typeof(ObsoleteAttribute), false)[0];
+            Console.WriteLine(o.Message + "," + o.IsError);
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        Assert.Equal("prefer Slow,False", CompileAndRun(printed, "C.Run()").Trim())
+        let (exit, output) = CompileOnly(printed, "let m = Mode.Fast")
+        Assert.True(exit == 0, output)
+        Assert.Contains("GS0204", output, StringComparison.Ordinal)
+        Assert.Contains("prefer Slow", output, StringComparison.Ordinal)
+    }
+
+    /// Issue #6638: custom attributes with arguments, several attributes on one
+    /// member, explicit values and a `[Flags]` enum all keep member metadata.
+    @Fact
+    func CustomAndMultipleMemberAttributes_OnFlagsEnumWithExplicitValues_Survive() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    [AttributeUsage(AttributeTargets.Field, AllowMultiple = true)]
+    public sealed class LabelAttribute : Attribute
+    {
+        public LabelAttribute(string text, int rank) { Text = text; Rank = rank; }
+        public string Text { get; }
+        public int Rank { get; }
+        public bool Hidden { get; set; }
+    }
+
+    public sealed class NoteAttribute : Attribute
+    {
+        public NoteAttribute(string text) { Text = text; }
+        public string Text { get; }
+    }
+
+    [Flags]
+    public enum Access
+    {
+        None = 0,
+        [Label("read", 1)] Read = 1 << 2,
+        [Label("write", 2, Hidden = true), Note("can write")] [CLSCompliant(false)] Write = 1 << 3,
+        ReadWrite = Read | Write,
+    }
+
+    public static class C
+    {
+        static string Describe(string name)
+        {
+            object[] attributes = typeof(Access).GetField(name).GetCustomAttributes(false);
+            string[] parts = new string[attributes.Length];
+            for (int i = 0; i < attributes.Length; i++)
+            {
+                parts[i] = attributes[i] switch
+                {
+                    LabelAttribute l => "Label:" + l.Text + ":" + l.Rank + ":" + l.Hidden,
+                    NoteAttribute n => "Note:" + n.Text,
+                    CLSCompliantAttribute c => "CLSCompliant:" + c.IsCompliant,
+                    _ => attributes[i].GetType().Name,
+                };
+            }
+            Array.Sort(parts, StringComparer.Ordinal);
+            return name + "=" + string.Join("|", parts);
+        }
+
+        public static void Run()
+        {
+            Console.WriteLine(Describe("Read") + ";" + Describe("Write") + ";" + Describe("ReadWrite") + ";" +
+                (int)Access.ReadWrite + ";" + typeof(Access).IsDefined(typeof(FlagsAttribute), false));
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        Assert.Equal(
+            "Read=Label:read:1:False;Write=CLSCompliant:False|Label:write:2:True|Note:can write;ReadWrite=;12;True",
+            CompileAndRun(printed, "C.Run()").Trim()
+        )
+    }
+
     shared {
         private func TranslateAndValidate(source string) string {
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Snippet.cs", source)})
@@ -251,6 +376,16 @@ Translated G#:
             let (runExit, stdout) = RunDotnet("\"$dllPath\"")
             Assert.True(runExit == 0, "Translated snippet must run successfully. Output:\n" + stdout)
             return stdout
+        }
+
+        private func CompileOnly(printed string, statement string)(Exit int32, Output string) {
+            let compiler string? = FindCompiler()
+            Assert.True(compiler != nil, "gsc.dll must be built before running this test.")
+            let workDir = Path.Combine(AppContext.BaseDirectory, "issue-1912-e2e", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(workDir)
+            let gsPath = Path.Combine(workDir, "Snippet.gs")
+            File.WriteAllText(gsPath, printed + Environment.NewLine + statement + Environment.NewLine)
+            return RunDotnet("\"$compiler\" /target:exe /out:\"${Path.Combine(workDir, "Snippet.dll")}\" \"$gsPath\"")
         }
 
         private func RunDotnet(arguments string)(Exit int32, Output string) {

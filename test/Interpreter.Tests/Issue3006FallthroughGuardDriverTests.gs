@@ -420,7 +420,7 @@ Console.WriteLine((left + right)!!)`)
             134
         }
 
-        private func Case(name string, source string)[]object -> []object{name, source}
+        private func Case(name string, source string) []object -> []object{name, source}
 
         private func CreateEmptyProbeRoot(name string) string {
             let root = Path.Combine(GetRepositoryRoot(), "out", "test-artifacts", "issue3006-$name-${Guid.NewGuid():N}")

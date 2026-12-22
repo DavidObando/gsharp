@@ -64,22 +64,21 @@ internal shared class DeclaredProjectItems {
         }
         let projectDirectory = Path.GetDirectoryName(Path.GetFullPath(projectPath))
         let items = List[DeclaredProjectItem]()
-        for itemGroup in document.Descendants().Where(
-            (e XElement) -> e.Name.LocalName.Equals("ItemGroup", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for itemGroup in document
+            .Descendants()
+            .Where((e XElement) -> e.Name.LocalName.Equals("ItemGroup", StringComparison.OrdinalIgnoreCase)) {
             let groupCondition = itemGroup.Attribute(XName?("Condition")!!)?.Value
-            for item in itemGroup.Elements().Where(
-                (e XElement) -> e.Name.LocalName.Equals(itemName, StringComparison.OrdinalIgnoreCase)
-            ) {
+            for item in itemGroup
+                .Elements()
+                .Where((e XElement) -> e.Name.LocalName.Equals(itemName, StringComparison.OrdinalIgnoreCase)) {
                 let clone = StripNamespaces(item)
                 var sourceInclude string? = nil
                 if itemName.Equals("ProjectReference", StringComparison.OrdinalIgnoreCase) {
                     let include = item.Attribute(XName?("Include")!!)?.Value
                     if !string.IsNullOrEmpty(include) && !IsMsbuildExpression(include) {
-                        let normalizedInclude = include.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                            '/',
-                            Path.DirectorySeparatorChar
-                        )
+                        let normalizedInclude = include
+                            .Replace('\\', Path.DirectorySeparatorChar)
+                            .Replace('/', Path.DirectorySeparatorChar)
                         sourceInclude = Path.GetFullPath(Path.Combine(projectDirectory!!, normalizedInclude))
                     }
                 }
@@ -147,15 +146,15 @@ internal shared class DeclaredProjectItems {
                 }
                 let referenceOutputAssembly = item.Element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                     item
-                    .Element
-                    .Elements()
-                    .FirstOrDefault(
-                    (e XElement) -> e
-                        .Name
-                        .LocalName
-                        .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-                )
-                    ?.Value
+                        .Element
+                        .Elements()
+                        .FirstOrDefault(
+                            (e XElement) -> e
+                                .Name
+                                .LocalName
+                                .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                        )
+                        ?.Value
                 if string.Equals(referenceOutputAssembly?.Trim(), "false", StringComparison.OrdinalIgnoreCase) {
                     continue
                 }
@@ -236,10 +235,8 @@ internal shared class DeclaredProjectItems {
             }
             var path string? = targetPath as string
             if path != nil && path.Length > 0 {
-                if generatedProjectPaths != nil && generatedProjectPaths.TryGetValue(
-                    Path.GetFullPath(path),
-                    out var generatedPath
-                ) {
+                if generatedProjectPaths != nil &&
+                    generatedProjectPaths.TryGetValue(Path.GetFullPath(path), out var generatedPath) {
                     path = generatedPath
                 }
                 element.SetAttributeValue(XName?("Include")!!, Path.GetRelativePath(generatedProjectDirectory, path))

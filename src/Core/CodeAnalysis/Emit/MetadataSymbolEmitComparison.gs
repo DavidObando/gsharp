@@ -124,11 +124,11 @@ internal shared class MetadataSymbolEmitComparison {
             let actualHandle = actualArena.Emitter.GetTypeReference(symbol)
             if expectedHandle != actualHandle ||
                 !AssemblyRefRowsEqual(
-                expectedArena.AssemblyRefs,
-                actualArena.AssemblyRefs,
-                0,
-                targetSystemRuntimeVersion
-            ) ||
+                    expectedArena.AssemblyRefs,
+                    actualArena.AssemblyRefs,
+                    0,
+                    targetSystemRuntimeVersion
+                ) ||
                 !RowsEqualFrom(expectedArena.TypeRefs, actualArena.TypeRefs, 0) {
                 let expectedSummary = FormatHandleAndRows(
                     expectedHandle,
@@ -227,7 +227,8 @@ internal shared class MetadataSymbolEmitComparison {
             return
         }
 
-        if symbol.BaseType is {} baseSymbol && !MetadataTypeKeys.ContainsMissing(baseSymbol) &&
+        if symbol.BaseType is {} baseSymbol &&
+            !MetadataTypeKeys.ContainsMissing(baseSymbol) &&
             !ContainsUnmanagedCallConvFunctionPointer(baseSymbol) {
             if TryGetBaseType(clrType) is {} clrBase {
                 if !CompareTypeSpecInArena(
@@ -330,7 +331,7 @@ internal shared class MetadataSymbolEmitComparison {
         }
         let expAsmBefore = expectedArena.AssemblyRefs.Count
         let expTrBefore = expectedArena.TypeRefs.Count
-        var expectedBlob[]uint8
+        var expectedBlob []uint8
         try {
             expectedBlob = expectedArena.EncodeTypeSpecBlob(clrType)
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
@@ -339,11 +340,11 @@ internal shared class MetadataSymbolEmitComparison {
         let actualBlob = actualArena.EncodeTypeSpecBlob(symbol)
         if !expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan()) ||
             !AssemblyRefRowsEqual(
-            expectedArena.AssemblyRefs,
-            actualArena.AssemblyRefs,
-            expAsmBefore,
-            targetSystemRuntimeVersion
-        ) ||
+                expectedArena.AssemblyRefs,
+                actualArena.AssemblyRefs,
+                expAsmBefore,
+                targetSystemRuntimeVersion
+            ) ||
             !RowsEqualFrom(expectedArena.TypeRefs, actualArena.TypeRefs, expTrBefore) {
             let expectedText = FormatBlobAndRows(expectedBlob, expectedArena.AssemblyRefs, expectedArena.TypeRefs)
             let actualText = FormatBlobAndRows(actualBlob, actualArena.AssemblyRefs, actualArena.TypeRefs)
@@ -370,10 +371,10 @@ internal shared class MetadataSymbolEmitComparison {
             }
             if !string.Equals(exp.Identity.Name, act.Identity.Name, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(
-                exp.Identity.CultureName,
-                act.Identity.CultureName,
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+                    exp.Identity.CultureName,
+                    act.Identity.CultureName,
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
                 !exp.Identity.PublicKeyToken.AsSpan().SequenceEqual(act.Identity.PublicKeyToken.AsSpan()) {
                 return false
             }
@@ -382,11 +383,9 @@ internal shared class MetadataSymbolEmitComparison {
                 // System.Runtime, reflection uses the host System.Runtime version while the handle
                 // emitter reads System.Runtime's version from the target reference set. All other
                 // identity fields (name, culture, public key token) and non-remapped rows stay strict.
-                let permittedD2 = exp.IsSystemRuntimeRemap && act.IsSystemRuntimeRemap && string.Equals(
-                    exp.Identity.Name,
-                    "System.Runtime",
-                    StringComparison.OrdinalIgnoreCase
-                ) &&
+                let permittedD2 = exp.IsSystemRuntimeRemap &&
+                    act.IsSystemRuntimeRemap &&
+                    string.Equals(exp.Identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) &&
                     targetSystemRuntimeVersion != nil &&
                     act.Identity.Version == targetSystemRuntimeVersion
                 if !permittedD2 {
@@ -449,7 +448,7 @@ internal shared class MetadataSymbolEmitComparison {
             let memberSubject = subject + "::" + method.Name
             let expAsmBefore = methodExpected.AssemblyRefs.Count
             let expTrBefore = methodExpected.TypeRefs.Count
-            var expectedBlob[]uint8
+            var expectedBlob []uint8
             var expectedParent EntityHandle
             try {
                 expectedParent = methodExpected.GetTypeHandleForMember(clrType)
@@ -459,15 +458,15 @@ internal shared class MetadataSymbolEmitComparison {
             }
             let actualParent = methodActual.Emitter.GetTypeHandleForMember(symbol)
             let actualBlob = methodActual.EncodeMethodSignatureBlob(method)
-            if expectedParent != actualParent || clrMethod.Name != method.Name || !expectedBlob.AsSpan().SequenceEqual(
-                actualBlob.AsSpan()
-            ) ||
+            if expectedParent != actualParent ||
+                clrMethod.Name != method.Name ||
+                !expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan()) ||
                 !AssemblyRefRowsEqual(
-                methodExpected.AssemblyRefs,
-                methodActual.AssemblyRefs,
-                expAsmBefore,
-                targetSystemRuntimeVersion
-            ) ||
+                    methodExpected.AssemblyRefs,
+                    methodActual.AssemblyRefs,
+                    expAsmBefore,
+                    targetSystemRuntimeVersion
+                ) ||
                 !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, expTrBefore) {
                 let expText = FormatMemberAndRows(
                     expectedParent,
@@ -499,11 +498,11 @@ internal shared class MetadataSymbolEmitComparison {
                     let actSpec = methodActual.EncodeMethodSpecBlob(probeSymbols)
                     if !expSpec.AsSpan().SequenceEqual(actSpec.AsSpan()) ||
                         !AssemblyRefRowsEqual(
-                        methodExpected.AssemblyRefs,
-                        methodActual.AssemblyRefs,
-                        specAsmBefore,
-                        targetSystemRuntimeVersion
-                    ) ||
+                            methodExpected.AssemblyRefs,
+                            methodActual.AssemblyRefs,
+                            specAsmBefore,
+                            targetSystemRuntimeVersion
+                        ) ||
                         !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, specTrBefore) {
                         let expSpecText = FormatBlobAndRows(
                             expSpec,
@@ -562,7 +561,7 @@ internal shared class MetadataSymbolEmitComparison {
                     let genAsmBefore = methodExpected.AssemblyRefs.Count
                     let genTrBefore = methodExpected.TypeRefs.Count
                     var expParent EntityHandle
-                    var expBlob[]uint8
+                    var expBlob []uint8
                     try {
                         expParent = methodExpected.GetTypeHandleForMember(constructedClr)
                         expBlob = methodExpected.EncodeMethodSignatureBlob(clrOpenMethod)
@@ -573,14 +572,15 @@ internal shared class MetadataSymbolEmitComparison {
                     let actBlob = methodActual.EncodeMethodSignatureBlob(method)
                     let expParentBlob = methodExpected.LastTypeSpecBlob
                     let actParentBlob = methodActual.EncodeTypeSpecBlob(constructedSymbol)
-                    if expParent != actParent || !expParentBlob.AsSpan().SequenceEqual(actParentBlob.AsSpan()) ||
+                    if expParent != actParent ||
+                        !expParentBlob.AsSpan().SequenceEqual(actParentBlob.AsSpan()) ||
                         !expBlob.AsSpan().SequenceEqual(actBlob.AsSpan()) ||
                         !AssemblyRefRowsEqual(
-                        methodExpected.AssemblyRefs,
-                        methodActual.AssemblyRefs,
-                        genAsmBefore,
-                        targetSystemRuntimeVersion
-                    ) ||
+                            methodExpected.AssemblyRefs,
+                            methodActual.AssemblyRefs,
+                            genAsmBefore,
+                            targetSystemRuntimeVersion
+                        ) ||
                         !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, genTrBefore) {
                         let expCombined = FormatBlobAndRows(
                             expParentBlob,
@@ -589,12 +589,12 @@ internal shared class MetadataSymbolEmitComparison {
                         ) +
                             "|" +
                             FormatMemberAndRows(
-                            expParent,
-                            clrOpenMethod.Name,
-                            expBlob,
-                            methodExpected.AssemblyRefs,
-                            methodExpected.TypeRefs
-                        )
+                                expParent,
+                                clrOpenMethod.Name,
+                                expBlob,
+                                methodExpected.AssemblyRefs,
+                                methodExpected.TypeRefs
+                            )
                         let actCombined = FormatBlobAndRows(
                             actParentBlob,
                             methodActual.AssemblyRefs,
@@ -602,12 +602,12 @@ internal shared class MetadataSymbolEmitComparison {
                         ) +
                             "|" +
                             FormatMemberAndRows(
-                            actParent,
-                            method.Name,
-                            actBlob,
-                            methodActual.AssemblyRefs,
-                            methodActual.TypeRefs
-                        )
+                                actParent,
+                                method.Name,
+                                actBlob,
+                                methodActual.AssemblyRefs,
+                                methodActual.TypeRefs
+                            )
                         result.Add(
                             ModelDisagreement(
                                 "Q7.memberref.constructed-parent",
@@ -636,7 +636,7 @@ internal shared class MetadataSymbolEmitComparison {
             let fieldSubject = subject + "::" + field.Name
             let fieldAsmBefore = methodExpected.AssemblyRefs.Count
             let fieldTrBefore = methodExpected.TypeRefs.Count
-            var expectedBlob[]uint8
+            var expectedBlob []uint8
             var expectedParent EntityHandle
             try {
                 expectedParent = methodExpected.GetTypeHandleForMember(clrType)
@@ -646,15 +646,15 @@ internal shared class MetadataSymbolEmitComparison {
             }
             let actualParent = methodActual.Emitter.GetTypeHandleForMember(symbol)
             let actualBlob = methodActual.EncodeFieldSignatureBlob(field)
-            if expectedParent != actualParent || clrField.Name != field.Name || !expectedBlob.AsSpan().SequenceEqual(
-                actualBlob.AsSpan()
-            ) ||
+            if expectedParent != actualParent ||
+                clrField.Name != field.Name ||
+                !expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan()) ||
                 !AssemblyRefRowsEqual(
-                methodExpected.AssemblyRefs,
-                methodActual.AssemblyRefs,
-                fieldAsmBefore,
-                targetSystemRuntimeVersion
-            ) ||
+                    methodExpected.AssemblyRefs,
+                    methodActual.AssemblyRefs,
+                    fieldAsmBefore,
+                    targetSystemRuntimeVersion
+                ) ||
                 !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, fieldTrBefore) {
                 let expText = FormatMemberAndRows(
                     expectedParent,
@@ -831,7 +831,7 @@ internal shared class MetadataSymbolEmitComparison {
             }
             let ctorExpected = ReflectionEmitArena()
             let ctorActual = SymbolEmitArena(set)
-            var expBlob[]uint8
+            var expBlob []uint8
             var expParent EntityHandle
             try {
                 expParent = ctorExpected.GetTypeHandleForMember(clrType)
@@ -847,13 +847,14 @@ internal shared class MetadataSymbolEmitComparison {
             let actBlobBuilder = BlobBuilder()
             ctorActual.AttrEncoder.EncodeAttributeConstructorSignature(actBlobBuilder, paramTypes.MoveToImmutable())
             let actBlob = actBlobBuilder.ToArray()
-            if expParent != actParent || !expBlob.AsSpan().SequenceEqual(actBlob.AsSpan()) ||
+            if expParent != actParent ||
+                !expBlob.AsSpan().SequenceEqual(actBlob.AsSpan()) ||
                 !AssemblyRefRowsEqual(
-                ctorExpected.AssemblyRefs,
-                ctorActual.AssemblyRefs,
-                0,
-                targetSystemRuntimeVersion
-            ) ||
+                    ctorExpected.AssemblyRefs,
+                    ctorActual.AssemblyRefs,
+                    0,
+                    targetSystemRuntimeVersion
+                ) ||
                 !RowsEqualFrom(ctorExpected.TypeRefs, ctorActual.TypeRefs, 0) {
                 result.Add(
                     ModelDisagreement(
@@ -1020,11 +1021,11 @@ internal shared class MetadataSymbolEmitComparison {
             let actBlob = actArena.TryGetTypeSpecBlob(actComposite)
             if !TokenHandlesAndBlobsEqual(expComposite, expBlob, actComposite, actBlob) ||
                 !AssemblyRefRowsEqual(
-                expArena.AssemblyRefs,
-                actArena.AssemblyRefs,
-                asmBefore,
-                targetSystemRuntimeVersion
-            ) ||
+                    expArena.AssemblyRefs,
+                    actArena.AssemblyRefs,
+                    asmBefore,
+                    targetSystemRuntimeVersion
+                ) ||
                 !RowsEqualFrom(expArena.TypeRefs, actArena.TypeRefs, trBefore) {
                 result.Add(
                     ModelDisagreement(
@@ -1053,11 +1054,11 @@ internal shared class MetadataSymbolEmitComparison {
                 let actGenBlob = actArena.TryGetTypeSpecBlob(actGen)
                 if !TokenHandlesAndBlobsEqual(expGen, expGenBlob, actGen, actGenBlob) ||
                     !AssemblyRefRowsEqual(
-                    expArena.AssemblyRefs,
-                    actArena.AssemblyRefs,
-                    asmBefore,
-                    targetSystemRuntimeVersion
-                ) ||
+                        expArena.AssemblyRefs,
+                        actArena.AssemblyRefs,
+                        asmBefore,
+                        targetSystemRuntimeVersion
+                    ) ||
                     !RowsEqualFrom(expArena.TypeRefs, actArena.TypeRefs, trBefore) {
                     result.Add(
                         ModelDisagreement(
@@ -1077,9 +1078,9 @@ internal shared class MetadataSymbolEmitComparison {
     /// handles, carry byte-identical signature blobs.
     internal func TokenHandlesAndBlobsEqual(
         expectedHandle EntityHandle,
-        expectedBlob[]?uint8,
+        expectedBlob []?uint8,
         actualHandle EntityHandle,
-        actualBlob[]?uint8
+        actualBlob []?uint8
     ) bool {
         if expectedHandle != actualHandle {
             return false
@@ -1095,7 +1096,7 @@ internal shared class MetadataSymbolEmitComparison {
 
     private func FormatTokenBlobAndRows(
         handle EntityHandle,
-        blob[]?uint8,
+        blob []?uint8,
         assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
     ) string {
@@ -1104,10 +1105,12 @@ internal shared class MetadataSymbolEmitComparison {
         } else {
             string.Empty
         }
-        return FormatHandle(handle) + blobPart + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-            ";",
-            typeRefs
-        ) +
+        return FormatHandle(handle) +
+            blobPart +
+            "|asm=[" +
+            FormatAssemblyRefs(assemblyRefs) +
+            "]|tr=[" +
+            string.Join(";", typeRefs) +
             "]"
     }
 
@@ -1427,7 +1430,7 @@ internal shared class MetadataSymbolEmitComparison {
         }
     }
 
-    private func TryMakeGenericType(openDef Type, args[]Type) Type? {
+    private func TryMakeGenericType(openDef Type, args []Type) Type? {
         try {
             return openDef.MakeGenericType(args)
         } catch (Exception) {
@@ -1485,32 +1488,35 @@ internal shared class MetadataSymbolEmitComparison {
         "|asm=[" +
         FormatAssemblyRefs(assemblyRefs) +
         "]|tr=[" +
-        string.Join(";", typeRefs) + "]"
+        string.Join(";", typeRefs) +
+        "]"
 
     private func FormatBlobAndRows(
-        blob[]uint8,
+        blob []uint8,
         assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
-    ) string -> Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-        ";",
-        typeRefs
-    ) +
+    ) string -> Convert.ToHexString(blob) +
+        "|asm=[" +
+        FormatAssemblyRefs(assemblyRefs) +
+        "]|tr=[" +
+        string.Join(";", typeRefs) +
         "]"
 
     private func FormatMemberAndRows(
         parent EntityHandle,
         name string,
-        blob[]uint8,
+        blob []uint8,
         assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
     ) string -> FormatHandle(parent) +
         ":" +
         name +
         ":" +
-        Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
-        ";",
-        typeRefs
-    ) +
+        Convert.ToHexString(blob) +
+        "|asm=[" +
+        FormatAssemblyRefs(assemblyRefs) +
+        "]|tr=[" +
+        string.Join(";", typeRefs) +
         "]"
 
     private func FormatHandle(handle EntityHandle) string -> "${handle.Kind}#${MetadataTokens.GetRowNumber(handle)}"
@@ -1527,8 +1533,8 @@ internal shared class MetadataSymbolEmitComparison {
         private let sym2 ImmutableArray[TypeSymbol]
         private let mdSym1 ImmutableArray[TypeSymbol]
         private let mdSym2 ImmutableArray[TypeSymbol]
-        private let clr1[]Type
-        private let clr2[]Type
+        private let clr1 []Type
+        private let clr2 []Type
 
         internal init(
             symInt TypeSymbol,
@@ -1558,7 +1564,7 @@ internal shared class MetadataSymbolEmitComparison {
             mdSym2
         }
 
-        internal func GetClrArgs(arity int32)[]Type -> if arity == 1 {
+        internal func GetClrArgs(arity int32) []Type -> if arity == 1 {
             clr1
         } else {
             clr2
@@ -1602,7 +1608,7 @@ internal shared class MetadataSymbolEmitComparison {
                         handle
                     )
                 ),
-                onTypeSpecAdded: (blob[]uint8, handle TypeSpecificationHandle) -> {
+                onTypeSpecAdded: (blob []uint8, handle TypeSpecificationHandle) -> {
                     typeSpecBlobs[handle] = blob
                 }
             )
@@ -1610,29 +1616,27 @@ internal shared class MetadataSymbolEmitComparison {
             TokenResolver = MetadataUserTokenResolver(metadata, rows, cache, Emitter)
         }
 
-        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
-            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
-                cast[TypeSpecificationHandle](handle),
-                out var blob
-            ) {
+        internal func TryGetTypeSpecBlob(handle EntityHandle) []?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification &&
+                typeSpecBlobs.TryGetValue(cast[TypeSpecificationHandle](handle), out var blob) {
                 return blob
             }
             return nil
         }
 
-        internal func EncodeTypeSpecBlob(type TypeSymbol)[]uint8 {
+        internal func EncodeTypeSpecBlob(type TypeSymbol) []uint8 {
             let blob = BlobBuilder()
             Emitter.EncodeType(BlobEncoder(blob).TypeSpecificationSignature(), type, applyRemaps: false)
             return blob.ToArray()
         }
 
-        internal func EncodeMethodSignatureBlob(method MetadataMethodSymbol)[]uint8 {
+        internal func EncodeMethodSignatureBlob(method MetadataMethodSymbol) []uint8 {
             let blob = BlobBuilder()
             Emitter.EncodeMethodSignature(blob, method)
             return blob.ToArray()
         }
 
-        internal func EncodeMethodSpecBlob(args ImmutableArray[TypeSymbol])[]uint8 {
+        internal func EncodeMethodSpecBlob(args ImmutableArray[TypeSymbol]) []uint8 {
             let blob = BlobBuilder()
             let argsEnc = BlobEncoder(blob).MethodSpecificationSignature(args.Length)
             for arg in args {
@@ -1641,7 +1645,7 @@ internal shared class MetadataSymbolEmitComparison {
             return blob.ToArray()
         }
 
-        internal func EncodeFieldSignatureBlob(field MetadataFieldSymbol)[]uint8 {
+        internal func EncodeFieldSignatureBlob(field MetadataFieldSymbol) []uint8 {
             let blob = BlobBuilder()
             Emitter.EncodeFieldSignature(blob, field)
             return blob.ToArray()
@@ -1671,17 +1675,15 @@ internal shared class MetadataSymbolEmitComparison {
 
         internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
         internal let TypeRefs List[string] = List[string]()
-        internal var LastTypeSpecBlob[]uint8 = Array.Empty[uint8]()
+        internal var LastTypeSpecBlob []uint8 = Array.Empty[uint8]()
 
         internal init() {
             rows = MetadataRowInterner(metadata)
         }
 
-        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
-            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
-                cast[TypeSpecificationHandle](handle),
-                out var blob
-            ) {
+        internal func TryGetTypeSpecBlob(handle EntityHandle) []?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification &&
+                typeSpecBlobs.TryGetValue(cast[TypeSpecificationHandle](handle), out var blob) {
                 return blob
             }
             return nil
@@ -1772,13 +1774,13 @@ internal shared class MetadataSymbolEmitComparison {
             return GetTypeReference(type)
         }
 
-        internal func EncodeTypeSpecBlob(type Type)[]uint8 {
+        internal func EncodeTypeSpecBlob(type Type) []uint8 {
             let blob = BlobBuilder()
             EncodeClrType(BlobEncoder(blob).TypeSpecificationSignature(), type)
             return blob.ToArray()
         }
 
-        internal func EncodeMethodSignatureBlob(method MethodBase)[]uint8 {
+        internal func EncodeMethodSignatureBlob(method MethodBase) []uint8 {
             let genericCount = if method is MethodInfo mi && mi.IsGenericMethodDefinition {
                 mi.GetGenericArguments().Length
             } else {
@@ -1808,7 +1810,7 @@ internal shared class MetadataSymbolEmitComparison {
             return blob.ToArray()
         }
 
-        internal func EncodeMethodSpecBlob(args[]Type)[]uint8 {
+        internal func EncodeMethodSpecBlob(args []Type) []uint8 {
             let blob = BlobBuilder()
             let argsEnc = BlobEncoder(blob).MethodSpecificationSignature(args.Length)
             for arg in args {
@@ -1817,7 +1819,7 @@ internal shared class MetadataSymbolEmitComparison {
             return blob.ToArray()
         }
 
-        internal func EncodeFieldSignatureBlob(field FieldInfo)[]uint8 {
+        internal func EncodeFieldSignatureBlob(field FieldInfo) []uint8 {
             let blob = BlobBuilder()
             let enc = BlobEncoder(blob).FieldSignature()
             let fieldType = ClrNullability.GetSignatureType(field)
@@ -1830,7 +1832,7 @@ internal shared class MetadataSymbolEmitComparison {
             return blob.ToArray()
         }
 
-        internal func EncodeAttributeCtorSignatureBlob(ctor ConstructorInfo)[]uint8 {
+        internal func EncodeAttributeCtorSignatureBlob(ctor ConstructorInfo) []uint8 {
             let parameters = ctor.GetParameters()
             let blob = BlobBuilder()
             BlobEncoder(blob).MethodSignature(isInstanceMethod: true).Parameters(

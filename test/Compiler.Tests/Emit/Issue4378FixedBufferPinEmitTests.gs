@@ -155,9 +155,9 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         let (code, output) = fixture.TryCompile(source, "awaiting-index-buffer", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0638:", output)
-        let line = source.Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal)).Count(
-            (c char) -> c == '\n'
-        ) +
+        let line = source
+            .Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal))
+            .Count((c char) -> c == '\n') +
             1
         Assert.Contains("awaiting-index-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
@@ -174,27 +174,26 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         b }).Name
     return int32(p[0])
 }`.Replace(
-            "PARAMETER",
-            if parameter {
-                "b BoneInfo"
-            } else {
-                string.Empty
-            }
-        )
-            .Replace(
-            "LOCAL",
-            if parameter {
-                string.Empty
-            } else {
-                "var b = BoneInfo{}"
-            }
-        )
+                "PARAMETER",
+                if parameter {
+                    "b BoneInfo"
+                } else {
+                    string.Empty
+                }
+            ).Replace(
+                "LOCAL",
+                if parameter {
+                    string.Empty
+                } else {
+                    "var b = BoneInfo{}"
+                }
+            )
         let (code, output) = fixture.TryCompile(source, "inline-await-buffer", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0638:", output)
-        let line = source.Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal)).Count(
-            (c char) -> c == '\n'
-        ) +
+        let line = source
+            .Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal))
+            .Count((c char) -> c == '\n') +
             1
         Assert.Contains("inline-await-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
@@ -219,9 +218,9 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         let (code, output) = fixture.TryCompile(source, "heap-promoted-buffer", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0638:", output)
-        let line = source.Substring(0, source.IndexOf("b.Name", StringComparison.Ordinal)).Count(
-            (c char) -> c == '\n'
-        ) +
+        let line = source
+            .Substring(0, source.IndexOf("b.Name", StringComparison.Ordinal))
+            .Count((c char) -> c == '\n') +
             1
         Assert.Contains("heap-promoted-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
@@ -529,7 +528,7 @@ run()`
             // is a one-byte opcode followed by its 4-byte field token.)
             let ilBytes = body.GetILBytes() ?? Array.Empty[uint8]()
             let il = IlInstructionReader.Read(ilBytes)
-            let LdfldaField = func (i IlInstruction) string {
+            let LdfldaField = func(i IlInstruction) string {
                 return FieldName(md, BitConverter.ToInt32(ilBytes, i.Offset + 1))
             }
             let ldfldaFields = il.Where((i IlInstruction) -> i.OpCode == OpCodes.Ldflda).Select(LdfldaField).ToList()
@@ -555,7 +554,7 @@ run()`
     }
 
     shared {
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -611,7 +610,7 @@ unsafe class Holder {
             }
         }
 
-        private func ContainsSequence(haystack[]uint8, needle[]uint8) bool {
+        private func ContainsSequence(haystack []uint8, needle []uint8) bool {
             for var i = 0; i + needle.Length <= haystack.Length; i++ {
                 if haystack.AsSpan(i, needle.Length).SequenceEqual(needle) {
                     return true

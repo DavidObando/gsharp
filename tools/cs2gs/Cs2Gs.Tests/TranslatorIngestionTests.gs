@@ -29,10 +29,8 @@ open class TranslatorIngestionTests {
         let project = CSharpProjectLoader.LoadInMemory([](string, InlineSource string){("Point.cs", InlineSource)})
         Assert.True(
             project.BoundWithoutErrors,
-            "Inline snippet should bind with no C# errors: " + string.Join(
-                Environment.NewLine,
-                project.ErrorDiagnostics
-            )
+            "Inline snippet should bind with no C# errors: " +
+                string.Join(Environment.NewLine, project.ErrorDiagnostics)
         )
         let document = Assert.Single(project.Documents)
         let root = document.GetRoot()

@@ -822,9 +822,8 @@ open class CompilerWorkerTests : IDisposable {
                 Assert.Equal(0, exit)
                 Assert.Contains("retire=False", messages.Last())
                 let diagLine = output.Single((line string) -> line.Contains("WRK5138") && line.Contains("probe:alc="))
-                let payload = diagLine.Substring(
-                    diagLine.IndexOf("probe:alc=", StringComparison.Ordinal) + "probe:alc=".Length
-                )
+                let payload = diagLine
+                    .Substring(diagLine.IndexOf("probe:alc=", StringComparison.Ordinal) + "probe:alc=".Length)
                     .Trim()
                 let parts = payload.Split('|')
                 Assert.Equal(2, parts.Length)
@@ -844,9 +843,8 @@ open class CompilerWorkerTests : IDisposable {
         let reports = Directory.GetFiles(directory, "analyzer-measure-*.json")
         Assert.True(reports.Length >= 5)
         let workerPidText = pids[0].Substring("G# worker completed: pid=".Length)
-        let workerReports = reports.Where(
-            (p string) -> Path.GetFileName(p).StartsWith("analyzer-measure-${workerPidText}-")
-        )
+        let workerReports = reports
+            .Where((p string) -> Path.GetFileName(p).StartsWith("analyzer-measure-${workerPidText}-"))
             .ToArray()
         Assert.Equal(5, workerReports.Length)
         for reportPath in workerReports {
@@ -1899,13 +1897,14 @@ open class CompilerWorkerTests : IDisposable {
     func RealBuildTaskUsesEachLeaseInsteadOfAStaleReusableGrant() {
         let source = "package LeaseRequests\nimport System\nfunc Main() { Console.WriteLine(Value0(0)) }\n" +
             string.Concat(
-            Enumerable.Range(0, 16).Select(
-                (method int32) -> "func Value$method(x int32) int32 {\nlet n0 = x + 1\n" + string.Concat(
-                    Enumerable.Range(1, 64).Select((n int32) -> "let n$n = n${n - 1} + $n\n")
-                ) +
-                    "return n63\n}\n"
+                Enumerable
+                    .Range(0, 16)
+                    .Select(
+                        (method int32) -> "func Value$method(x int32) int32 {\nlet n0 = x + 1\n" +
+                            string.Concat(Enumerable.Range(1, 64).Select((n int32) -> "let n$n = n${n - 1} + $n\n")) +
+                            "return n63\n}\n"
+                    )
             )
-        )
         File.WriteAllText(Path.Combine(directory, "input.gs"), source)
         let compiler = SecurityElement.Escape(CompilerPath())
         let taskAssembly = SecurityElement.Escape(typeof(BuildTask).Assembly.Location)
@@ -2122,9 +2121,9 @@ open class CompilerWorkerTests : IDisposable {
             .GetProperty("ReferencePathWithRefAssemblies")
             .EnumerateArray()
             .Select(
-            (item JsonElement) -> item.GetProperty("FullPath").GetString() ??
-                throw InvalidOperationException("Missing resolved reference path.")
-        )
+                (item JsonElement) -> item.GetProperty("FullPath").GetString() ??
+                    throw InvalidOperationException("Missing resolved reference path.")
+            )
             .ToArray()
         Assert.NotEmpty(references)
         let source = Path.Combine(directory, "closure.gs")
@@ -2222,11 +2221,8 @@ open class CompilerWorkerTests : IDisposable {
 
     @Fact
     func TargetFrameworkReferenceIdentityIsIsolated() {
-        let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".nuget",
-            "packages"
-        )
+        let packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages")
         let netstandard = Path.Combine(packages, "netstandard.library", "2.0.3", "build", "netstandard2.0", "ref")
         Assert.True(Directory.Exists(netstandard), netstandard)
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { func Get() string -> \"value\" }")
@@ -2263,8 +2259,8 @@ open class CompilerWorkerTests : IDisposable {
             let names = metadata
                 .AssemblyReferences
                 .Select(
-                (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
-            )
+                    (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
+                )
                 .ToArray()
             Assert.Contains(
                 if i == 1 {
@@ -2857,7 +2853,7 @@ open class CompilerWorkerTests : IDisposable {
 
     private func Run(
         project string,
-        arguments[]string,
+        arguments []string,
         output List[string],
         errors List[string],
         out exitCode int32,
@@ -2865,17 +2861,17 @@ open class CompilerWorkerTests : IDisposable {
         referenceDirectory string? = nil
     ) bool -> client
         .TryRun(
-        tool ?? CompilerPath(),
-        "--compiler-worker",
-        project,
-        WithReferences(arguments, referenceDirectory),
-        1,
-        CancellationToken.None,
-        (line string) -> output.Add(line),
-        (line string) -> errors.Add(line),
-        (line string) -> messages.Add(line),
-        out exitCode
-    )
+            tool ?? CompilerPath(),
+            "--compiler-worker",
+            project,
+            WithReferences(arguments, referenceDirectory),
+            1,
+            CancellationToken.None,
+            (line string) -> output.Add(line),
+            (line string) -> errors.Add(line),
+            (line string) -> messages.Add(line),
+            out exitCode
+        )
 
     shared {
         func RunConsoleMutationWorker(tool string, compiler string, pipe string) {
@@ -2899,7 +2895,7 @@ open class CompilerWorkerTests : IDisposable {
 
         func ConsoleAlwaysReusable() bool -> true
 
-        func CompileConsoleMutation(arguments[]string) int32 {
+        func CompileConsoleMutation(arguments []string) int32 {
             switch arguments[0] {
                 case "stdout" {
                     Console.SetOut(TextWriter.Null)
@@ -3057,7 +3053,7 @@ open class CompilerWorkerTests : IDisposable {
             return WeakReference(type.Assembly)
         }
 
-        private func WithReferences(arguments[]string, directory string? = nil)[]string -> arguments.Concat(
+        private func WithReferences(arguments []string, directory string? = nil) []string -> arguments.Concat(
             (
                 if directory == nil {
                     RuntimeReferences()
@@ -3065,17 +3061,22 @@ open class CompilerWorkerTests : IDisposable {
                     Directory.GetFiles(directory, "*.dll")
                 }
             )
-                .OrderBy((path string) -> path, StringComparer.Ordinal).Select((path string) -> "/r:" + path)
+                .OrderBy((path string) -> path, StringComparer.Ordinal)
+                .Select((path string) -> "/r:" + path)
         )
             .ToArray()
 
-        private func RuntimeReferences()[]string {
+        private func RuntimeReferences() []string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> string.Equals(Path.GetDirectoryName(path), runtime, StringComparison.OrdinalIgnoreCase)
-            )
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtime,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             return paths
@@ -3088,7 +3089,7 @@ open class CompilerWorkerTests : IDisposable {
             return path
         }
 
-        private func Standalone(directory string, arguments[]string, referenceDirectory string? = nil)(
+        private func Standalone(directory string, arguments []string, referenceDirectory string? = nil)(
             Exit int32,
             Diagnostics string
         ) {

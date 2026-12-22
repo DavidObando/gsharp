@@ -53,10 +53,8 @@ class EnumSymbol : TypeSymbol {
 
     /// Gets the declaring syntax node. A constructed nested enum reads its definition's node, so a
     /// re-point of the definition (issue #5324) reaches every cached construction.
-    prop Declaration EnumDeclarationSyntax -> if Definition is {} definition && !object.ReferenceEquals(
-        definition,
-        this
-    ) {
+    prop Declaration EnumDeclarationSyntax -> if Definition is {} definition &&
+        !object.ReferenceEquals(definition, this) {
         definition.Declaration
     } else {
         SymbolMemberOverlayContext.ResolveNonNullSyntax(declarationSyntax)
@@ -126,10 +124,8 @@ class EnumSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
-            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetEnumTypeParameters(
-                this,
-                out var reified
-            ) {
+            if EmitTypeParameterContext.Active is {} emitOverlay &&
+                emitOverlay.TryGetEnumTypeParameters(this, out var reified) {
                 return reified
             }
             return _typeParameters

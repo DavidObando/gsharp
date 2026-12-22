@@ -427,8 +427,8 @@ func Main() {
                 .GetNestedTypes()
                 .Select(reader.GetTypeDefinition)
                 .Where(
-                (t TypeDefinition) -> reader.GetString(t.Name).StartsWith("<lambda_host_", StringComparison.Ordinal)
-            )
+                    (t TypeDefinition) -> reader.GetString(t.Name).StartsWith("<lambda_host_", StringComparison.Ordinal)
+                )
                 .Select((t TypeDefinition) -> t.GetGenericParameters().Count)
                 .ToList()
         }
@@ -443,16 +443,16 @@ func Main() {
             .Select(reader.GetTypeDefinition)
             .Where((t TypeDefinition) -> reader.GetString(t.Name) == "<Program>")
             .SelectMany(
-            func (t TypeDefinition) IEnumerable[MethodDefinitionHandle] {
-                return t.GetMethods()
-            }
-        )
+                func(t TypeDefinition) IEnumerable[MethodDefinitionHandle] {
+                    return t.GetMethods()
+                }
+            )
             .Select(reader.GetMethodDefinition)
             .Select((m MethodDefinition) -> reader.GetString(m.Name))
             .Where((n string) -> n.StartsWith("<lambda", StringComparison.Ordinal))
             .ToList()
 
-        private func CompileVerifyAndRun(source string, out assemblyPath string)[]string {
+        private func CompileVerifyAndRun(source string, out assemblyPath string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3933_").FullName
             let srcPath = Path.Combine(tempDir, "Program.gs")
             File.WriteAllText(srcPath, source)
@@ -497,10 +497,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                Environment.NewLine,
-                StringSplitOptions.RemoveEmptyEntries
-            )
+            return stdout
+                .ReplaceLineEndings(Environment.NewLine)
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         }
     }
 }

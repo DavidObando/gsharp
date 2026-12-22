@@ -90,7 +90,7 @@ open class Issue4124SourceClassSatisfiesImportedInterfaceBoundTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("NowBinding")
-    func ASourceClassSatisfiesAnImportedInterfaceBound(name string, source string, expectedLines[]string) {
+    func ASourceClassSatisfiesAnImportedInterfaceBound(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4124_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -560,7 +560,7 @@ func take[T IComparable[Other]]() string {
 Console.WriteLine(take[Cmp2]())`}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

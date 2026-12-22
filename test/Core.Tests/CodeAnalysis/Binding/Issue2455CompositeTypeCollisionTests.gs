@@ -742,7 +742,7 @@ class Chapter {
     prop Name string
 }`
 
-        private func Compile(sources[]string) Compilation {
+        private func Compile(sources []string) Compilation {
             let trees = sources.Select((s string) -> SyntaxTree.Parse(SourceText.From(s))).ToArray()
             return Compilation(trees){IsLibrary = true}
         }

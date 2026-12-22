@@ -104,10 +104,8 @@ class BoundLiteralExpression : BoundExpression {
                 }
                 case binary is BoundBinaryExpression {
                     let leftField = FindImportedConstantField(binary.Left)
-                    if leftField != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(
-                        leftField,
-                        out _
-                    ) {
+                    if leftField != nil &&
+                        CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(leftField, out _) {
                         return leftField
                     }
                     return FindImportedConstantField(binary.Right) ?? leftField

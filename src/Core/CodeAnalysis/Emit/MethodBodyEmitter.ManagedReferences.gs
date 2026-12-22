@@ -32,14 +32,15 @@ internal partial class MethodBodyEmitter {
                 } else {
                     this.outer.memberRefs.GetFieldReference(field)
                 }
-                declaringType = access.StaticContainerType ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    Invariant.Required(
-                        field.DeclaringType,
-                        "instance fields have a declaring type",
-                        expression: "field.DeclaringType"
-                    ),
-                    NullabilityFreeReason.TypeStructure
-                )
+                declaringType = access.StaticContainerType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        Invariant.Required(
+                            field.DeclaringType,
+                            "instance fields have a declaring type",
+                            expression: "field.DeclaringType"
+                        ),
+                        NullabilityFreeReason.TypeStructure
+                    )
             }
             default {
                 throw InvalidOperationException("Persistent field identity requires a resolved instance field.")
@@ -53,12 +54,12 @@ internal partial class MethodBodyEmitter {
         var fieldMethodToken EntityHandle
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(node.Type) &&
             MethodBodyHandleQueries.TryFindMetadataMethod(
-            node.Type,
-            "Field",
-            paramCount: -1,
-            requirePublicInstance: false,
-            out var mdFieldMethod
-        ) {
+                node.Type,
+                "Field",
+                paramCount: -1,
+                requirePublicInstance: false,
+                out var mdFieldMethod
+            ) {
             fieldMethodToken = this.GetMetadataTokenResolverFor(node.Type).ResolveMethodToken(mdFieldMethod, node.Type)
         } else {
             let keyClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(

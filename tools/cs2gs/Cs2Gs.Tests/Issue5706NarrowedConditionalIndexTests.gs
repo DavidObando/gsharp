@@ -87,12 +87,12 @@ public static class Demo
     }
 }
 `.Replace(
-                "__FIELD__",
-                fieldDeclaration
-            ).Replace(
-                "__LOCAL__",
-                localDeclaration
-            ).Replace("__CALL__", refCall), strictIl: true, expectedOutput: "True")
+                    "__FIELD__",
+                    fieldDeclaration
+                ).Replace(
+                    "__LOCAL__",
+                    localDeclaration
+                ).Replace("__CALL__", refCall), strictIl: true, expectedOutput: "True")
         if expectAssertion {
             Assert.Contains("plan!!", printed, StringComparison.Ordinal)
         } else {
@@ -361,8 +361,10 @@ public static class Demo
         return key.Name;
     }
 }
-`.Replace("__GUARD__", nullTest)
-                .Replace("__CALL__", call), strictIl: true, expectedOutput: expectedOutput, rejectedWarning: "GS0612")
+`.Replace(
+                    "__GUARD__",
+                    nullTest
+                ).Replace("__CALL__", call), strictIl: true, expectedOutput: expectedOutput, rejectedWarning: "GS0612")
         if expectSuppression {
             Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
         } else {

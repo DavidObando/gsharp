@@ -341,7 +341,9 @@ internal sealed class IncrementalDeltaSnapshot {
         if !Descriptors.TryGetValue(member, out var descriptor) {
             return true
         }
-        return BodyDiagnosticsByOrder.ContainsKey(descriptor.OrderIndex) || RendezvousDiagnostics.ContainsKey(member) ||
-            ManagedRefBodyDiagnostics.ContainsKey(member) || RefStructBodyDiagnostics.ContainsKey(member)
+        return BodyDiagnosticsByOrder.ContainsKey(descriptor.OrderIndex) ||
+            RendezvousDiagnostics.ContainsKey(member) ||
+            ManagedRefBodyDiagnostics.ContainsKey(member) ||
+            RefStructBodyDiagnostics.ContainsKey(member)
     }
 }

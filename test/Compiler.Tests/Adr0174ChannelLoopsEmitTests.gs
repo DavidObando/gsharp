@@ -27,7 +27,7 @@ open class Adr0174ChannelLoopsEmitTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func ChannelLoops_CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+    func ChannelLoops_CompileVerifyAndRun(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_0174_loops_").FullName
         try {
             let srcPath = Path.Combine(tempDir, "Program.gs")

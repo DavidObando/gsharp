@@ -46,7 +46,8 @@ internal class CSharpFixture : IDisposable {
                     deterministic: deterministic,
                     optimizationLevel: optimizationLevel
                 )
-                    .WithCryptoPublicKey(publicKey).WithPublicSign(!publicKey.IsDefaultOrEmpty)
+                    .WithCryptoPublicKey(publicKey)
+                    .WithPublicSign(!publicKey.IsDefaultOrEmpty)
             )
             using let stream = File.Create(AssemblyPath)
             let result = compilation.Emit(stream)
@@ -67,7 +68,7 @@ internal class CSharpFixture : IDisposable {
 
     internal func Load() Assembly -> EmittedFixture.Load(File.ReadAllBytes(AssemblyPath), DirectoryPath)
 
-    internal func LoadTogether(images ...[][]uint8)[]Assembly -> EmittedFixture.LoadTogether(DirectoryPath, images)
+    internal func LoadTogether(images ...[][]uint8) []Assembly -> EmittedFixture.LoadTogether(DirectoryPath, images)
 
     internal func RuntimeReferences() ReferenceResolver -> ReferenceResolver.WithRuntimeReferences(
         []string{AssemblyPath}

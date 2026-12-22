@@ -22,7 +22,7 @@ import Xunit
 open class Adr0208NarrowingFrameStackTests {
     @Fact
     func WideFrameQueries_UseIndexedLookup() {
-        let Count = func (count int32) int64 {
+        let Count = func(count int32) int64 {
             let paths = Enumerable
                 .Range(0, count)
                 .Select((i int32) -> AccessPath.ForVariable(Local("value${i}")))

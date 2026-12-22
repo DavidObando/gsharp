@@ -150,9 +150,8 @@ internal partial class MethodBodyEmitter {
         } else {
             default(StructSymbol?)
         }
-        let genericOwner StructSymbol? = if methodOwner != nil && ReflectionMetadataEmitter.IsUserGenericTypeReference(
-            methodOwner
-        ) {
+        let genericOwner StructSymbol? = if methodOwner != nil &&
+            ReflectionMetadataEmitter.IsUserGenericTypeReference(methodOwner) {
             methodOwner
         } else {
             default(StructSymbol?)
@@ -304,7 +303,7 @@ internal partial class MethodBodyEmitter {
                 refKinds[i]
             }
             let arg = arguments[i]
-            if rk == RefKind.Ref || rk == RefKind.Out || rk == RefKind.In {
+            if RefCapabilities.IsByRefKind(rk) {
                 // Argument must be BoundAddressOfExpression or (ADR-0061)
                 // BoundConditionalAddressExpression; emit the address.
                 if arg is BoundAddressOfExpression addrOf {
@@ -490,7 +489,7 @@ internal partial class MethodBodyEmitter {
             !baseClass.TypeParameters.IsDefaultOrEmpty &&
             call.Receiver.Type is StructSymbol baseReceiver {
             let baseDef = baseClass.Definition ?? baseClass
-            let IsBaseDefinition = func (definition StructSymbol) bool {
+            let IsBaseDefinition = func(definition StructSymbol) bool {
                 return object.ReferenceEquals(definition, baseDef)
             }
             let constructedBase StructSymbol? = baseReceiver.FindConstructedGenericBase(IsBaseDefinition)
@@ -542,13 +541,13 @@ internal partial class MethodBodyEmitter {
     /// return (`box` + `unbox.any`, loud on the impossible nil).
     private class UnconstrainedNullableLiftPlan {
         /// Gets or sets the full (lifted) MethodSpec type-argument vector.
-        prop TypeArguments[]TypeSymbol
+        prop TypeArguments []TypeSymbol
 
         /// Gets or sets, per argument index, the Nullable<X> to wrap the emitted argument into (null = pass
         /// through).
-        private var _argumentWraps[]TypeSymbol? = System.Array.Empty[TypeSymbol?]()
+        private var _argumentWraps []TypeSymbol? = System.Array.Empty[TypeSymbol?]()
 
-        prop ArgumentWraps[]TypeSymbol? {
+        prop ArgumentWraps []TypeSymbol? {
             get {
                 return _argumentWraps
             }
@@ -582,7 +581,7 @@ internal partial class MethodBodyEmitter {
             // MemberRefs, not the MethodSpec path the lift rewrites.
             return nil
         }
-        var liftedArgs[]?TypeSymbol = nil
+        var liftedArgs []?TypeSymbol = nil
         let liftedTps = [tps.Length]bool
         for var k = 0; k < tps.Length; k++ {
             let tp = tps[k]
@@ -757,17 +756,14 @@ internal partial class MethodBodyEmitter {
             // A non-generic receiver can inherit a slot from a constructed generic interface.
             // Find the selected declaration before considering the signature fallback on another interface.
             for candidate in receiverIface.SelfAndAllBaseInterfaces() {
-                if candidate.Methods.Contains(substitutedMethod) || candidate.PrivateMethods.Contains(
-                    substitutedMethod
-                ) {
+                if candidate.Methods.Contains(substitutedMethod) ||
+                    candidate.PrivateMethods.Contains(substitutedMethod) {
                     return (candidate, ResolveOpenInterfaceMethod(candidate, substitutedMethod))
                 }
                 let def = candidate.Definition ?? candidate
                 for prop in def.Properties {
-                    if object.ReferenceEquals(prop.GetterSymbol, substitutedMethod) || object.ReferenceEquals(
-                        prop.SetterSymbol,
-                        substitutedMethod
-                    ) {
+                    if object.ReferenceEquals(prop.GetterSymbol, substitutedMethod) ||
+                        object.ReferenceEquals(prop.SetterSymbol, substitutedMethod) {
                         return (candidate, substitutedMethod)
                     }
                 }
@@ -829,17 +825,17 @@ internal partial class MethodBodyEmitter {
         // LIFTED type parameter it names; -1 for every other shape.
         private func IndexOfLiftedTypeParameter(
             tps ImmutableArray[TypeParameterSymbol],
-            liftedTps[]bool,
+            liftedTps []bool,
             declaredType TypeSymbol
         ) int32 {
             let tp TypeParameterSymbol? = declaredType as TypeParameterSymbol ??
                 (
-                if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
-                    declaredUnderlying as TypeParameterSymbol
-                } else {
-                    default(TypeParameterSymbol?)
-                }
-            )
+                    if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                        declaredUnderlying as TypeParameterSymbol
+                    } else {
+                        default(TypeParameterSymbol?)
+                    }
+                )
             if tp == nil {
                 return -1
             }

@@ -66,10 +66,8 @@ internal partial class ExpressionBinder {
                 case deref is BoundDereferenceExpression: deref.Operand
                 case unary is BoundUnaryExpression when unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion:
                 unary.Operand
-                case conv is BoundConversionExpression when conv.Syntax == nil || object.ReferenceEquals(
-                    conv.ImplicitConversionOperand,
-                    conv.Expression
-                ): conv.Expression
+                case conv is BoundConversionExpression when conv.Syntax == nil ||
+                    object.ReferenceEquals(conv.ImplicitConversionOperand, conv.Expression): conv.Expression
                 case idx is BoundIndexExpression: idx.Target
                 case clrIdx is BoundClrIndexExpression: clrIdx.Target
                 case userIdx is BoundUserInstanceCallExpression when !hasCalleeIdentifier: userIdx.Receiver

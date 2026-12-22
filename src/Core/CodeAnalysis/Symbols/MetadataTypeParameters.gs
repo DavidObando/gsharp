@@ -114,11 +114,8 @@ internal shared class MetadataTypeParameters {
             return false
         }
         let set = definition.Module.Set
-        return set.IsWellKnown(definition.Module, definition.Handle, SpecialType.ValueType) || set.IsWellKnown(
-            definition.Module,
-            definition.Handle,
-            SpecialType.Enum
-        )
+        return set.IsWellKnown(definition.Module, definition.Handle, SpecialType.ValueType) ||
+            set.IsWellKnown(definition.Module, definition.Handle, SpecialType.Enum)
     }
 
     // The one rule that tells an interface constraint from a base class constraint.

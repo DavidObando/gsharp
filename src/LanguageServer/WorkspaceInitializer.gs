@@ -118,7 +118,7 @@ shared class WorkspaceInitializer {
             registeredProjects.Add(project)
             for sourceFile in disc.SourceFiles {
                 cancellationToken.ThrowIfCancellationRequested()
-                let RegisterFile = func () {
+                let RegisterFile = func() {
                     // Issue #1786 follow-up (B1): prefer the client's open buffer over disk so a
                     // didOpen/didChange that raced ahead of discovery is never clobbered with
                     // stale disk text.

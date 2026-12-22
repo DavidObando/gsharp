@@ -132,23 +132,19 @@ class ManagedReferenceSemanticExhaustivenessTests {
             "AssignmentExpression",
             StringComparison.Ordinal
         ) ||
-            type.Name.Contains("CallExpression", StringComparison.Ordinal) || type.Name.Contains(
-            "InvocationExpression",
-            StringComparison.Ordinal
-        ) ||
-            type.Name.Contains("MethodGroupExpression", StringComparison.Ordinal) || type.GetProperty(
-            "Arguments",
-            BindingFlags.Instance | BindingFlags.Public
-        ) != nil ||
+            type.Name.Contains("CallExpression", StringComparison.Ordinal) ||
+            type.Name.Contains("InvocationExpression", StringComparison.Ordinal) ||
+            type.Name.Contains("MethodGroupExpression", StringComparison.Ordinal) ||
+            type.GetProperty("Arguments", BindingFlags.Instance | BindingFlags.Public) != nil ||
             (
-            type.Name is "BoundDefaultExpression" or
-                "BoundArrayCreationExpression" or
-                "BoundMapLiteralExpression" or
-                "BoundStructLiteralExpression" or
-                "BoundTupleLiteralExpression" or
-                "BoundFunctionLiteralExpression" or
-                "BoundManagedReferenceExpression"
-        )
+                type.Name is "BoundDefaultExpression" or
+                    "BoundArrayCreationExpression" or
+                    "BoundMapLiteralExpression" or
+                    "BoundStructLiteralExpression" or
+                    "BoundTupleLiteralExpression" or
+                    "BoundFunctionLiteralExpression" or
+                    "BoundManagedReferenceExpression"
+            )
 
         private func Missing(required IEnumerable[string], present IEnumerable[string]) List[string] {
             let found = present.ToHashSet(StringComparer.Ordinal)

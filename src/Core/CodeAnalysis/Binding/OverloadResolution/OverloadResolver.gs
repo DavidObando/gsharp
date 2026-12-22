@@ -400,7 +400,8 @@ internal partial class OverloadResolver {
         receiverName string,
         nullSafeInvocation string?
     ) bool {
-        if receiverType == nil || !receiverType.TryGetStatedNullableUnderlying(out var nullableReceiverUnderlying) ||
+        if receiverType == nil ||
+            !receiverType.TryGetStatedNullableUnderlying(out var nullableReceiverUnderlying) ||
             !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(nullableReceiverUnderlying, out _) {
             return false
         }
@@ -462,7 +463,7 @@ internal delegate OverloadResolver_TryBindInheritedClrInstanceCallDelegate(
     arguments ImmutableArray[BoundExpression],
     ce CallExpressionSyntax,
     @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out result BoundExpression?,
-    explicitTypeArgs[]?Type,
+    explicitTypeArgs []?Type,
     typeArgSymbols ImmutableArray[TypeSymbol],
     argumentNames ImmutableArray[string],
     allowProtectedInherited bool = false

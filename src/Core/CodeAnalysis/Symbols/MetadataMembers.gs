@@ -49,23 +49,45 @@ internal class MetadataParameter {
 
     internal prop IsOut bool -> (Attributes & ParameterAttributes.Out) != 0
 
+    internal prop HasReadOnlyAttribute bool -> module != nil &&
+        !Handle.IsNil &&
+        MetadataAttributes.HasAttribute(
+            module.Reader,
+            Handle,
+            MetadataAttributes.CompilerServicesNamespace,
+            MetadataAttributes.IsReadOnlyName
+        )
+
+    internal prop HasRequiresLocationAttribute bool -> module != nil &&
+        !Handle.IsNil &&
+        MetadataAttributes.HasAttribute(
+            module.Reader,
+            Handle,
+            MetadataAttributes.CompilerServicesNamespace,
+            MetadataAttributes.RequiresLocationName
+        )
+
     internal prop IsOptional bool -> (Attributes & ParameterAttributes.Optional) != 0
 
     /// Gets whether the parameter carries `[System.ParamArrayAttribute]` (ADR-0209 Q9).
-    internal prop IsParams bool -> module != nil && !Handle.IsNil && MetadataAttributes.HasAttribute(
-        module.Reader,
-        Handle,
-        MetadataAttributes.SystemNamespace,
-        MetadataAttributes.ParamArrayName
-    )
+    internal prop IsParams bool -> module != nil &&
+        !Handle.IsNil &&
+        MetadataAttributes.HasAttribute(
+            module.Reader,
+            Handle,
+            MetadataAttributes.SystemNamespace,
+            MetadataAttributes.ParamArrayName
+        )
 
     /// Gets whether the parameter carries `[System.Diagnostics.CodeAnalysis.AllowNullAttribute]`.
-    internal prop HasAllowNull bool -> module != nil && !Handle.IsNil && MetadataAttributes.HasAttribute(
-        module.Reader,
-        Handle,
-        MetadataAttributes.CodeAnalysisNamespace,
-        MetadataAttributes.AllowNullName
-    )
+    internal prop HasAllowNull bool -> module != nil &&
+        !Handle.IsNil &&
+        MetadataAttributes.HasAttribute(
+            module.Reader,
+            Handle,
+            MetadataAttributes.CodeAnalysisNamespace,
+            MetadataAttributes.AllowNullName
+        )
 
     /// Gets the decoded default-value metadata of the parameter (ADR-0209 Q9, Q19).
     internal prop DefaultInfo MetadataParameterDefault -> if module != nil {
@@ -373,9 +395,12 @@ internal class MetadataFieldSymbol : Symbol {
         .Reader
         .GetFieldDefinition(Handle)
         .DecodeSignature[TypeSymbol, MetadataGenericContext](
-        Owner.Module.Decoder,
-        MetadataGenericContext(MetadataTypeParameters.CastUp(Owner.TypeParameters), ImmutableArray[TypeSymbol].Empty)
-    )
+            Owner.Module.Decoder,
+            MetadataGenericContext(
+                MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                ImmutableArray[TypeSymbol].Empty
+            )
+        )
 }
 
 /// A property definition row as a symbol, with its accessors from the `MethodSemantics` table.
@@ -498,13 +523,15 @@ internal class MetadataPropertySymbol : Symbol {
     private func Decode() MetadataMethodSignature {
         let module = Owner.Module
         let reader = module.Reader
-        let decoded = reader.GetPropertyDefinition(Handle).DecodeSignature[TypeSymbol, MetadataGenericContext](
-            module.Decoder,
-            MetadataGenericContext(
-                MetadataTypeParameters.CastUp(Owner.TypeParameters),
-                ImmutableArray[TypeSymbol].Empty
+        let decoded = reader
+            .GetPropertyDefinition(Handle)
+            .DecodeSignature[TypeSymbol, MetadataGenericContext](
+                module.Decoder,
+                MetadataGenericContext(
+                    MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                    ImmutableArray[TypeSymbol].Empty
+                )
             )
-        )
         if decoded.ParameterTypes.IsEmpty {
             return MetadataMethodSignature(
                 decoded.ReturnType,
@@ -610,9 +637,12 @@ internal class MetadataEventSymbol : Symbol {
         .Module
         .Decoder
         .Decode(
-        Owner.Module.Reader.GetEventDefinition(Handle).Type,
-        MetadataGenericContext(MetadataTypeParameters.CastUp(Owner.TypeParameters), ImmutableArray[TypeSymbol].Empty)
-    )
+            Owner.Module.Reader.GetEventDefinition(Handle).Type,
+            MetadataGenericContext(
+                MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                ImmutableArray[TypeSymbol].Empty
+            )
+        )
 }
 
 /// The rules shared by the member symbols.

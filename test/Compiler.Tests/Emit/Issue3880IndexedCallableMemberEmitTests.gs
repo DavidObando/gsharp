@@ -284,7 +284,7 @@ stderr:
             }
         }
 
-        private func RunGsc(args[]string) {
+        private func RunGsc(args []string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

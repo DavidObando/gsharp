@@ -11,7 +11,7 @@ import System.Reflection.Metadata
 
 internal class FailingUpdateHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Console.WriteLine("handler=failing phase=ClearCache")
             throw InvalidOperationException("handler-failure-probe")
         }
@@ -20,16 +20,16 @@ internal class FailingUpdateHandler {
 
 internal class AppUpdateHandler {
     shared {
-        func ClearCache(updatedTypes[]?Type) {
+        func ClearCache(updatedTypes []?Type) {
             Console.WriteLine("handler=app phase=ClearCache types=" + Describe(updatedTypes))
         }
 
-        func UpdateApplication(updatedTypes[]?Type) {
+        func UpdateApplication(updatedTypes []?Type) {
             let types = Describe(updatedTypes)
             Console.WriteLine("handler=app phase=UpdateApplication types=$types label=${BaseLabel.Inner.Text()}")
         }
 
-        func Describe(updatedTypes[]?Type) string {
+        func Describe(updatedTypes []?Type) string {
             if updatedTypes == nil {
                 return "<nil>"
             }

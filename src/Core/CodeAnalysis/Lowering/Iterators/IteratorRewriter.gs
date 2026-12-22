@@ -87,7 +87,8 @@ shared class IteratorRewriter {
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression variable &&
                 !(variable.Variable is ParameterSymbol) &&
-                !TypeSymbol.IsByRefLike(variable.Variable.Type) && !(variable.Variable.Type is ByRefTypeSymbol) {
+                !TypeSymbol.IsByRefLike(variable.Variable.Type) &&
+                !(variable.Variable.Type is ByRefTypeSymbol) {
                 Add(variable.Variable)
             }
             base.VisitAddressOfExpression(node)
@@ -126,14 +127,12 @@ shared class IteratorRewriter {
         }
         let nestedCollector = NestedIteratorCollector(plans)
         // Issue #4663: the name order ties for same-named functions; break ties stably.
-        for pair in candidates.OrderBy(
-            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name,
-            StringComparer.Ordinal
-        )
+        for pair in candidates
+            .OrderBy((p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name, StringComparer.Ordinal)
             .ThenBy(
-            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
-            SymbolSourceOrderComparer.Instance
-        ) {
+                (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
+                SymbolSourceOrderComparer.Instance
+            ) {
             let function = pair.Key
             let body = pair.Value
             AddPlan(function, body, plans)
@@ -150,7 +149,8 @@ shared class IteratorRewriter {
         @NotNullWhen(true) out plan IteratorStateMachinePlan?
     ) bool {
         let elementType TypeSymbol? = GetIteratorElementType(function.Type, out _)
-        if !IteratorDetection.ContainsYield(body) || AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) ||
+        if !IteratorDetection.ContainsYield(body) ||
+            AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) ||
             elementType == nil {
             plan = nil
             return false
@@ -188,9 +188,9 @@ shared class IteratorRewriter {
         if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var defFullName, out var typeArgs) &&
             typeArgs.Length == 1 &&
             (
-            defFullName == "System.Collections.Generic.IEnumerable`1" ||
-                defFullName == "System.Collections.Generic.IEnumerator`1"
-        ) {
+                defFullName == "System.Collections.Generic.IEnumerable`1" ||
+                    defFullName == "System.Collections.Generic.IEnumerator`1"
+            ) {
             returnsEnumerable = defFullName == "System.Collections.Generic.IEnumerable`1"
             return typeArgs[0]
         }

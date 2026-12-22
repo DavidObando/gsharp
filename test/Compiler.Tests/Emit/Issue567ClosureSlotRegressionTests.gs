@@ -45,10 +45,8 @@ Console.WriteLine(n)`
         let result = compilation.Emit(peStream, refStream: nil)
         Assert.True(
             result.Success,
-            "Expected successful compilation; got: " + string.Join(
-                "; ",
-                result.Diagnostics.Select((d Diagnostic) -> "[${d.Id}] ${d.Message}")
-            )
+            "Expected successful compilation; got: " +
+                string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> "[${d.Id}] ${d.Message}"))
         )
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS9998")
     }

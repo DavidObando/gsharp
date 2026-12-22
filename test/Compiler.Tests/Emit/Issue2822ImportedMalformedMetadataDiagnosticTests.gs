@@ -103,7 +103,7 @@ func Consume(value Issue2822LegalEnumerable) int32 {
     }
 
     shared {
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

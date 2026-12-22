@@ -230,9 +230,9 @@ class Probe {
 }
 `
         using let pack = Issue6365TargetingPackFixture()
-        let selectMethod = typeof(Enumerable).GetMethods().First(
-            (m System.Reflection.MethodInfo) -> m.Name == "Select" && m.GetParameters().Length == 2
-        )
+        let selectMethod = typeof(Enumerable)
+            .GetMethods()
+            .First((m System.Reflection.MethodInfo) -> m.Name == "Select" && m.GetParameters().Length == 2)
         using let defaultResolver = ReferenceResolver.Default()
         Assert.True(
             GSharp

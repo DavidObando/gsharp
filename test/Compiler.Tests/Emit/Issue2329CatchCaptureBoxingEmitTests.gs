@@ -517,7 +517,7 @@ func Main() {
         // pointer is unverifiable by design. Reused here (rather than duplicated)
         // for the two `fixed`-statement tests above, which need the same
         // ignoredErrorCodes as Issue1026FixedEmitTests.
-        private let FixedIlVerifyIgnored[]string = []string{
+        private let FixedIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -527,7 +527,7 @@ func Main() {
             "ExpectedNumericType"
         }
 
-        private func CompileAndRun(source string, ilVerifyIgnoredErrorCodes[]?string = nil) string {
+        private func CompileAndRun(source string, ilVerifyIgnoredErrorCodes []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_2329_exe_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

@@ -81,7 +81,7 @@ import System
         let functionClr = typeof(Func[_, _]).MakeGenericType(mlcType, mlcType)
         Assert.False(functionClr.IsGenericTypeDefinition)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return functionClr.GetMethod("Invoke")
             }
         )
@@ -100,7 +100,7 @@ import System
         /// @returns The xUnit member-data rows.
         func Rows() TheoryData[string, string, string] {
             let data = TheoryData[string, string, string]()
-            let Add = func (label string, body string, expected string) {
+            let Add = func(label string, body string, expected string) {
                 data.Add(label, body, expected)
             }
             // --- Signatures over `System.Type`, which every MLC projects. These

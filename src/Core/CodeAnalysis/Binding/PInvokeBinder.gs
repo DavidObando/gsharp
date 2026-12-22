@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Reflection
 import System.Runtime.InteropServices
 
 /// Helpers for validating and extracting P/Invoke metadata from a function
@@ -328,10 +329,10 @@ internal shared class PInvokeBinder {
             // sneak through.
             return IsBlittablePrimitive(byRef.PointeeType) ||
                 (
-                IsStructMarshallingType(byRef.PointeeType) &&
-                    byRef.PointeeType.IsValueType &&
-                    BlittableDetector().IsBlittable(byRef.PointeeType)
-            )
+                    IsStructMarshallingType(byRef.PointeeType) &&
+                        byRef.PointeeType.IsValueType &&
+                        BlittableDetector().IsBlittable(byRef.PointeeType)
+                )
         }
         // ADR-0122 / issue #1014: an unmanaged raw pointer `*T` (CLR
         // ELEMENT_TYPE_PTR) marshals as a native pointer when its pointee is a
@@ -642,10 +643,8 @@ internal shared class PInvokeBinder {
                     }
                 }
                 case "StringMarshalling" {
-                    if named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[StringMarshalling](
-                        value,
-                        out var sm
-                    ) {
+                    if named.Value is {} value &&
+                        KnownAttributes.TryConvertAttributeEnum[StringMarshalling](value, out var sm) {
                         stringMarshalling = sm
                     } else {
                         diagnostics.ReportLibraryImportInvalidStringMarshalling(
@@ -667,10 +666,10 @@ internal shared class PInvokeBinder {
             diagnostics.ReportLibraryImportRequiresStringMarshalling(
                 Invariant
                     .Required(
-                    function.Declaration,
-                    "a LibraryImport function must retain its declaration",
-                    expression: "function.Declaration"
-                )
+                        function.Declaration,
+                        "a LibraryImport function must retain its declaration",
+                        expression: "function.Declaration"
+                    )
                     .Identifier
                     .Location,
                 function.Name
@@ -701,6 +700,62 @@ internal shared class PInvokeBinder {
             }
         }
         return nil
+    }
+
+    internal func ValidateParameterDirection(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        for attribute in parameter.Attributes {
+            let type = attribute.AttributeType
+            let fullName = if type is StructSymbol source && source.ContainingType == nil {
+                source.PackageName + "." + source.Name
+            } else {
+                MetadataTypeSymbolQueries.GetFullNameOrName(type)
+            }
+            if fullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" ||
+                fullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute" ||
+                fullName == "System.Runtime.CompilerServices.ScopedRefAttribute" {
+                diagnostics.ReportReservedParameterAttribute(attribute.Syntax.Location, fullName)
+            }
+        }
+        let directionFlags = KnownAttributes.GetPseudoAttributeFlags(
+            parameter.Attributes,
+            AttributeTargetKind.Param,
+            PseudoAttributeMetadataKind.Parameter
+        )
+        let conflict = if parameter.RefKind == RefKind.Out {
+            int32(ParameterAttributes.In)
+        } else if parameter.RefKind == RefKind.In ||
+            (parameter.RefKind == RefKind.Ref && (directionFlags & int32(ParameterAttributes.In)) == 0) {
+            int32(ParameterAttributes.Out)
+        } else {
+            0
+        }
+        if conflict == 0 {
+            return
+        }
+        for attribute in parameter.Attributes {
+            let flags = KnownAttributes.GetPseudoAttributeFlags(
+                ImmutableArray.Create(attribute),
+                AttributeTargetKind.Param,
+                PseudoAttributeMetadataKind.Parameter
+            )
+            if (flags & conflict) != 0 {
+                diagnostics.ReportConflictingParameterDirection(
+                    attribute.Syntax.Location,
+                    if parameter.RefKind == RefKind.Out {
+                        "out"
+                    } else if parameter.RefKind == RefKind.In {
+                        "in"
+                    } else {
+                        "ref without @In"
+                    },
+                    if parameter.RefKind == RefKind.Out {
+                        "In"
+                    } else {
+                        "Out"
+                    }
+                )
+            }
+        }
     }
 
     internal func BindParameterMarshalAs(parameter ParameterSymbol, diagnostics DiagnosticBag) {
@@ -792,10 +847,8 @@ internal shared class PInvokeBinder {
         for named in attr.NamedArguments {
             switch named.Name {
                 case "ArraySubType" {
-                    if named.Value is {} arraySubTypeValue && KnownAttributes.TryConvertAttributeEnum[UnmanagedType](
-                        arraySubTypeValue,
-                        out var ast
-                    ) {
+                    if named.Value is {} arraySubTypeValue &&
+                        KnownAttributes.TryConvertAttributeEnum[UnmanagedType](arraySubTypeValue, out var ast) {
                         if int32(ast) >= 0 && int32(ast) <= 255 {
                             arraySubType = ast
                         } else if unmanagedType is UnmanagedType.LPArray or UnmanagedType.ByValArray {
@@ -806,10 +859,8 @@ internal shared class PInvokeBinder {
                     }
                 }
                 case "SafeArraySubType" {
-                    if named.Value is {} safeArraySubTypeValue && KnownAttributes.TryConvertAttributeEnum[VarEnum](
-                        safeArraySubTypeValue,
-                        out var sast
-                    ) {
+                    if named.Value is {} safeArraySubTypeValue &&
+                        KnownAttributes.TryConvertAttributeEnum[VarEnum](safeArraySubTypeValue, out var sast) {
                         if int32(sast) >= 0 && int32(sast) <= 0x1fffffff {
                             safeArraySubType = sast
                         } else if unmanagedType == UnmanagedType.SafeArray {
@@ -844,8 +895,10 @@ internal shared class PInvokeBinder {
                 case "IidParameterIndex" {
                     if !(TryReadInt32(named.Value, out var iid) && iid >= 0 && iid <= 0x1fffffff) &&
                         (
-                        unmanagedType is UnmanagedType.Interface or UnmanagedType.IUnknown or UnmanagedType.IDispatch
-                    ) {
+                            unmanagedType is UnmanagedType.Interface or
+                                UnmanagedType.IUnknown or
+                                UnmanagedType.IDispatch
+                        ) {
                         invalidArgument = named.Name
                     }
                 }
@@ -952,7 +1005,8 @@ internal shared class PInvokeBinder {
                 // responsibility — the runtime will reinterpret.
                 return paramType == TypeSymbol.Bool ||
                     IsIntegerOrNativeInteger(paramType) ||
-                    DeclarationBinderHandleQueries.IsEnumLikeType(paramType) || paramType == TypeSymbol.Char
+                    DeclarationBinderHandleQueries.IsEnumLikeType(paramType) ||
+                    paramType == TypeSymbol.Char
             }
             case UnmanagedType.SysInt, UnmanagedType.SysUInt {
                 return IsIntegerOrNativeInteger(paramType)
@@ -1043,8 +1097,8 @@ internal shared class PInvokeBinder {
         syntax FunctionDeclarationSyntax,
         diagnostics DiagnosticBag
     ) {
-        if owner.TypeParameters.IsDefaultOrEmpty && StructSymbol.CollectEnclosingTypeParameters(owner)
-            .IsDefaultOrEmpty {
+        if owner.TypeParameters.IsDefaultOrEmpty &&
+            StructSymbol.CollectEnclosingTypeParameters(owner).IsDefaultOrEmpty {
             return
         }
         diagnostics.ReportDllImportInvalidFunctionShape(

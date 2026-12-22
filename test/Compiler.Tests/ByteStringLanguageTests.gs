@@ -349,7 +349,7 @@ default: 0
     }
 
     shared {
-        internal func RunDriver(directory string, driver string, arguments[]string)(int32, string, string) {
+        internal func RunDriver(directory string, driver string, arguments []string)(int32, string, string) {
             let start = ProcessStartInfo("dotnet"){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

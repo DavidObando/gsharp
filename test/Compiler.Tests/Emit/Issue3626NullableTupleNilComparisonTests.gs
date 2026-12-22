@@ -204,9 +204,9 @@ Run().Wait()`
         }
 
         private func CompileContract(directory string, source string) string {
-            let references = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            )
+            let references = ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "GSharp.Issue3626.Contract",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},

@@ -126,12 +126,12 @@ internal shared class MetadataModifiers {
 
     /// Spells the modifiers of a symbol position by the shared format.
     internal func Format(type TypeSymbol) string -> Format(
-        Of(type).Where((m MetadataCustomModifier) -> m.IsRequired).Select(
-            (m MetadataCustomModifier) -> MetadataTypeKeys.Of(m.Type)
-        ),
-        Of(type).Where((m MetadataCustomModifier) -> !m.IsRequired).Select(
-            (m MetadataCustomModifier) -> MetadataTypeKeys.Of(m.Type)
-        )
+        Of(type)
+            .Where((m MetadataCustomModifier) -> m.IsRequired)
+            .Select((m MetadataCustomModifier) -> MetadataTypeKeys.Of(m.Type)),
+        Of(type)
+            .Where((m MetadataCustomModifier) -> !m.IsRequired)
+            .Select((m MetadataCustomModifier) -> MetadataTypeKeys.Of(m.Type))
     )
 
     /// Spells the modifiers of a symbol position and of every type nested in it: element types, pointees, type arguments
@@ -153,7 +153,7 @@ internal shared class MetadataModifiers {
     /// Reflection lists the modifiers of each kind in reverse blob order (observed with `MetadataLoadContext` on a
     /// field with `modopt(A) modreq(B) modopt(C)`, which reports the optional ones as C, A). The table is the truth,
     /// so the reflection lists are reversed here, and nowhere else.
-    internal func Format(required[]Type, optionals[]Type) string -> Format(
+    internal func Format(required []Type, optionals []Type) string -> Format(
         required.Reverse().Select((t Type) -> MetadataTypeKeys.Of(t)),
         optionals.Reverse().Select((t Type) -> MetadataTypeKeys.Of(t))
     )

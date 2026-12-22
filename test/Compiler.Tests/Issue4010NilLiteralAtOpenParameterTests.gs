@@ -102,7 +102,7 @@ open class Issue4010NilLiteralAtOpenParameterTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("LegitimateCases")
-    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4010_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -301,7 +301,8 @@ Console.WriteLine(n)`, "GS0154"}
             // pre-existing emit defect; #4027 fixed that and the skip is gone.
             yield []object{
                 "control-nil-still-reaches-every-null-tolerant-open-shape",
-                UnknownKindNullableForwardSource.Replace("func takesNullableT[T]", "func takesNullableT[T struct]")
+                UnknownKindNullableForwardSource
+                    .Replace("func takesNullableT[T]", "func takesNullableT[T struct]")
                     .Replace("func fwdNullableT[T]", "func fwdNullableT[T struct]"),
                 []string{"3", "4", "5", "6"}
             }

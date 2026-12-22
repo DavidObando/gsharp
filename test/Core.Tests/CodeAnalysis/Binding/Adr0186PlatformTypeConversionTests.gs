@@ -429,7 +429,8 @@ class Adr0186PlatformTypeConversionTests {
         let nilableElement = NullableTypeSymbol.Get(TypeSymbol.String)
         // Different length.
         Assert.Equal(
-            Conversion.Classify(ArrayTypeSymbol.Get(TypeSymbol.String, 3), ArrayTypeSymbol.Get(nilableElement, 4))
+            Conversion
+                .Classify(ArrayTypeSymbol.Get(TypeSymbol.String, 3), ArrayTypeSymbol.Get(nilableElement, 4))
                 .Exists,
             Conversion.Classify(ArrayTypeSymbol.Get(platformElement, 3), ArrayTypeSymbol.Get(nilableElement, 4)).Exists
         )

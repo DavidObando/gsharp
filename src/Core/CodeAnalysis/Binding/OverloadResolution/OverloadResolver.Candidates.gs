@@ -68,15 +68,15 @@ internal partial class OverloadResolver {
         var boundTypeArguments = default(ImmutableArray[TypeSymbol])
         if ce.TypeArgumentList is {} explicitTypeArgumentList &&
             !TrySelectCandidatesByExplicitTypeArguments(
-            overloads,
-            explicitTypeArgumentList,
-            methodName,
-            arguments.Length,
-            receiverType,
-            typeArgumentsAlreadyBound,
-            out overloads,
-            out boundTypeArguments
-        ) {
+                overloads,
+                explicitTypeArgumentList,
+                methodName,
+                arguments.Length,
+                receiverType,
+                typeArgumentsAlreadyBound,
+                out overloads,
+                out boundTypeArguments
+            ) {
             return nil
         }
         let selected FunctionSymbol? = SelectBestInstanceOverload(
@@ -138,11 +138,12 @@ internal partial class OverloadResolver {
                 Diagnostics.ReportUnconstrainedNullableIteratorCall(
                     ce.Identifier.Location,
                     methodName,
-                    Invariant.Required(
-                        unconstrainedTypeParameter,
-                        "an unconstrained nullable iterator diagnostic has a type parameter",
-                        expression: "unconstrainedTypeParameter"
-                    )
+                    Invariant
+                        .Required(
+                            unconstrainedTypeParameter,
+                            "an unconstrained nullable iterator diagnostic has a type parameter",
+                            expression: "unconstrainedTypeParameter"
+                        )
                         .Name
                 )
             } else if !TryReportExplicitLambdaParameterMismatchFromUserCandidates(
@@ -166,12 +167,12 @@ internal partial class OverloadResolver {
             receiverPrepended
         ) &&
             !TryReportDeferredBranchyArgumentFailureForUserCandidates(
-            overloads,
-            arguments,
-            argumentNames,
-            receiverType,
-            receiverPrepended
-        ) {
+                overloads,
+                arguments,
+                argumentNames,
+                receiverType,
+                receiverPrepended
+            ) {
             Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
         }
         return nil
@@ -369,13 +370,13 @@ internal partial class OverloadResolver {
         for cand in candidates {
             if !IsApplicableUserCallable(cand, arguments.Length, argumentNames) ||
                 !IsRefKindApplicable(
-                cand,
-                arguments.Length,
-                argumentNames,
-                originalArgsBuilder,
-                ce,
-                receiverPrepended
-            ) {
+                    cand,
+                    arguments.Length,
+                    argumentNames,
+                    originalArgsBuilder,
+                    ce,
+                    receiverPrepended
+                ) {
                 continue
             }
             var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -415,11 +416,12 @@ internal partial class OverloadResolver {
             }
             if cand.IsGeneric &&
                 (
-                combinedSubstitution == nil || !cand.TypeParameters.All(
-                    (tp TypeParameterSymbol) -> combinedSubstitution.ContainsKey(tp) &&
-                        satisfiesConstraint(combinedSubstitution[tp], tp, combinedSubstitution)
-                )
-            ) {
+                    combinedSubstitution == nil ||
+                        !cand.TypeParameters.All(
+                            (tp TypeParameterSymbol) -> combinedSubstitution.ContainsKey(tp) &&
+                                satisfiesConstraint(combinedSubstitution[tp], tp, combinedSubstitution)
+                        )
+                ) {
                 continue
             }
             if IsConvertibilityApplicable(
@@ -907,7 +909,8 @@ internal partial class OverloadResolver {
                 if constraintsSatisfied {
                     for tp in cand.TypeParameters {
                         if !combinedSubstitution!!.TryGetValue(tp, out var typeArg) ||
-                            MemberLookup.IsSymbolicInferenceConflict(typeArg) || TypeSymbol.IsByRefLike(typeArg) ||
+                            MemberLookup.IsSymbolicInferenceConflict(typeArg) ||
+                            TypeSymbol.IsByRefLike(typeArg) ||
                             !satisfiesConstraint(typeArg, tp, combinedSubstitution) {
                             constraintsSatisfied = false
                             break
@@ -1141,7 +1144,8 @@ internal partial class OverloadResolver {
         }
         let variadicElementType TypeSymbol? = if isVariadic &&
             variadicCarrierType != nil &&
-            VariadicCarriers.GetElementType(variadicCarrierType) is {} elem && elem != TypeSymbol.Error {
+            VariadicCarriers.GetElementType(variadicCarrierType) is {} elem &&
+            elem != TypeSymbol.Error {
             elem
         } else {
             default(TypeSymbol?)
@@ -1198,30 +1202,28 @@ internal partial class OverloadResolver {
                 functionType.ParameterTypes[slot]
             }
             if paramRefKind != RefKind.None {
-                if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                if explicitRefKind != RefKind.None &&
+                    !RefCapabilities.IsCompatibleArgumentRefKind(paramRefKind, explicitRefKind) {
                     return false
                 }
                 let hasAddress = isByRefArgument ||
                     argument is BoundAddressOfExpression ||
                     argument is BoundConditionalAddressExpression
-                if hasAddress && paramRefKind != RefKind.In && argument != nil && RefCapabilities.IsReadOnlyStorage(
-                    argument
-                ) {
+                if hasAddress &&
+                    !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
+                    argument != nil &&
+                    RefCapabilities.IsReadOnlyStorage(argument) {
                     return false
                 }
-                if (paramRefKind != RefKind.In || hasAddress) && ByRefStorageMatching.TryGetStorageType(
-                    argument,
-                    paramRefKind
-                ) is {} storageType {
-                    if !TypeSymbol.ContainsTypeParameter(paramType) && ByRefStorageMatching.IsExactStorageMatch(
-                        storageType,
-                        paramType
-                    ) == nil {
+                if (!RefCapabilities.IsReadOnlyParameterKind(paramRefKind) || hasAddress) &&
+                    ByRefStorageMatching.TryGetStorageType(argument, paramRefKind) is {} storageType {
+                    if !TypeSymbol.ContainsTypeParameter(paramType) &&
+                        ByRefStorageMatching.IsExactStorageMatch(storageType, paramType) == nil {
                         return false
                     }
                     continue
                 }
-                if !hasAddress && paramRefKind != RefKind.In {
+                if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) {
                     return false
                 }
                 if hasAddress {
@@ -1405,12 +1407,12 @@ internal partial class OverloadResolver {
             if cand.IsGeneric && explicitTypeArgCount == 0 {
                 if validateRecoveryUnresolvedTypeParameters &&
                     !AreUnresolvedUserTypeParametersInferableFromDeferredLambdas(
-                    cand,
-                    argumentCount,
-                    argumentNames,
-                    builder,
-                    combinedSubstitution
-                ) {
+                        cand,
+                        argumentCount,
+                        argumentNames,
+                        builder,
+                        combinedSubstitution
+                    ) {
                     continue
                 }
                 if let subst = combinedSubstitution {
@@ -1428,9 +1430,9 @@ internal partial class OverloadResolver {
                             if !allBound &&
                                 tp.ConstraintReferenceType is {} constraintRef &&
                                 TypeSymbol.AnyTypeParameter(
-                                constraintRef,
-                                (p TypeParameterSymbol) -> cand.TypeParameters.Contains(p) && !subst.ContainsKey(p)
-                            ) {
+                                    constraintRef,
+                                    (p TypeParameterSymbol) -> cand.TypeParameters.Contains(p) && !subst.ContainsKey(p)
+                                ) {
                                 constraintsSatisfied = false
                                 break
                             }
@@ -1532,7 +1534,10 @@ internal partial class OverloadResolver {
                 inferReturnTypeFromBody = candInferReturn
             } else if inferReturnTypeFromBody != candInferReturn ||
                 (!object.ReferenceEquals(target, normalizedFn) && !target.Equals(normalizedFn)) ||
-                (validateRecoveryUnresolvedTypeParameters && !targetParameterRefKinds.SequenceEqual(candRefKinds)) {
+                (
+                    validateRecoveryUnresolvedTypeParameters &&
+                        !RefCapabilities.DeclarationSlotRefKindsCompatible(targetParameterRefKinds, candRefKinds)
+                ) {
                 disagreed = true
                 break
             }
@@ -1585,7 +1590,8 @@ internal partial class OverloadResolver {
         }
         let userGroup = cast[BoundMethodGroupExpression](argument)
         if ResolveUserMethodGroupReturn(userGroup, closedInputs) is {} userReturn {
-            return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
+            return target.ReturnType == TypeSymbol.Void ||
+                TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
                 Conversion.Classify(userReturn, target.ReturnType).IsImplicit
         }
         if target.ReturnType == TypeSymbol.Void {
@@ -1607,11 +1613,8 @@ internal partial class OverloadResolver {
                 ) {
                     var applicable = true
                     for var i = 0; i < closedInputs.Length; i++ {
-                        if closedParameters[i] != closedInputs[i] && !Conversion.Classify(
-                            closedInputs[i],
-                            closedParameters[i]
-                        )
-                            .IsImplicit {
+                        if closedParameters[i] != closedInputs[i] &&
+                            !Conversion.Classify(closedInputs[i], closedParameters[i]).IsImplicit {
                             applicable = false
                             break
                         }
@@ -1652,10 +1655,8 @@ internal partial class OverloadResolver {
             return false
         }
         if lambdaSyntax != nil && argType == TypeSymbol.Error {
-            return paramType is TypeParameterSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                paramType,
-                out _
-            )
+            return paramType is TypeParameterSymbol ||
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out _)
         }
         if argument is BoundDefaultExpression &&
             argType == TypeSymbol.Error &&
@@ -1729,7 +1730,7 @@ internal partial class OverloadResolver {
         }
         let builder = ImmutableArray.CreateBuilder[BoundExpression](boundArguments.Length)
         builder.AddRange(boundArguments)
-        let GetCandidateSubstitution = func (candidate FunctionSymbol) Dictionary[TypeParameterSymbol, TypeSymbol]? {
+        let GetCandidateSubstitution = func(candidate FunctionSymbol) Dictionary[TypeParameterSymbol, TypeSymbol]? {
             var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
             if !explicitTypeArguments.IsDefaultOrEmpty &&
                 candidate.TypeParameters.Length == explicitTypeArguments.Length {
@@ -1788,10 +1789,9 @@ internal partial class OverloadResolver {
             let subst = GetCandidateSubstitution(cand)
             if cand.IsGeneric &&
                 (
-                subst == nil || !cand.TypeParameters.All(
-                    (tp TypeParameterSymbol) -> satisfiesConstraint(subst[tp], tp, subst)
-                )
-            ) {
+                    subst == nil ||
+                        !cand.TypeParameters.All((tp TypeParameterSymbol) -> satisfiesConstraint(subst[tp], tp, subst))
+                ) {
                 continue
             }
             if !IsConvertibilityApplicable(cand, argumentCount, argumentNames, builder, subst, callSyntax) {
@@ -1858,7 +1858,8 @@ internal partial class OverloadResolver {
             IsVariadicCarrierPassThrough(conversions, passThroughArgument, variadicCarrierType)
         let variadicElementType TypeSymbol? = if isVariadic &&
             variadicCarrierType != nil &&
-            VariadicCarriers.GetElementType(variadicCarrierType) is {} elem && elem != TypeSymbol.Error {
+            VariadicCarriers.GetElementType(variadicCarrierType) is {} elem &&
+            elem != TypeSymbol.Error {
             elem
         } else {
             default(TypeSymbol?)
@@ -1930,19 +1931,22 @@ internal partial class OverloadResolver {
         } else {
             default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
         }
-        let GetCandidateSubstitution = func (candidate FunctionSymbol) Dictionary[TypeParameterSymbol, TypeSymbol]? {
+        let GetCandidateSubstitution = func(candidate FunctionSymbol) Dictionary[TypeParameterSymbol, TypeSymbol]? {
             var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
             if !explicitTypeArguments.IsDefaultOrEmpty &&
                 candidate.TypeParameters.Length == explicitTypeArguments.Length {
                 methodSubstitution = candidate
                     .TypeParameters
                     .Select(
-                    (parameter TypeParameterSymbol, index int32) -> (parameter, argument: explicitTypeArguments[index])
-                )
+                        (parameter TypeParameterSymbol, index int32) -> (
+                            parameter,
+                            argument: explicitTypeArguments[index]
+                        )
+                    )
                     .ToDictionary(
-                    (pair(parameter TypeParameterSymbol, argument TypeSymbol)) -> pair.Item1,
-                    (pair(parameter TypeParameterSymbol, argument TypeSymbol)) -> pair.Item2
-                )
+                        (pair(parameter TypeParameterSymbol, argument TypeSymbol)) -> pair.Item1,
+                        (pair(parameter TypeParameterSymbol, argument TypeSymbol)) -> pair.Item2
+                    )
             } else if candidate.IsGeneric {
                 if !GetCachedCandidateSubstitution(
                     candidate,
@@ -2039,10 +2043,11 @@ internal partial class OverloadResolver {
             for cand in applicable {
                 if !cand.IsGeneric ||
                     (
-                    GetCandidateSubstitution(cand) is {} substitution && cand.TypeParameters.All(
-                        (tp TypeParameterSymbol) -> satisfiesConstraint(substitution[tp], tp, substitution)
-                    )
-                ) {
+                        GetCandidateSubstitution(cand) is {} substitution &&
+                            cand.TypeParameters.All(
+                                (tp TypeParameterSymbol) -> satisfiesConstraint(substitution[tp], tp, substitution)
+                            )
+                    ) {
                     constrained.Add(cand)
                 }
             }
@@ -2117,12 +2122,12 @@ internal partial class OverloadResolver {
                 // still reports GS0266 as before.
                 if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) ||
                     boundArguments.Any(
-                    (argument BoundExpression) -> argument != nil &&
-                        (
-                        ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) ||
-                            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out _)
-                    )
-                ) {
+                        (argument BoundExpression) -> argument != nil &&
+                            (
+                                ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) ||
+                                    ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out _)
+                            )
+                    ) {
                     applicable = List[FunctionSymbol]()
                 }
             }
@@ -2188,9 +2193,10 @@ internal partial class OverloadResolver {
             let paramTypes = [boundArguments.Count]TypeSymbol
             let openParamTypes = [boundArguments.Count]TypeSymbol
             let isTailSlot = [boundArguments.Count]bool
-            var elementType TypeSymbol? = if isVariadic && VariadicCarriers.GetElementType(
-                cand.Parameters[cand.Parameters.Length - 1].Type
-            ) is {} variadicElement &&
+            var elementType TypeSymbol? = if isVariadic &&
+                VariadicCarriers.GetElementType(
+                    cand.Parameters[cand.Parameters.Length - 1].Type
+                ) is {} variadicElement &&
                 variadicElement != TypeSymbol.Error {
                 variadicElement
             } else {
@@ -2330,13 +2336,13 @@ internal partial class OverloadResolver {
                 // nullability, as in C#.
                 if cand.Parameters[slot + parameterOffset].RefKind != RefKind.None &&
                     (
-                    cand.Parameters[slot + parameterOffset].RefKind != RefKind.In ||
-                        boundArguments[i]?.Type is ByRefTypeSymbol
-                ) &&
+                        !RefCapabilities.IsReadOnlyParameterKind(cand.Parameters[slot + parameterOffset].RefKind) ||
+                            boundArguments[i]?.Type is ByRefTypeSymbol
+                    ) &&
                     ByRefStorageMatching.TryGetStorageType(
-                    boundArguments[i],
-                    cand.Parameters[slot + parameterOffset].RefKind
-                ) is {} byRefStorage &&
+                        boundArguments[i],
+                        cand.Parameters[slot + parameterOffset].RefKind
+                    ) is {} byRefStorage &&
                     !TypeSymbol.ContainsTypeParameter(paramType) {
                     let exact = ByRefStorageMatching.IsExactStorageMatch(byRefStorage, paramType)
                     kinds[i] = if exact == true {
@@ -2404,7 +2410,7 @@ internal partial class OverloadResolver {
         for var i = 0; i < boundArguments.Count; i++ {
             argTypes[i] = boundArguments[i]?.Type
         }
-        let IsBetterCandidate = func (w UserCandidateRankData, o UserCandidateRankData) bool {
+        let IsBetterCandidate = func(w UserCandidateRankData, o UserCandidateRankData) bool {
             if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes) {
                 return true
             }
@@ -2511,10 +2517,10 @@ internal partial class OverloadResolver {
     private struct UserCandidateRankData {
         init(
             candidate FunctionSymbol,
-            kinds[]ClrOverloadResolution.ImplicitConversionKind,
-            paramTypes[]TypeSymbol,
-            openParamTypes[]TypeSymbol,
-            isTailSlot[]bool,
+            kinds []ClrOverloadResolution.ImplicitConversionKind,
+            paramTypes []TypeSymbol,
+            openParamTypes []TypeSymbol,
+            isTailSlot []bool,
             defaultsUsed int32,
             isVariadic bool,
             isExpanded bool
@@ -2533,22 +2539,22 @@ internal partial class OverloadResolver {
             get;
         }
 
-        prop Kinds[]ClrOverloadResolution.ImplicitConversionKind {
+        prop Kinds []ClrOverloadResolution.ImplicitConversionKind {
             get;
         }
 
-        prop ParamTypes[]TypeSymbol {
+        prop ParamTypes []TypeSymbol {
             get;
         }
 
-        prop OpenParamTypes[]TypeSymbol {
+        prop OpenParamTypes []TypeSymbol {
             get;
         }
 
         /// Gets per-argument flags set when the argument at that index bound
         /// to this candidate's variadic params-array tail (as opposed to a
         /// normal fixed parameter slot) (issue #1631, B1).
-        prop IsTailSlot[]bool {
+        prop IsTailSlot []bool {
             get;
         }
 
@@ -2663,15 +2669,13 @@ internal partial class OverloadResolver {
                     boundArguments[i] is BoundAddressOfExpression ||
                     boundArguments[i] is BoundConditionalAddressExpression
                 if hasAddress &&
-                    parameter.RefKind != RefKind.In &&
+                    !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                     boundArguments[i] != nil &&
                     RefCapabilities.IsReadOnlyStorage(boundArguments[i]) {
                     return false
                 }
-                if (parameter.RefKind != RefKind.In || hasAddress) && ByRefStorageMatching.TryGetStorageType(
-                    boundArguments[i],
-                    parameter.RefKind
-                ) is {} storageType {
+                if (!RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) || hasAddress) &&
+                    ByRefStorageMatching.TryGetStorageType(boundArguments[i], parameter.RefKind) is {} storageType {
                     let byRefParameterType = if substitution != nil {
                         GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(parameter.Type, substitution)
                     } else {
@@ -2683,7 +2687,7 @@ internal partial class OverloadResolver {
                     }
                     continue
                 }
-                if !hasAddress && parameter.RefKind != RefKind.In {
+                if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                     return false
                 }
                 if hasAddress {
@@ -2727,10 +2731,8 @@ internal partial class OverloadResolver {
             // placeholder until one candidate supplies its delegate shape.
             // It can only convert to a delegate/function type or open type parameter.
             if lambdaSyntax != nil && argType == TypeSymbol.Error {
-                if !(paramType is TypeParameterSymbol) && !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                    paramType!!,
-                    out _
-                ) {
+                if !(paramType is TypeParameterSymbol) &&
+                    !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out _) {
                     return false
                 }
                 continue
@@ -2767,9 +2769,8 @@ internal partial class OverloadResolver {
                 boundArguments[i].Syntax is DefaultExpressionSyntax{TypeClause: nil} {
                 continue
             }
-            if boundArguments[i] is {} methodGroupArg && ClrOverloadResolution.IsUnresolvedMethodGroupArgument(
-                methodGroupArg
-            ) {
+            if boundArguments[i] is {} methodGroupArg &&
+                ClrOverloadResolution.IsUnresolvedMethodGroupArgument(methodGroupArg) {
                 if !IsMethodGroupConvertibleToDelegate(methodGroupArg, paramType) {
                     return false
                 }
@@ -2808,11 +2809,8 @@ internal partial class OverloadResolver {
             if conversions.CanApplyUserDefinedImplicitArgumentConversion(boundArguments[i], paramType) {
                 continue
             }
-            if boundArguments[i] is {} branchyArg && ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
-                branchyArg,
-                paramType,
-                conversions
-            ) {
+            if boundArguments[i] is {} branchyArg &&
+                ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(branchyArg, paramType, conversions) {
                 continue
             }
             return false
@@ -2829,7 +2827,8 @@ internal partial class OverloadResolver {
         if substitution != nil {
             carrierType = substituteType(carrierType, substitution)
         }
-        if isVariadic && VariadicCarriers.GetElementType(carrierType) is {} variadicTailElement &&
+        if isVariadic &&
+            VariadicCarriers.GetElementType(carrierType) is {} variadicTailElement &&
             variadicTailElement != TypeSymbol.Error {
             let elementType = variadicTailElement
             // A single trailing argument already typed as the slice itself is a
@@ -2906,11 +2905,8 @@ internal partial class OverloadResolver {
                     if conversions.CanApplyUserDefinedImplicitArgumentConversion(tailArg, elementType) {
                         continue
                     }
-                    if tailArg != nil && ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
-                        tailArg,
-                        elementType,
-                        conversions
-                    ) {
+                    if tailArg != nil &&
+                        ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(tailArg, elementType, conversions) {
                         continue
                     }
                     return false
@@ -2993,10 +2989,10 @@ internal partial class OverloadResolver {
             (TryBoundLambdaBodyNeverCompletes(boundLambda) || IsObviouslyNonCompleting(block))
         if hasVoidReturn ||
             (
-            (lambda.Body is BlockExpressionSyntax and {Expression: nil}) &&
-                !hasValueReturn &&
-                !bodyNeverCompletesNormally
-        ) {
+                (lambda.Body is BlockExpressionSyntax and {Expression: nil}) &&
+                    !hasValueReturn &&
+                    !bodyNeverCompletesNormally
+            ) {
             return false
         }
         if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target.ReturnType, out var nestedTarget) {
@@ -3037,17 +3033,17 @@ internal partial class OverloadResolver {
                 target
             ) &&
                 (
-                ifExpression.ElseExpression == nil ||
-                    IsNestedLambdaResultShapeCompatible(ifExpression.ElseExpression, target)
-            )
+                    ifExpression.ElseExpression == nil ||
+                        IsNestedLambdaResultShapeCompatible(ifExpression.ElseExpression, target)
+                )
             case ifLetExpression is IfLetExpressionSyntax: IsNestedLambdaResultShapeCompatible(
                 ifLetExpression.ThenBlock,
                 target
             ) &&
                 (
-                ifLetExpression.ElseExpression == nil ||
-                    IsNestedLambdaResultShapeCompatible(ifLetExpression.ElseExpression, target)
-            )
+                    ifLetExpression.ElseExpression == nil ||
+                        IsNestedLambdaResultShapeCompatible(ifLetExpression.ElseExpression, target)
+                )
             case switchExpression is SwitchExpressionSyntax: switchExpression.Arms.All(
                 (arm SwitchExpressionArmSyntax) -> IsNestedLambdaResultShapeCompatible(arm.Result, target)
             )
@@ -3263,10 +3259,10 @@ internal partial class OverloadResolver {
             let parameter = candidate.Parameters[i + parameterOffset]
             inferTypeArguments(parameter.Type, RefCapabilities.GetInferenceType(parameter, argument), substitution)
         }
-        if isVariadic && trailingArguments.Count > 0 && VariadicCarriers.GetElementType(
-            candidate.Parameters[candidate.Parameters.Length - 1].Type
-        ) != TypeSymbol
-            .Error {
+        if isVariadic &&
+            trailingArguments.Count > 0 &&
+            VariadicCarriers.GetElementType(candidate.Parameters[candidate.Parameters.Length - 1].Type) != TypeSymbol
+                .Error {
             InferVariadicArguments(
                 candidate.Parameters[candidate.Parameters.Length - 1].Type,
                 trailingArguments.ToImmutable(),
@@ -3385,12 +3381,13 @@ internal partial class OverloadResolver {
             let hasAddress = isByRefArgument ||
                 argument is BoundAddressOfExpression ||
                 argument is BoundConditionalAddressExpression
-            if hasAddress && parameter.RefKind != RefKind.In && argument != nil && RefCapabilities.IsReadOnlyStorage(
-                argument
-            ) {
+            if hasAddress &&
+                !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                argument != nil &&
+                RefCapabilities.IsReadOnlyStorage(argument) {
                 return false
             }
-            if !hasAddress && parameter.RefKind != RefKind.In {
+            if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 return false
             }
         }
@@ -3487,7 +3484,7 @@ internal partial class OverloadResolver {
         private func IsUserCandidateAtLeastAsGoodAs(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes[]TypeSymbol?
+            argTypes []TypeSymbol?
         ) bool {
             var hasStrictlyBetter = false
             for var i = 0; i < a.Kinds.Length; i++ {
@@ -3593,19 +3590,19 @@ internal partial class OverloadResolver {
         private func AreUserCandidateConversionsTied(
             a UserCandidateRankData,
             b UserCandidateRankData,
-            argTypes[]TypeSymbol?
+            argTypes []TypeSymbol?
         ) bool {
             for var i = 0; i < a.Kinds.Length; i++ {
                 if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
                     CompareUserConversions(
-                    a.Kinds[i],
-                    a.ParamTypes[i],
-                    a.IsTailSlot[i],
-                    b.Kinds[i],
-                    b.ParamTypes[i],
-                    b.IsTailSlot[i],
-                    argTypes[i]
-                ) != 0 {
+                        a.Kinds[i],
+                        a.ParamTypes[i],
+                        a.IsTailSlot[i],
+                        b.Kinds[i],
+                        b.ParamTypes[i],
+                        b.IsTailSlot[i],
+                        argTypes[i]
+                    ) != 0 {
                     return false
                 }
             }
@@ -3640,12 +3637,13 @@ internal partial class OverloadResolver {
             if argType == nil || paramType == nil {
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
-            if argType == paramType || DeclarationBinder.TypeSignaturesEquivalent(argType, paramType) ||
+            if argType == paramType ||
+                DeclarationBinder.TypeSignaturesEquivalent(argType, paramType) ||
                 (
-                argType is ImportedTypeSymbol &&
-                    paramType is FunctionTypeSymbol &&
-                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argType, paramType)
-            ) {
+                    argType is ImportedTypeSymbol &&
+                        paramType is FunctionTypeSymbol &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argType, paramType)
+                ) {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
             }
             if Conversion.Classify(argType, paramType).IsStructuralProjection {
@@ -3672,9 +3670,9 @@ internal partial class OverloadResolver {
                 out var argFullName
             ) &&
                 CallBindingHandleQueries.TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
-                paramType,
-                out var paramFullName
-            ) &&
+                    paramType,
+                    out var paramFullName
+                ) &&
                 NumericWideningLattice.IsWidening(argFullName, paramFullName) {
                 return ClrOverloadResolution.ImplicitConversionKind.NumericWidening
             }
@@ -3811,11 +3809,13 @@ internal partial class OverloadResolver {
             if source?.ReferenceNullability != ReferenceNullabilityKind.Platform || targetA == nil || targetB == nil {
                 return 0
             }
-            if !targetA.IsStatedNullable && targetB.TryGetStatedNullableUnderlying(out var nilableBUnderlying) &&
+            if !targetA.IsStatedNullable &&
+                targetB.TryGetStatedNullableUnderlying(out var nilableBUnderlying) &&
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetA, nilableBUnderlying) {
                 return -1
             }
-            if !targetB.IsStatedNullable && targetA.TryGetStatedNullableUnderlying(out var nilableAUnderlying) &&
+            if !targetB.IsStatedNullable &&
+                targetA.TryGetStatedNullableUnderlying(out var nilableAUnderlying) &&
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetB, nilableAUnderlying) {
                 return 1
             }
@@ -3916,9 +3916,9 @@ internal partial class OverloadResolver {
             if argumentType is not FunctionTypeSymbol argumentFunction ||
                 !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var targetFunction) ||
                 !AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
-                argumentFunction.ReturnType,
-                out var argumentResult
-            ) ||
+                    argumentFunction.ReturnType,
+                    out var argumentResult
+                ) ||
                 !AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(targetFunction.ReturnType, out var targetResult) {
                 return false
             }
@@ -3926,9 +3926,8 @@ internal partial class OverloadResolver {
         }
 
         private func TryBoundLambdaBodyNeverCompletes(argument BoundExpression?) bool -> argument != nil &&
-            LambdaBinder.TryGetFunctionLiteral(argument, out var literal) && ControlFlowGraph.AllPathsReturn(
-            BodyFacts.LowerLambdaBody(literal.Body)
-        )
+            LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
+            ControlFlowGraph.AllPathsReturn(BodyFacts.LowerLambdaBody(literal.Body))
 
         private func IsObviouslyNonCompleting(block BlockExpressionSyntax) bool -> IsObviouslyNonCompleting(
             block.Statements.LastOrDefault()
@@ -3970,20 +3969,20 @@ internal partial class OverloadResolver {
                 let (node, nestedLoopDepth) = stack.Pop()
                 if node is BreakStatementSyntax breakStatement &&
                     (
-                    (breakStatement.LabelIdentifier == nil && nestedLoopDepth == 0) ||
-                        (
-                        breakStatement.LabelIdentifier != nil && string.Equals(
-                            breakStatement.LabelIdentifier.ValueText,
-                            loopLabel,
-                            StringComparison.Ordinal
-                        )
-                    )
-                ) {
+                        (breakStatement.LabelIdentifier == nil && nestedLoopDepth == 0) ||
+                            (
+                                breakStatement.LabelIdentifier != nil &&
+                                    string.Equals(
+                                        breakStatement.LabelIdentifier.ValueText,
+                                        loopLabel,
+                                        StringComparison.Ordinal
+                                    )
+                            )
+                    ) {
                     return true
                 }
-                if node is GotoStatementSyntax gotoStatement && !localGotoLabels.Contains(
-                    gotoStatement.LabelIdentifier.ValueText
-                ) {
+                if node is GotoStatementSyntax gotoStatement &&
+                    !localGotoLabels.Contains(gotoStatement.LabelIdentifier.ValueText) {
                     return true
                 }
                 if !object.ReferenceEquals(node, body) &&
@@ -3992,12 +3991,12 @@ internal partial class OverloadResolver {
                 }
                 let childLoopDepth = nestedLoopDepth +
                     (
-                    if IsLoopSyntax(node) && !object.ReferenceEquals(node, body) {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if IsLoopSyntax(node) && !object.ReferenceEquals(node, body) {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 for child in node.GetChildren() {
                     stack.Push((child, childLoopDepth))
                 }
@@ -4220,7 +4219,8 @@ internal partial class OverloadResolver {
             let count = Math.Min(argumentCount, boundArguments.Count)
             for var i = 0; i < count; i++ {
                 let argType = boundArguments[i]?.Type
-                if argType == nil || !argType.TryGetStatedNullableUnderlying(out var argUnderlying) ||
+                if argType == nil ||
+                    !argType.TryGetStatedNullableUnderlying(out var argUnderlying) ||
                     !IsReferenceLikeType(argUnderlying) {
                     continue
                 }

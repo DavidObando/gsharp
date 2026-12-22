@@ -118,7 +118,7 @@ open class Issue2941FlagsEnumExhaustivenessTests {
             }
         }
 
-        private func ExpectedDiagnostics(form SwitchForm, shape SwitchShape)[](Id string, LocationText string) {
+        private func ExpectedDiagnostics(form SwitchForm, shape SwitchShape) [](Id string, LocationText string) {
             if shape != SwitchShape.Incomplete {
                 return Array.Empty[(string, string)]()
             }

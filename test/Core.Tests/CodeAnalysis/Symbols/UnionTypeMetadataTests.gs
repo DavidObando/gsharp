@@ -387,8 +387,8 @@ namespace UnionMeta6366 {
         fullName string,
         usesProvider bool,
         hasValue bool,
-        expectedCases[]string,
-        expectedTryGets[]string
+        expectedCases []string,
+        expectedTryGets []string
     ) {
         let clr = ResolveClrType(resolver, fullName)
         let meta = ResolveMetadataType(imageSet, fullName)
@@ -403,22 +403,22 @@ namespace UnionMeta6366 {
         let actualClrCases = clrInfo
             .CreationMembers
             .Select(
-            (m UnionTypeMetadata.ReflectionUnionCreationMember) -> if m.IsInParameter {
-                "in:" + m.ParameterTypeKey
-            } else {
-                m.ParameterTypeKey
-            }
-        )
+                (m UnionTypeMetadata.ReflectionUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
             .ToArray()
         let actualMetaCases = metaInfo
             .CreationMembers
             .Select(
-            (m UnionTypeMetadata.MetadataUnionCreationMember) -> if m.IsInParameter {
-                "in:" + m.ParameterTypeKey
-            } else {
-                m.ParameterTypeKey
-            }
-        )
+                (m UnionTypeMetadata.MetadataUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
             .ToArray()
         Assert.Equal(expectedCases, actualClrCases)
         Assert.Equal(expectedCases, actualMetaCases)
@@ -462,7 +462,7 @@ namespace UnionMeta6366 {
         }
 
         internal prop DirectoryPath string
-        internal prop Net11RefPaths[]string
+        internal prop Net11RefPaths []string
         internal prop CscPath string
 
         internal func CompileCSharp15(source string, assemblyName string) string ->
@@ -554,11 +554,13 @@ namespace UnionMeta6366 {
                 voidCtorSigHandle
             )
             let intCtorSig = BlobBuilder()
-            BlobEncoder(intCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
-            )
+            BlobEncoder(intCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
+                )
             let intCtorSigHandle = metadata.GetOrAddBlob(intCtorSig)
             let emptyAttrVal = metadata.GetOrAddBlob([]uint8{1, 0, 0, 0})
 
@@ -648,16 +650,15 @@ namespace UnionMeta6366 {
                 return candidates
             }
 
-            private func LocateNet11ReferencePaths()[]string {
+            private func LocateNet11ReferencePaths() []string {
                 for root in CandidateDotnetRoots() {
                     let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                     if !Directory.Exists(packRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(packRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net11.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -673,10 +674,9 @@ namespace UnionMeta6366 {
                     if !Directory.Exists(sdkRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(sdkRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(sdkRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
                         if File.Exists(csc) {
                             return csc

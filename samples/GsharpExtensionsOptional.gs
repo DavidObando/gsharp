@@ -25,7 +25,7 @@ let name string? = "ada"
 
 // Map: lift a pure function over the present value.
 let upper = name.Map(
-    func (s string) string {
+    func(s string) string {
         return s.ToUpper()
     }
 )
@@ -33,7 +33,7 @@ Console.WriteLine(upper ?? "<absent>")
 
 // FlatMap: chain a function that itself returns T?.
 let firstChar = upper.FlatMap(
-    func (s string) string? {
+    func(s string) string? {
         if s.Length > 0 {
             return s.Substring(0, 1)
         }
@@ -49,7 +49,7 @@ Console.WriteLine(absent.OrElse("default"))
 // OrCompute: lazily compute the fallback only when absent.
 Console.WriteLine(
     absent.OrCompute(
-        func () string {
+        func() string {
             return "computed"
         }
     )
@@ -57,7 +57,7 @@ Console.WriteLine(
 
 // Filter: drop the value when it fails the predicate.
 let short = name.Filter(
-    func (s string) bool {
+    func(s string) bool {
         return s.Length <= 2
     }
 )
@@ -65,13 +65,13 @@ Console.WriteLine(short ?? "<filtered out>")
 
 // IfPresent: side-effect only when present.
 name.IfPresent(
-    func (s string) {
+    func(s string) {
         Console.WriteLine("present: " + s)
     }
 )
 
 absent.IfPresent(
-    func (s string) {
+    func(s string) {
         Console.WriteLine("(this should not print)")
     }
 )
@@ -87,7 +87,7 @@ Console.WriteLine(name.OrThrow("name was missing"))
 
 let count int32? = 7
 let doubled = count.Map(
-    func (n int32) int32 {
+    func(n int32) int32 {
         return n * 2
     }
 )
@@ -97,14 +97,14 @@ let none int32? = nil
 Console.WriteLine(none ?? -1)
 
 let positive = count.Filter(
-    func (n int32) bool {
+    func(n int32) bool {
         return n > 0
     }
 )
 Console.WriteLine(positive ?? -1)
 
 count.IfPresent(
-    func (n int32) {
+    func(n int32) {
         Console.WriteLine("count present: " + n.ToString())
     }
 )

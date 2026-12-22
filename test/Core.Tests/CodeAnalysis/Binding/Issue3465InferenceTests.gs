@@ -1047,7 +1047,7 @@ class Issue3465ImportedIntCollection : IReadOnlyCollection[int32] {
     private func (IEnumerable) GetEnumerator() IEnumerator -> GetEnumerator()
 
     shared {
-        private let Values[]int32 = []int32{1, 2, 3}
+        private let Values []int32 = []int32{1, 2, 3}
     }
 }
 
@@ -1071,7 +1071,7 @@ class Issue3465ProjectedCollection[TMarker] : IReadOnlyCollection[string] {
     private func (IEnumerable) GetEnumerator() IEnumerator -> GetEnumerator()
 
     shared {
-        private let Values[]string = []string{"projected"}
+        private let Values []string = []string{"projected"}
     }
 }
 

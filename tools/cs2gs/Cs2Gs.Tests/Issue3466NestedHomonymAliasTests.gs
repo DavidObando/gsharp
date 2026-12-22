@@ -1104,11 +1104,9 @@ public sealed class Holder
 
         private func CountOccurrences(value string, search string) int32 {
             var count = 0
-            for var index = value.IndexOf(search, StringComparison.Ordinal); index >= 0; index = value.IndexOf(
-                search,
-                index + search.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = value.IndexOf(search, StringComparison.Ordinal);
+                index >= 0;
+                index = value.IndexOf(search, index + search.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

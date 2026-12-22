@@ -55,7 +55,7 @@ internal shared class IlVerifier {
         /// https://github.com/dotnet/runtime/issues/129030 and
         /// drop this bundle once a newer ilverify release distinguishes
         /// permanent-home returns from raw byref returns.
-        let RefStruct[]string = []string{"ReturnPtrToStack"}
+        let RefStruct []string = []string{"ReturnPtrToStack"}
 
         /// ADR-0089 / issue #755: `constrained.` + `call` on a
         /// static-virtual interface slot trips
@@ -74,7 +74,7 @@ internal shared class IlVerifier {
         /// https://github.com/dotnet/runtime/issues/132820 (fixed upstream
         /// by #132944) and drop this bundle once a stable ilverify release
         /// recognises the static-virtual pattern.
-        let StaticVirtualInterface[]string = []string{"CallAbstract", "Constrained"}
+        let StaticVirtualInterface []string = []string{"CallAbstract", "Constrained"}
     }
 
     private const SkipEnvVar string = "GSHARP_SKIP_ILVERIFY"
@@ -223,7 +223,10 @@ internal shared class IlVerifier {
             } else {
                 "ILVerify policy: no diagnostic exception applies to this raw process outcome."
             }
-            let details = "ilverify invocation: " + command + " " + string.Join(" ", args) +
+            let details = "ilverify invocation: " +
+                command +
+                " " +
+                string.Join(" ", args) +
                 "${Environment.NewLine}raw exit: $exitCode${Environment.NewLine}raw stdout:${Environment.NewLine}" +
                 stdout +
                 "${Environment.NewLine}raw stderr:${Environment.NewLine}" +
@@ -236,14 +239,16 @@ internal shared class IlVerifier {
                 Console.WriteLine(details)
             }
         }
-        if exitCode == 2 && stderr.Length == 0 && IlVerifyFalsePositives.OnlyKnown(
-            assemblyPath,
-            stdout,
-            allowFilterInFinally: allowFilterInFinally,
-            references: references,
-            allowUnmanagedConstraint: allowUnmanagedConstraint,
-            excludedUnmanagedModules: excludedUnmanagedModules
-        ) {
+        if exitCode == 2 &&
+            stderr.Length == 0 &&
+            IlVerifyFalsePositives.OnlyKnown(
+                assemblyPath,
+                stdout,
+                allowFilterInFinally: allowFilterInFinally,
+                references: references,
+                allowUnmanagedConstraint: allowUnmanagedConstraint,
+                excludedUnmanagedModules: excludedUnmanagedModules
+            ) {
             if allowUnmanagedConstraint && stdout.Contains("[BadTypeSpec]", StringComparison.Ordinal) {
                 VerifyShadowUnmanagedConstraint(
                     command,
@@ -294,7 +299,9 @@ internal shared class IlVerifier {
         if stdout.Trim() != successMarker {
             throw XunitException(
                 "ilverify exited successfully without confirming verification of '$assemblyPath'.${Environment.NewLine}" +
-                    stdout.TrimEnd() + Environment.NewLine + stderr.TrimEnd()
+                    stdout.TrimEnd() +
+                    Environment.NewLine +
+                    stderr.TrimEnd()
             )
         }
     }
@@ -433,7 +440,7 @@ internal shared class IlVerifier {
                 (task Task[string]) -> task.Exception,
                 TaskContinuationOptions.OnlyOnFaulted
             )
-            let Grab = func (task Task[string]) string {
+            let Grab = func(task Task[string]) string {
                 return if task.Wait(KillGraceMilliseconds) {
                     task.Result
                 } else {
@@ -589,7 +596,7 @@ internal shared class IlVerifier {
         // when an additional reference also lives in the runtime directory.
         let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let ordered = List[string]()
-        let Add = func (path string) {
+        let Add = func(path string) {
             if string.IsNullOrEmpty(path) {
                 return
             }
@@ -626,16 +633,10 @@ internal shared class IlVerifier {
         let refs = List[string]()
         for path in HostRuntime.Assemblies() {
             let name = Path.GetFileName(path)
-            if name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                name,
-                "mscorlib.dll",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                name,
-                "Microsoft.CSharp.dll",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            if name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "Microsoft.CSharp.dll", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Microsoft.VisualBasic.Core.dll", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Microsoft.Win32.Primitives.dll", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) ||

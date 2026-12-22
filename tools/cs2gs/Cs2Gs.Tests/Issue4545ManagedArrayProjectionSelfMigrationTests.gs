@@ -21,7 +21,7 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
         // The state file and its owner (DocumentTranslationState) are pinned as
         // frozen C# snapshots (#4661), so the translator regression they guard
         // survives the compiler becoming G#.
-        let snapshots[]string = []string{"DocumentTranslationState", "ManagedReferenceArrayNullableState"}
+        let snapshots []string = []string{"DocumentTranslationState", "ManagedReferenceArrayNullableState"}
         let project = CSharpProjectLoader.LoadInMemory(
             snapshots.Select((name string) -> (name + ".cs", FrozenCompilerSnapshots.Read(name + ".cs.txt"))).ToArray()
         )
@@ -70,14 +70,18 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
             (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
                 d.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
         )
-        let bridges = diagnostics.Where(
-            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
-        )
+        let bridges = diagnostics
+            .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+            )
             .ToList()
         if SelfMigratedCompilerSource.IsGSharp {
             Assert.Empty(bridges)
         } else {
-            let positions = bridges.Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition)
+            let positions = bridges
+                .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition)
                 .Select((p Microsoft.CodeAnalysis.Text.LinePosition) -> "${p.Line + 1}:${p.Character + 1}")
             Assert.Equal(
                 []string{
@@ -122,10 +126,8 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
         Assert.Contains("NullableTypeSymbolSlots(method.TypeArguments.Length)", invocations, StringComparison.Ordinal)
         Assert.Contains("ifmember==nil", invocations, StringComparison.Ordinal)
         Assert.True(
-            invocations.Contains("RecordContainingTypeArgument(", StringComparison.Ordinal) || invocations.Contains(
-                "RecordContainingTypeArguments(",
-                StringComparison.Ordinal
-            )
+            invocations.Contains("RecordContainingTypeArgument(", StringComparison.Ordinal) ||
+                invocations.Contains("RecordContainingTypeArguments(", StringComparison.Ordinal)
         )
         Assert.Contains("lettupleElement", invocations, StringComparison.Ordinal)
         Assert.DoesNotContain(

@@ -38,10 +38,8 @@ internal shared class DiagnosticPayloads {
             let tree = immediate.SyntaxTree
             if diagnosticText == nil || object.ReferenceEquals(tree.Text, diagnosticText) {
                 var outermost SyntaxNode = immediate
-                while outermost.Parent is AccessorExpressionSyntax parentAccessor && object.ReferenceEquals(
-                    parentAccessor.RightPart,
-                    outermost
-                ) {
+                while outermost.Parent is AccessorExpressionSyntax parentAccessor &&
+                    object.ReferenceEquals(parentAccessor.RightPart, outermost) {
                     outermost = parentAccessor
                 }
                 let start = outermost.Span.Start
@@ -68,10 +66,8 @@ internal shared class DiagnosticPayloads {
             let tree = fallbackImmediate.SyntaxTree
             if diagnosticText == nil || object.ReferenceEquals(tree.Text, diagnosticText) {
                 var outermost SyntaxNode = fallbackImmediate
-                while outermost.Parent is AccessorExpressionSyntax parentAccessor && object.ReferenceEquals(
-                    parentAccessor.RightPart,
-                    outermost
-                ) {
+                while outermost.Parent is AccessorExpressionSyntax parentAccessor &&
+                    object.ReferenceEquals(parentAccessor.RightPart, outermost) {
                     outermost = parentAccessor
                 }
                 let start = outermost.Span.Start
@@ -157,10 +153,9 @@ internal shared class DiagnosticPayloads {
             ) is {Length: > 0} docId {
                 builder[DiagnosticPropertyKeys.EnclosingScopeId] = docId
             }
-        } else if currentFunction != nil && !currentFunction.IsTopLevelEntryPoint && currentFunction.Name.StartsWith(
-            "<lambda",
-            StringComparison.Ordinal
-        ) {
+        } else if currentFunction != nil &&
+            !currentFunction.IsTopLevelEntryPoint &&
+            currentFunction.Name.StartsWith("<lambda", StringComparison.Ordinal) {
             builder[DiagnosticPropertyKeys.ScopeKind] = "Function"
             let lexicalOwner TypeSymbol? = currentFunction.LexicalEnclosingType ?? GetSourceMethodOwner(currentFunction)
             if lexicalOwner != nil && lexicalOwner != TypeSymbol.Error {
@@ -242,11 +237,11 @@ internal shared class DiagnosticPayloads {
             }
             let resolvedReceiverSpan = callCtx.ReceiverSpan ??
                 ResolveReceiverSpan(
-                callCtx.ReceiverMemberNode,
-                callCtx.ReceiverSyntax,
-                callCtx.ReceiverStart,
-                callCtx.CallText
-            )
+                    callCtx.ReceiverMemberNode,
+                    callCtx.ReceiverSyntax,
+                    callCtx.ReceiverStart,
+                    callCtx.CallText
+                )
             AddReceiverProperties(builder, resolvedReceiverSpan, callCtx.ReceiverType, callCtx.ClrReceiverType)
         }
         return builder.ToImmutable()
@@ -804,10 +799,12 @@ internal shared class DiagnosticPayloads {
             }
             let parameter = parameters[i]
             if parameter.ParameterType.IsByRef {
-                if parameter.IsOut {
+                if RefCapabilities.GetParameterRefKind(parameter) == RefKind.Out {
                     builder.Append("out ")
-                } else if parameter.IsIn {
+                } else if RefCapabilities.GetParameterRefKind(parameter) == RefKind.In {
                     builder.Append("in ")
+                } else if RefCapabilities.GetParameterRefKind(parameter) == RefKind.RefReadOnly {
+                    builder.Append("ref readonly ")
                 } else {
                     builder.Append("ref ")
                 }

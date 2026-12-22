@@ -105,6 +105,7 @@ internal shared class MetadataAttributes {
     internal const ParamArrayName string = "ParamArrayAttribute"
     internal const ExtensionName string = "ExtensionAttribute"
     internal const IsReadOnlyName string = "IsReadOnlyAttribute"
+    internal const RequiresLocationName string = "RequiresLocationAttribute"
     internal const IsByRefLikeName string = "IsByRefLikeAttribute"
     internal const InlineArrayName string = "InlineArrayAttribute"
     internal const DoesNotReturnName string = "DoesNotReturnAttribute"

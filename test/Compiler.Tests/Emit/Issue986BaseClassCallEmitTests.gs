@@ -194,7 +194,7 @@ class Circle() : Shape {
             Assert.True((target != nil), "expected to find $typeName::$methodName")
             let definition = reader.GetMethodDefinition(target!!)
             Assert.True(definition.RelativeVirtualAddress != 0, "$typeName::$methodName must carry a body")
-            let ilBytes[]?uint8 = peReader.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()
+            let ilBytes []?uint8 = peReader.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()
             Assert.NotNull(ilBytes)
             Assert.Contains(uint8(0x28), ilBytes!!)
             Assert.DoesNotContain(uint8(0x6F), ilBytes!!)

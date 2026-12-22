@@ -109,12 +109,12 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        if bare != nil && bare.TryGetStatedNullableUnderlying(out var underlying) &&
-            MetadataTypeSymbolQueries.IsValueType(underlying) && MetadataTypeSymbolQueries.TryGetOwnerImageSet(
-            underlying,
-            out var set
-        ) &&
-            set.WellKnown.Get(SpecialType.Nullable) is {} known && set.GetTypeSymbol(known) is {} nullableDef {
+        if bare != nil &&
+            bare.TryGetStatedNullableUnderlying(out var underlying) &&
+            MetadataTypeSymbolQueries.IsValueType(underlying) &&
+            MetadataTypeSymbolQueries.TryGetOwnerImageSet(underlying, out var set) &&
+            set.WellKnown.Get(SpecialType.Nullable) is {} known &&
+            set.GetTypeSymbol(known) is {} nullableDef {
             definition = nullableDef
             typeArguments = ImmutableArray.Create(underlying)
             imageSet = set
@@ -267,7 +267,8 @@ internal shared class StatementBinderHandleQueries {
         }
         if references != nil &&
             HasTrustedFrameworkPublicKeyToken(id.PublicKeyToken.AsSpan()) &&
-            references.TryResolveType(fullName, requireExternalVisibility: false, out var refType) && refType != nil {
+            references.TryResolveType(fullName, requireExternalVisibility: false, out var refType) &&
+            refType != nil {
             let refToken = refType.Assembly.GetName().GetPublicKeyToken()
             return refToken != nil &&
                 HasTrustedFrameworkPublicKeyToken(refToken.AsSpan()) &&
@@ -281,11 +282,8 @@ internal shared class StatementBinderHandleQueries {
         allowedBackportAssemblyName string?
     ) bool {
         let token = identity.PublicKeyToken.AsSpan()
-        if allowedBackportAssemblyName != nil && string.Equals(
-            identity.Name,
-            allowedBackportAssemblyName,
-            StringComparison.OrdinalIgnoreCase
-        ) &&
+        if allowedBackportAssemblyName != nil &&
+            string.Equals(identity.Name, allowedBackportAssemblyName, StringComparison.OrdinalIgnoreCase) &&
             MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51) {
             return true
         }
@@ -301,26 +299,23 @@ internal shared class StatementBinderHandleQueries {
                 MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e)
         ) ||
             (
-            (
-                string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    name,
-                    "System.Threading.Tasks",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            ) &&
-                MatchesPublicKeyToken(token, 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a)
-        ) ||
-            (
-            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) &&
-                MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
-        ) ||
-            (
-            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) &&
                 (
-                MatchesPublicKeyToken(token, 0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89) ||
-                    MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e)
+                    string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase)
+                ) &&
+                    MatchesPublicKeyToken(token, 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a)
+            ) ||
+            (
+                string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) &&
+                    MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
+            ) ||
+            (
+                string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) &&
+                    (
+                        MatchesPublicKeyToken(token, 0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89) ||
+                            MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e)
+                    )
             )
-        )
     }
 
     private func HasTrustedFrameworkPublicKeyToken(token ReadOnlySpan[uint8]) bool ->
@@ -411,9 +406,8 @@ internal shared class StatementBinderHandleQueries {
             TryGetArrayShape(rightBare, out var rightElem, out var rightVec, out var rightRank) {
             return leftVec == rightVec && leftRank == rightRank && AreSameImportedRuntimeType(leftElem, rightElem)
         }
-        if leftBare.TryGetStatedNullableUnderlying(out var leftInner) && rightBare.TryGetStatedNullableUnderlying(
-            out var rightInner
-        ) {
+        if leftBare.TryGetStatedNullableUnderlying(out var leftInner) &&
+            rightBare.TryGetStatedNullableUnderlying(out var rightInner) {
             return AreSameImportedRuntimeType(leftInner, rightInner)
         }
         let leftHasSet = MetadataTypeSymbolQueries.TryGetOwnerImageSet(leftBare, out var leftSet)
@@ -450,20 +444,24 @@ internal shared class StatementBinderHandleQueries {
         if rightHasSet && leftBare is ImportedTypeSymbol leftImp {
             return HandleBackedMatchesImportedTypeSymbol(rightBare, leftImp)
         }
-        if leftHasSet && !rightHasSet && MetadataAssignability.AreStructurallyEqual(
-            leftSet!!,
-            leftBare,
-            rightBare,
-            CreateImportContext(leftSet!!, leftBare)
-        ) {
+        if leftHasSet &&
+            !rightHasSet &&
+            MetadataAssignability.AreStructurallyEqual(
+                leftSet!!,
+                leftBare,
+                rightBare,
+                CreateImportContext(leftSet!!, leftBare)
+            ) {
             return true
         }
-        if rightHasSet && !leftHasSet && MetadataAssignability.AreStructurallyEqual(
-            rightSet!!,
-            leftBare,
-            rightBare,
-            CreateImportContext(rightSet!!, rightBare)
-        ) {
+        if rightHasSet &&
+            !leftHasSet &&
+            MetadataAssignability.AreStructurallyEqual(
+                rightSet!!,
+                leftBare,
+                rightBare,
+                CreateImportContext(rightSet!!, rightBare)
+            ) {
             return true
         }
         if leftHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(rightBare, out var rhsLegacy) {
@@ -586,10 +584,8 @@ internal shared class StatementBinderHandleQueries {
         }
         if bare is MetadataTypeSymbol md {
             if !md.GenericParameters.IsEmpty {
-                return clrType.IsGenericTypeDefinition && clrType.GetGenericArguments()
-                    .Length == md
-                    .GenericParameters
-                    .Length &&
+                return clrType.IsGenericTypeDefinition &&
+                    clrType.GetGenericArguments().Length == md.GenericParameters.Length &&
                     MetadataDefinitionMatchesReflection(md, clrType)
             }
             return !clrType.IsGenericType && MetadataDefinitionMatchesReflection(md, clrType)
@@ -614,12 +610,15 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         if bare is MetadataArrayTypeSymbol arr {
-            return clrType.IsArray && clrType.GetArrayRank() == 1 &&
+            return clrType.IsArray &&
+                clrType.GetArrayRank() == 1 &&
                 arr.IsVector == clrType.IsSZArray &&
-                clrType.GetElementType() is {} elemClr && MatchesReflectionType(arr.ElementType, elemClr, references)
+                clrType.GetElementType() is {} elemClr &&
+                MatchesReflectionType(arr.ElementType, elemClr, references)
         }
         let special = MetadataTypeSubstitution.TryGetBuiltInSpecialType(bare)
-        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+        if special != SpecialType.None &&
+            LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
             builtIn != nil {
             return ClrTypeUtilities.AreSame(clrType, builtIn)
         }
@@ -707,7 +706,8 @@ internal shared class StatementBinderHandleQueries {
                 return true
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(curBare, out var curClr) &&
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(handlerBare, out var handlerClr) && curClr == handlerClr {
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(handlerBare, out var handlerClr) &&
+                curClr == handlerClr {
                 return true
             }
             if AreSameImportedRuntimeType(curBare, handlerBare) {
@@ -740,11 +740,8 @@ internal shared class StatementBinderHandleQueries {
         if bare is ConstructedMetadataTypeSymbol {
             return false
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && string.Equals(
-            clr.FullName,
-            TaskFullName,
-            StringComparison.Ordinal
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            string.Equals(clr.FullName, TaskFullName, StringComparison.Ordinal)
     }
 
     /// Checks whether a declared `fixed` pointer's pointee matches the pinned buffer element type.
@@ -815,7 +812,8 @@ internal shared class StatementBinderHandleQueries {
             var current TypeSymbol? = bare
             while current != nil {
                 let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-                if curBare == nil || !visited.Add(curBare) ||
+                if curBare == nil ||
+                    !visited.Add(curBare) ||
                     !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                     break
                 }
@@ -887,11 +885,12 @@ internal shared class StatementBinderHandleQueries {
             } catch (AmbiguousMatchException) {
                 openMethod = nil
             }
-            if openMethod?.ReturnType.IsByRef == true && MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openMethod,
-                imported.OpenDefinition,
-                imported.TypeArguments
-            ) is ByRefTypeSymbol pinned {
+            if openMethod?.ReturnType.IsByRef == true &&
+                MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                    openMethod,
+                    imported.OpenDefinition,
+                    imported.TypeArguments
+                ) is ByRefTypeSymbol pinned {
                 elementType = pinned.PointeeType
                 clrMethod = found
                 return true
@@ -1120,22 +1119,22 @@ internal shared class StatementBinderHandleQueries {
             }
             if tp.InterfaceConstraint is {} userIfaceConstraint &&
                 UserInterfaceImplementsCoreDisposableInterface(
-                userIfaceConstraint,
-                isAsync,
-                references,
-                out authenticatedDef,
-                seen
-            ) {
+                    userIfaceConstraint,
+                    isAsync,
+                    references,
+                    out authenticatedDef,
+                    seen
+                ) {
                 return true
             }
             if tp.ClassConstraint is {} classConstraint &&
                 TypeImplementsCoreDisposableInterface(
-                classConstraint,
-                isAsync,
-                references,
-                out authenticatedDef,
-                seen
-            ) {
+                    classConstraint,
+                    isAsync,
+                    references,
+                    out authenticatedDef,
+                    seen
+                ) {
                 return true
             }
             if tp.TypeParameterBound is {} tpBound &&
@@ -1271,7 +1270,8 @@ internal shared class StatementBinderHandleQueries {
         }
         if candidate.IsAsyncOrSuspending && !candidate.IsAsyncVoid {
             if candidate.AsyncReturnsValueTask && candidate.Type == TypeSymbol.Void {
-                if references?.ImageSet is {} imageSet && imageSet.TryResolveName(ValueTaskFullName) is {} resolved &&
+                if references?.ImageSet is {} imageSet &&
+                    imageSet.TryResolveName(ValueTaskFullName) is {} resolved &&
                     imageSet.GetTypeSymbol(resolved) is {} mdValueTask &&
                     IsValueTaskDefinition(mdValueTask, references) {
                     return mdValueTask
@@ -1301,11 +1301,8 @@ internal shared class StatementBinderHandleQueries {
         if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out _) {
             return IsValueTaskDefinition(def, references)
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && string.Equals(
-            clr.FullName,
-            ValueTaskFullName,
-            StringComparison.Ordinal
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            string.Equals(clr.FullName, ValueTaskFullName, StringComparison.Ordinal)
     }
 
     /// Resolves a handle-backed synchronous or asynchronous disposable shape with core-library /
@@ -1404,16 +1401,16 @@ internal shared class StatementBinderHandleQueries {
         if matchedCoreIface != nil &&
             TryGetMetadataDefinitionAndArgs(matchedCoreIface, out var coreIfaceDef, out _, out _) &&
             TryFindDeclaredMetadataDisposeMethodOnType(
-            imageSet,
-            matchedCoreIface,
-            coreIfaceDef,
-            methodName,
-            isAsync,
-            references,
-            context,
-            out _,
-            out var coreMethod
-        ) &&
+                imageSet,
+                matchedCoreIface,
+                coreIfaceDef,
+                methodName,
+                isAsync,
+                references,
+                context,
+                out _,
+                out var coreMethod
+            ) &&
             coreMethod != nil {
             shape = MetadataDisposableShape(nonNullResource, coreMethod, isAsync, isPatternBased: false)
             return true
@@ -1480,7 +1477,8 @@ internal shared class StatementBinderHandleQueries {
         var current TypeSymbol? = nonNullResource
         while current != nil {
             let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-            if curBare == nil || !visitedHierarchy.Add(curBare) ||
+            if curBare == nil ||
+                !visitedHierarchy.Add(curBare) ||
                 !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                 break
             }
@@ -1576,13 +1574,13 @@ internal shared class StatementBinderHandleQueries {
             }
             if unwrappedType is StructSymbol sourceStruct &&
                 TryFindSourcePatternDisposeMethod(
-                sourceStruct,
-                isAsync: false,
-                references,
-                out var sourceDispose,
-                out _,
-                out _
-            ) &&
+                    sourceStruct,
+                    isAsync: false,
+                    references,
+                    out var sourceDispose,
+                    out _,
+                    out _
+                ) &&
                 sourceDispose != nil {
                 call = BoundUserInstanceCallExpression(
                     nil,
@@ -1815,8 +1813,9 @@ internal shared class StatementBinderHandleQueries {
             declaringType is ConstructedMetadataTypeSymbol &&
             !AreSameImportedRuntimeType(resourceType, declaringType) &&
             (
-            TypeSymbol.ContainsSameCompilationUserType(declaringType) || TypeSymbol.ContainsTypeParameter(declaringType)
-        ) {
+                TypeSymbol.ContainsSameCompilationUserType(declaringType) ||
+                    TypeSymbol.ContainsTypeParameter(declaringType)
+            ) {
             return BoundConversionExpression(nil, declaringType, receiver)
         }
         return receiver
@@ -1830,10 +1829,8 @@ internal shared class StatementBinderHandleQueries {
         returnType TypeSymbol,
         symbolicInterfaceType TypeSymbol? = nil
     ) BoundExpression {
-        let ifaceSymbol = symbolicInterfaceType ?? TypeSymbol.FromClrTypeWithoutNullability(
-            interfaceClrType,
-            NullabilityFreeReason.EmitShape
-        )
+        let ifaceSymbol = symbolicInterfaceType ??
+            TypeSymbol.FromClrTypeWithoutNullability(interfaceClrType, NullabilityFreeReason.EmitShape)
         if resourceType is TypeParameterSymbol tp {
             return BoundImportedInstanceCallExpression(
                 nil,
@@ -1875,10 +1872,9 @@ internal shared class StatementBinderHandleQueries {
         fallback Type,
         references ReferenceResolver?
     ) Type {
-        if authenticatedDef != nil && references != nil && references.TryResolveMetadataType(
-            authenticatedDef,
-            out var exactClr
-        ) &&
+        if authenticatedDef != nil &&
+            references != nil &&
+            references.TryResolveMetadataType(authenticatedDef, out var exactClr) &&
             exactClr != nil {
             return exactClr
         }
@@ -1896,33 +1892,32 @@ internal shared class StatementBinderHandleQueries {
                     } else {
                         IsCoreLibraryDefinition(candidate, fullName)
                     }
-                    if isAuthenticated && references.TryResolveMetadataType(candidate, out var bridged) &&
+                    if isAuthenticated &&
+                        references.TryResolveMetadataType(candidate, out var bridged) &&
                         bridged != nil {
                         return bridged
                     }
                 }
             }
         }
-        if references != nil && references.TryResolveType(
-            fullName,
-            requireExternalVisibility: false,
-            out var resolved
-        ) &&
+        if references != nil &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out var resolved) &&
             resolved != nil {
             let asmName = resolved.Assembly.GetName()
             let token = asmName.GetPublicKeyToken()
             if token != nil &&
                 (
-                IsAuthenticatedFrameworkAssembly(asmName.Name, token.AsSpan()) ||
-                    (
-                    allowedBackportAssemblyName != nil && string.Equals(
-                        asmName.Name,
-                        allowedBackportAssemblyName,
-                        StringComparison.OrdinalIgnoreCase
-                    ) &&
-                        MatchesPublicKeyToken(token.AsSpan(), 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
-                )
-            ) {
+                    IsAuthenticatedFrameworkAssembly(asmName.Name, token.AsSpan()) ||
+                        (
+                            allowedBackportAssemblyName != nil &&
+                                string.Equals(
+                                    asmName.Name,
+                                    allowedBackportAssemblyName,
+                                    StringComparison.OrdinalIgnoreCase
+                                ) &&
+                                MatchesPublicKeyToken(token.AsSpan(), 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
+                        )
+                ) {
                 return resolved
             }
         }
@@ -2051,7 +2046,8 @@ internal shared class StatementBinderHandleQueries {
             var current TypeSymbol? = bare
             while current != nil {
                 let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-                if curBare == nil || !visited.Add(curBare) ||
+                if curBare == nil ||
+                    !visited.Add(curBare) ||
                     !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                     break
                 }
@@ -2196,12 +2192,9 @@ internal shared class StatementBinderHandleQueries {
     private func IsSpoofedFrameworkEnumerableInterface(definition MetadataTypeSymbol) bool ->
     !definition.Module.IsCoreLibrary &&
         (
-        string.Equals(definition.FullName, GenericIEnumerableFullName, StringComparison.Ordinal) || string.Equals(
-            definition.FullName,
-            IEnumerableFullName,
-            StringComparison.Ordinal
+            string.Equals(definition.FullName, GenericIEnumerableFullName, StringComparison.Ordinal) ||
+                string.Equals(definition.FullName, IEnumerableFullName, StringComparison.Ordinal)
         )
-    )
 
     private func TryGetCoreDictionaryTypes(
         imageSet ReferenceImageSet,
@@ -2214,10 +2207,10 @@ internal shared class StatementBinderHandleQueries {
     ) bool {
         if args.Length == 2 &&
             (
-            IsCoreLibraryDefinition(def, GenericDictionaryFullName) ||
-                IsCoreLibraryDefinition(def, GenericIDictionaryFullName) ||
-                IsCoreLibraryDefinition(def, GenericIReadOnlyDictionaryFullName)
-        ) {
+                IsCoreLibraryDefinition(def, GenericDictionaryFullName) ||
+                    IsCoreLibraryDefinition(def, GenericIDictionaryFullName) ||
+                    IsCoreLibraryDefinition(def, GenericIReadOnlyDictionaryFullName)
+            ) {
             keyType = args[0]
             valueType = args[1]
             return true
@@ -2474,10 +2467,8 @@ internal shared class StatementBinderHandleQueries {
                 elemMd.Module.Set.IsWellKnown(elemMd.Module, elemMd.Handle, SpecialType.Byte)
         }
         return ClrSpanTypes.TryResolveUtf8Type(references, out var utf8Type) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var initClr) && ClrTypeUtilities.AreSame(
-            initClr,
-            utf8Type
-        )
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var initClr) &&
+            ClrTypeUtilities.AreSame(initClr, utf8Type)
     }
 
     /// Resolves the reflection (cref:Type) for an imported `Deconstruct` receiver, supporting
@@ -2499,11 +2490,11 @@ internal shared class StatementBinderHandleQueries {
             TryProjectNestedAliasesToMetadataShape(ownerSet, type, out var projectedForBridge) &&
             projectedForBridge != nil &&
             MetadataTypeSymbolQueries.TryGetReflectionType(
-            projectedForBridge,
-            references,
-            out var projectedClr,
-            allowSymbolicErasure: true
-        ) {
+                projectedForBridge,
+                references,
+                out var projectedClr,
+                allowSymbolicErasure: true
+            ) {
             clrType = projectedClr
             return true
         }
@@ -2627,7 +2618,8 @@ internal shared class StatementBinderHandleQueries {
             upperBounds[i] = List[TypeSymbol]()
         }
         let receiverParam = openParams[0]
-        let topVariance = if receiverParam.ParameterType.IsByRef && !receiverParam.IsIn {
+        let topVariance = if receiverParam.ParameterType.IsByRef &&
+            !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(receiverParam)) {
             GenericParameterAttributes.None
         } else {
             GenericParameterAttributes.Covariant
@@ -2941,28 +2933,23 @@ internal shared class StatementBinderHandleQueries {
         }
         if hasOwnerSet && imageSet != nil {
             let context = CreateImportContext(imageSet, recBare)
-            if HaveSameGenericDefinitionForContractCheck(recBare, tgtBare) && MetadataAssignability.IsAssignableTo(
-                imageSet,
-                recBare,
-                tgtBare,
-                context,
-                allowNullableLift: false
-            ) {
+            if HaveSameGenericDefinitionForContractCheck(recBare, tgtBare) &&
+                MetadataAssignability.IsAssignableTo(imageSet, recBare, tgtBare, context, allowNullableLift: false) {
                 return HaveCompatibleConstructedContracts(receiverType, targetType, fallbackImageSet: imageSet)
             }
             if MetadataTypeSymbolQueries.IsImportedInterface(tgtBare) {
                 for iface in GetAnnotatedAllInterfaces(imageSet, recBare, context) {
                     if AreSameImportedRuntimeType(iface, tgtBare) ||
                         (
-                        HaveSameGenericDefinitionForContractCheck(iface, tgtBare) &&
-                            MetadataAssignability.IsAssignableTo(
-                            imageSet,
-                            iface,
-                            tgtBare,
-                            context,
-                            allowNullableLift: false
-                        )
-                    ) {
+                            HaveSameGenericDefinitionForContractCheck(iface, tgtBare) &&
+                                MetadataAssignability.IsAssignableTo(
+                                    imageSet,
+                                    iface,
+                                    tgtBare,
+                                    context,
+                                    allowNullableLift: false
+                                )
+                        ) {
                         needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare)
                         if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
                             return false
@@ -3456,7 +3443,9 @@ internal shared class StatementBinderHandleQueries {
     private func IsDelegateConformancePair(left TypeSymbol, right TypeSymbol) bool {
         let lBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
         let rBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
-        return lBare != nil && rBare != nil && ConversionMetadataHelpers.IsDelegateType(lBare) &&
+        return lBare != nil &&
+            rBare != nil &&
+            ConversionMetadataHelpers.IsDelegateType(lBare) &&
             ConversionMetadataHelpers.IsDelegateType(rBare)
     }
 
@@ -3589,11 +3578,8 @@ internal shared class StatementBinderHandleQueries {
         if tNorm is ConstructedMetadataTypeSymbol targetCon {
             let imageSet = targetCon.Definition.Module.Set
             let context = CreateImportContext(imageSet, fNorm)
-            if requireReferenceTypeForVariance && !MetadataAssignability.IsReferenceTypeForVariance(
-                imageSet,
-                fNorm,
-                context
-            ) {
+            if requireReferenceTypeForVariance &&
+                !MetadataAssignability.IsReferenceTypeForVariance(imageSet, fNorm, context) {
                 return false
             }
             let candidates = if targetCon.Definition.IsInterface {
@@ -3602,10 +3588,8 @@ internal shared class StatementBinderHandleQueries {
                 GetAnnotatedBaseTypes(imageSet, fNorm, context)
             }
             for cand in candidates {
-                if cand is ConstructedMetadataTypeSymbol candCon && MetadataTypeSymbolQueries.AreSameDefinition(
-                    candCon.Definition,
-                    targetCon.Definition
-                ) &&
+                if cand is ConstructedMetadataTypeSymbol candCon &&
+                    MetadataTypeSymbolQueries.AreSameDefinition(candCon.Definition, targetCon.Definition) &&
                     MetadataAssignability.IsAssignableTo(imageSet, cand, tNorm, context, allowNullableLift: false) &&
                     HaveCompatibleConstructedContracts(cand, toNorm, requireStrictNullabilityEquality, imageSet) {
                     return true
@@ -3648,7 +3632,7 @@ internal shared class StatementBinderHandleQueries {
     /// interfaces, or constraint bounds are handle-backed.
     internal func SatisfiesExtensionDeconstructGenericConstraints(
         openMethod MethodInfo,
-        clrTypeArgs[]Type,
+        clrTypeArgs []Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
         references ReferenceResolver?
     ) bool {
@@ -3668,7 +3652,7 @@ internal shared class StatementBinderHandleQueries {
         if !anyHandleBacked || imageSet == nil {
             return ClrOverloadResolution.SatisfiesGenericConstraints(openMethod, clrTypeArgs, symbolicTypeArgs)
         }
-        var typeParams[]Type
+        var typeParams []Type
         try {
             typeParams = openMethod.GetGenericArguments()
         } catch (Exception) {
@@ -3729,10 +3713,11 @@ internal shared class StatementBinderHandleQueries {
         }
         if bare is StructSymbol s {
             for level in s.GetHierarchy() {
-                if level.ImportedBaseType is {} impBase && MetadataTypeSymbolQueries.TryGetOwnerImageSet(
-                    MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(impBase) ?? impBase,
-                    out var baseSet
-                ) {
+                if level.ImportedBaseType is {} impBase &&
+                    MetadataTypeSymbolQueries.TryGetOwnerImageSet(
+                        MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(impBase) ?? impBase,
+                        out var baseSet
+                    ) {
                     return baseSet
                 }
                 for clrIface in level.ImplementedClrInterfaces {
@@ -3791,11 +3776,11 @@ internal shared class StatementBinderHandleQueries {
         imageSet ReferenceImageSet,
         openMethod MethodInfo,
         param Type,
-        typeParams[]Type,
+        typeParams []Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
         argSymbol TypeSymbol
     ) bool {
-        var typeConstraints[]Type
+        var typeConstraints []Type
         try {
             typeConstraints = param.GetGenericParameterConstraints()
         } catch (Exception) {
@@ -3836,7 +3821,7 @@ internal shared class StatementBinderHandleQueries {
         imageSet ReferenceImageSet,
         openMethod MethodInfo,
         param Type,
-        typeParams[]Type,
+        typeParams []Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
         argSymbol TypeSymbol,
         skipDependentTypeConstraints bool = false
@@ -3863,9 +3848,8 @@ internal shared class StatementBinderHandleQueries {
             MetadataFunctionPointerTypeSymbol {
             return false
         }
-        if MetadataAssignability.IsByRefLike(imageSet, effectiveArg) && !ClrTypeUtilities.AllowsByRefLikeArgument(
-            attrs
-        ) {
+        if MetadataAssignability.IsByRefLike(imageSet, effectiveArg) &&
+            !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
             return false
         }
         let context = CreateImportContext(imageSet, argBare)
@@ -3898,7 +3882,7 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
         }
-        var typeConstraints[]Type
+        var typeConstraints []Type
         try {
             typeConstraints = param.GetGenericParameterConstraints()
         } catch (Exception) {
@@ -3916,12 +3900,12 @@ internal shared class StatementBinderHandleQueries {
                 if rawConstraint.ContainsGenericParameters {
                     if rawConstraint.IsGenericType &&
                         !TryGetMatchingGenericArgumentsForClrOpenDef(
-                        argBare,
-                        effectiveArg,
-                        rawConstraint.GetGenericTypeDefinition(),
-                        imageSet,
-                        out _
-                    ) {
+                            argBare,
+                            effectiveArg,
+                            rawConstraint.GetGenericTypeDefinition(),
+                            imageSet,
+                            out _
+                        ) {
                         return false
                     }
                     continue
@@ -3953,7 +3937,7 @@ internal shared class StatementBinderHandleQueries {
         param Type,
         constraintIndex int32,
         rawConstraint Type,
-        typeParams[]Type,
+        typeParams []Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
         argSymbol TypeSymbol,
         argBare TypeSymbol,
@@ -4132,13 +4116,13 @@ internal shared class StatementBinderHandleQueries {
         return true
     }
 
-    private func IndexOfGenericParameter(typeParams[]Type, target Type) int32 {
+    private func IndexOfGenericParameter(typeParams []Type, target Type) int32 {
         for var p = 0; p < typeParams.Length; p++ {
             if object.ReferenceEquals(typeParams[p], target) ||
                 (
-                typeParams[p].GenericParameterPosition == target.GenericParameterPosition &&
-                    (typeParams[p].DeclaringMethod != nil) == (target.DeclaringMethod != nil)
-            ) {
+                    typeParams[p].GenericParameterPosition == target.GenericParameterPosition &&
+                        (typeParams[p].DeclaringMethod != nil) == (target.DeclaringMethod != nil)
+                ) {
                 return p
             }
         }
@@ -4169,10 +4153,10 @@ internal shared class StatementBinderHandleQueries {
                         method.Signature.Parameters.IsEmpty &&
                         (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                         CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
-                        valDef.Module,
-                        method.Handle,
-                        out _
-                    ) {
+                            valDef.Module,
+                            method.Handle,
+                            out _
+                        ) {
                         return false
                     }
                 }
@@ -4186,11 +4170,12 @@ internal shared class StatementBinderHandleQueries {
             return !srcClass.IsAbstract &&
                 !srcClass.HasPrimaryConstructor &&
                 (
-                srcClass.EffectiveExplicitConstructors.IsDefaultOrEmpty || srcClass.EffectiveExplicitConstructors.Any(
-                    (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
-                        ctor.Function.Accessibility == Accessibility.Public
+                    srcClass.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
+                        srcClass.EffectiveExplicitConstructors.Any(
+                            (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
+                                ctor.Function.Accessibility == Accessibility.Public
+                        )
                 )
-            )
         }
         if argBare is InterfaceSymbol {
             return false
@@ -4234,11 +4219,11 @@ internal shared class StatementBinderHandleQueries {
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(projected, out var projClr) &&
             projClr.ContainsGenericParameters &&
             TryProjectExtensionParameterViaMetadataNullability(
-            openParameter,
-            openMethod,
-            symbolicMethodTypeArgs,
-            out var handleProjected
-        ) &&
+                openParameter,
+                openMethod,
+                symbolicMethodTypeArgs,
+                out var handleProjected
+            ) &&
             handleProjected != nil {
             return handleProjected
         }
@@ -4325,7 +4310,7 @@ internal shared class StatementBinderHandleQueries {
     private func TryProjectClrConstraintToMetadataSymbol(
         imageSet ReferenceImageSet,
         clrType Type,
-        typeParams[]Type,
+        typeParams []Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
         context CompilationImportContext,
         @NotNullWhen(true) out projected TypeSymbol?,
@@ -4336,9 +4321,9 @@ internal shared class StatementBinderHandleQueries {
             for var p = 0; p < typeParams.Length; p++ {
                 if object.ReferenceEquals(typeParams[p], clrType) ||
                     (
-                    typeParams[p].GenericParameterPosition == clrType.GenericParameterPosition &&
-                        (typeParams[p].DeclaringMethod != nil) == (clrType.DeclaringMethod != nil)
-                ) {
+                        typeParams[p].GenericParameterPosition == clrType.GenericParameterPosition &&
+                            (typeParams[p].DeclaringMethod != nil) == (clrType.DeclaringMethod != nil)
+                    ) {
                     if symbolicTypeArgs[p] is {} sym {
                         projected = if preserveNullability {
                             UnwrapModifiersAndAnnotation(sym) ?? sym
@@ -4356,14 +4341,14 @@ internal shared class StatementBinderHandleQueries {
             let elemClr = clrType.GetElementType()
             if elemClr == nil ||
                 !TryProjectClrConstraintToMetadataSymbol(
-                imageSet,
-                elemClr,
-                typeParams,
-                symbolicTypeArgs,
-                context,
-                out var elemSym,
-                preserveNullability
-            ) ||
+                    imageSet,
+                    elemClr,
+                    typeParams,
+                    symbolicTypeArgs,
+                    context,
+                    out var elemSym,
+                    preserveNullability
+                ) ||
                 elemSym == nil {
                 return false
             }
@@ -4437,13 +4422,12 @@ internal shared class StatementBinderHandleQueries {
                 definition = coreDef
                 return true
             }
-            if imageSet.TryResolveName(fullName) is {} anyResolved && imageSet.GetTypeSymbol(
-                anyResolved
-            ) is {} anyDef &&
+            if imageSet.TryResolveName(fullName) is {} anyResolved &&
+                imageSet.GetTypeSymbol(anyResolved) is {} anyDef &&
                 (
-                anyDef.Module.IsCoreLibrary ||
-                    HasTrustedFrameworkPublicKeyToken(anyDef.Module.Identity.PublicKeyToken.AsSpan())
-            ) {
+                    anyDef.Module.IsCoreLibrary ||
+                        HasTrustedFrameworkPublicKeyToken(anyDef.Module.Identity.PublicKeyToken.AsSpan())
+                ) {
                 definition = anyDef
                 return true
             }
@@ -4498,9 +4482,9 @@ internal shared class StatementBinderHandleQueries {
     private func TryUnifyClrTypeWithHandleBackedSymbol(
         openClrType Type,
         actualType TypeSymbol,
-        exactBounds[]List[TypeSymbol],
-        lowerBounds[]List[TypeSymbol],
-        upperBounds[]List[TypeSymbol],
+        exactBounds []List[TypeSymbol],
+        lowerBounds []List[TypeSymbol],
+        upperBounds []List[TypeSymbol],
         variance GenericParameterAttributes,
         receiverImageSet ReferenceImageSet?,
         deferredChecks List[(Type, TypeSymbol, GenericParameterAttributes)]
@@ -4536,11 +4520,8 @@ internal shared class StatementBinderHandleQueries {
         }
         // Handle `Nullable<T>` pattern explicitly before structural unwrapping so `int?` matches `Nullable<!!0>`
         // with `!!0 = int` while bare `int` fails to match `Nullable<!!0>`.
-        if pattern.IsGenericType && string.Equals(
-            pattern.GetGenericTypeDefinition().FullName,
-            "System.Nullable`1",
-            StringComparison.Ordinal
-        ) {
+        if pattern.IsGenericType &&
+            string.Equals(pattern.GetGenericTypeDefinition().FullName, "System.Nullable`1", StringComparison.Ordinal) {
             if TryGetSymbolicValueNullableUnderlying(preservedActual, out var valueUnderlying) &&
                 valueUnderlying != nil {
                 return TryUnifyClrTypeWithHandleBackedSymbol(
@@ -4563,7 +4544,8 @@ internal shared class StatementBinderHandleQueries {
         if pattern.IsArray && pattern.GetElementType() is {} patternElem {
             if TryGetArrayShape(boundActual, out var actualElem, out var actualVec, out var actualRank) &&
                 actualElem != nil &&
-                actualRank == pattern.GetArrayRank() && actualVec == pattern.IsSZArray {
+                actualRank == pattern.GetArrayRank() &&
+                actualVec == pattern.IsSZArray {
                 let isValueElem = patternElem.IsValueType ||
                     (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, actualElem)) ||
                     (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(actualElem))
@@ -4757,7 +4739,7 @@ internal shared class StatementBinderHandleQueries {
     /// `IGrouping<Action<object>, List<string>>` (`T = string`) and `IGrouping<string, object>` (`T = object`).
     private func TryResolveInferredMethodTypeArgument(
         openMethod MethodInfo,
-        typeParams[]Type,
+        typeParams []Type,
         genericParam Type,
         exactBounds List[TypeSymbol],
         lowerBounds List[TypeSymbol],
@@ -4919,7 +4901,7 @@ internal shared class StatementBinderHandleQueries {
         openPattern Type,
         actual TypeSymbol,
         variance GenericParameterAttributes,
-        bound[]TypeSymbol?
+        bound []TypeSymbol?
     ) bool {
         if !TrySubstituteOpenPatternWithSymbolicArgs(set, openPattern, bound, out var substituted) ||
             substituted == nil {
@@ -4941,21 +4923,21 @@ internal shared class StatementBinderHandleQueries {
             return MetadataAssignability.IsReferenceTypeForVariance(set, subBare, ctx) &&
                 MetadataAssignability.IsAssignableTo(set, subBare, actualBare, ctx, allowNullableLift: false) &&
                 IsCovariantNullabilityCompatible(
-                substituted,
-                actual,
-                requireReferenceTypeForVariance: true,
-                fallbackImageSet: set
-            )
+                    substituted,
+                    actual,
+                    requireReferenceTypeForVariance: true,
+                    fallbackImageSet: set
+                )
         }
         if variance == GenericParameterAttributes.Covariant {
             return MetadataAssignability.IsReferenceTypeForVariance(set, actualBare, ctx) &&
                 MetadataAssignability.IsAssignableTo(set, actualBare, subBare, ctx, allowNullableLift: false) &&
                 IsCovariantNullabilityCompatible(
-                actual,
-                substituted,
-                requireReferenceTypeForVariance: true,
-                fallbackImageSet: set
-            )
+                    actual,
+                    substituted,
+                    requireReferenceTypeForVariance: true,
+                    fallbackImageSet: set
+                )
         }
         return false
     }
@@ -4963,7 +4945,7 @@ internal shared class StatementBinderHandleQueries {
     private func TrySubstituteOpenPatternWithSymbolicArgs(
         set ReferenceImageSet,
         clrType Type,
-        bound[]TypeSymbol?,
+        bound []TypeSymbol?,
         @NotNullWhen(true) out symbol TypeSymbol?
     ) bool {
         symbol = nil
@@ -5016,7 +4998,7 @@ internal shared class StatementBinderHandleQueries {
 
     private func SymbolicCandidateMaySatisfyParameterConstraints(
         openMethod MethodInfo,
-        typeParams[]Type,
+        typeParams []Type,
         parameterType Type,
         candidate TypeSymbol,
         receiverImageSet ReferenceImageSet?
@@ -5286,12 +5268,12 @@ internal shared class StatementBinderHandleQueries {
             candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projFn) ?? projFn
         } else if receiverImageSet != nil &&
             (
-            candidate is TupleTypeSymbol or
-                SequenceTypeSymbol or
-                AsyncSequenceTypeSymbol or
-                MapTypeSymbol or
-                ChannelTypeSymbol
-        ) {
+                candidate is TupleTypeSymbol or
+                    SequenceTypeSymbol or
+                    AsyncSequenceTypeSymbol or
+                    MapTypeSymbol or
+                    ChannelTypeSymbol
+            ) {
             let projCtx = CreateImportContext(receiverImageSet, candidate)
             if MetadataTypeSubstitution.TryProjectToMetadataShape(
                 receiverImageSet,
@@ -5385,10 +5367,9 @@ internal shared class StatementBinderHandleQueries {
             actualArgs = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
             return true
         }
-        if candidate is ImportedTypeSymbol imp && imp.OpenDefinition != nil && ClrTypeUtilities.AreSame(
-            imp.OpenDefinition,
-            openDef
-        ) &&
+        if candidate is ImportedTypeSymbol imp &&
+            imp.OpenDefinition != nil &&
+            ClrTypeUtilities.AreSame(imp.OpenDefinition, openDef) &&
             !imp.TypeArguments.IsDefaultOrEmpty {
             actualArgs = imp.TypeArguments
             return true
@@ -5473,16 +5454,15 @@ internal shared class StatementBinderHandleQueries {
                 }
                 if openMethodDecl == nil ||
                     (
-                    MetadataDefinitionMatchesReflection(curDef, openMethodDecl) &&
-                        (
-                        methodDecl == nil ||
-                            methodDecl.IsGenericTypeDefinition ||
-                            TypeSymbol.ContainsSameCompilationUserType(curBare) || TypeSymbol.ContainsTypeParameter(
-                            curBare
-                        ) ||
-                            MetadataTypeMatchesReflection(curBare, methodDecl)
-                    )
-                ) {
+                        MetadataDefinitionMatchesReflection(curDef, openMethodDecl) &&
+                            (
+                                methodDecl == nil ||
+                                    methodDecl.IsGenericTypeDefinition ||
+                                    TypeSymbol.ContainsSameCompilationUserType(curBare) ||
+                                    TypeSymbol.ContainsTypeParameter(curBare) ||
+                                    MetadataTypeMatchesReflection(curBare, methodDecl)
+                            )
+                    ) {
                     let curMvid = TryReadModuleMvid(curDef.Module)
                     let requireExactToken = selectedToken != 0 &&
                         selectedMvid != Guid.Empty &&
@@ -5508,9 +5488,8 @@ internal shared class StatementBinderHandleQueries {
                         }
                         var allOutByRef = true
                         for p in candidate.Signature.Parameters {
-                            if (p.Attributes & ParameterAttributes.Out) == 0 || MetadataModifiers.Strip(
-                                p.Type
-                            ) is not ByRefTypeSymbol {
+                            if (p.Attributes & ParameterAttributes.Out) == 0 ||
+                                MetadataModifiers.Strip(p.Type) is not ByRefTypeSymbol {
                                 allOutByRef = false
                                 break
                             }
@@ -5548,12 +5527,12 @@ internal shared class StatementBinderHandleQueries {
         if receiverOffset == 1 &&
             outIndex < outArity &&
             TryInferHandleBackedExtensionDeconstructTypeArguments(
-            receiverType,
-            method,
-            outArity,
-            out var openMethod,
-            out var methodTypeArgs
-        ) {
+                receiverType,
+                method,
+                outArity,
+                out var openMethod,
+                out var methodTypeArgs
+            ) {
             let openParams = openMethod.GetParameters()
             elementType = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                 openParams[outIndex + 1],
@@ -5630,10 +5609,9 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
-            if clr.IsPrimitive || ClrTypeInspector.IsSameAs(clr, typeof(string)) || ClrTypeInspector.IsSameAs(
-                clr,
-                typeof(object)
-            ) {
+            if clr.IsPrimitive ||
+                ClrTypeInspector.IsSameAs(clr, typeof(string)) ||
+                ClrTypeInspector.IsSameAs(clr, typeof(object)) {
                 return true
             }
             return type is ImportedTypeSymbol &&
@@ -5750,10 +5728,8 @@ internal shared class StatementBinderHandleQueries {
         if bare is MetadataTypeSymbol md {
             return IsCoreLibraryDefinition(md, IndexFullName)
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && ClrTypeUtilities.AreSame(
-            clr,
-            typeof(Index)
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            ClrTypeUtilities.AreSame(clr, typeof(Index))
     }
 
     // -------------------------------------------------------------------------
@@ -5818,11 +5794,8 @@ internal shared class StatementBinderHandleQueries {
         if bare is MetadataTypeSymbol md {
             return IsCoreLibraryDefinition(md, ArrayFullName)
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && string.Equals(
-            clr.FullName,
-            ArrayFullName,
-            StringComparison.Ordinal
-        )
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            string.Equals(clr.FullName, ArrayFullName, StringComparison.Ordinal)
     }
 
     /// Extracts the open generic definition full name (when generic) or simple CLR full name.
@@ -5889,7 +5862,8 @@ internal shared class StatementBinderHandleQueries {
         if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
             return def.IsInterface || (!def.Kinds.IsSealed && !def.Kinds.IsValueType)
         }
-        return type is ImportedTypeSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+        return type is ImportedTypeSymbol &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
             (clr.IsInterface || (!clr.IsSealed && !clr.IsValueType))
     }
 
@@ -6059,9 +6033,11 @@ internal shared class StatementBinderHandleQueries {
             let reader = module.Reader
             for handle in reader.TypeDefinitions {
                 let def = module.GetTypeSymbol(handle)
-                if def != nil && !string.IsNullOrEmpty(def.FullName) &&
+                if def != nil &&
+                    !string.IsNullOrEmpty(def.FullName) &&
                     def.FullName != "<Module>" &&
-                    references.TryResolveMetadataType(def, out var resolved) && resolved != nil {
+                    references.TryResolveMetadataType(def, out var resolved) &&
+                    resolved != nil {
                     return references.IsTrustedEffectAssemblyForResolver(resolved.Assembly)
                 }
             }
@@ -6203,7 +6179,8 @@ internal shared class StatementBinderHandleQueries {
             }
             while current != nil {
                 let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-                if curBare == nil || !visited.Add(curBare) ||
+                if curBare == nil ||
+                    !visited.Add(curBare) ||
                     !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                     break
                 }
@@ -6240,7 +6217,8 @@ internal shared class StatementBinderHandleQueries {
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         while current != nil {
             let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-            if curBare == nil || !visited.Add(curBare) ||
+            if curBare == nil ||
+                !visited.Add(curBare) ||
                 !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                 break
             }
@@ -6284,8 +6262,9 @@ internal shared class StatementBinderHandleQueries {
             if !curDef.GetMethods(member).IsEmpty {
                 shape |= 1
             }
-            if !curDef.GetFields(member).IsEmpty || !curDef.GetProperties(member).IsEmpty || !curDef.GetEvents(member)
-                .IsEmpty {
+            if !curDef.GetFields(member).IsEmpty ||
+                !curDef.GetProperties(member).IsEmpty ||
+                !curDef.GetEvents(member).IsEmpty {
                 shape |= 2
             }
             if MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, cur!!, context) is {} nextBase {
@@ -6640,7 +6619,8 @@ internal shared class StatementBinderHandleQueries {
         var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(owner)
         while current != nil {
             let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-            if curBare == nil || !visited.Add(curBare) ||
+            if curBare == nil ||
+                !visited.Add(curBare) ||
                 !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                 break
             }

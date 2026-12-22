@@ -114,12 +114,12 @@ internal shared class HoverDocumentationRenderer {
                 builder
                     .Append('`')
                     .Append(
-                    if refText.Length > 0 {
-                        refText
-                    } else {
-                        SimpleCrefName(symbolRef.DocId)
-                    }
-                )
+                        if refText.Length > 0 {
+                            refText
+                        } else {
+                            SimpleCrefName(symbolRef.DocId)
+                        }
+                    )
                     .Append('`')
             }
             case link is DocInline.Link {
@@ -127,12 +127,12 @@ internal shared class HoverDocumentationRenderer {
                 builder
                     .Append('[')
                     .Append(
-                    if linkText.Length > 0 {
-                        linkText
-                    } else {
-                        link.Href
-                    }
-                )
+                        if linkText.Length > 0 {
+                            linkText
+                        } else {
+                            link.Href
+                        }
+                    )
                     .Append("](")
                     .Append(link.Href)
                     .Append(')')

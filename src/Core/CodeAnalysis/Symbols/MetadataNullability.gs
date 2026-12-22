@@ -381,11 +381,8 @@ internal shared class MetadataNullability {
                 arrayState
             )
         } else if core is ConstructedMetadataTypeSymbol constructed {
-            if constructed.TypeArguments.Length == 1 && set.IsWellKnown(
-                constructed.Definition.Module,
-                constructed.Definition.Handle,
-                SpecialType.Nullable
-            ) {
+            if constructed.TypeArguments.Length == 1 &&
+                set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
                 let appliedUnderlying = ApplyPositionSubstitutedCore(
                     set,
                     constructed.TypeArguments[0],
@@ -586,8 +583,9 @@ internal shared class MetadataNullability {
             return true
         }
         // Only the core library's `Nullable<T>` is a stated nullable; a namesake is an ordinary generic type.
-        if type.IsGenericType && !type.IsGenericTypeDefinition && type.GetGenericTypeDefinition()
-            .FullName == "System.Nullable`1" &&
+        if type.IsGenericType &&
+            !type.IsGenericTypeDefinition &&
+            type.GetGenericTypeDefinition().FullName == "System.Nullable`1" &&
             MetadataTypeKeys.IsCoreLibrary(type.GetGenericTypeDefinition().Assembly) {
             return IsSinglePosition(type.GetGenericArguments()[0])
         }
@@ -654,7 +652,7 @@ internal shared class MetadataNullability {
 
     /// Decodes a whole attribute blob: the two-byte prolog (1, 0), then the fixed arguments. A blob shorter than its
     /// prolog, or with another prolog, is not a declaration and gives the default array.
-    internal func DecodeBlob(blob[]uint8, isArray bool) ImmutableArray[uint8] {
+    internal func DecodeBlob(blob []uint8, isArray bool) ImmutableArray[uint8] {
         if blob.Length < 2 || blob[0] != 1 || blob[1] != 0 {
             return default(ImmutableArray[uint8])
         }
@@ -664,7 +662,7 @@ internal shared class MetadataNullability {
     /// Decodes the fixed arguments that follow the prolog of a `[Nullable]` or `[NullableContext]` blob: one byte, or a
     /// length-prefixed byte array. Bytes after the fixed arguments (named arguments) are ignored. A payload that is too
     /// short, or a null or oversized array, is not a declaration and gives the default array.
-    internal func DecodePayload(payload[]uint8, isArray bool) ImmutableArray[uint8] {
+    internal func DecodePayload(payload []uint8, isArray bool) ImmutableArray[uint8] {
         if !isArray {
             return if payload.Length >= 1 {
                 ImmutableArray.Create(payload[0])
@@ -691,7 +689,7 @@ internal shared class MetadataNullability {
     /// Tells whether an attribute constructor's first parameter is an array. The signature is the calling convention
     /// byte, the parameter count, the return type (void), then the first parameter's type; each type may be preceded by
     /// custom modifiers (`modreq` or `modopt` with an encoded type handle). A truncated signature takes no array.
-    internal func TakesByteArray(signature[]uint8) bool {
+    internal func TakesByteArray(signature []uint8) bool {
         var at = 0
         // calling convention, then the parameter count (a compressed integer; zero parameters take no array)
         if signature.Length < 3 {
@@ -712,7 +710,7 @@ internal shared class MetadataNullability {
 
     // Skips the custom modifiers (`modreq` 0x1F, `modopt` 0x20, each with a compressed type handle) that start at an
     // offset. Gives the offset after them, or -1 when the signature ends inside one.
-    private func SkipModifiers(signature[]uint8, start int32) int32 {
+    private func SkipModifiers(signature []uint8, start int32) int32 {
         var at = start
         while at >= 0 && at < signature.Length && (signature[at] == 0x1F || signature[at] == 0x20) {
             at = at + 1

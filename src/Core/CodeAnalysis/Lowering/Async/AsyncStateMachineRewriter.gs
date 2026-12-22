@@ -103,14 +103,15 @@ shared class AsyncStateMachineRewriter {
         let ordinalsByScopeAndName = Dictionary[string, int32]()
         // Issue #4663: the key ties for same-named, same-signature methods on
         // different types; break ties in source order, never hash order.
-        for pair in candidates.OrderBy(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> GetFunctionSortKey(program, pair.Key),
-            StringComparer.Ordinal
-        )
+        for pair in candidates
+            .OrderBy(
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> GetFunctionSortKey(program, pair.Key),
+                StringComparer.Ordinal
+            )
             .ThenBy(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
-            SymbolSourceOrderComparer.Instance
-        ) {
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
+                SymbolSourceOrderComparer.Instance
+            ) {
             let function = pair.Key
             // Skip async iterators — they are handled by the async iterator rewriter.
             if AsyncIteratorDetection.IsAsyncIteratorFunction(function, pair.Value) {
@@ -118,11 +119,8 @@ shared class AsyncStateMachineRewriter {
             }
             if RuntimeAsyncEligibility.IsEligible(program, function, pair.Value, runtimeAsyncCapabilities) {
                 let preparedBody = PrepareRuntimeAsyncBody(pair.Value, references)
-                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) && RuntimeAsyncMethodPlan.TryCreate(
-                    function,
-                    preparedBody,
-                    references
-                ) is {} runtimePlan {
+                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) &&
+                    RuntimeAsyncMethodPlan.TryCreate(function, preparedBody, references) is {} runtimePlan {
                     function.StateMachineType = nil
                     function.IsRuntimeAsyncEmitted = true
                     runtimeAsyncPlans.Add(runtimePlan)

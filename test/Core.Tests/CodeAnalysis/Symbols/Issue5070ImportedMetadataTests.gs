@@ -34,7 +34,7 @@ class Issue5070ImportedMetadataTests {
             ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
         )
         using let measurements = CompilationMeasurements.Start("test")
-        let Read = func () {
+        let Read = func() {
             Assert.Equal(
                 ReferenceNullabilityKind.NotNull,
                 ClrNullability.GetReturnTypeSymbol(method).ReferenceNullability

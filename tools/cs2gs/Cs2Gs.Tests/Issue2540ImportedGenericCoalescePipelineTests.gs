@@ -70,10 +70,8 @@ public static class Selection
         Assert.Contains("sel ?? Books[0]", emitted, StringComparison.Ordinal)
         Assert.True(
             app.Succeeded,
-            "Expected imported generic logger coalescing to compile via gsc. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected imported generic logger coalescing to compile via gsc. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

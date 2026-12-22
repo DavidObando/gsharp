@@ -43,10 +43,8 @@ namespace Demo
         // `Timer` that gsc would bind to System.Timers.Timer.
         Assert.DoesNotContain("return Timer(", printed)
         Assert.True(
-            printed.Contains("System.Threading.Timer(", StringComparison.Ordinal) || Regex.IsMatch(
-                printed,
-                "import \\w+ = System\\.Threading\\.Timer"
-            ),
+            printed.Contains("System.Threading.Timer(", StringComparison.Ordinal) ||
+                Regex.IsMatch(printed, "import \\w+ = System\\.Threading\\.Timer"),
             "The threading Timer must stay qualified or aliased. Printed:\n" + printed
         )
     }

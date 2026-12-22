@@ -98,7 +98,7 @@ class Sequences {
         /// @param values the elements to materialize as the sequence.
         /// @returns an array view of `values`, typed as `[]T`.
         @MethodImpl(MethodImplOptions.AggressiveInlining)
-        func Of[T](values ...T)[]T {
+        func Of[T](values ...T) []T {
             return values
         }
 

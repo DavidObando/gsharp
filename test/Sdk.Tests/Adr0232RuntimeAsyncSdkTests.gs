@@ -113,10 +113,12 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
         let targets = XDocument.Load(
             Path.Combine(RepoRoot(), "src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Core.Sdk.targets")
         )
-        let notice = targets.Descendants().Single(
-            (e XElement) -> e.Name.LocalName == "Target" &&
-                string(e.Attribute(XName?("Name"))) == "_GsharpReportUnsupportedRoslynAnalyzers"
-        )
+        let notice = targets
+            .Descendants()
+            .Single(
+                (e XElement) -> e.Name.LocalName == "Target" &&
+                    string(e.Attribute(XName?("Name"))) == "_GsharpReportUnsupportedRoslynAnalyzers"
+            )
         Assert.Contains("GsharpSuppressRoslynAnalyzerNotice", string(notice.Attribute(XName?("Condition"))))
         Assert.Contains("Roslyn DiagnosticAnalyzer", string(notice.Descendants().Single().Attribute(XName?("Text"))))
     }
@@ -196,7 +198,7 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
         }
     }
 
-    private func Arguments(runtimeAsync string?, features string?)[]string? {
+    private func Arguments(runtimeAsync string?, features string?) []string? {
         let task = BuildTask{
             GsharpCompilerFullPath: "missing-gsc.dll",
             OutputPath: ".",

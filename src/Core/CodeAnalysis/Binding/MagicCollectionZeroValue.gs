@@ -133,7 +133,8 @@ internal shared class MagicCollectionZeroValue {
     /// @param type The declared slot type.
     /// @returns True for a bare (non-`?`) channel type.
     func RequiresExplicitInitializer(type TypeSymbol) bool -> type is ChannelTypeSymbol ||
-        ManagedReferenceTypes.TryGetElement(type, out _, out _) || NativeProtocolMetadata.IsProtocol(type)
+        ManagedReferenceTypes.TryGetElement(type, out _, out _) ||
+        NativeProtocolMetadata.IsProtocol(type)
 
     /// Synthesizes a field value only when the definition's in-type zero
     /// constructor actually writes that storage.
@@ -172,13 +173,14 @@ internal shared class MagicCollectionZeroValue {
         var type = parameterType ?? parameter.Type
         let primaryCtor = constructor ??
             (
-            if owner.UsesConstructorOwnedDataConstruction {
-                owner.GetDataConstructionConstructor()
-            } else {
-                default(ConstructorInfo?)
-            }
-        )
-        if primaryCtor != nil && MetadataTypeSymbolQueries.HasLegacyClrType(owner) &&
+                if owner.UsesConstructorOwnedDataConstruction {
+                    owner.GetDataConstructionConstructor()
+                } else {
+                    default(ConstructorInfo?)
+                }
+            )
+        if primaryCtor != nil &&
+            MetadataTypeSymbolQueries.HasLegacyClrType(owner) &&
             type.TryGetStatedNullableUnderlying(out var liftedNullableUnderlying) {
             let indexForDefault = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let ctorParameters = primaryCtor.GetParameters()
@@ -186,15 +188,14 @@ internal shared class MagicCollectionZeroValue {
                 let openParameter = ClrNullability.GetOpenParameterDefinition(ctorParameters[indexForDefault])
                 let openParameterType = openParameter.ParameterType
                 var declaringTypeArguments = owner.TypeArguments
-                if declaringTypeArguments.IsDefaultOrEmpty && MemberLookup.GetProjectionReceiverImportedType(
-                    receiverType ?? owner
-                ) is {} importedReceiver &&
+                if declaringTypeArguments.IsDefaultOrEmpty &&
+                    MemberLookup.GetProjectionReceiverImportedType(receiverType ?? owner) is {} importedReceiver &&
                     MemberLookup.TryGetSymbolicDeclaringContext(
-                    importedReceiver,
-                    primaryCtor.DeclaringType,
-                    out _,
-                    out var symbolicArguments
-                ) {
+                        importedReceiver,
+                        primaryCtor.DeclaringType,
+                        out _,
+                        out var symbolicArguments
+                    ) {
                     declaringTypeArguments = symbolicArguments
                 }
                 let substitutedArgIsNullable = openParameterType.IsGenericParameter &&
@@ -204,7 +205,8 @@ internal shared class MagicCollectionZeroValue {
                     declaringTypeArguments[openParameterType.GenericParameterPosition].IsStatedNullable
                 // Brace/spread literals synthesize legal collection zero values rather than
                 // using optional `= null!` / `= default!` defaults on non-nullable slots (#5419).
-                if !substitutedArgIsNullable && ClrNullability.HasOptionalNullDefault(openParameter) &&
+                if !substitutedArgIsNullable &&
+                    ClrNullability.HasOptionalNullDefault(openParameter) &&
                     ClrNullability.GetParameterDeclaredState(openParameter, 0) == ClrNullabilityState.NotAnnotated {
                     type = liftedNullableUnderlying
                 }
@@ -216,7 +218,8 @@ internal shared class MagicCollectionZeroValue {
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(owner, out var imported) {
             let index = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let field = owner.GetDataConstructionPrimaryField(imported, index)
-            if field != nil && ImportedAssemblySemantics.TryGetMagicCollectionFields(imported, out var kinds) &&
+            if field != nil &&
+                ImportedAssemblySemantics.TryGetMagicCollectionFields(imported, out var kinds) &&
                 kinds.TryGetValue(field.Name, out var kind) {
                 let zero = TrySynthesizeEmptyInstanceFromMarker(
                     field,
@@ -247,12 +250,13 @@ internal shared class MagicCollectionZeroValue {
                 }
                 // Only whole-slot parameters preserve constructed collection shapes without declaration metadata.
                 let declaredType = declaration.GetParameters()[index].ParameterType
-                let collectionShape = declaredType.IsArray || MapTypeSymbol.TryGetMapShape(type, out _, out _) ||
+                let collectionShape = declaredType.IsArray ||
+                    MapTypeSymbol.TryGetMapShape(type, out _, out _) ||
                     SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
-                    type.StripToBareShape(),
-                    out var definition,
-                    out _
-                ) &&
+                        type.StripToBareShape(),
+                        out var definition,
+                        out _
+                    ) &&
                     definition.IsSameAs(typeof(IEnumerable[_]))
                 if !declaredType.IsGenericParameter && collectionShape {
                     missingDeclarationShape = true
@@ -398,24 +402,28 @@ internal shared class MagicCollectionZeroValue {
             type = SliceTypeSymbol.Get(ElementShape(fieldInfo, 0, fieldType))
         } else if markerKind.StartsWith("arr", StringComparison.Ordinal) {
             let elementClr Type? = fieldInfo.FieldType.GetElementType()
-            if elementClr == nil || !fieldInfo.FieldType.IsSZArray || !int32.TryParse(
-                markerKind.AsSpan(3),
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var length
-            ) ||
+            if elementClr == nil ||
+                !fieldInfo.FieldType.IsSZArray ||
+                !int32.TryParse(
+                    markerKind.AsSpan(3),
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var length
+                ) ||
                 length < 0 {
                 return nil
             }
             type = ArrayTypeSymbol.Get(ElementShape(fieldInfo, 0, fieldType), length)
         } else if markerKind.StartsWith("rect", StringComparison.Ordinal) {
             let elementClr Type? = fieldInfo.FieldType.GetElementType()
-            if elementClr == nil || !fieldInfo.FieldType.IsArray || !int32.TryParse(
-                markerKind.AsSpan(4),
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var rank
-            ) ||
+            if elementClr == nil ||
+                !fieldInfo.FieldType.IsArray ||
+                !int32.TryParse(
+                    markerKind.AsSpan(4),
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var rank
+                ) ||
                 rank < 2 ||
                 fieldInfo.FieldType.GetArrayRank() != rank {
                 return nil
@@ -460,10 +468,9 @@ internal shared class MagicCollectionZeroValue {
         requiresDeclarationShape bool = false
     ) BoundExpression? {
         missingDeclarationShape = false
-        if clrType == nil || !clrType.IsValueType || !ImportedAssemblySemantics.TryGetMagicCollectionFields(
-            clrType,
-            out var magicFieldKinds
-        ) {
+        if clrType == nil ||
+            !clrType.IsValueType ||
+            !ImportedAssemblySemantics.TryGetMagicCollectionFields(clrType, out var magicFieldKinds) {
             missingDeclarationShape = requiresDeclarationShape
             return nil
         }
@@ -517,10 +524,8 @@ internal shared class MagicCollectionZeroValue {
         )
         var inits ImmutableArray[BoundFieldInitializer].Builder? = nil
         for fieldSymbol in nestedStruct.Fields {
-            if !magicFieldKinds.TryGetValue(fieldSymbol.Name, out var kind) || !reflectedFields.TryGetValue(
-                fieldSymbol.Name,
-                out var reflectedField
-            ) {
+            if !magicFieldKinds.TryGetValue(fieldSymbol.Name, out var kind) ||
+                !reflectedFields.TryGetValue(fieldSymbol.Name, out var reflectedField) {
                 continue
             }
             let zeroValue BoundExpression? = TrySynthesizeEmptyInstanceFromMarker(
@@ -766,27 +771,27 @@ internal shared class MagicCollectionZeroValue {
         return if visitKey.ValueStructDefaultCtorIsZeroInitialization {
             structType.GetDefinitionField(field) is {} definitionField &&
                 (
-                object.ReferenceEquals(definitionField.Type, field.Type) ||
-                    (
-                    if needsZeroCache.TryGetValue(definitionField.Type, out var needsZero) {
-                        needsZero
-                    } else {
-                        TrySynthesizeEmptyInstanceCore(
-                            syntax,
-                            definitionField.Type,
-                            visiting,
-                            needsZeroCache,
-                            out _
-                        ) != nil
-                    }
+                    object.ReferenceEquals(definitionField.Type, field.Type) ||
+                        (
+                            if needsZeroCache.TryGetValue(definitionField.Type, out var needsZero) {
+                                needsZero
+                            } else {
+                                TrySynthesizeEmptyInstanceCore(
+                                    syntax,
+                                    definitionField.Type,
+                                    visiting,
+                                    needsZeroCache,
+                                    out _
+                                ) != nil
+                            }
+                        )
                 )
-            )
         } else {
             structType.GetDefinitionField(field) is {} declaredField &&
                 (
-                visitKey.InstanceFieldInitializers.ContainsKey(declaredField) ||
-                    declaredField.Declaration is FieldDeclarationSyntax{Initializer: not nil}
-            )
+                    visitKey.InstanceFieldInitializers.ContainsKey(declaredField) ||
+                        declaredField.Declaration is FieldDeclarationSyntax{Initializer: not nil}
+                )
         }
     }
 

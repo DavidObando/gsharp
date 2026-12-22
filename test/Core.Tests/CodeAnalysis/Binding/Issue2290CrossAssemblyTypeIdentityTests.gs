@@ -84,12 +84,12 @@ open class Issue2290CrossAssemblyTypeIdentityTests {
         Assert.True(resolverA.TryResolveType(name, out var typeA))
         Assert.True(resolverB.TryResolveType(name, out var typeB))
         if generic {
-            typeA = Assert.IsAssignableFrom[Type](typeA).MakeGenericType(
-                Assert.IsAssignableFrom[Type](resolverA.MapClrTypeToReferences(typeof(string)))
-            )
-            typeB = Assert.IsAssignableFrom[Type](typeB).MakeGenericType(
-                Assert.IsAssignableFrom[Type](resolverB.MapClrTypeToReferences(typeof(string)))
-            )
+            typeA = Assert
+                .IsAssignableFrom[Type](typeA)
+                .MakeGenericType(Assert.IsAssignableFrom[Type](resolverA.MapClrTypeToReferences(typeof(string))))
+            typeB = Assert
+                .IsAssignableFrom[Type](typeB)
+                .MakeGenericType(Assert.IsAssignableFrom[Type](resolverB.MapClrTypeToReferences(typeof(string))))
         }
         Assert.False(object.ReferenceEquals(typeA, typeB))
         Assert.True(ImportedTypeSymbol.TryCreateSemanticAggregate(typeA, resolverA, out var aggregateA))
@@ -137,12 +137,12 @@ open class Issue2290CrossAssemblyTypeIdentityTests {
         Assert.True(resolverA.TryResolveType(name, out var typeA))
         Assert.True(resolverB.TryResolveType(name, out var typeB))
         if generic {
-            typeA = Assert.IsAssignableFrom[Type](typeA).MakeGenericType(
-                Assert.IsAssignableFrom[Type](resolverA.MapClrTypeToReferences(typeof(string)))
-            )
-            typeB = Assert.IsAssignableFrom[Type](typeB).MakeGenericType(
-                Assert.IsAssignableFrom[Type](resolverB.MapClrTypeToReferences(typeof(string)))
-            )
+            typeA = Assert
+                .IsAssignableFrom[Type](typeA)
+                .MakeGenericType(Assert.IsAssignableFrom[Type](resolverA.MapClrTypeToReferences(typeof(string))))
+            typeB = Assert
+                .IsAssignableFrom[Type](typeB)
+                .MakeGenericType(Assert.IsAssignableFrom[Type](resolverB.MapClrTypeToReferences(typeof(string))))
         }
         let leftType = Assert.IsAssignableFrom[Type](typeA)
         let rightType = Assert.IsAssignableFrom[Type](typeB)

@@ -142,11 +142,11 @@ func View(p managed[int32]) readonly managed[int32] { return p.AsReadOnly() }`
             return references
         }
 
-        private func ReferencePaths() IEnumerable[string] -> ReferenceResolver.HostTrustedPlatformAssemblyPaths().Where(
-            (path string) -> Path.GetFileNameWithoutExtension(path) != "Gsharp.Runtime.Values"
-        )
+        private func ReferencePaths() IEnumerable[string] -> ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Where((path string) -> Path.GetFileNameWithoutExtension(path) != "Gsharp.Runtime.Values")
 
-        private let RuntimeSourceFiles[]string = []string{
+        private let RuntimeSourceFiles []string = []string{
             "ManagedLocationKey.cs",
             "ManagedLocation.cs",
             "ManagedRef.cs",
@@ -225,37 +225,32 @@ global using System.Collections.Generic;
                         "ManagedLocationKey MissingField(",
                         StringComparison.Ordinal
                     )
-                    case "key-field-signature": text.Replace(
-                        "RuntimeTypeHandle declaringType",
-                        "Type declaringType",
-                        StringComparison.Ordinal
-                    )
+                    case "key-field-signature": text
+                        .Replace("RuntimeTypeHandle declaringType", "Type declaringType", StringComparison.Ordinal)
                         .Replace(
-                        "(field, declaringType)",
-                        "(field, declaringType.TypeHandle)",
-                        StringComparison.Ordinal
-                    )
+                            "(field, declaringType)",
+                            "(field, declaringType.TypeHandle)",
+                            StringComparison.Ordinal
+                        )
                     case "factory-overload" when file == "ManagedRef.cs": text.Replace(
                         "public abstract ref T Borrow();",
                         "public abstract ref T Borrow();\npublic static ManagedRef<T> FromArray(T[] owner) => FromArray(owner, 0);",
                         StringComparison.Ordinal
                     )
-                    case "equality": text.Replace("operator ==", "MissingEquality", StringComparison.Ordinal).Replace(
-                        "operator !=",
-                        "MissingInequality",
-                        StringComparison.Ordinal
-                    )
+                    case "equality": text
+                        .Replace("operator ==", "MissingEquality", StringComparison.Ordinal)
+                        .Replace("operator !=", "MissingInequality", StringComparison.Ordinal)
                     case "constraint": text
                         .Replace(
-                        "ManagedLocation<T>\n{",
-                        "ManagedLocation<T> where T : class\n{",
-                        StringComparison.Ordinal
-                    )
+                            "ManagedLocation<T>\n{",
+                            "ManagedLocation<T> where T : class\n{",
+                            StringComparison.Ordinal
+                        )
                         .Replace(
-                        ": ManagedLocation<T>\n{",
-                        ": ManagedLocation<T> where T : class\n{",
-                        StringComparison.Ordinal
-                    )
+                            ": ManagedLocation<T>\n{",
+                            ": ManagedLocation<T> where T : class\n{",
+                            StringComparison.Ordinal
+                        )
                         .Replace("IEnumerable<T>\n{", "IEnumerable<T> where T : class\n{", StringComparison.Ordinal)
                     case "constructor" when file == "ManagedRef.cs": text.Replace(
                         "public abstract ref T Borrow();",

@@ -29,10 +29,10 @@ internal shared class DelegateRefKindUtilities {
             if blockExpr.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
                 resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                 conversions.RewriteCleanupBlockExpression(
-                blockExpr,
-                resultLocal,
-                (initExpr BoundExpression) -> UnwrapSynthesizedRefDelegateBranch(initExpr, conversions)
-            ) is {} unwrappedCleanupBlock {
+                    blockExpr,
+                    resultLocal,
+                    (initExpr BoundExpression) -> UnwrapSynthesizedRefDelegateBranch(initExpr, conversions)
+                ) is {} unwrappedCleanupBlock {
                 return unwrappedCleanupBlock
             }
             let unwrappedTail = UnwrapSynthesizedRefDelegateBranch(blockExpr.Expression, conversions)
@@ -40,16 +40,13 @@ internal shared class DelegateRefKindUtilities {
                 return BoundBlockExpression(blockExpr.Syntax, blockExpr.Statements, unwrappedTail)
             }
         }
-        if branch is BoundConditionalExpression condExpr && condExpr.Type.StripToBareShape() is DelegateTypeSymbol{
-            Declaration: nil
-        } synthCondDel {
+        if branch is BoundConditionalExpression condExpr &&
+            condExpr.Type.StripToBareShape() is DelegateTypeSymbol{Declaration: nil} synthCondDel {
             let unwrappedTrue = UnwrapSynthesizedRefDelegateBranch(condExpr.WhenTrue, conversions)
             let unwrappedFalse = UnwrapSynthesizedRefDelegateBranch(condExpr.WhenFalse, conversions)
             if (
-                !object.ReferenceEquals(unwrappedTrue, condExpr.WhenTrue) || !object.ReferenceEquals(
-                    unwrappedFalse,
-                    condExpr.WhenFalse
-                )
+                !object.ReferenceEquals(unwrappedTrue, condExpr.WhenTrue) ||
+                    !object.ReferenceEquals(unwrappedFalse, condExpr.WhenFalse)
             ) &&
                 IsUnwrappedRefDelegateBranch(unwrappedTrue) &&
                 IsUnwrappedRefDelegateBranch(unwrappedFalse) {
@@ -63,9 +60,8 @@ internal shared class DelegateRefKindUtilities {
                 )
             }
         }
-        if branch is BoundSwitchExpression switchExpr && switchExpr.Type.StripToBareShape() is DelegateTypeSymbol{
-            Declaration: nil
-        } synthSwitchDel {
+        if branch is BoundSwitchExpression switchExpr &&
+            switchExpr.Type.StripToBareShape() is DelegateTypeSymbol{Declaration: nil} synthSwitchDel {
             var anyChanged = false
             var allUnwrapped = switchExpr.Arms.Length > 0
             let unwrappedArms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](switchExpr.Arms.Length)
@@ -162,14 +158,15 @@ internal shared class DelegateRefKindUtilities {
             for var i = 0; i < arity; i++ {
                 let refKind = firstMatching.Function.Parameters[firstOffset + i].RefKind
                 let litParam = lit.Function.Parameters[litOffset + i]
-                if litParam.RefKind != refKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(litParam.RefKind, refKind) {
                     allCompatible = false
                     break
                 }
-                if refKind != RefKind.None && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    litParam.Type,
-                    resultFnType.ParameterTypes[i]
-                ) {
+                if refKind != RefKind.None &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        litParam.Type,
+                        resultFnType.ParameterTypes[i]
+                    ) {
                     allCompatible = false
                     break
                 }
@@ -212,10 +209,11 @@ internal shared class DelegateRefKindUtilities {
                 for lit in literals {
                     let litOffset = GetObservableParameterOffset(lit)
                     let litParam = lit.Function.Parameters[litOffset + i]
-                    if !litParam.HasExplicitDefaultValue || !FunctionTypeSymbol.DefaultValuesEqual(
-                        litParam.ExplicitDefaultValue,
-                        firstParam.ExplicitDefaultValue
-                    ) ||
+                    if !litParam.HasExplicitDefaultValue ||
+                        !FunctionTypeSymbol.DefaultValuesEqual(
+                            litParam.ExplicitDefaultValue,
+                            firstParam.ExplicitDefaultValue
+                        ) ||
                         !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(litParam.Type, paramType) {
                         hasDefault = false
                         break
@@ -233,11 +231,13 @@ internal shared class DelegateRefKindUtilities {
         } else {
             TypeSymbol.MaterializeNeverFunctionReturns(resultFnType.ReturnType)
         }
-        let refDelegateType = boundScope.GetSynthesizedRefDelegateCache().GetOrCreate(
-            synthesizedParams.MoveToImmutable(),
-            materializedReturn,
-            boundScope.GetCurrentDeclaringPackageName()
-        )
+        let refDelegateType = boundScope
+            .GetSynthesizedRefDelegateCache()
+            .GetOrCreate(
+                synthesizedParams.MoveToImmutable(),
+                materializedReturn,
+                boundScope.GetCurrentDeclaringPackageName()
+            )
         return if isNullable {
             NullableTypeSymbol.Get(refDelegateType)
         } else if isPlatform {
@@ -518,21 +518,5 @@ internal shared class DelegateRefKindUtilities {
         }
     }
 
-    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-        RefKind.None
-    } else {
-        (
-            if parameter.IsOut {
-                RefKind.Out
-            } else {
-                (
-                    if parameter.IsIn {
-                        RefKind.In
-                    } else {
-                        RefKind.Ref
-                    }
-                )
-            }
-        )
-    }
+    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(parameter)
 }

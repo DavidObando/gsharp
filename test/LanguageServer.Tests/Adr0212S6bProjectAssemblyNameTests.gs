@@ -173,10 +173,8 @@ func Use() int32 {
             System.IO.Directory.CreateDirectory(Directory)
             SourcePath = Path.Combine(Directory, "Use.gs")
             LibraryPath = Path.Combine(Directory, "Lib.dll")
-            let csharp = "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"" + friend.Replace(
-                "\"",
-                "\\\""
-            ) +
+            let csharp = "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"" +
+                friend.Replace("\"", "\\\"") +
                 "\")]\nnamespace Lib { internal static class Hidden { internal static int Value() => 1; } }"
             let compilation = CSharpCompilation.Create(
                 "Lib",

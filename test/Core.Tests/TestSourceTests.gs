@@ -19,7 +19,7 @@ open class TestSourceTests {
     @Fact
     func MissingConfiguredSourceRoot_DoesNotFallBackToExecutionTree() {
         Assert.Throws[DirectoryNotFoundException](
-            func () object? {
+            func() object? {
                 return TestSource.FindRoot(
                     Path.Combine(TestSource.Root, Guid.NewGuid().ToString("N")),
                     AppContext.BaseDirectory
@@ -34,12 +34,12 @@ open class TestSourceTests {
         try {
             File.WriteAllText(Path.Combine(directory, "GSharp.sln"), string.Empty)
             Assert.Throws[DirectoryNotFoundException](
-                func () object? {
+                func() object? {
                     return TestSource.FindRoot(directory, TestSource.Root)
                 }
             )
             Assert.Throws[DirectoryNotFoundException](
-                func () object? {
+                func() object? {
                     return TestSource.FindRoot(nil, directory)
                 }
             )
@@ -74,7 +74,7 @@ open class TestSourceTests {
             WriteParser(directory, ".cs")
             WriteParser(directory, ".gs")
             Assert.Throws[DirectoryNotFoundException](
-                func () object? {
+                func() object? {
                     return TestSource.FindRoot(directory, AppContext.BaseDirectory)
                 }
             )
@@ -88,7 +88,7 @@ open class TestSourceTests {
     @Fact
     func EmptyOrMissingScan_Throws() {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return TestSource.SourceFilesMatching(
                     "NoSuchFile_" + Guid.NewGuid().ToString("N"),
                     SearchOption.AllDirectories,
@@ -97,7 +97,7 @@ open class TestSourceTests {
             }
         )
         Assert.Throws[DirectoryNotFoundException](
-            func () object? {
+            func() object? {
                 return TestSource.SourceFiles(SearchOption.AllDirectories, "src/Core/NoSuchDirectory")
             }
         )
@@ -123,7 +123,7 @@ public class F { }
             Assert.Equal(source, TestSource.CSharpFixtureSource(directory, "F.cs"))
             File.WriteAllText(Path.Combine(fixtures, "F.cs"), source + "public class G { }\n")
             Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return TestSource.CSharpFixtureSource(directory, "F.cs")
                 }
             )

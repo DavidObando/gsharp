@@ -87,9 +87,9 @@ class FunctionTypeSymbol : TypeSymbol {
             let supplied = source.Parameters[i]
             if target.HasExplicitDefaultValue != supplied.HasExplicitDefaultValue ||
                 (
-                target.HasExplicitDefaultValue &&
-                    !DefaultValuesEqual(target.ExplicitDefaultValue, supplied.ExplicitDefaultValue)
-            ) {
+                    target.HasExplicitDefaultValue &&
+                        !DefaultValuesEqual(target.ExplicitDefaultValue, supplied.ExplicitDefaultValue)
+                ) {
                 return false
             }
         }
@@ -256,9 +256,8 @@ class FunctionTypeSymbol : TypeSymbol {
             // open delegate type is shared only when its type parameters are the
             // same symbol instances, while concrete delegate types (keyed by their
             // stable type names) stay shared across the whole program.
-            var needsSuffix = hasAnyVariadic || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
-                effectiveReturn
-            )
+            var needsSuffix = hasAnyVariadic ||
+                WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(effectiveReturn)
             if !needsSuffix {
                 for var i = 0; i < parameterTypes.Length; i++ {
                     if WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(parameterTypes[i]) {
@@ -521,9 +520,8 @@ class FunctionTypeSymbol : TypeSymbol {
                 builder.Append(')')
                 return
             }
-            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
-                out var annotatedFlags
-            ) {
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                type.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
                 // Include NullableFlags so two annotations of the same base
                 // type with different inner-position nullability (e.g. key
                 // vs. value nullable in Dictionary<K,V>) also key distinctly,

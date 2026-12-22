@@ -29,7 +29,7 @@ import System
 
 throw InvalidOperationException("known bad")`
         let exception = Assert.Throws[TargetInvocationException](
-            func () object? {
+            func() object? {
                 return CompileAndRun(KnownBadSource)
             }
         )

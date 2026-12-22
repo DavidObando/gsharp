@@ -56,7 +56,130 @@ internal class UseSiteAttributeInfo {
     internal prop UrlFormat string?
 }
 
+internal enum PseudoAttributeMetadataKind {
+    Type,
+    Method,
+    Field,
+    Property,
+    Event,
+    MethodImpl,
+    Parameter
+}
+
+internal class PseudoAttributeInfo {
+    internal init(
+        attributeType Type,
+        targets ImmutableHashSet[AttributeTargetKind],
+        typeFlags int32 = 0,
+        methodFlags int32 = 0,
+        fieldFlags int32 = 0,
+        propertyFlags int32 = 0,
+        eventFlags int32 = 0,
+        methodImplFlags int32 = 0,
+        parameterFlags int32 = 0,
+        suppressCustomAttribute bool = true
+    ) {
+        AttributeType = attributeType
+        Targets = targets
+        TypeFlags = typeFlags
+        MethodFlags = methodFlags
+        FieldFlags = fieldFlags
+        PropertyFlags = propertyFlags
+        EventFlags = eventFlags
+        MethodImplFlags = methodImplFlags
+        ParameterFlags = parameterFlags
+        SuppressCustomAttribute = suppressCustomAttribute
+    }
+
+    internal prop AttributeType Type
+    internal prop Targets ImmutableHashSet[AttributeTargetKind]
+    internal prop TypeFlags int32
+    internal prop MethodFlags int32
+    internal prop FieldFlags int32
+    internal prop PropertyFlags int32
+    internal prop EventFlags int32
+    internal prop MethodImplFlags int32
+    internal prop ParameterFlags int32
+    internal prop SuppressCustomAttribute bool
+
+    internal func FlagsFor(kind PseudoAttributeMetadataKind) int32 -> switch kind {
+        case PseudoAttributeMetadataKind.Type: TypeFlags
+        case PseudoAttributeMetadataKind.Method: MethodFlags
+        case PseudoAttributeMetadataKind.Field: FieldFlags
+        case PseudoAttributeMetadataKind.Property: PropertyFlags
+        case PseudoAttributeMetadataKind.Event: EventFlags
+        case PseudoAttributeMetadataKind.MethodImpl: MethodImplFlags
+        case PseudoAttributeMetadataKind.Parameter: ParameterFlags
+    }
+}
+
 internal shared class KnownAttributes {
+    // ECMA-335 FieldAttributes.NotSerialized and TypeAttributes.Serializable flag values.
+    private const NotSerializedFlag = 0x0080
+    private const SerializableFlag = 0x2000
+
+    private let PseudoAttributeMap ImmutableArray[PseudoAttributeInfo] = ImmutableArray.Create(
+        PseudoAttributeInfo(typeof(DllImportAttribute), ImmutableHashSet.Create(AttributeTargetKind.Method)),
+        PseudoAttributeInfo(typeof(LibraryImportAttribute), ImmutableHashSet.Create(AttributeTargetKind.Method)),
+        PseudoAttributeInfo(typeof(StructLayoutAttribute), ImmutableHashSet.Create(AttributeTargetKind.Type)),
+        PseudoAttributeInfo(typeof(FieldOffsetAttribute), ImmutableHashSet.Create(AttributeTargetKind.Field)),
+        PseudoAttributeInfo(
+            typeof(MarshalAsAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Field, AttributeTargetKind.Param, AttributeTargetKind.Return)
+        ),
+        PseudoAttributeInfo(typeof(MethodImplAttribute), ImmutableHashSet.Create(AttributeTargetKind.Method)),
+        PseudoAttributeInfo(
+            typeof(NonSerializedAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Field),
+            fieldFlags: NotSerializedFlag
+        ),
+        PseudoAttributeInfo(
+            typeof(SerializableAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Type),
+            typeFlags: SerializableFlag
+        ),
+        PseudoAttributeInfo(
+            typeof(ComImportAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Type),
+            typeFlags: int32(TypeAttributes.Import)
+        ),
+        PseudoAttributeInfo(
+            typeof(System.Runtime.CompilerServices.SpecialNameAttribute),
+            ImmutableHashSet.Create(
+                AttributeTargetKind.Type,
+                AttributeTargetKind.Method,
+                AttributeTargetKind.Field,
+                AttributeTargetKind.Property,
+                AttributeTargetKind.Event
+            ),
+            typeFlags: int32(TypeAttributes.SpecialName),
+            methodFlags: int32(MethodAttributes.SpecialName),
+            fieldFlags: int32(FieldAttributes.SpecialName),
+            propertyFlags: int32(PropertyAttributes.SpecialName),
+            eventFlags: int32(EventAttributes.SpecialName)
+        ),
+        PseudoAttributeInfo(
+            typeof(PreserveSigAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Method),
+            methodImplFlags: int32(MethodImplAttributes.PreserveSig)
+        ),
+        PseudoAttributeInfo(
+            typeof(InAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Param, AttributeTargetKind.Return),
+            parameterFlags: int32(ParameterAttributes.In)
+        ),
+        PseudoAttributeInfo(
+            typeof(OutAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Param, AttributeTargetKind.Return),
+            parameterFlags: int32(ParameterAttributes.Out)
+        ),
+        PseudoAttributeInfo(
+            typeof(OptionalAttribute),
+            ImmutableHashSet.Create(AttributeTargetKind.Param, AttributeTargetKind.Return),
+            parameterFlags: int32(ParameterAttributes.Optional)
+        )
+    )
+
     // FullName strings instead of typeof(...) so MetadataLoadContext-loaded
     // attribute types match against the reserved set just like host-process
     // ones do (issue #835).
@@ -171,7 +294,8 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr == nil || !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+            if attr == nil ||
+                !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
                 fullName != "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute" {
                 continue
             }
@@ -213,10 +337,8 @@ internal shared class KnownAttributes {
             }
             if string.Equals(suppressionScope, "member", StringComparison.OrdinalIgnoreCase) {
                 for context in contexts {
-                    if context is not TypeSymbol && SymbolDocumentationIdProvider.GetDocumentationId(
-                        context,
-                        containingType
-                    ) == targetId {
+                    if context is not TypeSymbol &&
+                        SymbolDocumentationIdProvider.GetDocumentationId(context, containingType) == targetId {
                         return true
                     }
                 }
@@ -364,12 +486,9 @@ internal shared class KnownAttributes {
         for attr in attributes {
             if TryGetBoundUseSiteAttribute(attr, kind, out var info) &&
                 (
-                kind != UseSiteAttributeKind.Experimental || string.Equals(
-                    info.DiagnosticId,
-                    id,
-                    StringComparison.Ordinal
-                )
-            ) {
+                    kind != UseSiteAttributeKind.Experimental ||
+                        string.Equals(info.DiagnosticId, id, StringComparison.Ordinal)
+                ) {
                 return true
             }
         }
@@ -436,8 +555,8 @@ internal shared class KnownAttributes {
                 url = text
             }
         }
-        let isError = kind == UseSiteAttributeKind.Obsolete && attr.GetConstructorArgument(1, "error")
-            ?.Value is bool error &&
+        let isError = kind == UseSiteAttributeKind.Obsolete &&
+            attr.GetConstructorArgument(1, "error")?.Value is bool error &&
             error
         info = UseSiteAttributeInfo(id, message, url, isError)
         return true
@@ -497,16 +616,16 @@ internal shared class KnownAttributes {
             let obsolete = MetadataAttributes.TryReadObsolete(module.Reader, entity)
             if obsolete == nil ||
                 (
-                obsolete.IsError &&
-                    obsolete.Message == MetadataAttributes.ByRefLikeObsoleteMessage &&
-                    entity.Kind == HandleKind.TypeDefinition &&
-                    MetadataAttributes.HasAttribute(
-                    module.Reader,
-                    entity,
-                    MetadataAttributes.CompilerServicesNamespace,
-                    MetadataAttributes.IsByRefLikeName
-                )
-            ) {
+                    obsolete.IsError &&
+                        obsolete.Message == MetadataAttributes.ByRefLikeObsoleteMessage &&
+                        entity.Kind == HandleKind.TypeDefinition &&
+                        MetadataAttributes.HasAttribute(
+                            module.Reader,
+                            entity,
+                            MetadataAttributes.CompilerServicesNamespace,
+                            MetadataAttributes.IsByRefLikeName
+                        )
+                ) {
                 return false
             }
             info = UseSiteAttributeInfo(obsolete.DiagnosticId, obsolete.Message, obsolete.UrlFormat, obsolete.IsError)
@@ -693,12 +812,12 @@ internal shared class KnownAttributes {
     /// @param clrType The resolved attribute CLR type, or `null`.
     /// @returns `true` when the attribute is `[DllImport]`.
     func IsDllImport(clrType Type?) bool {
-        return clrType.IsSameAs(typeof(DllImportAttribute))
+        return IsPseudoAttributeType(clrType, typeof(DllImportAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.InteropServices.DllImportAttribute).
-    func IsDllImportType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+    func IsDllImportType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
         attributeType,
         typeof(DllImportAttribute)
     )
@@ -1037,11 +1156,8 @@ internal shared class KnownAttributes {
     }
 
     private func IsKnownRuntimeAttribute(candidate Type?, expected Type, expectedFullName string? = nil) bool {
-        if candidate == nil || !string.Equals(
-            candidate.FullName,
-            expectedFullName ?? expected.FullName,
-            StringComparison.Ordinal
-        ) {
+        if candidate == nil ||
+            !string.Equals(candidate.FullName, expectedFullName ?? expected.FullName, StringComparison.Ordinal) {
             return false
         }
         let candidateAssembly = candidate.Assembly.GetName()
@@ -1053,9 +1169,9 @@ internal shared class KnownAttributes {
                 candidateToken.AsSpan().SequenceEqual(expectedToken)
         ) ||
             (
-            IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
-                IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
-        )
+                IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
+                    IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
+            )
     }
 
     // Issue #4584: the same BCL type has a different assembly identity
@@ -1071,7 +1187,7 @@ internal shared class KnownAttributes {
     // UnscopedRef).
     // ReferenceResolver.WellKnownBclAssemblyNames is name-only, so it cannot
     // serve this token-checked identity test.
-    private func IsPlatformAssemblyIdentity(name string?, publicKeyToken[]uint8) bool -> switch (
+    private func IsPlatformAssemblyIdentity(name string?, publicKeyToken []uint8) bool -> switch (
         name?.ToLowerInvariant(),
         Convert.ToHexString(publicKeyToken).ToLowerInvariant()
     ) {
@@ -1248,10 +1364,8 @@ internal shared class KnownAttributes {
         if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method = method.GetGenericMethodDefinition()
         }
-        return conditionalMetadata.GetValue(
-            method,
-            (key MethodInfo) -> ConditionalMetadata(ReadConditionalSymbols(key))
-        )
+        return conditionalMetadata
+            .GetValue(method, (key MethodInfo) -> ConditionalMetadata(ReadConditionalSymbols(key)))
             .Symbols
     }
 
@@ -1573,14 +1687,15 @@ internal shared class KnownAttributes {
     /// @param clrType The resolved attribute CLR type, or `null`.
     /// @returns `true` when the attribute is `[LibraryImport]`.
     func IsLibraryImport(clrType Type?) bool {
-        return clrType.IsSameAs(typeof(LibraryImportAttribute))
+        return IsPseudoAttributeType(clrType, typeof(LibraryImportAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.InteropServices.LibraryImportAttribute).
-    func IsLibraryImportType(
-        attributeType TypeSymbol?
-    ) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(LibraryImportAttribute))
+    func IsLibraryImportType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
+        attributeType,
+        typeof(LibraryImportAttribute)
+    )
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.LibraryImportAttribute).
@@ -1600,9 +1715,9 @@ internal shared class KnownAttributes {
             typeof(SuppressGCTransitionAttribute)
         ) ||
             DeclarationBinderHandleQueries.MatchesKnownAttributeType(
-            attrType,
-            typeof(DefaultDllImportSearchPathsAttribute)
-        )
+                attrType,
+                typeof(DefaultDllImportSearchPathsAttribute)
+            )
     }
 
     /// Finds the first `@LibraryImport(...)` attribute on
@@ -1739,9 +1854,10 @@ internal shared class KnownAttributes {
                 return false
             }
             if shortName is "Cdecl" or "Stdcall" or "Thiscall" or "Fastcall" {
-                if seen.Contains("Cdecl") || seen.Contains("Stdcall") || seen.Contains("Thiscall") || seen.Contains(
-                    "Fastcall"
-                ) {
+                if seen.Contains("Cdecl") ||
+                    seen.Contains("Stdcall") ||
+                    seen.Contains("Thiscall") ||
+                    seen.Contains("Fastcall") {
                     errorReason = "'@UnmanagedCallersOnly' CallConvs may specify only one base calling convention"
                     return false
                 }
@@ -1792,10 +1908,10 @@ internal shared class KnownAttributes {
             }
             if bare is ImportedTypeSymbol imp &&
                 (
-                !imp.TypeArguments.IsDefaultOrEmpty ||
-                    imp.OpenDefinition?.IsGenericType == true ||
-                    imp.OpenDefinition?.IsNested == true
-            ) {
+                    !imp.TypeArguments.IsDefaultOrEmpty ||
+                        imp.OpenDefinition?.IsGenericType == true ||
+                        imp.OpenDefinition?.IsNested == true
+                ) {
                 return false
             }
             if !MetadataTypeSymbolQueries.TryGetFullName(bare, out fullName) {
@@ -1806,7 +1922,8 @@ internal shared class KnownAttributes {
             displayName = element.ToString() ?? "<unknown>"
             return false
         }
-        if fullName == nil || !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
+        if fullName == nil ||
+            !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
             fullName.Length <= prefix.Length {
             return false
         }
@@ -1828,12 +1945,12 @@ internal shared class KnownAttributes {
     /// @param clrType The resolved attribute CLR type, or `null`.
     /// @returns `true` when the attribute is `[StructLayout]`.
     func IsStructLayout(clrType Type?) bool {
-        return clrType.IsSameAs(typeof(StructLayoutAttribute))
+        return IsPseudoAttributeType(clrType, typeof(StructLayoutAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.InteropServices.StructLayoutAttribute).
-    func IsStructLayoutType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+    func IsStructLayoutType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
         attributeType,
         typeof(StructLayoutAttribute)
     )
@@ -1870,12 +1987,12 @@ internal shared class KnownAttributes {
     /// @param clrType The resolved attribute CLR type, or `null`.
     /// @returns `true` when the attribute is `[FieldOffset]`.
     func IsFieldOffset(clrType Type?) bool {
-        return clrType.IsSameAs(typeof(FieldOffsetAttribute))
+        return IsPseudoAttributeType(clrType, typeof(FieldOffsetAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.InteropServices.FieldOffsetAttribute).
-    func IsFieldOffsetType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+    func IsFieldOffsetType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
         attributeType,
         typeof(FieldOffsetAttribute)
     )
@@ -1911,12 +2028,62 @@ internal shared class KnownAttributes {
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is pseudo-custom.
     func IsPseudoCustomAttribute(attribute BoundAttribute?) bool {
-        return IsDllImport(attribute) ||
-            IsLibraryImport(attribute) ||
-            IsStructLayout(attribute) ||
-            IsFieldOffset(attribute) ||
-            IsMarshalAs(attribute) ||
-            IsMethodImpl(attribute)
+        return FindPseudoAttribute(attribute?.AttributeType)?.SuppressCustomAttribute ?? false
+    }
+
+    internal func GetPseudoAttributeFlags(
+        attributes ImmutableArray[BoundAttribute],
+        target AttributeTargetKind,
+        kind PseudoAttributeMetadataKind
+    ) int32 {
+        if attributes.IsDefaultOrEmpty {
+            return 0
+        }
+        var flags = 0
+        for attribute in attributes {
+            let info = FindPseudoAttribute(attribute.AttributeType)
+            if info != nil && attribute.Target == target && info.Targets.Contains(target) {
+                flags |= info.FlagsFor(kind)
+                if kind == PseudoAttributeMetadataKind.MethodImpl && IsMethodImpl(attribute) {
+                    flags |= int32(GetMethodImplOptions(attribute))
+                }
+            }
+        }
+        return flags
+    }
+
+    private func FindPseudoAttribute(attributeType TypeSymbol?) PseudoAttributeInfo? {
+        if attributeType == nil {
+            return nil
+        }
+        for info in PseudoAttributeMap {
+            if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                attributeType,
+                info.AttributeType,
+                info.AttributeType.FullName
+            ) {
+                return info
+            }
+        }
+        return nil
+    }
+
+    private func IsPseudoAttributeType(attributeType TypeSymbol?, expected Type) bool ->
+    FindPseudoAttribute(attributeType)?.AttributeType.FullName == expected.FullName
+
+    private func IsPseudoAttributeType(attributeType Type?, expected Type) bool ->
+    FindPseudoAttribute(attributeType)?.AttributeType.FullName == expected.FullName
+
+    private func FindPseudoAttribute(attributeType Type?) PseudoAttributeInfo? {
+        if attributeType?.FullName == nil {
+            return nil
+        }
+        for info in PseudoAttributeMap {
+            if attributeType.FullName == info.AttributeType.FullName {
+                return info
+            }
+        }
+        return nil
     }
 
     /// Returns `true` when [`clrType`](paramref) is
@@ -1939,15 +2106,14 @@ internal shared class KnownAttributes {
         // hot extension helper was being silently demoted to a regular
         // CustomAttribute row, leaving the MethodImpl field unchanged
         // (so AggressiveInlining never applied at runtime).
-        return clrType?.FullName == "System.Runtime.CompilerServices.MethodImplAttribute"
+        return IsPseudoAttributeType(clrType, typeof(MethodImplAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.CompilerServices.MethodImplAttribute).
-    func IsMethodImplType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+    func IsMethodImplType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
         attributeType,
-        typeof(MethodImplAttribute),
-        "System.Runtime.CompilerServices.MethodImplAttribute"
+        typeof(MethodImplAttribute)
     )
 
     /// Returns `true` when [`attribute`](paramref) is
@@ -2034,12 +2200,12 @@ internal shared class KnownAttributes {
     /// @param clrType The resolved attribute CLR type, or `null`.
     /// @returns `true` when the attribute is `[MarshalAs]`.
     func IsMarshalAs(clrType Type?) bool {
-        return clrType.IsSameAs(typeof(MarshalAsAttribute))
+        return IsPseudoAttributeType(clrType, typeof(MarshalAsAttribute))
     }
 
     /// Returns `true` when [`attributeType`](paramref) is
     /// (cref:System.Runtime.InteropServices.MarshalAsAttribute).
-    func IsMarshalAsType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+    func IsMarshalAsType(attributeType TypeSymbol?) bool -> IsPseudoAttributeType(
         attributeType,
         typeof(MarshalAsAttribute)
     )

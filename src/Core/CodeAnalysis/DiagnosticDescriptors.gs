@@ -9,6 +9,41 @@ internal shared class DiagnosticDescriptors {
     internal const NonVoidFallthroughGuardMessage string = "Compiler-generated guard reached: non-void function fell through without returning a value."
     internal const ObsoleteUseDetailMessageFormat string = ": '{0}'"
     internal const EntryPointNameCaseHintMessageFormat string = " Did you mean 'Main'? Entry-point names are case-sensitive, so '{0}' is not an entry point."
+    internal let ReservedParameterAttribute DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0700",
+        DiagnosticSeverity.Error,
+        "Attribute '{0}' is reserved for compiler-generated parameter metadata."
+    )
+    internal let ComImportRequiresGuid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0655",
+        DiagnosticSeverity.Error,
+        "A @ComImport type must also have a @Guid attribute."
+    )
+    internal let ConflictingParameterDirection DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0652",
+        DiagnosticSeverity.Error,
+        "Parameter direction '{0}' conflicts with @{1}."
+    )
+    internal let ComImportInstanceInitialization DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0653",
+        DiagnosticSeverity.Error,
+        "A @ComImport class cannot declare an instance constructor or require instance field initialization."
+    )
+    internal let ComImportManagedMember DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0654",
+        DiagnosticSeverity.Error,
+        "A @ComImport type member must be abstract or external."
+    )
+    internal let ComImportBaseClass DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0656",
+        DiagnosticSeverity.Error,
+        "A @ComImport class cannot declare an explicit base class."
+    )
+    internal let RefReadonlyArgumentWithoutModifier DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0657",
+        DiagnosticSeverity.Warning,
+        "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,

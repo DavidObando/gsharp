@@ -216,10 +216,8 @@ internal shared class GSharpProjectTransformer {
                     continue
                 }
                 let remainder = value.Substring(anchor.Length)
-                if remainder.Contains("$$(", StringComparison.Ordinal) || remainder.Contains(
-                    "@(",
-                    StringComparison.Ordinal
-                ) ||
+                if remainder.Contains("$$(", StringComparison.Ordinal) ||
+                    remainder.Contains("@(", StringComparison.Ordinal) ||
                     remainder.Contains('*') {
                     continue
                 }
@@ -249,13 +247,14 @@ internal shared class GSharpProjectTransformer {
             }
             propertyGroup.Add(XElement(XName?("OutputType")!!, "Exe"))
         }
-        if isWeb && !ElementsNamed(document, "FrameworkReference").Any(
-            (reference XElement) -> string.Equals(
-                AttributeNamed(reference, "Include")?.Value,
-                "Microsoft.AspNetCore.App",
-                StringComparison.OrdinalIgnoreCase
-            )
-        ) {
+        if isWeb &&
+            !ElementsNamed(document, "FrameworkReference").Any(
+                (reference XElement) -> string.Equals(
+                    AttributeNamed(reference, "Include")?.Value,
+                    "Microsoft.AspNetCore.App",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            ) {
             document.Root!!.Add(
                 XElement(
                     XName?("ItemGroup")!!,
@@ -268,10 +267,8 @@ internal shared class GSharpProjectTransformer {
         }
     }
 
-    private func HasSdk(sdkList string?, sdk string) bool -> sdkList?.Split(
-        ';',
-        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-    )
+    private func HasSdk(sdkList string?, sdk string) bool -> sdkList
+        ?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Any((candidate string) -> string.Equals(candidate, sdk, StringComparison.OrdinalIgnoreCase)) == true
 
     private func RewriteProjectReferences(
@@ -332,7 +329,8 @@ internal shared class GSharpProjectTransformer {
                 }
                 continue
             }
-            include.Value = Path.GetRelativePath(destinationProjectDirectory, Path.GetFullPath(generatedProjectPath))
+            include.Value = Path
+                .GetRelativePath(destinationProjectDirectory, Path.GetFullPath(generatedProjectPath))
                 .Replace('\\', '/')
         }
         if suppressedProjectNames.Count > 0 {
@@ -412,28 +410,26 @@ internal shared class GSharpProjectTransformer {
             var hasHandled = false
             var hasUnmappedLiteral = false
             for spec in specs {
-                let expression = spec.Contains("$$(", StringComparison.Ordinal) || spec.Contains(
-                    "@(",
-                    StringComparison.Ordinal
-                )
+                let expression = spec.Contains("$$(", StringComparison.Ordinal) ||
+                    spec.Contains("@(", StringComparison.Ordinal)
                 let mapped = mappedExpressions.Contains(spec.Trim()) ||
                     TryRewriteDeclaredProjectPathSpec(
-                    spec,
-                    sourceProjectDirectory,
-                    destinationProjectDirectory,
-                    generatedProjectPaths,
-                    out _
-                ) ||
+                        spec,
+                        sourceProjectDirectory,
+                        destinationProjectDirectory,
+                        generatedProjectPaths,
+                        out _
+                    ) ||
                     TryMapProjectPathSpec(
-                    spec,
-                    sourceProjectDirectory,
-                    destinationProjectDirectory,
-                    generatedProjectPaths,
-                    sourceRoot: nil,
-                    destinationRoot: nil,
-                    repositoryRootExpressions: nil,
-                    out _
-                )
+                        spec,
+                        sourceProjectDirectory,
+                        destinationProjectDirectory,
+                        generatedProjectPaths,
+                        sourceRoot: nil,
+                        destinationRoot: nil,
+                        repositoryRootExpressions: nil,
+                        out _
+                    )
                 hasHandled |= expression || mapped
                 hasUnmappedLiteral |= !expression && !mapped
             }
@@ -582,7 +578,8 @@ internal shared class GSharpProjectTransformer {
                 return false
             }
             if !IsAnchorExpression(prefix) {
-                if string.IsNullOrEmpty(sourceRoot) || string.IsNullOrEmpty(destinationRoot) ||
+                if string.IsNullOrEmpty(sourceRoot) ||
+                    string.IsNullOrEmpty(destinationRoot) ||
                     repositoryRootExpressions?.Contains(prefix) != true {
                     return false
                 }
@@ -592,10 +589,9 @@ internal shared class GSharpProjectTransformer {
         }
         // Anything still holding an unexpanded expression or a wildcard
         // cannot be resolved to a single project path here.
-        if remainder.Length == 0 || remainder.Contains("$$(", StringComparison.Ordinal) || remainder.Contains(
-            "@(",
-            StringComparison.Ordinal
-        ) ||
+        if remainder.Length == 0 ||
+            remainder.Contains("$$(", StringComparison.Ordinal) ||
+            remainder.Contains("@(", StringComparison.Ordinal) ||
             remainder.Contains('*') {
             return false
         }
@@ -617,7 +613,8 @@ internal shared class GSharpProjectTransformer {
             mapped = leading + prefix + "/" + generatedRelative + trailing
             return true
         }
-        let relative = Path.GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedProjectPath))
+        let relative = Path
+            .GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedProjectPath))
             .Replace('\\', '/')
         // $(MSBuildThisFileDirectory) already expands with a trailing
         // separator; $(MSBuildProjectDirectory) does not.
@@ -671,10 +668,15 @@ internal shared class GSharpProjectTransformer {
     }
 
     private func RewriteCSharpMetadata(document XDocument) {
-        for metadata in document.Descendants().Where(
-            (element XElement) -> element.Name.LocalName.Equals("LastGenOutput", StringComparison.OrdinalIgnoreCase) ||
-                element.Name.LocalName.Equals("DependentUpon", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for metadata in document
+            .Descendants()
+            .Where(
+                (element XElement) -> element
+                    .Name
+                    .LocalName
+                    .Equals("LastGenOutput", StringComparison.OrdinalIgnoreCase) ||
+                    element.Name.LocalName.Equals("DependentUpon", StringComparison.OrdinalIgnoreCase)
+            ) {
             metadata.Value = RewriteCSharpSpecs(metadata.Value)
         }
     }
@@ -786,39 +788,40 @@ internal shared class GSharpProjectTransformer {
     private func IsAnalyzerProjectXml(document XDocument) bool -> ElementsNamed(
         document,
         "EnforceExtendedAnalyzerRules"
-    ).Any() || ElementsNamed(document, "PackageReference").Any(
-        (reference XElement) -> AttributeNamed(reference, "Include")?.Value?.StartsWith(
-            "Microsoft.CodeAnalysis",
-            StringComparison.OrdinalIgnoreCase
-        ) == true &&
-            string.Equals(
-            AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
-            "all",
-            StringComparison.OrdinalIgnoreCase
+    ).Any() ||
+        ElementsNamed(document, "PackageReference").Any(
+            (reference XElement) -> AttributeNamed(reference, "Include")?.Value?.StartsWith(
+                "Microsoft.CodeAnalysis",
+                StringComparison.OrdinalIgnoreCase
+            ) == true &&
+                string.Equals(
+                    AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
+                    "all",
+                    StringComparison.OrdinalIgnoreCase
+                )
         )
-    )
 
     // ADR-0169: retain analyzer project references while changing Roslyn's
     // analyzer item type to the G# SDK item type.
     private func RewriteAnalyzerConsumerReferences(document XDocument) {
         for projectReference in ElementsNamed(document, "ProjectReference") {
             let outputItemType XAttribute? = AttributeNamed(projectReference, "OutputItemType")
-            if outputItemType != nil && string.Equals(
-                outputItemType.Value.Trim(),
-                "Analyzer",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if outputItemType != nil &&
+                string.Equals(outputItemType.Value.Trim(), "Analyzer", StringComparison.OrdinalIgnoreCase) {
                 outputItemType.Value = "GsharpCodeAnalyzer"
             }
         }
     }
 
-    private func ElementsNamed(document XDocument, localName string) IEnumerable[XElement] -> document.Descendants()
+    private func ElementsNamed(document XDocument, localName string) IEnumerable[XElement] -> document
+        .Descendants()
         .Where((element XElement) -> element.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))
 
-    private func AttributeNamed(element XElement, localName string) XAttribute? -> element.Attributes().FirstOrDefault(
-        (attribute XAttribute) -> attribute.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase)
-    )
+    private func AttributeNamed(element XElement, localName string) XAttribute? -> element
+        .Attributes()
+        .FirstOrDefault(
+            (attribute XAttribute) -> attribute.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase)
+        )
 
     private func RewriteCSharpSpecs(value string?) string -> CSharpSpecSuffix.Replace(value!!, ".gs")
 
@@ -835,24 +838,24 @@ internal shared class GSharpProjectTransformer {
             }
             if !element.HasElements &&
                 TryRewriteDeclaredProjectPath(
-                element.Value,
-                sourceProjectDirectory,
-                destinationProjectDirectory,
-                generatedProjectPaths,
-                out var propertyValue
-            ) {
+                    element.Value,
+                    sourceProjectDirectory,
+                    destinationProjectDirectory,
+                    generatedProjectPaths,
+                    out var propertyValue
+                ) {
                 element.Value = propertyValue!!
                 mappedExpressions.Add("$$(${element.Name.LocalName})")
             }
             let itemInclude XAttribute? = AttributeNamed(element, "Include")
             if itemInclude != nil &&
                 TryRewriteDeclaredProjectPath(
-                itemInclude.Value,
-                sourceProjectDirectory,
-                destinationProjectDirectory,
-                generatedProjectPaths,
-                out var itemValue
-            ) {
+                    itemInclude.Value,
+                    sourceProjectDirectory,
+                    destinationProjectDirectory,
+                    generatedProjectPaths,
+                    out var itemValue
+                ) {
                 itemInclude.Value = itemValue!!
                 mappedExpressions.Add("@(${element.Name.LocalName})")
             }
@@ -898,20 +901,18 @@ internal shared class GSharpProjectTransformer {
     ) bool {
         rewritten = value
         let trimmed = value.Trim()
-        if trimmed.Length == 0 || trimmed.Contains("$$(", StringComparison.Ordinal) || trimmed.Contains(
-            "@(",
-            StringComparison.Ordinal
-        ) {
+        if trimmed.Length == 0 ||
+            trimmed.Contains("$$(", StringComparison.Ordinal) ||
+            trimmed.Contains("@(", StringComparison.Ordinal) {
             return false
         }
         let sourcePath = Path.GetFullPath(Path.Combine(sourceProjectDirectory!!, NormalizeDirectorySeparators(trimmed)))
         if !generatedProjectPaths!!.TryGetValue(sourcePath, out var generatedPath) {
             return false
         }
-        let relative = Path.GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedPath)).Replace(
-            '\\',
-            '/'
-        )
+        let relative = Path
+            .GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedPath))
+            .Replace('\\', '/')
         let start = value.IndexOf(trimmed, StringComparison.Ordinal)
         rewritten = value.Substring(0, start) + relative + value.Substring(start + trimmed.Length)
         return true
@@ -925,7 +926,8 @@ internal shared class GSharpProjectTransformer {
         generatedProjectPaths IReadOnlyDictionary[string, string]?
     ) bool {
         let value string? = include!!.Value
-        if !value!!.Contains("$$(", StringComparison.Ordinal) && !value!!.Contains("@(", StringComparison.Ordinal) &&
+        if !value!!.Contains("$$(", StringComparison.Ordinal) &&
+            !value!!.Contains("@(", StringComparison.Ordinal) &&
             !value!!.Contains(';') {
             return false
         }
@@ -998,6 +1000,7 @@ internal shared class GSharpProjectTransformer {
         return leading + value + trailing
     }
 
-    private func NormalizeDirectorySeparators(path string?) string -> path!!.Replace('\\', Path.DirectorySeparatorChar)
+    private func NormalizeDirectorySeparators(path string?) string -> path!!
+        .Replace('\\', Path.DirectorySeparatorChar)
         .Replace('/', Path.DirectorySeparatorChar)
 }

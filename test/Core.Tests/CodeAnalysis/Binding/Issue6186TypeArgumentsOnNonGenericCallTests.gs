@@ -166,7 +166,7 @@ func Mixed(x int32) int32 -> x
 func Mixed[T](x T) T -> x
 `
 
-        private func Errors(source string)[]string {
+        private func Errors(source string) []string {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6186.gs"))
             let compilation = Compilation(tree)
             return compilation

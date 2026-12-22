@@ -381,7 +381,7 @@ func Main() {
     }
 
     shared {
-        private func Errors(source string)[]Diagnostic {
+        private func Errors(source string) []Diagnostic {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
             return compilation
                 .GlobalScope

@@ -214,11 +214,10 @@ shared class BoundSemantics {
             return (model, token)
         }
         let mapped = SemanticLookup.FindTokenAt(tree, token.Span.Start)
-        if mapped == nil || mapped.Kind != token.Kind || mapped.Span.Length != token.Span.Length || !string.Equals(
-            mapped.Text,
-            token.Text,
-            StringComparison.Ordinal
-        ) {
+        if mapped == nil ||
+            mapped.Kind != token.Kind ||
+            mapped.Span.Length != token.Span.Length ||
+            !string.Equals(mapped.Text, token.Text, StringComparison.Ordinal) {
             return nil
         }
         return (model, mapped)
@@ -246,7 +245,8 @@ shared class BoundSemantics {
         if compilation.SyntaxTrees.Contains(tree) {
             return tree
         }
-        if StaleMatches.TryGetValue(tree, out var cached) && cached.Compilation.TryGetTarget(out var cachedFor) &&
+        if StaleMatches.TryGetValue(tree, out var cached) &&
+            cached.Compilation.TryGetTarget(out var cachedFor) &&
             object.ReferenceEquals(cachedFor, compilation) {
             return cached.Tree
         }

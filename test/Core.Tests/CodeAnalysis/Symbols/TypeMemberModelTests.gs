@@ -223,10 +223,8 @@ interface Child : IBox[int32] { }`))
         Assert.True(TypeMemberModel.TryGetEvent(constructed, "Changed", out var eventSymbol))
         Assert.Equal(
             []Symbol{property, eventSymbol},
-            TypeMemberModel.EnumerateMembers(
-                constructed,
-                MemberQuery.Instance(MemberKinds.Property | MemberKinds.Event)
-            )
+            TypeMemberModel
+                .EnumerateMembers(constructed, MemberQuery.Instance(MemberKinds.Property | MemberKinds.Event))
                 .ToArray()
         )
         Assert.Same(property, TypeMemberModel.LookupMember(constructed, "Value", MemberQuery.Instance()))

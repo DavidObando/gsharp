@@ -42,9 +42,9 @@ internal shared class MissingAssemblyReferenceInspector {
         let row = member.MetadataToken & 0x00FFFFFF
         try {
             if member.IsProperty {
-                if (member.MetadataToken & 0xFF000000) != 0x17000000 || row <= 0 || row > reader.GetTableRowCount(
-                    TableIndex.Property
-                ) {
+                if (member.MetadataToken & 0xFF000000) != 0x17000000 ||
+                    row <= 0 ||
+                    row > reader.GetTableRowCount(TableIndex.Property) {
                     return false
                 }
                 let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(row))
@@ -59,9 +59,9 @@ internal shared class MissingAssemblyReferenceInspector {
                 }
                 return false
             }
-            if (member.MetadataToken & 0xFF000000) != 0x06000000 || row <= 0 || row > reader.GetTableRowCount(
-                TableIndex.MethodDef
-            ) {
+            if (member.MetadataToken & 0xFF000000) != 0x06000000 ||
+                row <= 0 ||
+                row > reader.GetTableRowCount(TableIndex.MethodDef) {
                 return false
             }
             let methodDef = reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(row))
@@ -182,10 +182,10 @@ internal shared class MissingAssemblyReferenceInspector {
         let includeInterfaces = !isStatic &&
             !isConstructor &&
             (
-            effectiveMaxLevel == nil ||
-                effectiveMaxLevel.IsInterface ||
-                (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel))
-        )
+                effectiveMaxLevel == nil ||
+                    effectiveMaxLevel.IsInterface ||
+                    (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel))
+            )
         for level in CollectHierarchyLevels(type, includeInterfaces, effectiveMaxLevel) {
             let allowInternal = canAccessInternalsOf?(level) ?? false
             let allowProtected = canAccessProtectedOf?(level) ?? false
@@ -306,11 +306,11 @@ internal shared class MissingAssemblyReferenceInspector {
                     (methodDef.Attributes & MethodAttributes.Static) == 0 ||
                     !IsMethodVisibleInMetadata(methodDef.Attributes, allowInternal, allowProtected: false) ||
                     !HasAttributeInMetadata(
-                    reader,
-                    methodDef.GetCustomAttributes(),
-                    "System.Runtime.CompilerServices",
-                    "ExtensionAttribute"
-                ) {
+                        reader,
+                        methodDef.GetCustomAttributes(),
+                        "System.Runtime.CompilerServices",
+                        "ExtensionAttribute"
+                    ) {
                     continue
                 }
                 if !TryInspectMethodMissingAndArity(
@@ -509,18 +509,12 @@ internal shared class MissingAssemblyReferenceInspector {
         // Built-in TypeSymbol.ClrType values (e.g. typeof(int32)) are live-runtime types
         // from System.Private.CoreLib; treat them as referenced whenever the target
         // reference pack resolves the type (e.g. via System.Runtime) (#6425).
-        if object.ReferenceEquals(def.Assembly, typeof(object).Assembly) && references.TryResolveType(
-            fullName,
-            requireExternalVisibility: false,
-            out _
-        ) {
+        if object.ReferenceEquals(def.Assembly, typeof(object).Assembly) &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out _) {
             return false
         }
-        if def.Assembly.GetName().Name is {} simpleName && references.TryResolveAssemblyTypeReference(
-            simpleName,
-            fullName,
-            out _
-        ) {
+        if def.Assembly.GetName().Name is {} simpleName &&
+            references.TryResolveAssemblyTypeReference(simpleName, fullName, out _) {
             return false
         }
         return true
@@ -552,11 +546,8 @@ internal shared class MissingAssemblyReferenceInspector {
         emittedName string
     ) bool -> reader
         .StringComparer
-        .Equals(rawHandle, emittedName) || ClrTypeUtilities.EmittedMemberNameMatchesRaw(
-        declaringType,
-        reader.GetString(rawHandle),
-        emittedName
-    )
+        .Equals(rawHandle, emittedName) ||
+        ClrTypeUtilities.EmittedMemberNameMatchesRaw(declaringType, reader.GetString(rawHandle), emittedName)
 
     private func HasCachedUnavailableCallable(
         type Type,
@@ -587,9 +578,9 @@ internal shared class MissingAssemblyReferenceInspector {
         for m in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
             if ClrTypeUtilities.EmittedMemberNameMatches(m, memberName) &&
                 (
-                ClrMemberVisibility.IsVisible(m, allowInternal) ||
-                    (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(m, allowInternal))
-            ) {
+                    ClrMemberVisibility.IsVisible(m, allowInternal) ||
+                        (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(m, allowInternal))
+                ) {
                 return true
             }
         }
@@ -624,24 +615,24 @@ internal shared class MissingAssemblyReferenceInspector {
         for p in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
             if ClrTypeUtilities.EmittedMemberNameMatches(p, memberName) &&
                 (
-                ClrMemberVisibility.IsVisible(p, allowInternal) ||
-                    (
-                    allowProtected &&
+                    ClrMemberVisibility.IsVisible(p, allowInternal) ||
                         (
-                        ClrMemberVisibility.GetDerivedVisibleGetter(p, allowInternal) != nil ||
-                            ClrMemberVisibility.GetDerivedVisibleSetter(p, allowInternal) != nil
-                    )
-                )
-            ) {
+                            allowProtected &&
+                                (
+                                    ClrMemberVisibility.GetDerivedVisibleGetter(p, allowInternal) != nil ||
+                                        ClrMemberVisibility.GetDerivedVisibleSetter(p, allowInternal) != nil
+                                )
+                        )
+                ) {
                 return true
             }
         }
         for f in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
             if ClrTypeUtilities.EmittedMemberNameMatches(f, memberName) &&
                 (
-                ClrMemberVisibility.IsVisible(f, allowInternal) ||
-                    (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(f, allowInternal))
-            ) {
+                    ClrMemberVisibility.IsVisible(f, allowInternal) ||
+                        (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(f, allowInternal))
+                ) {
                 return true
             }
         }
@@ -649,9 +640,9 @@ internal shared class MissingAssemblyReferenceInspector {
             for e in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(e, memberName) &&
                     (
-                    ClrMemberVisibility.IsVisible(e, allowInternal) ||
-                        (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(e, allowInternal))
-                ) {
+                        ClrMemberVisibility.IsVisible(e, allowInternal) ||
+                            (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(e, allowInternal))
+                    ) {
                     return true
                 }
             }
@@ -697,12 +688,12 @@ internal shared class MissingAssemblyReferenceInspector {
                     if !MetadataMemberNameMatches(reader, level, propDef.Name, memberName) ||
                         !AccessorsMatchStatic(reader, accessors.Getter, accessors.Setter, isStatic) ||
                         !AreAccessorsVisibleInMetadata(
-                        reader,
-                        accessors.Getter,
-                        accessors.Setter,
-                        allowInternal,
-                        allowProtected
-                    ) {
+                            reader,
+                            accessors.Getter,
+                            accessors.Setter,
+                            allowInternal,
+                            allowProtected
+                        ) {
                         continue
                     }
                     try {
@@ -758,12 +749,12 @@ internal shared class MissingAssemblyReferenceInspector {
                     if !MetadataMemberNameMatches(reader, level, eventDef.Name, memberName) ||
                         !AccessorsMatchStatic(reader, accessors.Adder, accessors.Remover, isStatic) ||
                         !AreAccessorsVisibleInMetadata(
-                        reader,
-                        accessors.Adder,
-                        accessors.Remover,
-                        allowInternal,
-                        allowProtected
-                    ) {
+                            reader,
+                            accessors.Adder,
+                            accessors.Remover,
+                            allowInternal,
+                            allowProtected
+                        ) {
                         continue
                     }
                     if TryInspectEntityHandle(reader, eventDef.Type, references, out info) {
@@ -841,11 +832,11 @@ internal shared class MissingAssemblyReferenceInspector {
     ) bool {
         if totalParamCount <= 0 ||
             !HasAttributeInMetadata(
-            reader,
-            methodDef.GetCustomAttributes(),
-            "Gsharp.Concurrency",
-            "SuspendingAttribute"
-        ) {
+                reader,
+                methodDef.GetCustomAttributes(),
+                "Gsharp.Concurrency",
+                "SuspendingAttribute"
+            ) {
             return false
         }
         var lastParamHasHiddenName = false
@@ -864,11 +855,12 @@ internal shared class MissingAssemblyReferenceInspector {
         }
         try {
             let sig = methodDef.DecodeSignature[string?, int32](SuspensionContextTypeNameProvider.Instance, 0)
-            return sig.ParameterTypes.Length == totalParamCount && string.Equals(
-                sig.ParameterTypes[totalParamCount - 1],
-                "Gsharp.Concurrency.Context",
-                StringComparison.Ordinal
-            )
+            return sig.ParameterTypes.Length == totalParamCount &&
+                string.Equals(
+                    sig.ParameterTypes[totalParamCount - 1],
+                    "Gsharp.Concurrency.Context",
+                    StringComparison.Ordinal
+                )
         } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
             return false
         }
@@ -999,13 +991,13 @@ internal shared class MissingAssemblyReferenceInspector {
             if current.IsArray || current.IsByRef || current.IsPointer {
                 return current.GetElementType() is {} elem &&
                     TryFindMissingHierarchyReferenceCore(
-                    elem,
-                    references,
-                    visited,
-                    visitedHierarchyDefs,
-                    depth + 1,
-                    out info
-                )
+                        elem,
+                        references,
+                        visited,
+                        visitedHierarchyDefs,
+                        depth + 1,
+                        out info
+                    )
             }
             if current.IsGenericParameter {
                 return false
@@ -1018,7 +1010,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 return true
             }
             if current.IsConstructedGenericType {
-                var args[]Type = Array.Empty[Type]()
+                var args []Type = Array.Empty[Type]()
                 try {
                     args = current.GetGenericArguments()
                 } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -1074,7 +1066,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 )
                 return true
             }
-            var interfaces[]Type = Array.Empty[Type]()
+            var interfaces []Type = Array.Empty[Type]()
             try {
                 if !ClrTypeUtilities.IsTypeBuilderInstantiation(current) {
                     interfaces = current.GetInterfaces()
@@ -1122,7 +1114,8 @@ internal shared class MissingAssemblyReferenceInspector {
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
-        if depth >= MaxHierarchyTraversalDepth || !visited.Add(definition) ||
+        if depth >= MaxHierarchyTraversalDepth ||
+            !visited.Add(definition) ||
             !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
             return false
         }
@@ -1212,11 +1205,11 @@ internal shared class MissingAssemblyReferenceInspector {
         if handle.Kind == HandleKind.TypeReference {
             if references == nil ||
                 !TryReadTypeReferenceIdentity(
-                reader,
-                cast[TypeReferenceHandle](handle),
-                out var fullName,
-                out var asmRefHandle
-            ) {
+                    reader,
+                    cast[TypeReferenceHandle](handle),
+                    out var fullName,
+                    out var asmRefHandle
+                ) {
                 return false
             }
             let simpleName = reader.GetString(reader.GetAssemblyReference(asmRefHandle).Name)
@@ -1227,7 +1220,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 var blob = reader.GetBlobReader(
                     reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle)).Signature
                 )
-                if blob.RemainingBytes > 0 && blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance &&
+                if blob.RemainingBytes > 0 &&
+                    blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance &&
                     blob.RemainingBytes > 0 {
                     let _ = blob.ReadByte()
                     return TryResolveEntityHandleToType(
@@ -1355,11 +1349,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         } else {
                             ns + "." + name
                         }
-                        if string.Equals(exportedFull, fullName, StringComparison.Ordinal) || string.Equals(
-                            exportedFull,
-                            topLevelName,
-                            StringComparison.Ordinal
-                        ) {
+                        if string.Equals(exportedFull, fullName, StringComparison.Ordinal) ||
+                            string.Equals(exportedFull, topLevelName, StringComparison.Ordinal) {
                             nextIdentity = AssemblyIdentity.FromReference(
                                 asmReader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
                             )
@@ -1396,9 +1387,8 @@ internal shared class MissingAssemblyReferenceInspector {
         if definition.HasElementType ||
             definition.IsGenericParameter ||
             definition.IsFunctionPointer ||
-            ClrTypeUtilities.IsTypeBuilderInstantiation(definition) || ClrTypeUtilities.IsUnfinishedEmitType(
-            definition
-        ) {
+            ClrTypeUtilities.IsTypeBuilderInstantiation(definition) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(definition) {
             return false
         }
         var token int32
@@ -1456,11 +1446,12 @@ internal shared class MissingAssemblyReferenceInspector {
         }
         if handle.Kind == HandleKind.TypeSpecification {
             try {
-                if reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle))
+                if reader
+                    .GetTypeSpecification(cast[TypeSpecificationHandle](handle))
                     .DecodeSignature[MissingAssemblyReferenceInfo?, int32](
-                    MissingTypeSignatureScanner(references),
-                    0
-                ) is {} found {
+                        MissingTypeSignatureScanner(references),
+                        0
+                    ) is {} found {
                     info = found
                     return true
                 }
@@ -1474,13 +1465,13 @@ internal shared class MissingAssemblyReferenceInspector {
         return access == MethodAttributes.Public ||
             (allowInternal && (access == MethodAttributes.Assembly || access == MethodAttributes.FamORAssem)) ||
             (
-            allowProtected &&
-                (
-                access == MethodAttributes.Family ||
-                    access == MethodAttributes.FamORAssem ||
-                    (allowInternal && access == MethodAttributes.FamANDAssem)
+                allowProtected &&
+                    (
+                        access == MethodAttributes.Family ||
+                            access == MethodAttributes.FamORAssem ||
+                            (allowInternal && access == MethodAttributes.FamANDAssem)
+                    )
             )
-        )
     }
 
     private func IsFieldVisibleInMetadata(attrs FieldAttributes, allowInternal bool, allowProtected bool) bool {
@@ -1488,13 +1479,13 @@ internal shared class MissingAssemblyReferenceInspector {
         return access == FieldAttributes.Public ||
             (allowInternal && (access == FieldAttributes.Assembly || access == FieldAttributes.FamORAssem)) ||
             (
-            allowProtected &&
-                (
-                access == FieldAttributes.Family ||
-                    access == FieldAttributes.FamORAssem ||
-                    (allowInternal && access == FieldAttributes.FamANDAssem)
+                allowProtected &&
+                    (
+                        access == FieldAttributes.Family ||
+                            access == FieldAttributes.FamORAssem ||
+                            (allowInternal && access == FieldAttributes.FamANDAssem)
+                    )
             )
-        )
     }
 
     private func AreAccessorsVisibleInMetadata(
@@ -1508,9 +1499,9 @@ internal shared class MissingAssemblyReferenceInspector {
             IsMethodVisibleInMetadata(reader.GetMethodDefinition(first).Attributes, allowInternal, allowProtected)
     ) ||
         (
-        !second.IsNil &&
-            IsMethodVisibleInMetadata(reader.GetMethodDefinition(second).Attributes, allowInternal, allowProtected)
-    )
+            !second.IsNil &&
+                IsMethodVisibleInMetadata(reader.GetMethodDefinition(second).Attributes, allowInternal, allowProtected)
+        )
 
     private func AccessorsMatchStatic(
         reader MetadataReader,
@@ -1557,10 +1548,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 let parent = reader.GetMemberReference(cast[MemberReferenceHandle](ctor)).Parent
                 if parent.Kind == HandleKind.TypeReference {
                     let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-                    if reader.StringComparer.Equals(typeRef.Name, expectedName) && reader.StringComparer.Equals(
-                        typeRef.Namespace,
-                        expectedNamespace
-                    ) {
+                    if reader.StringComparer.Equals(typeRef.Name, expectedName) &&
+                        reader.StringComparer.Equals(typeRef.Namespace, expectedNamespace) {
                         return true
                     }
                 }
@@ -1568,10 +1557,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 let declDef = reader.GetTypeDefinition(
                     reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor)).GetDeclaringType()
                 )
-                if reader.StringComparer.Equals(declDef.Name, expectedName) && reader.StringComparer.Equals(
-                    declDef.Namespace,
-                    expectedNamespace
-                ) {
+                if reader.StringComparer.Equals(declDef.Name, expectedName) &&
+                    reader.StringComparer.Equals(declDef.Namespace, expectedNamespace) {
                     return true
                 }
             }
