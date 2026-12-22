@@ -363,6 +363,9 @@ internal shared class KnownAttributes {
         if member == nil {
             return false
         }
+        if CompilerEventSource.Log.IsEnabled() {
+            WriteUseSiteAttributeRead(member, kind.ToString())
+        }
         if TryReadClrUseSiteAttribute(member.GetCustomAttributesData, kind, out info) {
             if kind != UseSiteAttributeKind.Obsolete ||
                 !info.IsError ||
@@ -385,6 +388,20 @@ internal shared class KnownAttributes {
         }
     }
 
+    /// ADR-0238: names one member-attribute read for the `UseSiteAttributeRead` event.
+    private func WriteUseSiteAttributeRead(member MemberInfo, purpose string) {
+        var token = 0
+        var module = string.Empty
+        try {
+            token = member.MetadataToken
+            module = member.Module.Name
+        } catch (ex Exception) when ex is InvalidOperationException or NotSupportedException { }
+        CompilerEventSource.Log.UseSiteAttributeRead(
+            "$purpose|$module|${token.ToString("X8")}|${member.DeclaringType}|$member",
+            CompilationMeasurements.CurrentTool
+        )
+    }
+
     /// Checks recognized use-site attributes on a CLR member and reports whether the result is complete.
     func HasUseSiteAttribute(
         member MemberInfo,
@@ -397,6 +414,9 @@ internal shared class KnownAttributes {
         cacheable = false
         var attributes IList[CustomAttributeData]
         var memberReadSucceeded = true
+        if CompilerEventSource.Log.IsEnabled() {
+            WriteUseSiteAttributeRead(member, "Presence")
+        }
         try {
             attributes = member.GetCustomAttributesData()
         } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {

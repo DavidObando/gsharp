@@ -56,6 +56,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\test\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
+    <Compile Include="..\..\..\test\Shared\CompilerEventRecorder.gs" Link="CompilerEventRecorder.cs" />
     <Compile Include="..\..\..\test\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
     <Compile Include="..\..\..\test\Shared\DocumentationOptionTable.gs" Link="DocumentationOptionTable.cs" />
     <Compile Include="..\..\..\test\Core.Tests\CSharpFixture.gs" Link="CSharpFixture.cs" />

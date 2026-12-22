@@ -943,22 +943,28 @@ class BadSub : DepRoot[int32] { }
         Assert.NotEqual(0, incompDeriveCode)
         Assert.Contains("GS0181", incompDeriveOut, StringComparison.Ordinal)
 
-        // #7: Failed comparison on a 22-class deep chain must finish quickly (linear, not exponential).
-        let sw = Stopwatch.StartNew()
-        let (deepFailCode, deepFailOut) = env.TryCompileGSharpNet11(`import Round3Closed6361
+        // #7: Failed comparison on a 22-class deep chain must stay linear, not exponential.
+        // ADR-0238: the work is measured in compiler events, not elapsed time.
+        var deepFailCode = 0
+        var deepFailOut = string.Empty
+        let deepCounters = CompilerEventRecorder.Measure(
+            "issue6361-deep-fail",
+            () -> {
+                let deepFail = env.TryCompileGSharpNet11(`import Round3Closed6361
 func Check(x DeepRoot) int32 {
     return switch x {
         case _ is IOut[string]: 1
     }
 }
 `, "r3-deep-fail", executable: false, []string{r3Lib})
-        sw.Stop()
+                deepFailCode = deepFail.Code
+                deepFailOut = deepFail.Output
+            }
+        )
         Assert.NotEqual(0, deepFailCode)
         Assert.Contains("GS0177", deepFailOut, StringComparison.Ordinal)
-        Assert.True(
-            sw.ElapsedMilliseconds < 15000,
-            "Deep ancestry check took too long: " + sw.ElapsedMilliseconds.ToString() + " ms"
-        )
+        let deepChecks = deepCounters.GetValueOrDefault("exhaustiveness.assignability-checks")
+        Assert.True(deepChecks > 0 && deepChecks <= 64, "Deep ancestry check made $deepChecks assignability checks.")
 
         // Positive controls covering #1 (with nil arm), #2 (covering ConcreteRoot), #4 (covering DepRoot),
         // #5 (dependent bounds F[X GateBase, Y X]), #6 (IOut[System.Array] and IOut[IReadOnlyList[object]]),

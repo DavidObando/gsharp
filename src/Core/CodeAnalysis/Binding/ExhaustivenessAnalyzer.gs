@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
 import System
@@ -908,6 +909,7 @@ shared class ExhaustivenessAnalyzer {
     }
 
     private func IsClosedArgAssignableTo(source ClosedTypeArg, target ClosedTypeArg, depth int32) bool {
+        CompilerEventSource.Log.Count("exhaustiveness.assignability-checks")
         if depth > 16 {
             return false
         }

@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -967,14 +968,14 @@ open class Issue5144SymbolsHandleBackedTests {
             dagRight = nextRight
         }
         Assert.NotSame(dagLeft, dagRight)
-        let sw = Stopwatch.StartNew()
-        Assert.True(TypeMemberModel.ArePositionalRuntimeTypesEquivalent(dagLeft, dagRight))
-        Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(dagLeft, out _))
-        Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagLeft))
-        sw.Stop()
-        Assert.True(
-            sw.ElapsedMilliseconds < 2000,
-            "30-level shared generic DAG took ${sw.ElapsedMilliseconds} ms (expected linear time < 2000 ms)."
+        // ADR-0238: an exponential walk of the 2^30-leaf DAG never finishes; the guard stops it.
+        CompilerEventRecorder.RunWithinHangGuard(
+            "30-level shared generic DAG queries",
+            () -> {
+                Assert.True(TypeMemberModel.ArePositionalRuntimeTypesEquivalent(dagLeft, dagRight))
+                Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(dagLeft, out _))
+                Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagLeft))
+            }
         )
     }
 
@@ -1101,12 +1102,12 @@ public data class DerivedRec(Z int32) : ImportedRec(Z, "hi") {}
             )
             carrier = branchC
         }
-        let sw = Stopwatch.StartNew()
-        abi.ValidateSignature(carrier)
-        sw.Stop()
-        Assert.True(
-            sw.ElapsedMilliseconds < 2000,
-            "22-level shared Branch DAG validation took ${sw.ElapsedMilliseconds} ms (expected bounded linear time)."
+        // ADR-0238: an exponential walk of the shared DAG never finishes; the guard stops it.
+        CompilerEventRecorder.RunWithinHangGuard(
+            "22-level shared Branch DAG validation",
+            () -> {
+                abi.ValidateSignature(carrier)
+            }
         )
     }
 
@@ -1689,29 +1690,32 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             )
         )
 
-        let sw = Stopwatch.StartNew()
-        let closedStruct = StructSymbol.Construct(hostStruct, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
-        let substFieldType = closedStruct.Fields[0].Type
-        let closedInterface = InterfaceSymbol.Construct(
-            hostInterface,
-            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
-        )
-        let substMethodRet = closedInterface.Methods[0].Type
-        sw.Stop()
+        // ADR-0238: an exponential walk of the 2^30-leaf DAG never finishes; the guard stops it.
+        CompilerEventRecorder.RunWithinHangGuard(
+            "30-level DAG substitution through StructSymbol and InterfaceSymbol",
+            () -> {
+                let closedStruct = StructSymbol.Construct(
+                    hostStruct,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+                )
+                let substFieldType = closedStruct.Fields[0].Type
+                let closedInterface = InterfaceSymbol.Construct(
+                    hostInterface,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+                )
+                let substMethodRet = closedInterface.Methods[0].Type
 
-        Assert.True(
-            sw.ElapsedMilliseconds < 2000,
-            "30-level DAG substitution through StructSymbol/InterfaceSymbol took ${sw.ElapsedMilliseconds} ms."
+                // Walk left spine 30 levels down to verify `T -> int32` substitution actually ran to the leaf!
+                var structLeaf = substFieldType
+                var ifaceLeaf = substMethodRet
+                for var level = 0; level < 30; level++ {
+                    structLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](structLeaf).TypeArguments[0]
+                    ifaceLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](ifaceLeaf).TypeArguments[0]
+                }
+                Assert.Same(TypeSymbol.Int32, structLeaf)
+                Assert.Same(TypeSymbol.Int32, ifaceLeaf)
+            }
         )
-        // Walk left spine 30 levels down to verify `T -> int32` substitution actually ran to the leaf!
-        var structLeaf = substFieldType
-        var ifaceLeaf = substMethodRet
-        for var level = 0; level < 30; level++ {
-            structLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](structLeaf).TypeArguments[0]
-            ifaceLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](ifaceLeaf).TypeArguments[0]
-        }
-        Assert.Same(TypeSymbol.Int32, structLeaf)
-        Assert.Same(TypeSymbol.Int32, ifaceLeaf)
     }
 
     @Fact
@@ -2089,27 +2093,26 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             dag = nextNode
         }
 
-        let sw = Stopwatch.StartNew()
-        // Scalar single-byte `[2]` annotation over 30-level shared DAG: must complete in O(1) without expanding!
-        let scalarAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](2))
-        let scalarArg0 = scalarAnnotated.GetTypeArgumentSymbol(0)
-        Assert.True(scalarArg0.IsStatedNullable)
-        let scalarPositions = scalarAnnotated.GetAnnotatedElementPositions()
-        Assert.Equal(2, scalarPositions.Length)
-        Assert.True(scalarPositions[0].IsStatedNullable)
-        Assert.True(scalarPositions[1].IsStatedNullable)
+        // ADR-0238: an exponential walk of the 2^30-leaf DAG never finishes; the guard stops it.
+        CompilerEventRecorder.RunWithinHangGuard(
+            "NullabilityAnnotatedTypeSymbol over a 30-level shared DAG",
+            () -> {
+                // Scalar single-byte `[2]` annotation over 30-level shared DAG: must complete in O(1) without expanding!
+                let scalarAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](2))
+                let scalarArg0 = scalarAnnotated.GetTypeArgumentSymbol(0)
+                Assert.True(scalarArg0.IsStatedNullable)
+                let scalarPositions = scalarAnnotated.GetAnnotatedElementPositions()
+                Assert.Equal(2, scalarPositions.Length)
+                Assert.True(scalarPositions[0].IsStatedNullable)
+                Assert.True(scalarPositions[1].IsStatedNullable)
 
-        // Multi-byte `[1, 2, 1]` annotation over 30-level shared DAG: bounded memoized width counter must not blow up!
-        let multiAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](1, 2, 1))
-        let multiArg0 = multiAnnotated.GetTypeArgumentSymbol(0)
-        Assert.True(multiArg0.IsStatedNullable)
-        let multiPositions = multiAnnotated.GetAnnotatedElementPositions()
-        Assert.Equal(2, multiPositions.Length)
-        sw.Stop()
-
-        Assert.True(
-            sw.ElapsedMilliseconds < 2000,
-            "NullabilityAnnotatedTypeSymbol on 30-level shared DAG took ${sw.ElapsedMilliseconds} ms (expected < 2000 ms)."
+                // Multi-byte `[1, 2, 1]` annotation over 30-level shared DAG: bounded memoized width counter must not blow up!
+                let multiAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](1, 2, 1))
+                let multiArg0 = multiAnnotated.GetTypeArgumentSymbol(0)
+                Assert.True(multiArg0.IsStatedNullable)
+                let multiPositions = multiAnnotated.GetAnnotatedElementPositions()
+                Assert.Equal(2, multiPositions.Length)
+            }
         )
     }
 

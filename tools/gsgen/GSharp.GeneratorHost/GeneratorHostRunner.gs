@@ -40,9 +40,9 @@ shared class GeneratorHostRunner {
         if generators.Count == 0 {
             return Empty(Array.Empty[GeneratorFailure]())
         }
-        let renderer = ProjectStub(gsCompilation, out var stub)
+        let renderer = ProjectStub(gsCompilation, references, out var stub, out var notes)
         let runResult = GeneratorRunner.Run(stub, references, generators, additionalTexts, optionsProvider)
-        return Assemble(stub, runResult, references, renderer)
+        return Assemble(stub, runResult, references, renderer, notes)
     }
 
     /// Runs generators loaded from analyzer assembly paths over the projection
@@ -87,9 +87,9 @@ shared class GeneratorHostRunner {
         if discovery.Generators.Count == 0 {
             return Empty(discovery.Failures)
         }
-        let renderer = ProjectStub(gsCompilation, out var stub)
+        let renderer = ProjectStub(gsCompilation, references, out var stub, out var notes)
         let runResult = GeneratorRunner.RunDiscovered(stub, references, discovery, additionalTexts, optionsProvider)
-        return Assemble(stub, runResult, references, renderer)
+        return Assemble(stub, runResult, references, renderer, notes)
     }
 
     /// Creates a no-generator result without parsing or binding a projection.
@@ -134,9 +134,14 @@ shared class GeneratorHostRunner {
         return trees
     }
 
-    private func ProjectStub(gsCompilation Compilation, out stub string) GsStubRenderer {
+    private func ProjectStub(
+        gsCompilation Compilation,
+        references IReadOnlyList[MetadataReference],
+        out stub string,
+        out notes IReadOnlyList[GeneratorHostDiagnostic]
+    ) GsStubRenderer {
         using let phase = CompilationMeasurements.BeginPhase("generator.projection")
-        stub = GsToCSharpProjection.ProjectToCSharp(gsCompilation, out var renderer)
+        stub = GsToCSharpProjection.ProjectToCSharp(gsCompilation, references, out var renderer, out notes)
         return renderer
     }
 
@@ -144,7 +149,8 @@ shared class GeneratorHostRunner {
         stub string,
         runResult GeneratorRunResult,
         references IReadOnlyList[MetadataReference],
-        renderer GsStubRenderer
+        renderer GsStubRenderer,
+        notes IReadOnlyList[GeneratorHostDiagnostic]
     ) GeneratorHostResult {
         // ADR-0192 follow-on 2: the lone declaring parts the stub offered to
         // generators, whose headers the generated implementing parts copy; and
@@ -168,10 +174,12 @@ shared class GeneratorHostRunner {
             runResult.GeneratorDiagnostics,
             runResult.Failures,
             renderer.Fallbacks,
-            translated.SelectMany(
-                func(t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
-                    return t.HostDiagnostics
-                }
+            notes.Concat(
+                translated.SelectMany(
+                    func(t TranslatedGsDocument) IEnumerable[GeneratorHostDiagnostic] {
+                        return t.HostDiagnostics
+                    }
+                )
             )
                 .ToList()
         )

@@ -5,6 +5,7 @@
 package GSharp.GeneratorHost
 
 import GSharp.Core.CodeAnalysis.Text
+import Microsoft.CodeAnalysis
 
 /// A diagnostic the generator host itself reports (not a generator's), with
 /// the user-source location it concerns.
@@ -13,10 +14,17 @@ class GeneratorHostDiagnostic {
     /// @param id The diagnostic id.
     /// @param message The message.
     /// @param location The G# source location.
-    init(id string, message string, location TextLocation) {
+    /// @param severity The severity; errors unless stated.
+    init(id string, message string, location TextLocation, severity DiagnosticSeverity = DiagnosticSeverity.Error) {
         Id = id
         Message = message
         Location = location
+        Severity = severity
+    }
+
+    /// Gets the severity.
+    prop Severity DiagnosticSeverity {
+        get;
     }
 
     /// Gets the diagnostic id.

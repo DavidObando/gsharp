@@ -10,6 +10,7 @@ import System.Collections.Immutable
 import System.Linq
 import System.Reflection
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -4131,12 +4132,29 @@ internal class LambdaBinder {
             } else {
                 default([]?(Source BoundExpression, Value BoundExpression, Diagnostics ImmutableArray[Diagnostic]))
             }
+            if CompilerEventSource.Log.IsEnabled() {
+                // ADR-0238: the entries this capture copies; a full snapshot would copy every held entry.
+                CompilerEventSource.Log.Count(
+                    "binder.deferred-return-entries",
+                    (addedOperands?.Length ?? 0) + (addedConversions?.Length ?? 0)
+                )
+            }
             return DeferredReturnSnapshot(operandCount, conversionCount, addedOperands, addedConversions)
         }
 
         /// Puts back the delta that (cref:CaptureDelta) captured.
         /// @param snapshot The captured delta.
         internal func Restore(snapshot DeferredReturnSnapshot) {
+            if CompilerEventSource.Log.IsEnabled() {
+                // ADR-0238: the entries this restore removes and puts back.
+                CompilerEventSource.Log.Count(
+                    "binder.deferred-return-entries",
+                    Math.Max(operands.Count - snapshot.OperandCount, 0) +
+                        Math.Max(conversionHistory.Count - snapshot.ConversionCount, 0) +
+                        (snapshot.AddedOperands?.Length ?? 0) +
+                        (snapshot.AddedConversions?.Length ?? 0)
+                )
+            }
             TruncateTo(snapshot.OperandCount, snapshot.ConversionCount)
             if snapshot.AddedOperands != nil {
                 for item in snapshot.AddedOperands {

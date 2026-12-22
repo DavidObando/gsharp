@@ -19,16 +19,28 @@ import Xunit
 /// delegate value, with overload selection driven by the target delegate
 /// signature.
 open class ClrMethodGroupConversionTests {
+    // ADR-0238: the traversal is measured in compiler events, not elapsed time.
     @Fact
-    func ContainsUnresolvedClrGenericParameter_DeepNestedFunctionAndDag_CompletesInLinearTime() {
-        var nested TypeSymbol = TypeSymbol.String
-        for var i = 0; i < 28; i++ {
-            nested = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty, nested)
-        }
-        var dag TypeSymbol = TypeSymbol.String
-        for var i = 0; i < 8; i++ {
-            dag = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray.Create(dag, dag), dag)
-        }
+    func ContainsUnresolvedClrGenericParameter_DeepNestedFunctionAndDag_VisitsLinearly() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "unresolved-generic-dag",
+            (depth int32) -> {
+                Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(NestedFunction(depth)))
+                // The DAG's display name grows as 3^depth, so it is built at half the depth.
+                Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(SharedDag(depth / 2)))
+                // Each CLR level refers to the previous level twice, so the CLR walk needs its own visited set.
+                let (pairChain, _, _) = ClrPairChain(depth)
+                Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(pairChain))
+            },
+            10
+        )
+        Assert.True(violations.Count == 0, "Superlinear type traversal:\n" + string.Join("\n", violations))
+    }
+
+    @Fact
+    func ContainsUnresolvedClrGenericParameter_DeepNestedFunctionAndDag_Classifies() {
+        let nested = NestedFunction(28)
+        let dag = SharedDag(8)
         let openClrArg = typeof(Func[object, object]).GetGenericTypeDefinition().GetGenericArguments()[0]
         let openClrSym = TypeSymbol.FromClrTypeWithoutNullability(openClrArg, NullabilityFreeReason.TypeStructure)
         let nestedOpenFn = FunctionTypeSymbol.Get(
@@ -60,33 +72,13 @@ open class ClrMethodGroupConversionTests {
             openListDefClr,
             NullabilityFreeReason.TypeStructure
         )
-        let asmBuilder = System
-            .Reflection
-            .Emit
-            .AssemblyBuilder
-            .DefineDynamicAssembly(
-                System.Reflection.AssemblyName("TypeBuilderDagTest"),
-                System.Reflection.Emit.AssemblyBuilderAccess.Run
-            )
-        let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
-        let pairBuilder = modBuilder.DefineType("Pair`2")
-        let _ = pairBuilder.DefineGenericParameters("A", "B")
-        var tbClosed Type = typeof(int32)
-        for var i = 0; i < 28; i++ {
-            tbClosed = pairBuilder.MakeGenericType(tbClosed, tbClosed)
-        }
-        let tbClosedSym = ImportedTypeSymbol.GetConstructed(
-            tbClosed,
-            pairBuilder,
-            System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
-        )
+        let (tbClosedSym, pairBuilder, tbClosed) = ClrPairChain(28)
         let tbOpenRight = pairBuilder.MakeGenericType(tbClosed, openClrArg)
         let tbOpenSym = ImportedTypeSymbol.GetConstructed(
             tbOpenRight,
             pairBuilder,
             System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
         )
-        let sw = System.Diagnostics.Stopwatch.StartNew()
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(nested))
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(dag))
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(tbClosedSym))
@@ -97,8 +89,54 @@ open class ClrMethodGroupConversionTests {
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListWithInScopeTp))
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListWithOpenClr))
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListUnconstructed))
-        sw.Stop()
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Expected linear traversal, took ${sw.Elapsed}.")
+    }
+
+    shared {
+        // A TypeBuilder-backed `Pair[Pair[...], Pair[...]]` chain of closed CLR types.
+        private func ClrPairChain(depth int32)(TypeSymbol, System.Reflection.Emit.TypeBuilder, Type) {
+            let asmBuilder = System
+                .Reflection
+                .Emit
+                .AssemblyBuilder
+                .DefineDynamicAssembly(
+                    System.Reflection.AssemblyName("TypeBuilderDagTest"),
+                    System.Reflection.Emit.AssemblyBuilderAccess.Run
+                )
+            let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
+            let pairBuilder = modBuilder.DefineType("Pair`2")
+            let _ = pairBuilder.DefineGenericParameters("A", "B")
+            var closed Type = typeof(int32)
+            for var i = 0; i < depth; i++ {
+                closed = pairBuilder.MakeGenericType(closed, closed)
+            }
+            let symbol = ImportedTypeSymbol.GetConstructed(
+                closed,
+                pairBuilder,
+                System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
+            )
+            return (symbol, pairBuilder, closed)
+        }
+
+        private func NestedFunction(depth int32) TypeSymbol {
+            var nested TypeSymbol = TypeSymbol.String
+            for var i = 0; i < depth; i++ {
+                nested = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty, nested)
+            }
+            return nested
+        }
+
+        // Each level refers to the previous level three times, so a walk without a visited set is exponential.
+        private func SharedDag(depth int32) TypeSymbol {
+            var dag TypeSymbol = TypeSymbol.String
+            for var i = 0; i < depth; i++ {
+                dag = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray.Create(dag, dag), dag)
+            }
+            return dag
+        }
+
+        private func Evaluate(source string) EmittedOracleResult {
+            return EmittedOracle.Evaluate(source)
+        }
     }
 
     @Fact
@@ -154,11 +192,5 @@ import System
 var x int32 = Console.WriteLine
 `)
         Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0582")
-    }
-
-    shared {
-        private func Evaluate(source string) EmittedOracleResult {
-            return EmittedOracle.Evaluate(source)
-        }
     }
 }
