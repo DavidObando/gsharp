@@ -687,11 +687,19 @@ internal partial class ExpressionBinder {
             if allSame {
                 common = first
             } else {
-                common = SelectUniqueBestCommonCandidate(significant)
+                // Issue #6663: candidates that keep every arm's value come first, then the element-wise
+                // tuple joins, and only then a candidate that some arm reaches by rebuilding its value.
+                common = SelectUniqueBestCommonCandidate(significant, preservingOnly: true)
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
                     if common == nil {
                         common = TryJoinTupleArmsElementWise(significant)
+                    }
+                    if common == nil {
+                        common = SelectUniqueBestCommonCandidate(significant, preservingOnly: false)
+                        if common != nil {
+                            common = RestoreUnconflictingTupleNames(common, significant)
+                        }
                     }
                 } else {
                     common = RestoreUnconflictingTupleNames(common, significant)
@@ -949,35 +957,23 @@ internal partial class ExpressionBinder {
         /// independent of arm order. Concrete candidates outrank interface candidates so a
         /// shared base class beats unrelated sibling interfaces. Returns `null` when no
         /// candidate accepts every arm or when multiple incomparable candidates tie.
-        private func SelectUniqueBestCommonCandidate(significant IReadOnlyList[TypeSymbol]) TypeSymbol? {
+        private func SelectUniqueBestCommonCandidate(
+            significant IReadOnlyList[TypeSymbol],
+            preservingOnly bool
+        ) TypeSymbol? {
             let tested = HashSet[TypeSymbol]()
-            let validCandidates = List[TypeSymbol]()
+            let candidates = List[TypeSymbol]()
             for arm in significant {
                 for candidate in EnumerateSupertypeCandidates(arm) {
-                    if tested.Add(candidate) && AllArmsImplicitlyConvertToForCommonType(significant, candidate) {
-                        validCandidates.Add(candidate)
+                    if tested.Add(candidate) &&
+                        AllArmsImplicitlyConvertToForCommonType(significant, candidate) &&
+                        (!preservingOnly || !AnyArmRebuiltForCommonType(significant, candidate)) {
+                        candidates.Add(candidate)
                     }
                 }
             }
-            if validCandidates.Count == 0 {
+            if candidates.Count == 0 {
                 return nil
-            }
-            if validCandidates.Count == 1 {
-                return validCandidates[0]
-            }
-            // Issue #6663: an ADR-0148 structural projection constructs a new value of the candidate type.
-            // When some candidate keeps every arm's value (sibling union cases and their union), choose only
-            // among such candidates, so an arm is never silently rebuilt as a same-shaped sibling.
-            let preserving = List[TypeSymbol](validCandidates.Count)
-            for candidate in validCandidates {
-                if AllArmsReachWithoutStructuralProjection(significant, candidate) {
-                    preserving.Add(candidate)
-                }
-            }
-            let candidates = if preserving.Count > 0 {
-                preserving
-            } else {
-                validCandidates
             }
             if candidates.Count == 1 {
                 return candidates[0]
@@ -1043,19 +1039,48 @@ internal partial class ExpressionBinder {
             return best
         }
 
-        private func AllArmsReachWithoutStructuralProjection(
-            armTypes IReadOnlyList[TypeSymbol],
-            candidate TypeSymbol
-        ) bool {
+        private func AnyArmRebuiltForCommonType(armTypes IReadOnlyList[TypeSymbol], candidate TypeSymbol) bool {
             for armType in armTypes {
-                if object.ReferenceEquals(armType, candidate) {
-                    continue
-                }
-                if Conversion.Classify(armType, candidate).IsStructuralProjection {
-                    return false
+                if RebuildsValueForCommonType(armType, candidate) {
+                    return true
                 }
             }
-            return true
+            return false
+        }
+
+        /// Issue #6663: the single answer, for `if`, `?:` and `switch` common types alike, to whether
+        /// converting an arm to a candidate builds a new value through an ADR-0148 structural projection
+        /// (directly or in any tuple element) instead of keeping the arm's value. A user-defined implicit
+        /// operator is the conversion that binding applies, so it is not a rebuild here.
+        /// @param source The arm type.
+        /// @param target The candidate common type.
+        /// @returns `true` when the conversion rebuilds the value.
+        private func RebuildsValueForCommonType(source TypeSymbol, target TypeSymbol) bool {
+            if object.ReferenceEquals(source, target) {
+                return false
+            }
+            var sourceCore = source
+            if source.TryGetStatedNullableUnderlying(out var sourceUnderlying) {
+                sourceCore = sourceUnderlying
+            }
+            var targetCore = target
+            if target.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+                targetCore = targetUnderlying
+            }
+            if sourceCore is TupleTypeSymbol sourceTuple &&
+                targetCore is TupleTypeSymbol targetTuple &&
+                sourceTuple.Arity == targetTuple.Arity {
+                for var i = 0; i < sourceTuple.Arity; i++ {
+                    if RebuildsValueForCommonType(sourceTuple.ElementTypes[i], targetTuple.ElementTypes[i]) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target) {
+                return false
+            }
+            return Conversion.Classify(source, target).IsStructuralProjection
         }
 
         /// Issue #5570: restores agreeing tuple element names recursively across tuples and

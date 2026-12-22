@@ -4210,6 +4210,12 @@ internal partial class ExpressionBinder {
             let rightToLeft = Conversion.Classify(right, left)
             let leftImplicit = leftToRight.IsImplicit || HasImportedUserDefinedImplicitConversion(left, right)
             let rightImplicit = rightToLeft.IsImplicit || HasImportedUserDefinedImplicitConversion(right, left)
+            // Issue #6663: when either implicit direction rebuilds an arm's value, no pairwise type is chosen;
+            // the best common type decides, which prefers a type that keeps every arm's value.
+            if (leftImplicit && RebuildsValueForCommonType(left, right)) ||
+                (rightImplicit && RebuildsValueForCommonType(right, left)) {
+                return nil
+            }
             // Identity already handled; treat IsIdentity here as implicit too.
             if leftImplicit && !rightImplicit {
                 return right
@@ -4218,11 +4224,6 @@ internal partial class ExpressionBinder {
                 return left
             }
             if leftImplicit && rightImplicit {
-                // Issue #6663: a structural projection rebuilds the arm as the other type, so a mutual pair
-                // such as same-shaped sibling union cases has no pairwise type; the best common type decides.
-                if leftToRight.IsStructuralProjection || rightToLeft.IsStructuralProjection {
-                    return nil
-                }
                 // ADR-0037 numeric tie-break: prefer the wider canonical numeric
                 // target when both arms are numeric.
                 let widened TypeSymbol? = TryNumericTieBreak(left, right)

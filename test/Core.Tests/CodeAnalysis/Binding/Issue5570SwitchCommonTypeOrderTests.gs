@@ -494,13 +494,58 @@ func Pick(i int32) {
         Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == id)
     }
 
+    @Theory
+    @InlineData("switch i { case 0: Small(1)\n default: Big(2) }", "Wide")
+    @InlineData("switch i { case 0: Big(2)\n default: Small(1) }", "Wide")
+    @InlineData("if i == 0 { Small(1) } else { Big(2) }", "Wide")
+    @InlineData("if i == 0 { Big(2) } else { Small(1) }", "Wide")
+    @InlineData("i == 0 ? Small(1) : Big(2)", "Wide")
+    @InlineData("i == 0 ? Big(2) : Small(1)", "Wide")
+    @InlineData("switch i { case 0: (Request(1), 0)\n default: (Response(2), 0) }", "(Reply, int32)")
+    @InlineData("switch i { case 0: (Response(2), 0)\n default: (Request(1), 0) }", "(Reply, int32)")
+    @InlineData("if i == 0 { (Request(1), 0) } else { (Response(2), 0) }", "(Reply, int32)")
+    @InlineData("if i == 0 { (Response(2), 0) } else { (Request(1), 0) }", "(Reply, int32)")
+    @InlineData("i == 0 ? (Request(1), 0) : (Response(2), 0)", "(Reply, int32)")
+    @InlineData("i == 0 ? (Response(2), 0) : (Request(1), 0)", "(Reply, int32)")
+    @InlineData("switch i { case 0: Source(1, 2)\n default: Target(3) }", "Target")
+    @InlineData("switch i { case 0: Target(3)\n default: Source(1, 2) }", "Target")
+    @InlineData("if i == 0 { Source(1, 2) } else { Target(3) }", "Target")
+    @InlineData("i == 0 ? Target(3) : Source(1, 2)", "Target")
+    func UntargetedArms_RebuildOnlyThroughTheConversionBindingApplies(expr string, expected string) {
+        // Issue #6663: a one-way projection (Small -> Big), a projection inside a tuple element, and an
+        // implicit operator next to a projection all get the same answer in every form and arm order.
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        let type = scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type
+        let actual = if type is TupleTypeSymbol tuple {
+            "(" + string.Join(", ", tuple.ElementTypes.Select((t TypeSymbol) -> t.Name)) + ")"
+        } else {
+            type.Name
+        }
+        Assert.Equal(expected, actual)
+    }
+
     shared {
         private const SiblingCases string = `
 enum Reply {
     Request(Value int32);
     Response(Value int32)
 }
+enum Wide {
+    Small(Value int32);
+    Big(Value int64)
+}
 data class Dto(Value int32)
+interface ICommon { }
+data class Target(Value int32) : ICommon
+data class Source(Value int32, Extra int32) : ICommon {
+    shared {
+        public func operator implicit(s Source) Target -> Target(s.Value)
+    }
+}
 `
 
         private const InterfaceHierarchy string = `

@@ -415,7 +415,48 @@ enum Reply {
     Response(Value int32)
 }
 
-func Name(r Reply) string -> r.GetType().Name
+enum Wide {
+    Small(Value int32);
+    Big(Value int64)
+}
+
+interface ICommon { }
+data class Target(Value int32) : ICommon
+data class Source(Value int32, Extra int32) : ICommon {
+    shared {
+        public func operator implicit(s Source) Target -> Target(s.Value + 100)
+    }
+}
+
+func Name(r object) string -> r.GetType().Name
+
+func WideIf(i int32) Wide {
+    let r = if i == 0 { Small(1) } else { Big(2) }
+    return r
+}
+
+func WideCond(i int32) Wide {
+    let r = i == 0 ? Big(2) : Small(1)
+    return r
+}
+
+func TupleAB(i int32) Reply {
+    let t = i == 0 ? (Request(1), 0) : (Response(2), 0)
+    return t.Item1
+}
+
+func TupleBA(i int32) Reply {
+    let t = i == 0 ? (Response(2), 0) : (Request(1), 0)
+    return t.Item1
+}
+
+func OperatorSwitch(i int32) int32 {
+    let r = switch i {
+        case 0: Source(1, 2)
+        default: Target(3)
+    }
+    return r.Value
+}
 
 func SwitchAB(i int32) Reply {
     let r = switch i {
@@ -446,10 +487,16 @@ func CondBA(i int32) Reply {
 func Main() {
     Console.WriteLine("switch ${Name(SwitchAB(0))} ${Name(SwitchAB(1))} ${Name(SwitchBA(0))} ${Name(SwitchBA(1))}")
     Console.WriteLine("if ${Name(IfAB(0))} ${Name(IfAB(1))} ${Name(CondBA(0))} ${Name(CondBA(1))}")
+    Console.WriteLine("wide ${Name(WideIf(0))} ${Name(WideIf(1))} ${Name(WideCond(0))} ${Name(WideCond(1))}")
+    Console.WriteLine("tuple ${Name(TupleAB(0))} ${Name(TupleAB(1))} ${Name(TupleBA(0))} ${Name(TupleBA(1))}")
+    Console.WriteLine("operator ${OperatorSwitch(0)} ${OperatorSwitch(1)}")
 }`
         let output = CompileVerifyAndRun(source)
         Assert.Contains("switch Request Response Response Request", output)
         Assert.Contains("if Request Response Response Request", output)
+        Assert.Contains("wide Small Big Big Small", output)
+        Assert.Contains("tuple Request Response Response Request", output)
+        Assert.Contains("operator 101 3", output)
     }
 
     shared {
