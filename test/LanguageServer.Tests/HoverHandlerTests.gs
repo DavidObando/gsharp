@@ -237,7 +237,7 @@ var x = add(1, 2)
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.Throws[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return HoverComputer.ComputeHover(
                     content,
                     LanguageServerTestHelpers.PositionOf(source, "add"),
@@ -578,9 +578,9 @@ func OldApi() { }
             "CancelKeyPress",
             BindingFlags.Public | BindingFlags.Static
         )
-        let writeLine = consoleType.GetMethods(BindingFlags.Public | BindingFlags.Static).First(
-            (m MethodInfo) -> m.Name == "WriteLine" && m.GetParameters().Length == 1
-        )
+        let writeLine = consoleType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .First((m MethodInfo) -> m.Name == "WriteLine" && m.GetParameters().Length == 1)
         let pi FieldInfo? = mathType.GetField("PI", BindingFlags.Public | BindingFlags.Static)
         let length PropertyInfo? = stringBuilderType.GetProperty("Length", BindingFlags.Public | BindingFlags.Instance)
         Assert.NotNull(title)
@@ -1338,7 +1338,7 @@ class Box {
 
     shared {
         private func CreateReferencePackResolver() ReferenceResolver {
-            let TryParseVersion = func (s string) Version? {
+            let TryParseVersion = func(s string) Version? {
                 return if Version.TryParse(s, out var v) {
                     v
                 } else {

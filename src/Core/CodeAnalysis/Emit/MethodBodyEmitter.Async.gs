@@ -134,10 +134,8 @@ internal partial class MethodBodyEmitter {
         }
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(bare) &&
             MethodBodyHandleQueries.TryFindAnyOwnerImageSet(bare, out var imageSet) {
-            let importContext = this.outer.emitCtx.ImportContext ?? MetadataTypeSymbolQueries.GetOrCreateImportContext(
-                imageSet,
-                bare
-            )
+            let importContext = this.outer.emitCtx.ImportContext ??
+                MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bare)
             if MetadataPatternShapes.TryResolveAwaitableShape(imageSet, bare, out var mdShape, importContext) &&
                 mdShape != nil {
                 this.EmitRuntimeAsyncHandleBackedAwaitExpression(node, bare, mdShape)
@@ -161,10 +159,8 @@ internal partial class MethodBodyEmitter {
         )
         let (awaitableSlot, awaiterSlot) = slots[node]
         let awaiterClrType = shape.AwaiterType
-        let awaiterTypeSymbol = node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-            awaiterClrType,
-            NullabilityFreeReason.EmitShape
-        )
+        let awaiterTypeSymbol = node.AwaiterTypeSymbol ??
+            TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
         // 1. Evaluate awaitable and call GetAwaiter().
         let awaitableIsValueType = clrType.IsValueTypeSafe()
         let awaiterIsValueType = awaiterClrType.IsValueTypeSafe()
@@ -333,9 +329,9 @@ internal partial class MethodBodyEmitter {
         // on a value-type or type-parameter receiver require constrained. + callvirt (ECMA-335 III.2.1).
         let requiresConstrained = receiverTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol ||
             (
-            receiverIsValueType &&
-                (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))
-        )
+                receiverIsValueType &&
+                    (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))
+            )
         if requiresConstrained {
             this.il.LoadLocalAddress(receiverSlot)
             this.il.OpCode(ILOpCode.Constrained)
@@ -462,11 +458,8 @@ internal partial class MethodBodyEmitter {
 
         private func IsCoreBclAssemblyIdentity(assemblyName AssemblyName) bool {
             let simpleName = assemblyName.Name
-            if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) && !string.Equals(
-                simpleName,
-                "System.Private.CoreLib",
-                StringComparison.OrdinalIgnoreCase
-            ) &&
+            if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(simpleName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(simpleName, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) {
                 return false
@@ -482,7 +475,7 @@ internal partial class MethodBodyEmitter {
         }
 
         private func MatchesPublicKeyToken(
-            token[]uint8,
+            token []uint8,
             b0 uint8,
             b1 uint8,
             b2 uint8,

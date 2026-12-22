@@ -44,7 +44,8 @@ partial class Binder {
                 }
                 for record in manifest.GetProperty("entries").EnumerateArray() {
                     NativeProtocolMetadata.RequireFields(record, "source", "origin", "storage", "coverage")
-                    let sourceIdentity = NativeProtocolMetadata.Require(record, "source", JsonValueKind.String)
+                    let sourceIdentity = NativeProtocolMetadata
+                        .Require(record, "source", JsonValueKind.String)
                         .GetString()!!
                     if !seenSources.Add(sourceIdentity) {
                         throw InvalidDataException("duplicate native protocol source record")
@@ -75,26 +76,26 @@ partial class Binder {
                         if original.Error != nil ||
                             original.Manifest.ValueKind == JsonValueKind.Undefined ||
                             !original
-                            .Manifest
-                            .GetProperty("entries")
-                            .EnumerateArray()
-                            .Any((item JsonElement) -> item.GetRawText() == record.GetRawText()) {
+                                .Manifest
+                                .GetProperty("entries")
+                                .EnumerateArray()
+                                .Any((item JsonElement) -> item.GetRawText() == record.GetRawText()) {
                             throw InvalidDataException(
                                 "native protocol re-export does not preserve its canonical origin record"
                             )
                         }
                     }
-                    if NativeProtocolMetadata.Require(record, "storage", JsonValueKind.String)
+                    if NativeProtocolMetadata
+                        .Require(record, "storage", JsonValueKind.String)
                         .GetString() != "retaining-entry/shallow-copy/1" {
                         throw InvalidDataException("unsupported native protocol storage/transport contract")
                     }
                     let entry = ImportedNativeProtocolEntry(source, origin, record.Clone())
-                    for decision in NativeProtocolMetadata.Require(record, "coverage", JsonValueKind.Array)
+                    for decision in NativeProtocolMetadata
+                        .Require(record, "coverage", JsonValueKind.Array)
                         .EnumerateArray() {
-                        if decision.ValueKind != JsonValueKind.Object || !decision.TryGetProperty(
-                            "positive",
-                            out var positiveValue
-                        ) ||
+                        if decision.ValueKind != JsonValueKind.Object ||
+                            !decision.TryGetProperty("positive", out var positiveValue) ||
                             positiveValue.ValueKind != JsonValueKind.True &&
                             positiveValue.ValueKind != JsonValueKind.False {
                             throw InvalidDataException("malformed native protocol decision")
@@ -151,12 +152,14 @@ partial class Binder {
                                 "kind",
                                 "authority"
                             )
-                            let slotIdentity = NativeProtocolMetadata.Require(target, "slot", JsonValueKind.String)
+                            let slotIdentity = NativeProtocolMetadata
+                                .Require(target, "slot", JsonValueKind.String)
                                 .GetString()!!
-                            let matchingSlots = slots.Where(
-                                (slot FunctionSymbol) ->
-                                NativeProtocolMetadata.Signature(slot, origin) == slotIdentity
-                            )
+                            let matchingSlots = slots
+                                .Where(
+                                    (slot FunctionSymbol) ->
+                                    NativeProtocolMetadata.Signature(slot, origin) == slotIdentity
+                                )
                                 .ToArray()
                             if matchingSlots.Length != 1 || !seenSlots.Add(slotIdentity) {
                                 throw InvalidDataException("stale or duplicate native protocol witness slot")
@@ -164,17 +167,19 @@ partial class Binder {
                             let owner = ResolveNativeProtocolIdentity(
                                 NativeProtocolMetadata.Require(target, "owner", JsonValueKind.String).GetString()!!
                             )
-                            let name = NativeProtocolMetadata.Require(target, "name", JsonValueKind.String)
+                            let name = NativeProtocolMetadata
+                                .Require(target, "name", JsonValueKind.String)
                                 .GetString()!!
-                            let signature = NativeProtocolMetadata.Require(target, "signature", JsonValueKind.String)
+                            let signature = NativeProtocolMetadata
+                                .Require(target, "signature", JsonValueKind.String)
                                 .GetString()!!
                             let kind = NativeProtocolMetadata.Require(target, "kind", JsonValueKind.String).GetString()
-                            if !owner.IsVisible || NativeProtocolMetadata.Require(
-                                target,
-                                "authority",
-                                JsonValueKind.String
-                            )
-                                .GetString() != "public" || kind != "instance" && kind != "extension-value" {
+                            if !owner.IsVisible ||
+                                NativeProtocolMetadata
+                                    .Require(target, "authority", JsonValueKind.String)
+                                    .GetString() != "public" ||
+                                kind != "instance" &&
+                                kind != "extension-value" {
                                 throw InvalidDataException(
                                     "invalid native protocol witness authority or receiver convention"
                                 )
@@ -185,16 +190,16 @@ partial class Binder {
                             )
                             let methods = owner
                                 .GetMethods(
-                                BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
-                            )
+                                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+                                )
                                 .Where(
-                                (method MethodInfo) -> method.Name == name &&
-                                    ImportedMethodMetadataSupported(method) &&
-                                    NativeProtocolMetadata.Signature(
-                                    CreateImportedAdapterContractMethod(method, ownerSymbol),
-                                    origin
-                                ) == signature
-                            )
+                                    (method MethodInfo) -> method.Name == name &&
+                                        ImportedMethodMetadataSupported(method) &&
+                                        NativeProtocolMetadata.Signature(
+                                            CreateImportedAdapterContractMethod(method, ownerSymbol),
+                                            origin
+                                        ) == signature
+                                )
                                 .ToArray()
                             if methods.Length != 1 || methods[0].IsStatic != (kind == "extension-value") {
                                 throw InvalidDataException("stale or inaccessible exact native protocol witness target")
@@ -219,7 +224,8 @@ partial class Binder {
                         var matches MethodInfo? = nil
                         var recover MethodInfo? = nil
                         if positive {
-                            let supportName = NativeProtocolMetadata.Require(decision, "support", JsonValueKind.String)
+                            let supportName = NativeProtocolMetadata
+                                .Require(decision, "support", JsonValueKind.String)
                                 .GetString()!!
                             let support = originAssembly.GetType(supportName, throwOnError: false)
                             if support == nil ||
@@ -319,20 +325,24 @@ partial class Binder {
     ] {
         let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!
         let methods = type.GetMethods()
-        if !type.IsInterface || !NativeProtocolMetadata.HasSupportedFeatureMarker(type) ||
+        if !type.IsInterface ||
+            !NativeProtocolMetadata.HasSupportedFeatureMarker(type) ||
             type.IsGenericType ||
-            type.GetInterfaces().Length != 0 || type.GetProperties().Length != 0 || type.GetEvents().Length != 0 ||
+            type.GetInterfaces().Length != 0 ||
+            type.GetProperties().Length != 0 ||
+            type.GetEvents().Length != 0 ||
             methods.Any(
-            (method MethodInfo) -> method.IsStatic ||
-                !method.IsAbstract ||
-                !ImportedMethodMetadataSupported(method) ||
-                method.IsGenericMethod ||
-                method.ReturnType.IsByRef ||
-                method.GetParameters().Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
-        ) {
+                (method MethodInfo) -> method.IsStatic ||
+                    !method.IsAbstract ||
+                    !ImportedMethodMetadataSupported(method) ||
+                    method.IsGenericMethod ||
+                    method.ReturnType.IsByRef ||
+                    method.GetParameters().Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
+            ) {
             throw InvalidDataException("unsupported native protocol slot contract")
         }
-        let slots = methods.Select((method MethodInfo) -> CreateImportedAdapterContractMethod(method, protocol))
+        let slots = methods
+            .Select((method MethodInfo) -> CreateImportedAdapterContractMethod(method, protocol))
             .ToImmutableArray()
         for slot in slots {
             NativeProtocolSafety.ValidateSignature(slot, Diagnostics)
@@ -344,19 +354,21 @@ partial class Binder {
         let actual = recorded
             .EnumerateArray()
             .Select(
-            (item JsonElement) -> {
-                if item.ValueKind != JsonValueKind.String {
-                    throw InvalidDataException("malformed native protocol slot identity")
+                (item JsonElement) -> {
+                    if item.ValueKind != JsonValueKind.String {
+                        throw InvalidDataException("malformed native protocol slot identity")
+                    }
+                    return item.GetString()!!
                 }
-                return item.GetString()!!
-            }
-        )
+            )
             .ToArray()
         if !expected.SequenceEqual(actual, StringComparer.Ordinal) {
             throw InvalidDataException(
-                "stale or incomplete native protocol contract revision; imported [" + string.Join("; ", expected) +
+                "stale or incomplete native protocol contract revision; imported [" +
+                    string.Join("; ", expected) +
                     "], recorded [" +
-                    string.Join("; ", actual) + "]"
+                    string.Join("; ", actual) +
+                    "]"
             )
         }
         return slots
@@ -374,18 +386,18 @@ partial class Binder {
         let candidates = support
             .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(
-            (method MethodInfo) -> {
-                if method.Name != name || !ImportedMethodMetadataSupported(method) || method.IsGenericMethod {
-                    return false
+                (method MethodInfo) -> {
+                    if method.Name != name || !ImportedMethodMetadataSupported(method) || method.IsGenericMethod {
+                        return false
+                    }
+                    let symbolic = CreateImportedAdapterContractMethod(method, owner)
+                    return symbolic.ReturnRefKind == RefKind.None &&
+                        symbolic.Type == result &&
+                        symbolic.Parameters.Length == 1 &&
+                        symbolic.Parameters[0].RefKind == RefKind.None &&
+                        symbolic.Parameters[0].Type == parameter
                 }
-                let symbolic = CreateImportedAdapterContractMethod(method, owner)
-                return symbolic.ReturnRefKind == RefKind.None &&
-                    symbolic.Type == result &&
-                    symbolic.Parameters.Length == 1 &&
-                    symbolic.Parameters[0].RefKind == RefKind.None &&
-                    symbolic.Parameters[0].Type == parameter
-            }
-        )
+            )
             .ToArray()
         if candidates.Length != 1 {
             throw InvalidDataException("stale or unsupported typed native protocol bridge '" + field + "'")

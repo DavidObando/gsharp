@@ -173,7 +173,7 @@ class SyncMap[K, V any] {
     ///
     /// @returns a new slice holding the snapshot keys, in no particular
     ///          order.
-    func Keys()[]K {
+    func Keys() []K {
         // List + ToArray: a slice is a fixed CLR array, and the growable
         // shape is `List[T]` + `Add` (ADR-0174 D13 retired `append`).
         var ks = List[K]()

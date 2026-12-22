@@ -340,8 +340,8 @@ public class ShadowLeaf : ShadowMid[Payload] {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]Issue3338ImportedAbstractMemberTests.DiagnosticInfo,
-        Image[]uint8
+        Diagnostics []Issue3338ImportedAbstractMemberTests.DiagnosticInfo,
+        Image []uint8
     ) : IEquatable[Issue3338ImportedAbstractMemberTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -384,11 +384,11 @@ public open class Renderer {
                 emit
                     .Diagnostics
                     .Select(
-                    (d GSharp.Core.CodeAnalysis.Diagnostic) -> Issue3338ImportedAbstractMemberTests.DiagnosticInfo(
-                        d.Id,
-                        d.Message
+                        (d GSharp.Core.CodeAnalysis.Diagnostic) -> Issue3338ImportedAbstractMemberTests.DiagnosticInfo(
+                            d.Id,
+                            d.Message
+                        )
                     )
-                )
                     .ToArray(),
                 output.ToArray()
             )
@@ -422,9 +422,8 @@ public open class Renderer {
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft
@@ -440,7 +439,7 @@ public open class Renderer {
             return path
         }
 
-        private func AssertTypeIsAbstract(image[]uint8, typeName string) {
+        private func AssertTypeIsAbstract(image []uint8, typeName string) {
             using let stream = MemoryStream(image)
             using let peReader = PEReader(stream)
             let metadata = peReader.GetMetadataReader()

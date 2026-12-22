@@ -436,10 +436,10 @@ Console.WriteLine(44)
 Console.WriteLine(FieldShape(control.GetType().GenericTypeArguments[0]))`
             return Template
                 .Replace(
-                "__CASE__",
-                "Case" + caseName.Replace("-", string.Empty, StringComparison.Ordinal),
-                StringComparison.Ordinal
-            )
+                    "__CASE__",
+                    "Case" + caseName.Replace("-", string.Empty, StringComparison.Ordinal),
+                    StringComparison.Ordinal
+                )
                 .Replace("__DECLARATION__", declaration, StringComparison.Ordinal)
                 .Replace("__TYPE__", typeArgument, StringComparison.Ordinal)
         }

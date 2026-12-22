@@ -248,7 +248,7 @@ func Build() Holder3521WrongType[int32] ->
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func CompileErrors(source string)[]Diagnostic {
+        private func CompileErrors(source string) []Diagnostic {
             using let resolver = ReferenceResolver.Default()
             let compilation = Compilation(resolver, SyntaxTree.Parse(SourceText.From(source)))
             using let stream = MemoryStream()
@@ -268,7 +268,7 @@ func Build() Holder3521WrongType[int32] ->
                 let assembly = context.LoadFromStream(MemoryStream(File.ReadAllBytes(Path.GetFullPath(assemblyPath))))
                 let entryPoint MethodInfo? = assembly.EntryPoint
                 Assert.NotNull(entryPoint)
-                let arguments[]?object? = if entryPoint!!.GetParameters().Length == 0 {
+                let arguments []?object? = if entryPoint!!.GetParameters().Length == 0 {
                     default([]?object?)
                 } else {
                     []object? {Array.Empty[string]()}

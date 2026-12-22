@@ -232,17 +232,13 @@ partial class SemanticModel {
                 }
             }
         }
-        let isMemberCall = call.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-            accessor.RightPart,
-            call
-        )
+        let isMemberCall = call.Parent is AccessorExpressionSyntax accessor &&
+            object.ReferenceEquals(accessor.RightPart, call)
         let memberReceiverType TypeSymbol? = if isMemberCall &&
             call.Parent is AccessorExpressionSyntax parentAccessor &&
             !(GetSymbolInfo(parentAccessor.LeftPart, cancellationToken).Symbol is TypeSymbol) {
-            GetReceiverTypeInfo(parentAccessor.LeftPart, cancellationToken).Type ?? GetTypeInfo(
-                parentAccessor.LeftPart,
-                cancellationToken
-            ).Type
+            GetReceiverTypeInfo(parentAccessor.LeftPart, cancellationToken).Type ??
+                GetTypeInfo(parentAccessor.LeftPart, cancellationToken).Type
         } else {
             default(TypeSymbol?)
         }
@@ -951,14 +947,11 @@ partial class SemanticModel {
         return true
     }
 
-    private func FindClrCallableParameterIndex(parameters[]ParameterInfo, parameterOffset int32, name string) int32 {
+    private func FindClrCallableParameterIndex(parameters []ParameterInfo, parameterOffset int32, name string) int32 {
         let allNames = parameters.Select((parameter ParameterInfo) -> parameter.Name ?? string.Empty).ToArray()
         for var i = parameterOffset; i < parameters.Length; i++ {
-            if parameters[i].Name is {} parameterName && OverloadResolver.ClrParameterNameMatches(
-                parameterName,
-                name,
-                allNames
-            ) {
+            if parameters[i].Name is {} parameterName &&
+                OverloadResolver.ClrParameterNameMatches(parameterName, name, allNames) {
                 return i - parameterOffset
             }
         }
@@ -1087,10 +1080,8 @@ partial class SemanticModel {
         }
         let leftBare = left.StripToBareShape()
         let rightBare = right.StripToBareShape()
-        if leftBare.GetType() != rightBare.GetType() || !DeclarationBinder.TypeSignaturesEquivalent(
-            leftBare,
-            rightBare
-        ) {
+        if leftBare.GetType() != rightBare.GetType() ||
+            !DeclarationBinder.TypeSignaturesEquivalent(leftBare, rightBare) {
             return false
         }
         let leftElements = left.GetElementPositions()

@@ -123,10 +123,9 @@ partial class SemanticModel {
         // for the qualified ones. Roslyn has one InvocationExpressionSyntax for
         // both, so a faithful surface answers for the call node in both shapes.
         // Miss-only, so a node the binder does anchor keeps its own answer.
-        if node is CallExpressionSyntax && node.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-            accessor.RightPart,
-            node
-        ) &&
+        if node is CallExpressionSyntax &&
+            node.Parent is AccessorExpressionSyntax accessor &&
+            object.ReferenceEquals(accessor.RightPart, node) &&
             index.Value.BoundBySyntax.TryGetValue(accessor, out var qualified) {
             return PublicCompletionView(qualified)
         }
@@ -171,10 +170,8 @@ partial class SemanticModel {
             }
             return terminal is CallExpressionSyntax && object.ReferenceEquals(capturedArgument.Syntax, terminal)
         }
-        return target is BaseClassCallExpressionSyntax baseCall && object.ReferenceEquals(
-            capturedArgument.Syntax,
-            baseCall.Call
-        )
+        return target is BaseClassCallExpressionSyntax baseCall &&
+            object.ReferenceEquals(capturedArgument.Syntax, baseCall.Call)
     }
 
     private func PublicCompletionView(bound BoundNode) BoundNode {
@@ -242,18 +239,17 @@ partial class SemanticModel {
             return declaredInterface
         }
         // A part of a nested partial type: the binder merged it in place (#5340).
-        if node is StructDeclarationSyntax partStruct && object.ReferenceEquals(partStruct.SyntaxTree, syntaxTree) &&
+        if node is StructDeclarationSyntax partStruct &&
+            object.ReferenceEquals(partStruct.SyntaxTree, syntaxTree) &&
             index.Value.TypesByPartStart.TryGetValue(partStruct.Identifier.Span.Start, out var declaredPartStruct) {
             return declaredPartStruct
         }
-        if node is InterfaceDeclarationSyntax partInterface && object.ReferenceEquals(
-            partInterface.SyntaxTree,
-            syntaxTree
-        ) &&
+        if node is InterfaceDeclarationSyntax partInterface &&
+            object.ReferenceEquals(partInterface.SyntaxTree, syntaxTree) &&
             index
-            .Value
-            .TypesByPartStart
-            .TryGetValue(partInterface.Identifier.Span.Start, out var declaredPartInterface) {
+                .Value
+                .TypesByPartStart
+                .TryGetValue(partInterface.Identifier.Span.Start, out var declaredPartInterface) {
             return declaredPartInterface
         }
         return nil
@@ -321,17 +317,13 @@ partial class SemanticModel {
                         return true
                     }
                 } else if isStaticInit {
-                    if current.ReusedStaticInits is not{} currentStaticInits || !currentStaticInits.TryGetValue(
-                        targetSyntax!!,
-                        out targetStruct
-                    ) {
+                    if current.ReusedStaticInits is not{} currentStaticInits ||
+                        !currentStaticInits.TryGetValue(targetSyntax!!, out targetStruct) {
                         return true
                     }
                 } else {
-                    if current.ReusedBodies is not{} currentReused || !currentReused.TryGetValue(
-                        targetSyntax!!,
-                        out targetMember
-                    ) {
+                    if current.ReusedBodies is not{} currentReused ||
+                        !currentReused.TryGetValue(targetSyntax!!, out targetMember) {
                         return true
                     }
                 }
@@ -407,10 +399,8 @@ partial class SemanticModel {
                     )
                     if !stmts.IsDefaultOrEmpty {
                         for stmt in stmts {
-                            if stmt.Syntax is {} stmtSyntax && !object.ReferenceEquals(
-                                stmtSyntax.SyntaxTree,
-                                syntaxTree
-                            ) {
+                            if stmt.Syntax is {} stmtSyntax &&
+                                !object.ReferenceEquals(stmtSyntax.SyntaxTree, syntaxTree) {
                                 continue
                             }
                             walker.Visit(stmt)
@@ -575,15 +565,15 @@ partial class SemanticModel {
             }
             if current is BoundExpression expression &&
                 (
-                current is BoundLiteralExpression ||
-                    current is BoundFieldAccessExpression ||
-                    current is BoundPropertyAccessExpression ||
-                    current is BoundCallExpression ||
-                    current is BoundConstrainedStaticCallExpression ||
-                    current is BoundUserInstanceCallExpression ||
-                    current is BoundBaseClassCallExpression ||
-                    current is BoundBaseInterfaceCallExpression
-            ) &&
+                    current is BoundLiteralExpression ||
+                        current is BoundFieldAccessExpression ||
+                        current is BoundPropertyAccessExpression ||
+                        current is BoundCallExpression ||
+                        current is BoundConstrainedStaticCallExpression ||
+                        current is BoundUserInstanceCallExpression ||
+                        current is BoundBaseClassCallExpression ||
+                        current is BoundBaseInterfaceCallExpression
+                ) &&
                 ReferencedSourceSymbol(expression) is {} widened {
                 return SymbolInfo(widened)
             }
@@ -604,29 +594,29 @@ partial class SemanticModel {
                     (derefOperand as BoundBlockExpression)?.Expression as BoundImportedCallExpression
                 if extRefCall != nil &&
                     (
-                    extRefCall.Function.AssociatedExtensionProperty != nil ||
-                        extRefCall.Function.AssociatedExtensionIndexer != nil ||
-                        extRefCall.Function.IsStaticExtensionMethodCall
-                ) &&
+                        extRefCall.Function.AssociatedExtensionProperty != nil ||
+                            extRefCall.Function.AssociatedExtensionIndexer != nil ||
+                            extRefCall.Function.IsStaticExtensionMethodCall
+                    ) &&
                     ReferencedImportedSymbol(extRefCall) is {} extRefSymbol {
                     return SymbolInfo(extRefSymbol)
                 }
             }
             if current is BoundBlockExpression{Expression: BoundImportedCallExpression extBlockCall} &&
                 (
-                extBlockCall.Function.AssociatedExtensionProperty != nil ||
-                    extBlockCall.Function.AssociatedExtensionIndexer != nil ||
-                    extBlockCall.Function.IsStaticExtensionMethodCall
-            ) &&
+                    extBlockCall.Function.AssociatedExtensionProperty != nil ||
+                        extBlockCall.Function.AssociatedExtensionIndexer != nil ||
+                        extBlockCall.Function.IsStaticExtensionMethodCall
+                ) &&
                 ReferencedImportedSymbol(extBlockCall) is {} extBlockSymbol {
                 return SymbolInfo(extBlockSymbol)
             }
             if current is BoundImportedCallExpression importedExtCall &&
                 (
-                importedExtCall.Function.AssociatedExtensionProperty != nil ||
-                    importedExtCall.Function.AssociatedExtensionIndexer != nil ||
-                    importedExtCall.Function.IsStaticExtensionMethodCall
-            ) &&
+                    importedExtCall.Function.AssociatedExtensionProperty != nil ||
+                        importedExtCall.Function.AssociatedExtensionIndexer != nil ||
+                        importedExtCall.Function.IsStaticExtensionMethodCall
+                ) &&
                 ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
                 return SymbolInfo(importedExtSymbol)
             }
@@ -774,26 +764,20 @@ partial class SemanticModel {
         type = nil
         qualifier = nil
         read = nil
-        if !object.ReferenceEquals(root.SyntaxTree, syntaxTree) || !object.ReferenceEquals(
-            member.SyntaxTree,
-            syntaxTree
-        ) {
+        if !object.ReferenceEquals(root.SyntaxTree, syntaxTree) ||
+            !object.ReferenceEquals(member.SyntaxTree, syntaxTree) {
             return false
         }
         var current SyntaxNode = member
         while !object.ReferenceEquals(current, root) {
             if current.Parent is AccessorExpressionSyntax accessor &&
                 (
-                object.ReferenceEquals(accessor.LeftPart, current) || object.ReferenceEquals(
-                    accessor.RightPart,
-                    current
-                )
-            ) {
+                    object.ReferenceEquals(accessor.LeftPart, current) ||
+                        object.ReferenceEquals(accessor.RightPart, current)
+                ) {
                 current = accessor
-            } else if current.Parent is IndexExpressionSyntax parentIndex && object.ReferenceEquals(
-                parentIndex.Target,
-                current
-            ) {
+            } else if current.Parent is IndexExpressionSyntax parentIndex &&
+                object.ReferenceEquals(parentIndex.Target, current) {
                 current = parentIndex
             } else {
                 return false
@@ -812,8 +796,8 @@ partial class SemanticModel {
     }
 
     private data class BoundNodeAccessors(
-        SymbolProperties[](BoundNode) -> object?,
-        BoundNodeProperties[](BoundNode) -> object?
+        SymbolProperties [](BoundNode) -> object?,
+        BoundNodeProperties [](BoundNode) -> object?
     ) : IEquatable[BoundNodeAccessors] { }
 
     /// Builds the index once. Concurrent first readers wait for that one build (ADR-0212 §8).
@@ -1003,7 +987,8 @@ partial class SemanticModel {
                 } else {
                     default(SyntaxNode?)
                 }
-                if literalSyntax != nil && object.ReferenceEquals(literalSyntax.SyntaxTree, tree) &&
+                if literalSyntax != nil &&
+                    object.ReferenceEquals(literalSyntax.SyntaxTree, tree) &&
                     !declaredBySyntax.ContainsKey(literalSyntax) {
                     declaredBySyntax.Add(literalSyntax, literal.Function)
                 }
@@ -1053,7 +1038,8 @@ partial class SemanticModel {
             if node == nil {
                 return
             }
-            if node.Syntax is {} syntax && object.ReferenceEquals(syntax.SyntaxTree, tree) &&
+            if node.Syntax is {} syntax &&
+                object.ReferenceEquals(syntax.SyntaxTree, tree) &&
                 !boundBySyntax.ContainsKey(syntax) {
                 boundBySyntax.Add(syntax, node)
             }
@@ -1090,10 +1076,8 @@ partial class SemanticModel {
             // A member function value called through a receiver (`c.G(x)`) is loaded without an
             // anchor of its own and inherits the call's; the binder names the call's identifier
             // (#6189).
-            if node is BoundExpression{CalleeIdentifier: {} identifier} load && object.ReferenceEquals(
-                identifier.SyntaxTree,
-                tree
-            ) &&
+            if node is BoundExpression{CalleeIdentifier: {} identifier} load &&
+                object.ReferenceEquals(identifier.SyntaxTree, tree) &&
                 !boundBySyntax.ContainsKey(identifier) {
                 boundBySyntax.Add(identifier, load)
             }
@@ -1101,7 +1085,8 @@ partial class SemanticModel {
             // destructured lambda parameter or of a tuple `for`) is anchored by the declaration
             // node the binder built for it.
             if node is BoundVariableDeclaration{Variable: {} declared, Syntax: SyntaxToken anchor} &&
-                object.ReferenceEquals(anchor.SyntaxTree, tree) && !declaredBySyntax.ContainsKey(anchor) {
+                object.ReferenceEquals(anchor.SyntaxTree, tree) &&
+                !declaredBySyntax.ContainsKey(anchor) {
                 declaredBySyntax.Add(anchor, declared)
             }
             for getter in SemanticModel.GetAccessors(node.GetType()).SymbolProperties {
@@ -1140,10 +1125,8 @@ partial class SemanticModel {
             }
             if error.FailedReceiver is {} receiver {
                 VisitExpression(receiver)
-                if error.FailedReceiverSyntax is {} receiverSyntax && object.ReferenceEquals(
-                    receiverSyntax.SyntaxTree,
-                    tree
-                ) &&
+                if error.FailedReceiverSyntax is {} receiverSyntax &&
+                    object.ReferenceEquals(receiverSyntax.SyntaxTree, tree) &&
                     !boundBySyntax.ContainsKey(receiverSyntax) {
                     boundBySyntax.Add(receiverSyntax, receiver)
                 }
@@ -1288,7 +1271,7 @@ partial class SemanticModel {
             }
             CompilationMeasurements.Count("semantic-model.partition-builds")
             let trees = Dictionary[SyntaxTree, TreeBucket](ReferenceEqualityComparer.Instance)
-            let GetBucket = func (targetTree SyntaxTree) TreeBucket {
+            let GetBucket = func(targetTree SyntaxTree) TreeBucket {
                 if !trees.TryGetValue(targetTree, out var bucket) {
                     bucket = TreeBucket()
                     trees.Add(targetTree, bucket)
@@ -1343,10 +1326,8 @@ partial class SemanticModel {
                                 let initTree = initBlock.SyntaxTree
                                 var hasCurrentTreeStmt = false
                                 for stmt in declaredStruct.StaticInitializerStatements {
-                                    if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(
-                                        stmtSyntax.SyntaxTree,
-                                        initTree
-                                    ) {
+                                    if stmt.Syntax is {} stmtSyntax &&
+                                        object.ReferenceEquals(stmtSyntax.SyntaxTree, initTree) {
                                         hasCurrentTreeStmt = true
                                         break
                                     }
@@ -1385,14 +1366,11 @@ partial class SemanticModel {
             var reusedBodiesByTree Dictionary[SyntaxTree, ImmutableDictionary[SyntaxNode, FunctionSymbol].Builder]? =
             nil
             for (function, body) in program.Functions {
-                if delta != nil && body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(
-                    function,
-                    out var descriptor
-                ) &&
-                    descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
-                    bodySyntax.SyntaxTree,
-                    currentBody.SyntaxTree
-                ) {
+                if delta != nil &&
+                    body.Syntax is {} bodySyntax &&
+                    delta.Descriptors.TryGetValue(function, out var descriptor) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody &&
+                    !object.ReferenceEquals(bodySyntax.SyntaxTree, currentBody.SyntaxTree) {
                     let currentTree = currentBody.SyntaxTree
                     reusedBodiesByTree ??= Dictionary[
                         SyntaxTree,
@@ -1452,16 +1430,14 @@ partial class SemanticModel {
             let treeIndex = globalScope.GetOrBuildTreeIndex()
             let members = globalScope.GetTreeMembers(tree)
             let bucket = TreeBucket()
-            let recordSymbol = func (symbol Symbol) {
+            let recordSymbol = func(symbol Symbol) {
                 for declaration in symbol.DeclaringSyntaxNodes {
                     if object.ReferenceEquals(declaration.SyntaxTree, tree) {
                         bucket.DeclaredBySyntax.Add((declaration, symbol))
                     }
                 }
-                if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} && object.ReferenceEquals(
-                    aliasDeclaration.SyntaxTree,
-                    tree
-                ) {
+                if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} &&
+                    object.ReferenceEquals(aliasDeclaration.SyntaxTree, tree) {
                     bucket.DeclaredBySyntax.Add((aliasDeclaration, symbol))
                 }
                 if symbol is EventSymbol{Declaration: {} eventDeclaration} &&
@@ -1507,10 +1483,8 @@ partial class SemanticModel {
                     for field in ifaceSym.StaticFields.Concat(ifaceSym.ConstFields) {
                         recordSymbol(field)
                     }
-                    if ifaceSym.Declaration is {} ifaceDecl && object.ReferenceEquals(
-                        ifaceDecl.Identifier.SyntaxTree,
-                        tree
-                    ) {
+                    if ifaceSym.Declaration is {} ifaceDecl &&
+                        object.ReferenceEquals(ifaceDecl.Identifier.SyntaxTree, tree) {
                         bucket.StructsByIdentifier.Add((ifaceDecl.Identifier, ifaceSym))
                     }
                 }
@@ -1565,11 +1539,10 @@ partial class SemanticModel {
             for fn in seenFunctions {
                 if program.Functions.TryGetValue(fn, out var body) {
                     if body.Syntax is {} bodySyntax && !object.ReferenceEquals(bodySyntax.SyntaxTree, tree) {
-                        if program.DeltaSnapshot is {} delta && delta.Descriptors.TryGetValue(fn, out var descriptor) &&
-                            descriptor.GetCurrentBodySyntax() is {} currentBody && object.ReferenceEquals(
-                            currentBody.SyntaxTree,
-                            tree
-                        ) {
+                        if program.DeltaSnapshot is {} delta &&
+                            delta.Descriptors.TryGetValue(fn, out var descriptor) &&
+                            descriptor.GetCurrentBodySyntax() is {} currentBody &&
+                            object.ReferenceEquals(currentBody.SyntaxTree, tree) {
                             reusedBodies ??= ImmutableDictionary.CreateBuilder[SyntaxNode, FunctionSymbol](
                                 ReferenceEqualityComparer.Instance
                             )
@@ -1606,10 +1579,9 @@ partial class SemanticModel {
             bucket.ReusedStaticInits = reusedStaticInits?.ToImmutable()
             bucket.HasReusedTopLevelStatements = TreeHasReusedTopLevelStatements(tree, globalScope, program)
             let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
-            if globalScope.EntryPoint is {} entry && entry.Declaration == nil && program.Functions.TryGetValue(
-                entry,
-                out var entryBody
-            ) {
+            if globalScope.EntryPoint is {} entry &&
+                entry.Declaration == nil &&
+                program.Functions.TryGetValue(entry, out var entryBody) {
                 unanchoredFunctions.Add((entry, entryBody))
             }
             let partialStructs = List[StructSymbol](treeIndex.PartialStructs)
@@ -1819,10 +1791,8 @@ partial class SemanticModel {
             }
             for location in locations {
                 // An unnamed tree has no path to compare: its text identifies it.
-                if object.ReferenceEquals(location.Text, tree.Text) || SourcePathIdentity.AreSame(
-                    location.FileName,
-                    tree.Text?.FileName
-                ) {
+                if object.ReferenceEquals(location.Text, tree.Text) ||
+                    SourcePathIdentity.AreSame(location.FileName, tree.Text?.FileName) {
                     typesByPartStart.TryAdd(location.Span.Start, declared)
                 }
             }
@@ -1908,17 +1878,13 @@ partial class SemanticModel {
                     declaredBySyntax.Add(declaration, symbol)
                 }
             }
-            if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} && object.ReferenceEquals(
-                aliasDeclaration.SyntaxTree,
-                tree
-            ) &&
+            if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} &&
+                object.ReferenceEquals(aliasDeclaration.SyntaxTree, tree) &&
                 !declaredBySyntax.ContainsKey(aliasDeclaration) {
                 declaredBySyntax.Add(aliasDeclaration, symbol)
             }
-            if symbol is EventSymbol{Declaration: {} eventDeclaration} && object.ReferenceEquals(
-                eventDeclaration.Identifier.SyntaxTree,
-                tree
-            ) &&
+            if symbol is EventSymbol{Declaration: {} eventDeclaration} &&
+                object.ReferenceEquals(eventDeclaration.Identifier.SyntaxTree, tree) &&
                 !eventDeclaration.Identifier.IsMissing &&
                 !declaredBySyntax.ContainsKey(eventDeclaration.Identifier) {
                 declaredBySyntax.Add(eventDeclaration.Identifier, symbol)

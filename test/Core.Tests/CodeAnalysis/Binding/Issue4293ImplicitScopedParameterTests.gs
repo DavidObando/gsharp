@@ -135,7 +135,7 @@ Run()`)
     func RefSafetyRulesFixture_DisposesLegacyFixtureWhenUpdatedConstructionFails() {
         var legacyDirectory = string.Empty
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return Issue4563RefSafetyRulesContracts(
                     (path string) -> {
                         legacyDirectory = path

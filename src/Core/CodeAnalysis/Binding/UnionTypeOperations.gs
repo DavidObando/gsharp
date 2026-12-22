@@ -377,12 +377,8 @@ internal shared class UnionTypeOperations {
                 candidates.Add((unionCase, conv.IsIdentity))
                 continue
             }
-            if sourceExpression != nil && ExpressionBinder.TryAdaptConstantInteger(
-                sourceExpression,
-                unionCase.ParameterType,
-                out _,
-                out _
-            ) {
+            if sourceExpression != nil &&
+                ExpressionBinder.TryAdaptConstantInteger(sourceExpression, unionCase.ParameterType, out _, out _) {
                 candidates.Add((unionCase, false))
             }
         }
@@ -539,8 +535,8 @@ internal shared class UnionTypeOperations {
         }
         let creation = selectedCase.Creation ??
             throw InvalidOperationException(
-            "Imported union '${targetUnionType.Name}' has no reflection creation member."
-        )
+                "Imported union '${targetUnionType.Name}' has no reflection creation member."
+            )
         var created BoundExpression
         if creation.Member is ConstructorInfo openCtor {
             let unionClr = GetUnionReflectionTypeOrNull(targetUnionType, references) ??
@@ -900,12 +896,8 @@ internal shared class UnionTypeOperations {
                 matches.Add((caseType, true))
                 continue
             }
-            if ExpressionBinder.IsIntegerType(caseType) && ExpressionBinder.TryAdaptConstantInteger(
-                rhsExpression,
-                caseType,
-                out _,
-                out _
-            ) {
+            if ExpressionBinder.IsIntegerType(caseType) &&
+                ExpressionBinder.TryAdaptConstantInteger(rhsExpression, caseType, out _, out _) {
                 matches.Add((caseType, false))
                 continue
             }
@@ -1103,9 +1095,9 @@ internal shared class UnionTypeOperations {
         }
         if stripped is MetadataTypeSymbol metaType &&
             (
-            metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.String) ||
-                metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.Decimal)
-        ) {
+                metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.String) ||
+                    metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.Decimal)
+            ) {
             return true
         }
         if stripped == TypeSymbol.Bool ||
@@ -1157,12 +1149,13 @@ internal shared class UnionTypeOperations {
     ) TypeSymbol {
         let definingImported = GetDefiningImportedTypeSymbol(unionType, info, references)
         let closedDeclaringHint = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion, references)
-        if definingImported != nil && MemberLookup.TryGetSymbolicDeclaringContext(
-            definingImported,
-            closedDeclaringHint,
-            out var resolvedOpenDef,
-            out var declaringTypeArgs
-        ) &&
+        if definingImported != nil &&
+            MemberLookup.TryGetSymbolicDeclaringContext(
+                definingImported,
+                closedDeclaringHint,
+                out var resolvedOpenDef,
+                out var declaringTypeArgs
+            ) &&
             resolvedOpenDef != nil &&
             !declaringTypeArgs.IsDefaultOrEmpty {
             return MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameter, resolvedOpenDef, declaringTypeArgs)
@@ -1347,7 +1340,7 @@ internal shared class UnionTypeOperations {
         default: false
     }
 
-    private func SubstituteRawClrType(type Type, typeArgs[]Type) Type {
+    private func SubstituteRawClrType(type Type, typeArgs []Type) Type {
         if typeArgs.Length == 0 {
             return type
         }
@@ -1468,12 +1461,13 @@ internal shared class UnionTypeOperations {
     ) ImportedTypeSymbol {
         let closedDeclaring = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion, references)
         let definingImported = GetDefiningImportedTypeSymbol(unionType, info, references)
-        if definingImported != nil && MemberLookup.TryGetSymbolicDeclaringContext(
-            definingImported,
-            closedDeclaring,
-            out var resolvedOpenDef,
-            out var declaringTypeArgs
-        ) &&
+        if definingImported != nil &&
+            MemberLookup.TryGetSymbolicDeclaringContext(
+                definingImported,
+                closedDeclaring,
+                out var resolvedOpenDef,
+                out var declaringTypeArgs
+            ) &&
             resolvedOpenDef != nil &&
             !declaringTypeArgs.IsDefaultOrEmpty {
             return ImportedTypeSymbol.GetConstructed(closedDeclaring, resolvedOpenDef, declaringTypeArgs)

@@ -399,15 +399,15 @@ namespace Demo
             .Split('\n')
             .Where((line string) -> line.Contains("__iteratorExit", StringComparison.Ordinal))
             .Select(
-            (line string) -> {
-                let start = line.IndexOf("__iteratorExit", StringComparison.Ordinal)
-                var end = start + "__iteratorExit".Length
-                while end < line.Length && char.IsDigit(line[end]) {
-                    end++
+                (line string) -> {
+                    let start = line.IndexOf("__iteratorExit", StringComparison.Ordinal)
+                    var end = start + "__iteratorExit".Length
+                    while end < line.Length && char.IsDigit(line[end]) {
+                        end++
+                    }
+                    return line.Substring(start, end - start)
                 }
-                return line.Substring(start, end - start)
-            }
-        )
+            )
             .ToArray()
         // Issue #3501 A1: `yield break` translates to G#'s native
         // `yield break` — no synthesized exit labels remain.
@@ -983,10 +983,8 @@ namespace Demo
         }
 
         private func AssertArrayFieldInitializer(printed string, declaration string, elementType string) {
-            let line = Assert.Single(
-                printed.Split('\n'),
-                (line string) -> line.Contains(declaration, StringComparison.Ordinal)
-            )
+            let line = Assert
+                .Single(printed.Split('\n'), (line string) -> line.Contains(declaration, StringComparison.Ordinal))
                 .Trim()
             Assert.True(
                 line == "private " + declaration || line == "private $declaration = System.Array.Empty[$elementType]()",
@@ -1020,11 +1018,8 @@ Printed:
         }
 
         private func AssertGscCompiles(source string, forbiddenDiagnostics ...string) {
-            let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory) ?? GscInvoker.Resolve(
-                nil,
-                "Debug",
-                AppContext.BaseDirectory
-            )
+            let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory) ??
+                GscInvoker.Resolve(nil, "Debug", AppContext.BaseDirectory)
             Assert.NotNull(compiler)
             let directory = Path.Combine(
                 AppContext.BaseDirectory,

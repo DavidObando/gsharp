@@ -110,10 +110,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            let lines = stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                Environment.NewLine,
-                StringSplitOptions.RemoveEmptyEntries
-            )
+            let lines = stdout
+                .ReplaceLineEndings(Environment.NewLine)
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             // Both spawned async tasks must have run to completion (structured join)...
             Assert.Contains("read=payload", lines)
             Assert.Contains("value=42", lines)

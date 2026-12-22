@@ -245,7 +245,7 @@ Console.WriteLine(ids.Contains("NET"))`
             ab.Save(outputPath)
         }
 
-        private func CompileAndRun(source string, referencePaths[]?string = nil) string {
+        private func CompileAndRun(source string, referencePaths []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue891_emit_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

@@ -536,14 +536,14 @@ func Main() {
         // whole file prefix seen so far (O(fileSize) per hole => O(n^2)
         // total). Doubling the hole count should now roughly double the
         // parse time, not quadruple it.
-        let BuildSource = func (holeCount int32) string {
+        let BuildSource = func(holeCount int32) string {
             let sb = StringBuilder()
             for var i = 0; i < holeCount; i++ {
                 sb.Append("let v").Append(i).Append(" = \"prefix $${").Append(i).Append("} suffix\"\n")
             }
             return sb.ToString()
         }
-        let TimeParse = func (source string) int64 {
+        let TimeParse = func(source string) int64 {
             // Warm up JIT once before timing.
             SyntaxTree.Parse(SourceText.From(source))
             // Take the best (minimum) of several runs. Minimum is the least

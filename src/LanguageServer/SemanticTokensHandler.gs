@@ -17,7 +17,7 @@ import System.Threading
 /// Semantic tokens metadata for GSharp — the legend (token types + modifiers) shared by the
 /// server dispatch target and tests.
 shared class SemanticTokensHandler {
-    let TokenTypes[]SemanticTokenType = []SemanticTokenType{
+    let TokenTypes []SemanticTokenType = []SemanticTokenType{
         SemanticTokenType.Namespace,
         SemanticTokenType.Type,
         SemanticTokenType.Struct,
@@ -37,7 +37,7 @@ shared class SemanticTokensHandler {
         SemanticTokenType.Comment,
         SemanticTokenType.Event
     }
-    let TokenModifiers[]SemanticTokenModifier = []SemanticTokenModifier{
+    let TokenModifiers []SemanticTokenModifier = []SemanticTokenModifier{
         SemanticTokenModifier.Declaration,
         SemanticTokenModifier.Definition,
         SemanticTokenModifier.Readonly,
@@ -301,7 +301,7 @@ shared class SemanticTokensComputer {
         from int32,
         to int32,
         type SemanticTokenType,
-        modifiers[]SemanticTokenModifier
+        modifiers []SemanticTokenModifier
     ) {
         var pos = from
         while pos < to {
@@ -436,9 +436,9 @@ shared class SemanticTokensComputer {
         return switch symbol.Kind {
             case GSharpSymbolKind.Function or
                 GSharpSymbolKind.ImportedFunction: (
-                SemanticTokenType.Function,
-                BuildFunctionModifiers(symbol, isDeclaration)
-            )
+                    SemanticTokenType.Function,
+                    BuildFunctionModifiers(symbol, isDeclaration)
+                )
             case GSharpSymbolKind.Parameter: (SemanticTokenType.Parameter, modifiers)
             case GSharpSymbolKind.LocalVariable: (SemanticTokenType.Variable, modifiers)
             case GSharpSymbolKind.GlobalVariable: (SemanticTokenType.Variable, modifiers)
@@ -478,7 +478,7 @@ shared class SemanticTokensComputer {
         return (SemanticTokenType.Type, modifiers)
     }
 
-    private func BuildFunctionModifiers(symbol Symbol, isDeclaration bool)[]SemanticTokenModifier {
+    private func BuildFunctionModifiers(symbol Symbol, isDeclaration bool) []SemanticTokenModifier {
         let modifiers = List[SemanticTokenModifier]()
         if isDeclaration {
             modifiers.Add(SemanticTokenModifier.Declaration)

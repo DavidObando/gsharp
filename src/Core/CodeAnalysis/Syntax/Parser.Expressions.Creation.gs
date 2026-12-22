@@ -70,9 +70,9 @@ open partial class Parser {
         // is intentionally narrow — every other position keeps parsing as
         // before.
         var offset = baseOffset
-        if Peek(baseOffset).Kind == SyntaxKind.IdentifierToken && Peek(baseOffset).Text == "data" && Peek(
-            baseOffset + 1
-        ).Kind == SyntaxKind.IdentifierToken &&
+        if Peek(baseOffset).Kind == SyntaxKind.IdentifierToken &&
+            Peek(baseOffset).Text == "data" &&
+            Peek(baseOffset + 1).Kind == SyntaxKind.IdentifierToken &&
             Peek(baseOffset + 1).Text == "object" {
             offset = baseOffset + 1
         }
@@ -177,9 +177,9 @@ open partial class Parser {
                 // Reject `init(...)` — anonymous objects have no user ctors.
                 Diagnostics.ReportInitDeinitNotAllowedInAnonymousObject(Current.Location, "init")
                 ParseConstructorDeclaration(accessibilityModifier: nil, convenienceModifier: nil)
-            } else if Current.Kind == SyntaxKind.FuncKeyword && Peek(1).Kind == SyntaxKind.IdentifierToken && Peek(
-                1
-            ).Text == "init" &&
+            } else if Current.Kind == SyntaxKind.FuncKeyword &&
+                Peek(1).Kind == SyntaxKind.IdentifierToken &&
+                Peek(1).Text == "init" &&
                 Peek(2).Kind == SyntaxKind.OpenParenthesisToken {
                 // Reject `func init(...)`.
                 Diagnostics.ReportInitDeinitNotAllowedInAnonymousObject(Current.Location, "init")
@@ -280,9 +280,9 @@ open partial class Parser {
         // ADR-0174 D2: `in`/`out` are contextual identifiers, so an element type
         // headed by one (`[]in chan[T]{ … }`) must take the composite path or
         // the direction would be read as the element's type name.
-        if Current.Kind != SyntaxKind.IdentifierToken || Peek(1).Kind == SyntaxKind.OpenSquareBracketToken || Peek(
-            1
-        ).Kind == SyntaxKind.DotToken ||
+        if Current.Kind != SyntaxKind.IdentifierToken ||
+            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken ||
+            Peek(1).Kind == SyntaxKind.DotToken ||
             IsReadOnlyManagedHead() ||
             IsChannelDirectionHead() {
             let nestedElementType = ParseTypeClause()
@@ -617,21 +617,22 @@ open partial class Parser {
             current = ParseReadOnlyManagedExpression()
         } else if !isMemberName &&
             (
-            IsReadOnlySliceHead() ||
-                IsReadOnlySpanHead() ||
-                (
-                Current.Kind == SyntaxKind.IdentifierToken && (Current.Text is "slice" or "array" or "span") && Peek(
-                    1
-                ).Kind == SyntaxKind.OpenSquareBracketToken &&
-                    LooksLikeGenericCallSite(1)
-            )
-        ) {
+                IsReadOnlySliceHead() ||
+                    IsReadOnlySpanHead() ||
+                    (
+                        Current.Kind == SyntaxKind.IdentifierToken &&
+                            (Current.Text is "slice" or "array" or "span") &&
+                            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
+                            LooksLikeGenericCallSite(1)
+                    )
+            ) {
             current = ParseNativeBufferExpression()
             current = MaybeWrapWithObjectInitializer(current)
         } else if allowContextualOperators &&
             Current.Kind == SyntaxKind.IdentifierToken &&
             Current.Text == "make" &&
-            Peek(1).Kind == SyntaxKind.OpenParenthesisToken && Peek(2).Kind == SyntaxKind.ChanKeyword {
+            Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
+            Peek(2).Kind == SyntaxKind.ChanKeyword {
             // Phase 5.4 / ADR-0022: contextual `make(chan T)` / `make(chan T, capacity)`.
             current = ParseMakeChannelExpression()
         } else if allowContextualOperators &&
@@ -659,30 +660,34 @@ open partial class Parser {
             Peek(1).Kind == SyntaxKind.OpenParenthesisToken {
             // Issue #143: contextual `nameof(expr)` — argument is a name reference.
             current = ParseNameOfExpression()
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
             !IsTokenOnNewLineAfter(Peek(1), Current) {
             current = ParseCallExpression()
             current = MaybeWrapWithObjectInitializer(current)
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.QuestionToken && Peek(
-            2
-        ).Kind == SyntaxKind.OpenParenthesisToken &&
-            Peek(1).Position == Current.Span.End && Peek(2).Position == Peek(1).Span.End {
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.QuestionToken &&
+            Peek(2).Kind == SyntaxKind.OpenParenthesisToken &&
+            Peek(1).Position == Current.Span.End &&
+            Peek(2).Position == Peek(1).Span.End {
             // Issue #663: `string?(expr)` — nullable-type conversion call.
             // The binder also treats this syntax as a null-conditional delegate
             // invocation when the identifier resolves to a callable value.
             current = ParseNullableTypeCallExpression()
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
             LooksLikeGenericCallSite(1, pointerArgumentsAllowed: isCastIntrinsic) {
             current = ParseGenericCallExpression(castIntrinsic: isCastIntrinsic)
             current = MaybeWrapWithObjectInitializer(current)
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenBraceToken &&
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.OpenBraceToken &&
             (
-            (
-                IsStructLiteralFollowingBrace(2) &&
-                    (suppressStructLiteral == 0 || StructLiteralAllowedInSuppressedHeader(1))
-            ) ||
-                (suppressStructLiteral == 0 && IsChildFirstStructLiteralFollowingBrace(1))
-        ) {
+                (
+                    IsStructLiteralFollowingBrace(2) &&
+                        (suppressStructLiteral == 0 || StructLiteralAllowedInSuppressedHeader(1))
+                ) ||
+                    (suppressStructLiteral == 0 && IsChildFirstStructLiteralFollowingBrace(1))
+            ) {
             current = ParseStructLiteralExpression()
         } else {
             current = ParseNameExpression()
@@ -884,9 +889,10 @@ open partial class Parser {
         // (`List[T]`) — cannot be a legal index expression, so it must be a
         // generic call site (`Box[int32?].Make`, `Box[[]int32].Make`,
         // `Box[List[int32]].Make`).
-        if nextKind == SyntaxKind.QuestionToken && Peek(pos + 1).Kind == SyntaxKind.OpenParenthesisToken && Peek(
-            pos
-        ).Position == Peek(pos - 1).Span.End && Peek(pos + 1).Position == Peek(pos).Span.End {
+        if nextKind == SyntaxKind.QuestionToken &&
+            Peek(pos + 1).Kind == SyntaxKind.OpenParenthesisToken &&
+            Peek(pos).Position == Peek(pos - 1).Span.End &&
+            Peek(pos + 1).Position == Peek(pos).Span.End {
             return true
         }
         return nextKind == SyntaxKind.DotToken && (typeArgumentCount > 1 || sawComplexTypeArgument)
@@ -1085,9 +1091,9 @@ open partial class Parser {
             isComplex = true
             return TryScanSequenceTypeClause(&pos)
         }
-        if hasAsyncModifier && Peek(pos).Kind != SyntaxKind.FuncKeyword && Peek(
-            pos
-        ).Kind != SyntaxKind.OpenParenthesisToken {
+        if hasAsyncModifier &&
+            Peek(pos).Kind != SyntaxKind.FuncKeyword &&
+            Peek(pos).Kind != SyntaxKind.OpenParenthesisToken {
             return false
         }
         if Peek(pos).Kind == SyntaxKind.MapKeyword {
@@ -1096,9 +1102,9 @@ open partial class Parser {
         }
         // ADR-0174 D2: `[in|out] chan[T]?`, plus the retired `chan T` shape so
         // ParseTypeClause can report its span-accurate GS0567.
-        if Peek(pos).Kind == SyntaxKind.IdentifierToken && (Peek(pos).Text == "in" || Peek(pos).Text == "out") && Peek(
-            pos + 1
-        ).Kind == SyntaxKind.ChanKeyword {
+        if Peek(pos).Kind == SyntaxKind.IdentifierToken &&
+            (Peek(pos).Text == "in" || Peek(pos).Text == "out") &&
+            Peek(pos + 1).Kind == SyntaxKind.ChanKeyword {
             pos++
         }
         if Peek(pos).Kind == SyntaxKind.ChanKeyword {

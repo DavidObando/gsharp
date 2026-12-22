@@ -288,7 +288,7 @@ class PatternEnumerableFixture {
 
 /// Enumerator for (cref:PatternEnumerableFixture).
 class PatternEnumerator {
-    private let values[]int32 = []int32{2, 4, 6}
+    private let values []int32 = []int32{2, 4, 6}
     private var index int32 = -1
 
     /// Gets the current element.

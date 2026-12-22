@@ -55,7 +55,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         var fields = Array.Empty[FieldInfo]()
         let all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 methods = ClrTypeUtilities.SafeGetMethods(instantiation, all)
                 properties = ClrTypeUtilities.SafeGetProperties(instantiation, all)
                 fields = ClrTypeUtilities.SafeGetFields(instantiation, all)
@@ -74,7 +74,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         var property PropertyInfo? = ClrTypeUtilities.SafeGetProperty(typeof(string), "Length", all)
         var field FieldInfo? = ClrTypeUtilities.SafeGetField(typeof(string), "Empty", all)
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 property = ClrTypeUtilities.SafeGetProperty(instantiation, "Count", all)
                 field = ClrTypeUtilities.SafeGetField(instantiation, "items", all)
             }
@@ -92,7 +92,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         var onBuilder = true
         var onSymbol = true
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 onBuilder = ClrTypeUtilities.IsByRefLike(definition)
                 onSymbol = ClrTypeUtilities.IsByRefLike(symbolType)
             }
@@ -123,7 +123,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
             let distinct = core.GetType("System.Object", true)!!.GetMethod("GetHashCode", Type.EmptyTypes)!!
             // The context cannot expose override chains: the call this probe replaces throws.
             Assert.Throws[NotSupportedException](
-                func () {
+                func() {
                     overridden.GetBaseDefinition()
                 }
             )
@@ -132,7 +132,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
             var differentSlot = true
             var host = false
             let thrown = CountFirstChanceExceptions(
-                func () {
+                func() {
                     same = ExpressionBinder.SameClrMethodSlot(introduced, introduced)
                     overriddenSlot = ExpressionBinder.SameClrMethodSlot(introduced, overridden)
                     differentSlot = ExpressionBinder.SameClrMethodSlot(introduced, distinct)
@@ -158,10 +158,10 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
     func TryInferTypeArguments_BoundIsTypeBuilderInstantiation_ComparesByNameWithoutThrowing() {
         let instantiation = BuildTypeBuilderInstantiation()
         let openMethod = typeof(Issue5157Probe).GetMethod("Pair")!!
-        var typeArgs[]?Type = nil
+        var typeArgs []?Type = nil
         var inferred = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 inferred = ClrOverloadResolution.TryInferTypeArguments(
                     openMethod,
                     List[Type?]{instantiation, typeof(object)},
@@ -180,16 +180,16 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         // `IComparer<in T>` reaches the upper-bound guard: the narrower bound wins, in both orders.
         let instantiation = BuildTypeBuilderInstantiation()
         let openMethod = typeof(Issue5157Probe).GetMethod("PairComparers")!!
-        let comparerOfInstantiation = typeof(IComparer[object]).GetGenericTypeDefinition().MakeGenericType(
-            instantiation
-        )
+        let comparerOfInstantiation = typeof(IComparer[object])
+            .GetGenericTypeDefinition()
+            .MakeGenericType(instantiation)
         let comparerOfObject = typeof(IComparer[object])
-        var forward[]?Type = nil
-        var backward[]?Type = nil
+        var forward []?Type = nil
+        var backward []?Type = nil
         var forwardInferred = false
         var backwardInferred = false
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 forwardInferred = ClrOverloadResolution.TryInferTypeArguments(
                     openMethod,
                     List[Type?]{comparerOfInstantiation, comparerOfObject},
@@ -214,7 +214,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         let libPath = BuildLibraryWithMissingDependency()
         var resolver ReferenceResolver? = nil
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 resolver = ReferenceResolver.WithReferences([]string{libPath})
             }
         )
@@ -236,7 +236,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         Assert.False(ControlFlowGraph.CanCreate(nested))
         // The graph builder rejects the nested form: `CanCreate` mirrors that.
         Assert.ThrowsAny[Exception](
-            func () {
+            func() {
                 ControlFlowGraph.Create(nested)
             }
         )
@@ -253,7 +253,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         let function = FunctionSymbol("F", ImmutableArray.Create(outParameter), TypeSymbol.Void)
         let diagnostics = DiagnosticBag()
         let thrown = CountFirstChanceExceptions(
-            func () {
+            func() {
                 DefiniteAssignmentAnalyzer.Analyze(nested, function, diagnostics)
             }
         )
@@ -295,7 +295,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         private func CountFirstChanceExceptions(probe Action) List[string] {
             let thrown = List[string]()
             let thread = Environment.CurrentManagedThreadId
-            let handler = func (sender object?, args FirstChanceExceptionEventArgs) {
+            let handler = func(sender object?, args FirstChanceExceptionEventArgs) {
                 if Environment.CurrentManagedThreadId == thread {
                     thrown.Add(args.Exception.GetType().Name)
                 }

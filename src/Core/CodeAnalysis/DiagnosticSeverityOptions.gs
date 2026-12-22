@@ -288,11 +288,9 @@ class DiagnosticSeverityOptions {
             severity = DiagnosticSeverity.Error
         }
         // GS9100 is advisory under global promotion. Explicit promotion still applies above.
-        if severity == DiagnosticSeverity.Warning && TreatWarningsAsErrors && !string.Equals(
-            id,
-            "GS9100",
-            StringComparison.OrdinalIgnoreCase
-        ) &&
+        if severity == DiagnosticSeverity.Warning &&
+            TreatWarningsAsErrors &&
+            !string.Equals(id, "GS9100", StringComparison.OrdinalIgnoreCase) &&
             !WarningsNotAsErrors.Contains(id) {
             severity = DiagnosticSeverity.Error
         }
@@ -638,10 +636,9 @@ class DiagnosticSeverityOptions {
                     continue
                 }
                 let (key, value) = SplitKeyValue(line)
-                if key == nil || value == nil || !key.StartsWith(
-                    "dotnet_diagnostic.",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                if key == nil ||
+                    value == nil ||
+                    !key.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase) ||
                     !key.EndsWith(".severity", StringComparison.OrdinalIgnoreCase) {
                     continue
                 }

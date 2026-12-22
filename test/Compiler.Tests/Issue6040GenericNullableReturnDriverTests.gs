@@ -486,7 +486,7 @@ Console.Write(ValueOwner[int32]().Missing[string]() == nil)
     shared {
         internal func CheckRejectedAnnotations(
             source string,
-            parameters[]string,
+            parameters []string,
             count int32,
             otherErrors([]string)? = nil,
             isLibrary bool = false,
@@ -535,7 +535,7 @@ Console.Write(ValueOwner[int32]().Missing[string]() == nil)
             Assert.Equal(expected, ProgramOutput.Text(fixture.RunBytes(image)))
         }
 
-        internal func CheckRejected(source string, expected[]string) {
+        internal func CheckRejected(source string, expected []string) {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let (exitCode, diagnostics, image) = Compile(fixture, source)
             Assert.True(exitCode != 0, diagnostics)

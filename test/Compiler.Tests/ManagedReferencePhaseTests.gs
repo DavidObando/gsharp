@@ -98,12 +98,12 @@ func Main() {
                     }
                 )
                     .Concat(
-                    if program.Initializers.ContainsKey((type, true)) {
-                        Enumerable.Empty[BoundExpression]()
-                    } else {
-                        type.StaticFieldInitializers.Values
-                    }
-                ) {
+                        if program.Initializers.ContainsKey((type, true)) {
+                            Enumerable.Empty[BoundExpression]()
+                        } else {
+                            type.StaticFieldInitializers.Values
+                        }
+                    ) {
                     this.VisitExpression(initializer)
                 }
             }

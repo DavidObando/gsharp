@@ -283,7 +283,8 @@ data class PositionalBox(Value int32) : IBox`
 
         private func CompileCSharpFixture(directory string, source string) string {
             let outputPath = Path.Combine(directory, "CsInit.dll")
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))).Split(Path.PathSeparator)
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "CsInit",

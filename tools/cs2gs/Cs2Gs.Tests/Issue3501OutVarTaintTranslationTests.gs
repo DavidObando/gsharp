@@ -1047,9 +1047,8 @@ namespace Demo
         let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "constructor-initializer"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("constructor-initializer")
         )
     }
 

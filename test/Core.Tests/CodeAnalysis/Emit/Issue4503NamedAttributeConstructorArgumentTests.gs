@@ -56,12 +56,12 @@ class Tagged {
         Assert.True(result.Success, FormatDiagnostics(result))
         let (contractAssembly, assembly) = contracts.LoadWith(result.Image)
         let tagged = assembly.GetTypes().Single((type Type) -> type.Name == "Tagged")
-        let namedAttributeType = contractAssembly.GetTypes().Single(
-            (type Type) -> type.Name == "ImportedNamedConstructorAttribute"
-        )
-        let data = tagged.GetCustomAttributesData().Single(
-            (attribute CustomAttributeData) -> attribute.AttributeType == namedAttributeType
-        )
+        let namedAttributeType = contractAssembly
+            .GetTypes()
+            .Single((type Type) -> type.Name == "ImportedNamedConstructorAttribute")
+        let data = tagged
+            .GetCustomAttributesData()
+            .Single((attribute CustomAttributeData) -> attribute.AttributeType == namedAttributeType)
         Assert.Equal(
             []object{"first", 2, 30},
             data.ConstructorArguments.Select((argument CustomAttributeTypedArgument) -> argument.Value)
@@ -103,9 +103,9 @@ class Tagged {
         Assert.True(result.Success, FormatDiagnostics(result))
         let assembly = EmittedFixture.Load(result.Image)
         let tagged = assembly.GetTypes().Single((type Type) -> type.Name == "Tagged")
-        let data = tagged.GetCustomAttributesData().Single(
-            (attribute CustomAttributeData) -> attribute.AttributeType.Name == "LocalAttribute"
-        )
+        let data = tagged
+            .GetCustomAttributesData()
+            .Single((attribute CustomAttributeData) -> attribute.AttributeType.Name == "LocalAttribute")
         Assert.Equal(
             []object{"first", 2, 30},
             data.ConstructorArguments.Select((argument CustomAttributeTypedArgument) -> argument.Value)
@@ -126,9 +126,9 @@ class Direct {
 }`, contracts.Path)
         Assert.True(result.Success, FormatDiagnostics(result))
         let (contractAssembly, assembly) = contracts.LoadWith(result.Image)
-        let paramsAttributeType = contractAssembly.GetTypes().Single(
-            (type Type) -> type.Name == "ImportedParamsConstructorAttribute"
-        )
+        let paramsAttributeType = contractAssembly
+            .GetTypes()
+            .Single((type Type) -> type.Name == "ImportedParamsConstructorAttribute")
         let expanded = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "Expanded")
@@ -163,9 +163,9 @@ class LocalMixed {
 }`, contracts.Path)
         Assert.True(result.Success, FormatDiagnostics(result))
         let (contractAssembly, assembly) = contracts.LoadWith(result.Image)
-        let namedAttributeType = contractAssembly.GetTypes().Single(
-            (type Type) -> type.Name == "ImportedNamedConstructorAttribute"
-        )
+        let namedAttributeType = contractAssembly
+            .GetTypes()
+            .Single((type Type) -> type.Name == "ImportedNamedConstructorAttribute")
         let importedData = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "ImportedMixed")
@@ -253,15 +253,19 @@ class IntTagged {
             .Single((type Type) -> type.Name == "EnumTagged")
             .GetCustomAttributesData()
             .Single(
-            (attribute CustomAttributeData) -> attribute.AttributeType.Name == "ImportedValueOrNullableValueAttribute"
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .Name == "ImportedValueOrNullableValueAttribute"
+            )
         let intData = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "IntTagged")
             .GetCustomAttributesData()
             .Single(
-            (attribute CustomAttributeData) -> attribute.AttributeType.Name == "ImportedValueOrNullableValueAttribute"
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .Name == "ImportedValueOrNullableValueAttribute"
+            )
         Assert.Equal(typeof(DayOfWeek), Assert.Single(enumData.Constructor.GetParameters()).ParameterType)
         Assert.Equal(typeof(int32), Assert.Single(intData.Constructor.GetParameters()).ParameterType)
     }
@@ -522,7 +526,7 @@ class Tagged {
         Assert.False(result.Success)
     }
 
-    private data class EmitResult(Success bool, Diagnostics ImmutableArray[Diagnostic], Image[]uint8) : IEquatable[
+    private data class EmitResult(Success bool, Diagnostics ImmutableArray[Diagnostic], Image []uint8) : IEquatable[
         Issue4503NamedAttributeConstructorArgumentTests.EmitResult
     ] { }
 

@@ -39,7 +39,7 @@ open class Issue3802NotNullIfNotNullTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func NotNullIfNotNull_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NotNullIfNotNull_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3802_").FullName
         try {
             let outPath = Path.Combine(tempDir, name + ".dll")

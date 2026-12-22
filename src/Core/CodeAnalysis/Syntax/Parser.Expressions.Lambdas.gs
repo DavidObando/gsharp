@@ -226,13 +226,12 @@ open partial class Parser {
         // multi-param lambda whose body happens to start with exactly that
         // shape (e.g. `(a, b) -> total = a + b`); upgrade to a fuller
         // parameter-count-aware check if that pattern is ever needed.
-        if this.unsafeDepth > 0 && Peek(offset + 2).Kind == SyntaxKind.IdentifierToken &&
+        if this.unsafeDepth > 0 &&
+            Peek(offset + 2).Kind == SyntaxKind.IdentifierToken &&
             (
-            Peek(offset + 3).Kind == SyntaxKind.EqualsToken || SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-                Peek(offset + 3).Kind,
-                out _
-            )
-        ) {
+                Peek(offset + 3).Kind == SyntaxKind.EqualsToken ||
+                    SyntaxFacts.TryGetCompoundAssignmentBaseOperator(Peek(offset + 3).Kind, out _)
+            ) {
             return false
         }
         // ADR-0122 §4 / issue #2002: inside an unsafe context, `->` after a
@@ -371,9 +370,9 @@ open partial class Parser {
         }
         // ADR-0058 / issue #376: optional `scoped` contextual modifier.
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "scoped" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             scopedModifier = NextToken()
         }
         // ADR-0060: optional `ref`/`out`/`in` contextual modifier.

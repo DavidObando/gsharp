@@ -172,9 +172,8 @@ class Probe {
         }
 
         private func EmitFixture(path string) {
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "OahuFixture",
@@ -186,7 +185,7 @@ class Probe {
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(ExitCode int32, Stdout string, Stderr string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out

@@ -55,12 +55,12 @@ open class Issue4445DefaultDeconstructionNullabilityTests {
             NullableFlowState.MaybeNull,
             model
                 .GetTypeInfo(
-                root
-                    .DescendantNodes()
-                    .OfType[VariableDeclaratorSyntax]()
-                    .Single((node VariableDeclaratorSyntax) -> node.Identifier.ValueText == "direct")
-                    .Initializer!!.Value
-            )
+                    root
+                        .DescendantNodes()
+                        .OfType[VariableDeclaratorSyntax]()
+                        .Single((node VariableDeclaratorSyntax) -> node.Identifier.ValueText == "direct")
+                        .Initializer!!.Value
+                )
                 .Nullability
                 .FlowState
         )
@@ -92,10 +92,10 @@ open class Issue4445DefaultDeconstructionNullabilityTests {
             NullableFlowState.NotNull,
             model
                 .GetSpeculativeTypeInfo(
-                narrowedTuple.Arguments[0].Expression.SpanStart,
-                narrowedTuple.Arguments[0].Expression,
-                SpeculativeBindingOption.BindAsExpression
-            )
+                    narrowedTuple.Arguments[0].Expression.SpanStart,
+                    narrowedTuple.Arguments[0].Expression,
+                    SpeculativeBindingOption.BindAsExpression
+                )
                 .Nullability
                 .FlowState
         )
@@ -3192,34 +3192,34 @@ public static class Defaults
 
         private prop KnownReferenceSource string -> NullableReferenceStorage(Source)
             .Replace(
-            "Fill<T>(ref T? value, T replacement) =>",
-            "Fill<T>(ref T? value, T replacement) where T : class =>"
-        )
+                "Fill<T>(ref T? value, T replacement) =>",
+                "Fill<T>(ref T? value, T replacement) where T : class =>"
+            )
             .Replace("NullablePair<T>() =>", "NullablePair<T>() where T : class =>")
             .Replace("class FieldCallbacks<T>", "class FieldCallbacks<T> where T : class")
             .Replace("class ReceiverContainer<T>", "class ReceiverContainer<T> where T : class")
             .Replace(
-            "Unconstrained<T>(T replacement, bool choose)",
-            "Unconstrained<T>(T replacement, bool choose) where T : class"
-        )
+                "Unconstrained<T>(T replacement, bool choose)",
+                "Unconstrained<T>(T replacement, bool choose) where T : class"
+            )
             .Replace("IncrementorControl<T>(T replacement)", "IncrementorControl<T>(T replacement) where T : class")
             .Replace(
-            "NestedFunctionControls<T>(T replacement)",
-            "NestedFunctionControls<T>(T replacement) where T : class"
-        )
+                "NestedFunctionControls<T>(T replacement)",
+                "NestedFunctionControls<T>(T replacement) where T : class"
+            )
             .Replace(
-            "private static int Controls<T>(T replacement)",
-            "private static int Controls<T>(T replacement) where T : class"
-        )
+                "private static int Controls<T>(T replacement)",
+                "private static int Controls<T>(T replacement) where T : class"
+            )
 
         private func NullableReferenceStorage(source string) string {
             // Mutable reference slots that receive default(T) must permit nil in the constrained neighbor.
             return Regex
                 .Replace(
-                source,
-                "\\bvar (\\w+) = \\(replacement, replacement\\)",
-                "(T?, T?) $1 = (replacement, replacement)"
-            )
+                    source,
+                    "\\bvar (\\w+) = \\(replacement, replacement\\)",
+                    "(T?, T?) $1 = (replacement, replacement)"
+                )
                 .Replace("T assignmentSource", "T? assignmentSource")
                 .Replace("T initializerless", "T? initializerless")
                 .Replace("T repeatedSource", "T? repeatedSource")

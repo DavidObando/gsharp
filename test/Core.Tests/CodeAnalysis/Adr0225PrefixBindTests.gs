@@ -868,7 +868,7 @@ func Value(x int32) int32 {
         // The statements that the mutation check inserts, the ID that the complete file reports, and the
         // finality when nothing follows the cut. A later declaration can declare the name, or a later type can
         // hide the imported one. A local function value has a fixed signature.
-        private let Mutations[](Statement string, Id string, WithNothingAfterTheCut DiagnosticFinality) = [](
+        private let Mutations [](Statement string, Id string, WithNothingAfterTheCut DiagnosticFinality) = [](
             string,
             string,
             DiagnosticFinality

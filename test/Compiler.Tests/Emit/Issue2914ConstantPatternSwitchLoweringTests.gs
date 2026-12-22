@@ -379,9 +379,9 @@ public var armTraceResult = armTrace`
             SyntaxTree.Parse(SourceText.From(source))
         )
 
-        private func GetProgram(assembly Assembly) Type -> assembly.GetTypes().Single(
-            (type Type) -> type.Name == "<Program>"
-        )
+        private func GetProgram(assembly Assembly) Type -> assembly
+            .GetTypes()
+            .Single((type Type) -> type.Name == "<Program>")
 
         private func GetField(program Type, name string) int32 -> int32(
             program.GetField(name, BindingFlags.Public | BindingFlags.Static)!!.GetValue(nil)!!
@@ -399,10 +399,12 @@ public var armTraceResult = armTrace`
             return CountBranches(method.GetMethodBody()!!.GetILAsByteArray()!!)
         }
 
-        private func CountBranches(il[]?uint8) int32 -> IlInstructionReader.Read(il).Count(
-            (instruction IlInstruction) -> (
-                instruction.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch
+        private func CountBranches(il []?uint8) int32 -> IlInstructionReader
+            .Read(il)
+            .Count(
+                (instruction IlInstruction) -> (
+                    instruction.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch
+                )
             )
-        )
     }
 }

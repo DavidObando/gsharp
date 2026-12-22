@@ -62,9 +62,9 @@ internal class EmittedNameAllocator {
                 .GetContractGroup(Canonical(method))
                 .OfType[IMethodSymbol]()
                 .Any(
-                (member IMethodSymbol) -> member.Name == "Deconstruct" &&
-                    member.DeclaringSyntaxReferences.IsDefaultOrEmpty
-            )
+                    (member IMethodSymbol) -> member.Name == "Deconstruct" &&
+                        member.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                )
         }
     }
 
@@ -76,9 +76,9 @@ internal class EmittedNameAllocator {
             return false
         }
         lock this.gate {
-            return this.GetContractGroup(Canonical(method)).Any(
-                (member ISymbol) -> member is IMethodSymbol candidate && IsUserRecordDeconstruct(candidate)
-            )
+            return this
+                .GetContractGroup(Canonical(method))
+                .Any((member ISymbol) -> member is IMethodSymbol candidate && IsUserRecordDeconstruct(candidate))
         }
     }
 
@@ -125,7 +125,8 @@ internal class EmittedNameAllocator {
             symbol!!.DeclaringSyntaxReferences.FirstOrDefault() is {} declaration &&
             !this.compilation.ContainsSyntaxTree(declaration.SyntaxTree) &&
             FindDeclaringCompilation(this.compilation, declaration.SyntaxTree, HashSet[Compilation]()) is {} owner {
-            let declared = TranslationContext.GetEffectiveSemanticModel(owner, declaration.SyntaxTree)
+            let declared = TranslationContext
+                .GetEffectiveSemanticModel(owner, declaration.SyntaxTree)
                 .GetDeclaredSymbol(declaration.GetSyntax())
             return For(owner).GetName(declared ?? symbol, additionalContext)
         }
@@ -148,9 +149,9 @@ internal class EmittedNameAllocator {
             // neighbor. Locals and other body-scoped names without a CLR
             // metadata slot keep the #3461 rename below, where readability wins.
             let sourceName = SourceName(symbol)
-            if sourceName == "_" && (symbol is ILocalSymbol || symbol is IParameterSymbol) && !contract.Any(
-                (member ISymbol) -> member is IPropertySymbol
-            ) &&
+            if sourceName == "_" &&
+                (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
+                !contract.Any((member ISymbol) -> member is IPropertySymbol) &&
                 this.GetReferencedBindingScopeNames(symbol!!) is {} referencedNames {
                 let taken = HashSet[string](contract.SelectMany(this.GetScopeNames), StringComparer.Ordinal)
                 taken.UnionWith(referencedNames)
@@ -169,9 +170,9 @@ internal class EmittedNameAllocator {
             // Data types reserve Deconstruct. Keep declarations, calls, and method groups on the same renamed contract (#5699, #5844).
             if contract.Any((member ISymbol) -> member is IMethodSymbol method && IsUserRecordDeconstruct(method)) {
                 let taken = HashSet[string](
-                    contract.Where((member ISymbol) -> !member.DeclaringSyntaxReferences.IsDefaultOrEmpty).SelectMany(
-                        this.GetScopeNames
-                    ),
+                    contract
+                        .Where((member ISymbol) -> !member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+                        .SelectMany(this.GetScopeNames),
                     StringComparer.Ordinal
                 )
                 var explicitOrdinal = 0
@@ -193,21 +194,21 @@ internal class EmittedNameAllocator {
                                 .GetMembers()
                                 .OfType[IMethodSymbol]()
                                 .Where(
-                                (candidate IMethodSymbol) -> !candidate.IsImplicitlyDeclared &&
-                                    !candidate.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
-                                    SourceName(candidate) == "Deconstruct" &&
-                                    !contract.Contains(Canonical(candidate)!!)
-                            )
+                                    (candidate IMethodSymbol) -> !candidate.IsImplicitlyDeclared &&
+                                        !candidate.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
+                                        SourceName(candidate) == "Deconstruct" &&
+                                        !contract.Contains(Canonical(candidate)!!)
+                                )
                                 .OrderBy(
-                                (candidate IMethodSymbol) -> candidate.ToDisplayString(),
-                                StringComparer.Ordinal
-                            )
+                                    (candidate IMethodSymbol) -> candidate.ToDisplayString(),
+                                    StringComparer.Ordinal
+                                )
                                 .TakeWhile(
-                                (candidate IMethodSymbol) -> string.CompareOrdinal(
-                                    candidate.ToDisplayString(),
-                                    method.ToDisplayString()
-                                ) < 0
-                            )
+                                    (candidate IMethodSymbol) -> string.CompareOrdinal(
+                                        candidate.ToDisplayString(),
+                                        method.ToDisplayString()
+                                    ) < 0
+                                )
                                 .Count()
                             if priorExplicit > explicitOrdinal {
                                 explicitOrdinal = priorExplicit
@@ -225,13 +226,13 @@ internal class EmittedNameAllocator {
                 for member in contract {
                     let keepOriginalName = member.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
                         (
-                        member is IMethodSymbol explicitMethod &&
-                            !explicitMethod.ContainingType.IsRecord &&
-                            !explicitMethod.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
-                            explicitMethod.ExplicitInterfaceImplementations.All(
-                            (slot IMethodSymbol) -> slot.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                            member is IMethodSymbol explicitMethod &&
+                                !explicitMethod.ContainingType.IsRecord &&
+                                !explicitMethod.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
+                                explicitMethod.ExplicitInterfaceImplementations.All(
+                                    (slot IMethodSymbol) -> slot.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                                )
                         )
-                    )
                     this.emittedNames[member] = if keepOriginalName {
                         SourceName(member)
                     } else {
@@ -242,9 +243,9 @@ internal class EmittedNameAllocator {
             }
             if contract.Any(IsMetadataVisible) &&
                 (
-                GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) ||
-                    (sourceName == "_" && contract.Any((member ISymbol) -> member is IPropertySymbol))
-            ) {
+                    GSharpSyntaxFacts.IsReservedIdentifier(sourceName, context) ||
+                        (sourceName == "_" && contract.Any((member ISymbol) -> member is IPropertySymbol))
+                ) {
                 let escaped = "$$" + sourceName
                 for member in contract {
                     this.emittedNames[member] = escaped
@@ -292,7 +293,8 @@ internal class EmittedNameAllocator {
             if !this.referencedBindingNames.TryGetValue(declaration, out var bindings) {
                 bindings = Dictionary[ISymbol, HashSet[string]](SymbolEqualityComparer.Default)
                 let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, declaration.SyntaxTree)
-                for identifier in TranslationContext.GetEffectiveNodes(declaration, this.compilation)
+                for identifier in TranslationContext
+                    .GetEffectiveNodes(declaration, this.compilation)
                     .OfType[IdentifierNameSyntax]() {
                     if identifier.Identifier.ValueText != "_" {
                         continue
@@ -342,8 +344,9 @@ internal class EmittedNameAllocator {
             return nil
         }
         let parts = Stack[string]()
-        for var current INamespaceSymbol? = namespaceSymbol; current != nil &&
-            !current.IsGlobalNamespace; current = current!!.ContainingNamespace {
+        for var current INamespaceSymbol? = namespaceSymbol;
+            current != nil && !current.IsGlobalNamespace;
+            current = current!!.ContainingNamespace {
             parts.Push(this.GetName(current)!!)
         }
         return string.Join(".", parts)
@@ -536,9 +539,9 @@ internal class EmittedNameAllocator {
             .DeclaringSyntaxReferences
             .AsEnumerable()
             .Concat(
-            method.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
-                Enumerable.Empty[SyntaxReference]()
-        )
+                method.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
+                    Enumerable.Empty[SyntaxReference]()
+            )
         for reference in references {
             let root = TranslationContext.GetEffectiveDeclaration(reference.GetSyntax(), this.compilation)
             let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, root.SyntaxTree)
@@ -548,8 +551,9 @@ internal class EmittedNameAllocator {
                     declared is IRangeVariableSymbol ||
                     declared is ILabelSymbol ||
                     (
-                    declared is IMethodSymbol declaredMethod && declaredMethod.MethodKind == MethodKind.LocalFunction
-                ) {
+                        declared is IMethodSymbol declaredMethod &&
+                            declaredMethod.MethodKind == MethodKind.LocalFunction
+                    ) {
                     if SymbolEqualityComparer.Default.Equals(Canonical(declared!!.ContainingSymbol), method) {
                         names.Add(declared!!.Name)
                     }
@@ -569,9 +573,9 @@ internal class EmittedNameAllocator {
             names.UnionWith(this.GetVisibleTypeMemberNames(containingType))
         }
         names.UnionWith(this.GetStaticUsingMemberNames())
-        for var current ISymbol? = parameter.ContainingSymbol; current != nil &&
-            current is not INamespaceSymbol &&
-            current is not INamedTypeSymbol; current = current!!.ContainingSymbol {
+        for var current ISymbol? = parameter.ContainingSymbol;
+            current != nil && current is not INamespaceSymbol && current is not INamedTypeSymbol;
+            current = current!!.ContainingSymbol {
             let candidates = switch current {
                 case currentMethod is IMethodSymbol: currentMethod.Parameters.AsEnumerable()
                 case currentProperty is IPropertySymbol: currentProperty.Parameters.AsEnumerable()
@@ -591,20 +595,20 @@ internal class EmittedNameAllocator {
                     .DeclaringSyntaxReferences
                     .AsEnumerable()
                     .Concat(
-                    currentMethod.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
-                        Enumerable.Empty[SyntaxReference]()
-                )
+                        currentMethod.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
+                            Enumerable.Empty[SyntaxReference]()
+                    )
                     .Concat(
-                    currentMethod.AssociatedSymbol?.DeclaringSyntaxReferences.AsEnumerable() ??
-                        Enumerable.Empty[SyntaxReference]()
-                )
+                        currentMethod.AssociatedSymbol?.DeclaringSyntaxReferences.AsEnumerable() ??
+                            Enumerable.Empty[SyntaxReference]()
+                    )
                 case currentProperty is IPropertySymbol: currentProperty
                     .DeclaringSyntaxReferences
                     .AsEnumerable()
                     .Concat(
-                    currentProperty.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
-                        Enumerable.Empty[SyntaxReference]()
-                )
+                        currentProperty.PartialImplementationPart?.DeclaringSyntaxReferences.AsEnumerable() ??
+                            Enumerable.Empty[SyntaxReference]()
+                    )
                 default: current.DeclaringSyntaxReferences.AsEnumerable()
             }
             for reference in references {
@@ -691,7 +695,7 @@ internal class EmittedNameAllocator {
 
     private func CollectContractGroups() {
         let parent = Dictionary[ISymbol, ISymbol](SymbolEqualityComparer.Default)
-        let Find = func (symbol ISymbol?) ISymbol? {
+        let Find = func(symbol ISymbol?) ISymbol? {
             var symbol = symbol
             symbol = Canonical(symbol)
             if !parent.TryGetValue(symbol!!, out var current) {
@@ -703,7 +707,7 @@ internal class EmittedNameAllocator {
             }
             return parent[symbol!!]
         }
-        let Union = func (left ISymbol, right ISymbol) {
+        let Union = func(left ISymbol, right ISymbol) {
             let leftRoot ISymbol? = Find(left)
             let rightRoot ISymbol? = Find(right)
             if !SymbolEqualityComparer.Default.Equals(leftRoot, rightRoot) {
@@ -719,8 +723,9 @@ internal class EmittedNameAllocator {
                             .CSharp
                             .Syntax
                             .ParameterSyntax parameterSyntax &&
-                            TranslationContext.GetEffectiveSemanticModel(this.compilation, reference.SyntaxTree)
-                            .GetDeclaredSymbol(parameterSyntax) is IParameterSymbol parameter {
+                            TranslationContext
+                                .GetEffectiveSemanticModel(this.compilation, reference.SyntaxTree)
+                                .GetDeclaredSymbol(parameterSyntax) is IParameterSymbol parameter {
                             Union(propertyMember, parameter)
                         }
                     }
@@ -781,15 +786,14 @@ internal class EmittedNameAllocator {
                     .Members
                     .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
                     .Where(
-                    (constructor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> !constructor
-                        .Modifiers
-                        .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword)
-                )
+                        (constructor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> !constructor
+                            .Modifiers
+                            .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword)
+                    )
                     .ToList()
                 if instanceConstructors.Count > 0 {
-                    if instanceConstructors.Count == 1 && model.GetDeclaredSymbol(record) is INamedTypeSymbol{
-                        IsValueType: true
-                    } recordStruct {
+                    if instanceConstructors.Count == 1 &&
+                        model.GetDeclaredSymbol(record) is INamedTypeSymbol{IsValueType: true} recordStruct {
                         this.CollectRecordStructConstructorContexts(instanceConstructors[0], recordStruct, model)
                     }
                     continue
@@ -798,44 +802,47 @@ internal class EmittedNameAllocator {
                     .Members
                     .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
                     .Where(
-                    (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> !property
-                        .Modifiers
-                        .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
-                        property.ExpressionBody == nil &&
-                        property.AccessorList != nil &&
-                        property.AccessorList!!.Accessors.All(
-                        (accessor AccessorDeclarationSyntax) -> accessor.Body == nil && accessor.ExpressionBody == nil
-                    ) &&
-                        property.AccessorList!!.Accessors.Any(
-                        (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
-                        )
+                        (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> !property
+                            .Modifiers
+                            .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
+                            property.ExpressionBody == nil &&
+                            property.AccessorList != nil &&
+                            property.AccessorList!!.Accessors.All(
+                                (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
+                                    accessor.ExpressionBody == nil
+                            ) &&
+                            property.AccessorList!!.Accessors.Any(
+                                (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
+                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                                )
+                            )
                     )
-                )
                     .Select(
-                    (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> (
-                        Syntax: property,
-                        Symbol: model.GetDeclaredSymbol(property) as IPropertySymbol
+                        (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> (
+                            Syntax: property,
+                            Symbol: model.GetDeclaredSymbol(property) as IPropertySymbol
+                        )
                     )
-                )
                     .Where(
-                    (
-                        candidate(
-                            Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
-                            Symbol IPropertySymbol
-                        )
-                    ) -> candidate.Item2 != nil
-                )
+                        (
+                            candidate(
+                                Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
+                                Symbol IPropertySymbol
+                            )
+                        ) -> candidate.Item2 != nil
+                    )
                     .ToList()
-                if candidates.Count == 0 || candidates.Any(
-                    (
-                        candidate(
-                            Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
-                            Symbol IPropertySymbol
-                        )
-                    ) -> this
-                        .GetContractGroup(Canonical(candidate.Item2)).Count > 1
-                ) {
+                if candidates.Count == 0 ||
+                    candidates.Any(
+                        (
+                            candidate(
+                                Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
+                                Symbol IPropertySymbol
+                            )
+                        ) -> this
+                            .GetContractGroup(Canonical(candidate.Item2))
+                            .Count > 1
+                    ) {
                     continue
                 }
                 var abort = false
@@ -845,10 +852,8 @@ internal class EmittedNameAllocator {
                     if property!!.IsRequired || property!!.SetMethod?.IsInitOnly == true {
                         continue
                     }
-                    let nonConstantInitializer = candidate.Item1.Initializer != nil && !model.GetConstantValue(
-                        candidate.Item1.Initializer!!.Value
-                    )
-                        .HasValue
+                    let nonConstantInitializer = candidate.Item1.Initializer != nil &&
+                        !model.GetConstantValue(candidate.Item1.Initializer!!.Value).HasValue
                     if nonConstantInitializer {
                         if property!!.ContainingType.IsValueType {
                             abort = true
@@ -874,9 +879,9 @@ internal class EmittedNameAllocator {
     ) {
         var constructor = constructor
         var model = model
-        if constructor.Body == nil || constructor.Initializer != nil || model.GetDeclaredSymbol(
-            constructor
-        ) is not IMethodSymbol constructorSymbol {
+        if constructor.Body == nil ||
+            constructor.Initializer != nil ||
+            model.GetDeclaredSymbol(constructor) is not IMethodSymbol constructorSymbol {
             return
         }
         constructor = TranslationContext.GetEffectiveDeclaration(constructor, this.compilation, out var bodyModel) as
@@ -918,10 +923,11 @@ internal class EmittedNameAllocator {
         for root in TranslationContext.GetEffectiveSyntaxRoots(this.compilation) {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(this.compilation, tree)
-            for invocation in TranslationContext.GetEffectiveNodes(root, this.compilation)
+            for invocation in TranslationContext
+                .GetEffectiveNodes(root, this.compilation)
                 .OfType[InvocationExpressionSyntax]() {
-                if invocation.Expression is not SimpleNameSyntax simple || model.GetSymbolInfo(simple)
-                    .Symbol is not{} symbol {
+                if invocation.Expression is not SimpleNameSyntax simple ||
+                    model.GetSymbolInfo(simple).Symbol is not{} symbol {
                     continue
                 }
                 if GSharpSyntaxFacts.IsReservedIdentifier(
@@ -933,13 +939,14 @@ internal class EmittedNameAllocator {
                 if simple is GenericNameSyntax &&
                     !symbol.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                     GSharpSyntaxFacts.IsReservedIdentifier(
-                    simple.Identifier.ValueText,
-                    GSharpIdentifierNameContext.Index
-                ) {
+                        simple.Identifier.ValueText,
+                        GSharpIdentifierNameContext.Index
+                    ) {
                     this.AddPrecomputedContext(symbol, GSharpIdentifierNameContext.Index)
                 }
             }
-            for creation in TranslationContext.GetEffectiveNodes(root, this.compilation)
+            for creation in TranslationContext
+                .GetEffectiveNodes(root, this.compilation)
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax]() {
                 if model.GetSymbolInfo(creation).Symbol is not IMethodSymbol constructor {
                     continue
@@ -948,24 +955,21 @@ internal class EmittedNameAllocator {
                 if GSharpSyntaxFacts.IsReservedIdentifier(name, GSharpIdentifierNameContext.Invocation) {
                     this.invocationSensitive.Add(Canonical(constructor.ContainingType)!!)
                 }
-                if HasGenericRightmostName(creation.Type) && GSharpSyntaxFacts.IsReservedIdentifier(
-                    name,
-                    GSharpIdentifierNameContext.Index
-                ) {
+                if HasGenericRightmostName(creation.Type) &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(name, GSharpIdentifierNameContext.Index) {
                     this.AddPrecomputedContext(constructor.ContainingType, GSharpIdentifierNameContext.Index)
                 }
             }
-            for creation in TranslationContext.GetEffectiveNodes(root, this.compilation)
+            for creation in TranslationContext
+                .GetEffectiveNodes(root, this.compilation)
                 .OfType[ImplicitObjectCreationExpressionSyntax]() {
                 let createdType = TranslationContext.GetRawCSharpExpressionType(
                     model,
                     creation,
                     RawRoslynTypeReason.SyntaxDispatch
                 )
-                if createdType is INamedTypeSymbol type && GSharpSyntaxFacts.IsReservedIdentifier(
-                    type.Name,
-                    GSharpIdentifierNameContext.Invocation
-                ) {
+                if createdType is INamedTypeSymbol type &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(type.Name, GSharpIdentifierNameContext.Invocation) {
                     this.invocationSensitive.Add(Canonical(type)!!)
                 }
                 if createdType is INamedTypeSymbol{IsGenericType: true} genericType &&
@@ -973,12 +977,14 @@ internal class EmittedNameAllocator {
                     this.AddPrecomputedContext(genericType, GSharpIdentifierNameContext.Index)
                 }
             }
-            for access in TranslationContext.GetEffectiveNodes(root, this.compilation)
+            for access in TranslationContext
+                .GetEffectiveNodes(root, this.compilation)
                 .OfType[ElementAccessExpressionSyntax]() {
-                if access.Expression is IdentifierNameSyntax identifier && GSharpSyntaxFacts.IsReservedIdentifier(
-                    identifier.Identifier.ValueText,
-                    GSharpIdentifierNameContext.Index
-                ) &&
+                if access.Expression is IdentifierNameSyntax identifier &&
+                    GSharpSyntaxFacts.IsReservedIdentifier(
+                        identifier.Identifier.ValueText,
+                        GSharpIdentifierNameContext.Index
+                    ) &&
                     model.GetSymbolInfo(identifier).Symbol is {} symbol &&
                     !symbol.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     this.AddPrecomputedContext(symbol, GSharpIdentifierNameContext.Index)
@@ -1033,12 +1039,12 @@ internal class EmittedNameAllocator {
                 let implementation = definition.PartialImplementationPart ?? definition
                 let ordinal = parameter.Ordinal +
                     (
-                    if method.ReducedFrom != nil {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if method.ReducedFrom != nil {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 return implementation.OriginalDefinition.Parameters[ordinal]
             }
             return switch symbol {
@@ -1072,10 +1078,11 @@ internal class EmittedNameAllocator {
         private func IsVisibleInheritedMember(member ISymbol, derivedType INamedTypeSymbol) bool -> switch member
             .DeclaredAccessibility {
             case Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal: true
-            case Accessibility.Internal or Accessibility.ProtectedAndInternal: SymbolEqualityComparer.Default.Equals(
-                member.ContainingAssembly,
-                derivedType.ContainingAssembly
-            ) ||
+            case Accessibility.Internal or
+                Accessibility.ProtectedAndInternal: SymbolEqualityComparer.Default.Equals(
+                    member.ContainingAssembly,
+                    derivedType.ContainingAssembly
+                ) ||
                 member.ContainingAssembly?.GivesAccessTo(derivedType.ContainingAssembly!!) == true
             default: false
         }

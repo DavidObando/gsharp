@@ -146,7 +146,7 @@ Console.WriteLine(r)`, "MemoryStream\n")
             ab.Save(outputPath)
         }
 
-        private func CompileAndRun(source string, referencePaths[]?string = nil) string {
+        private func CompileAndRun(source string, referencePaths []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue908_emit_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

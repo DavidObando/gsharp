@@ -60,10 +60,9 @@ shared class CentralPackageManagementPolicy {
             }
             if string.Equals(
                 Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                Path.GetFullPath(centralPackagesDirectory!!).TrimEnd(
-                    Path.DirectorySeparatorChar,
-                    Path.AltDirectorySeparatorChar
-                ),
+                Path
+                    .GetFullPath(centralPackagesDirectory!!)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                 StringComparison.OrdinalIgnoreCase
             ) {
                 break

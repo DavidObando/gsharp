@@ -107,7 +107,7 @@ func Main() { Console.WriteLine(Use()) }`
     shared {
         // Only the inherent `localloc` Unverifiable is tolerated. LocallocStackNotEmpty
         // is deliberately NOT ignored so this gate still catches the original bug.
-        private let LocallocIlVerifyIgnored[]string = []string{"Unverifiable"}
+        private let LocallocIlVerifyIgnored []string = []string{"Unverifiable"}
 
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1522_exe_").FullName

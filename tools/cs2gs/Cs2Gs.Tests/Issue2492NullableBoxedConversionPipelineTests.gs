@@ -64,10 +64,8 @@ public sealed class ToStringConverterActivationCode
         Assert.Contains("let ac = uint32?(value)", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected default --via-sdk compile to accept nullable boxed conversions. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected default --via-sdk compile to accept nullable boxed conversions. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

@@ -58,9 +58,8 @@ internal partial class OverloadResolver {
         // CLR-ctor call instead would surface a bare ImportedTypeSymbol here
         // while the type clause / return / member paths surface the aggregate,
         // reintroducing the dual identity that breaks `with` non-deterministically.
-        if bound is BoundConstructorCallExpression ctorCall && MetadataTypeSymbolQueries.IsImportedAggregate(
-            ctorCall.StructType
-        ) &&
+        if bound is BoundConstructorCallExpression ctorCall &&
+            MetadataTypeSymbolQueries.IsImportedAggregate(ctorCall.StructType) &&
             ctorCall.StructType.IsData &&
             (ctorCall.StructType.IsClass || ctorCall.StructType.UsesConstructorOwnedDataConstruction) {
             return LowerImportedDataClassConstruction(ctorCall)
@@ -91,10 +90,10 @@ internal partial class OverloadResolver {
         // primary-constructor parameter list.
         if !classType.EffectiveExplicitConstructors.IsDefaultOrEmpty &&
             !(
-            classType.HasSynthesizedDataConstructor &&
-                classType.PrimaryConstructorParameters.IsEmpty &&
-                syntax.Arguments.Count == 0
-        ) {
+                classType.HasSynthesizedDataConstructor &&
+                    classType.PrimaryConstructorParameters.IsEmpty &&
+                    syntax.Arguments.Count == 0
+            ) {
             return BindExplicitConstructorCallExpression(syntax, classType)
         }
         // Issue #343: pre-validate named-argument layout (positional precedes
@@ -395,8 +394,8 @@ internal partial class OverloadResolver {
                 if ConversionClassifier.AcceptsNilAnnotatedArgument(parameter, argument.Type, parameter.Type) {
                     continue
                 }
-                if argument.Type != parameter.Type && !conversions.ClassifyArgumentConversion(argument, parameter.Type)
-                    .IsImplicit {
+                if argument.Type != parameter.Type &&
+                    !conversions.ClassifyArgumentConversion(argument, parameter.Type).IsImplicit {
                     if TryBindConstantNarrowingArgument(
                         argument,
                         parameter.Type,
@@ -450,9 +449,10 @@ internal partial class OverloadResolver {
             }
             if classType.IsInline ||
                 (
-                classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
-                    classType.HasDeclaredPrimaryConstructor
-            ) {
+                    classType.IsData &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                        classType.HasDeclaredPrimaryConstructor
+                ) {
                 return BoundConstructorCallExpression(syntax, classType, packedArgs)
             }
             if !classType.IsClass {
@@ -570,7 +570,7 @@ internal partial class OverloadResolver {
         // Issue #343: reorder bound arguments into parameter order when the
         // call mixes positional and named arguments. The per-position loop
         // below then sees the call as fully positional.
-        var parameterSyntax[]ExpressionSyntax?
+        var parameterSyntax []ExpressionSyntax?
         if !argumentNames.IsDefault {
             if !TryReorderUserCallArguments(
                 syntax.Arguments,
@@ -638,11 +638,12 @@ internal partial class OverloadResolver {
                 argument.Type is FunctionTypeSymbol &&
                 !object.ReferenceEquals(argument.Type, namedDelegateCtorTarget) {
                 boundArguments[i] = conversions.BindConversion(
-                    Invariant.Required(
-                        parameterSyntax[i],
-                        "a delegate constructor argument has source syntax",
-                        expression: "parameterSyntax[i]"
-                    )
+                    Invariant
+                        .Required(
+                            parameterSyntax[i],
+                            "a delegate constructor argument has source syntax",
+                            expression: "parameterSyntax[i]"
+                        )
                         .Location,
                     argument,
                     namedDelegateCtorTarget
@@ -652,11 +653,12 @@ internal partial class OverloadResolver {
             if TryBindConstructorMethodGroup(
                 argument,
                 parameter.Type,
-                Invariant.Required(
-                    parameterSyntax[i],
-                    "a constructor method-group argument has source syntax",
-                    expression: "parameterSyntax[i]"
-                )
+                Invariant
+                    .Required(
+                        parameterSyntax[i],
+                        "a constructor method-group argument has source syntax",
+                        expression: "parameterSyntax[i]"
+                    )
                     .Location,
                 out var methodGroupArg
             ) {
@@ -673,16 +675,17 @@ internal partial class OverloadResolver {
             if ConversionClassifier.AcceptsNilAnnotatedArgument(parameter, argument.Type, parameter.Type) {
                 continue
             }
-            if argument.Type != parameter.Type && !conversions.ClassifyArgumentConversion(argument, parameter.Type)
-                .IsImplicit {
+            if argument.Type != parameter.Type &&
+                !conversions.ClassifyArgumentConversion(argument, parameter.Type).IsImplicit {
                 if TryConvertLiteralArgumentToExpressionTree(
                     argument,
                     parameter.Type,
-                    Invariant.Required(
-                        parameterSyntax[i],
-                        "an expression-tree constructor argument has source syntax",
-                        expression: "parameterSyntax[i]"
-                    )
+                    Invariant
+                        .Required(
+                            parameterSyntax[i],
+                            "an expression-tree constructor argument has source syntax",
+                            expression: "parameterSyntax[i]"
+                        )
                         .Location,
                     out var expressionTreeArg
                 ) {
@@ -696,17 +699,18 @@ internal partial class OverloadResolver {
                 // Issues #889/#3465: contextually bind lambda/delegate arguments.
                 if parameter.RefKind == RefKind.None &&
                     TryConvertLambdaArgumentWithTarget(
-                    argument,
-                    parameter.Type,
-                    Invariant.Required(
-                        parameterSyntax[i],
-                        "a delegate constructor argument has source syntax",
-                        expression: "parameterSyntax[i]"
-                    )
-                        .Location,
-                    out var targetTypedLambda,
-                    parameter: parameter
-                ) {
+                        argument,
+                        parameter.Type,
+                        Invariant
+                            .Required(
+                                parameterSyntax[i],
+                                "a delegate constructor argument has source syntax",
+                                expression: "parameterSyntax[i]"
+                            )
+                            .Location,
+                        out var targetTypedLambda,
+                        parameter: parameter
+                    ) {
                     boundArguments[i] = Invariant.Required(
                         targetTypedLambda,
                         "a successful target-typed lambda conversion produces a bound expression",
@@ -718,11 +722,12 @@ internal partial class OverloadResolver {
                 if TryBindConstantNarrowingArgument(
                     argument,
                     parameter.Type,
-                    Invariant.Required(
-                        parameterSyntax[i],
-                        "a narrowed constructor argument has source syntax",
-                        expression: "parameterSyntax[i]"
-                    )
+                    Invariant
+                        .Required(
+                            parameterSyntax[i],
+                            "a narrowed constructor argument has source syntax",
+                            expression: "parameterSyntax[i]"
+                        )
                         .Location,
                     out var narrowedArg
                 ) {
@@ -743,11 +748,12 @@ internal partial class OverloadResolver {
                 }
                 if argument.Type != TypeSymbol.Error {
                     Diagnostics.ReportWrongArgumentType(
-                        Invariant.Required(
-                            parameterSyntax[i],
-                            "a constructor argument with a conversion error has source syntax",
-                            expression: "parameterSyntax[i]"
-                        )
+                        Invariant
+                            .Required(
+                                parameterSyntax[i],
+                                "a constructor argument with a conversion error has source syntax",
+                                expression: "parameterSyntax[i]"
+                            )
                             .Location,
                         parameter.Name,
                         parameter.Type,
@@ -770,11 +776,12 @@ internal partial class OverloadResolver {
                 // `BindExplicitConstructorCallExpression`'s equivalent loop and
                 // the `primaryHasOptional` branch above in this same method.
                 boundArguments[i] = conversions.BindConversion(
-                    Invariant.Required(
-                        parameterSyntax[i],
-                        "an implicitly converted constructor argument has source syntax",
-                        expression: "parameterSyntax[i]"
-                    )
+                    Invariant
+                        .Required(
+                            parameterSyntax[i],
+                            "an implicitly converted constructor argument has source syntax",
+                            expression: "parameterSyntax[i]"
+                        )
                         .Location,
                     argument,
                     parameter.Type
@@ -791,9 +798,10 @@ internal partial class OverloadResolver {
         )
         if classType.IsInline ||
             (
-            classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
-                classType.HasDeclaredPrimaryConstructor
-        ) {
+                classType.IsData &&
+                    !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                    classType.HasDeclaredPrimaryConstructor
+            ) {
             return BoundConstructorCallExpression(syntax, classType, finalArguments)
         }
         if !classType.IsClass {
@@ -911,13 +919,14 @@ internal partial class OverloadResolver {
                 DeclareInvalidInlineOutLocals(syntax.Arguments, inlineOutArgumentIndices)
                 return BoundErrorExpression(syntax)
             }
-            ctorOverloads = ctorOverloads.Where(
-                (ctor ConstructorSymbol) -> ConstructorAcceptsInlineOutArguments(
-                    ctor,
-                    argumentNames,
-                    inlineOutArgumentIndices
+            ctorOverloads = ctorOverloads
+                .Where(
+                    (ctor ConstructorSymbol) -> ConstructorAcceptsInlineOutArguments(
+                        ctor,
+                        argumentNames,
+                        inlineOutArgumentIndices
+                    )
                 )
-            )
                 .ToImmutableArray()
             if ctorOverloads.IsDefaultOrEmpty {
                 Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, classType.Name)
@@ -1024,15 +1033,16 @@ internal partial class OverloadResolver {
                 DeclareUnresolvedInlineOutLocals(syntax.Arguments, inlineOutArgumentIndices, boundArgumentsBuilder)
                 return BoundErrorExpression(syntax)
             }
-            ctorOverloads = ctorOverloads.Where(
-                (ctor ConstructorSymbol) -> ConstructorAcceptsTypedInlineOutArguments(
-                    ctor,
-                    classType,
-                    argumentNames,
-                    inlineOutArgumentIndices,
-                    boundArgumentsBuilder
+            ctorOverloads = ctorOverloads
+                .Where(
+                    (ctor ConstructorSymbol) -> ConstructorAcceptsTypedInlineOutArguments(
+                        ctor,
+                        classType,
+                        argumentNames,
+                        inlineOutArgumentIndices,
+                        boundArgumentsBuilder
+                    )
                 )
-            )
                 .ToImmutableArray()
             if ctorOverloads.IsDefaultOrEmpty {
                 Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, classType.Name)
@@ -1199,7 +1209,7 @@ internal partial class OverloadResolver {
         // Issue #343: reorder into parameter order when the call mixes
         // positional and named arguments. ADR-0063: also slot defaults for
         // unsupplied optional parameters.
-        var parameterSyntax[]ExpressionSyntax?
+        var parameterSyntax []ExpressionSyntax?
         var boundArguments = boundArgumentsBuilder
         if ctorIsVariadic {
             parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
@@ -1229,11 +1239,12 @@ internal partial class OverloadResolver {
                     sliceType,
                     variadicParam.Name,
                     (i int32) -> {
-                        return Invariant.Required(
-                            parameterSyntax[i],
-                            "a variadic constructor argument has source syntax",
-                            expression: "parameterSyntax[i]"
-                        )
+                        return Invariant
+                            .Required(
+                                parameterSyntax[i],
+                                "a variadic constructor argument has source syntax",
+                                expression: "parameterSyntax[i]"
+                            )
                             .Location
                     },
                     &hasVariadicErrors
@@ -1374,14 +1385,15 @@ internal partial class OverloadResolver {
                 if pointee == TypeSymbol.Error ||
                     paramType == TypeSymbol.Error ||
                     (
-                    pointee != nil && conversions.CheckByRefArgumentStorage(
-                        refArgumentLocation,
-                        parameter,
-                        pointee,
-                        paramType,
-                        addrCtor
-                    )
-                ) {
+                        pointee != nil &&
+                            conversions.CheckByRefArgumentStorage(
+                                refArgumentLocation,
+                                parameter,
+                                pointee,
+                                paramType,
+                                addrCtor
+                            )
+                    ) {
                     convertedArguments.Add(argument)
                     continue
                 }
@@ -1401,12 +1413,12 @@ internal partial class OverloadResolver {
                 if pointee == TypeSymbol.Error ||
                     paramType == TypeSymbol.Error ||
                     conversions.CheckByRefArgumentStorage(
-                    refArgumentLocation,
-                    parameter,
-                    pointee,
-                    paramType,
-                    condAddrCtor
-                ) {
+                        refArgumentLocation,
+                        parameter,
+                        pointee,
+                        paramType,
+                        condAddrCtor
+                    ) {
                     convertedArguments.Add(argument)
                     continue
                 }
@@ -1416,11 +1428,12 @@ internal partial class OverloadResolver {
                 continue
             }
             let argLocation = if i < parameterSyntax.Length && parameterSyntax[i] != nil {
-                Invariant.Required(
-                    parameterSyntax[i],
-                    "an explicit constructor argument has source syntax",
-                    expression: "parameterSyntax[i]"
-                )
+                Invariant
+                    .Required(
+                        parameterSyntax[i],
+                        "an explicit constructor argument has source syntax",
+                        expression: "parameterSyntax[i]"
+                    )
                     .Location
             } else {
                 syntax.Identifier.Location
@@ -1511,12 +1524,12 @@ internal partial class OverloadResolver {
                 // Issues #889/#3465: contextually bind lambda/delegate arguments.
                 if parameter.RefKind == RefKind.None &&
                     TryConvertLambdaArgumentWithTarget(
-                    argument,
-                    paramType,
-                    argLocation,
-                    out var targetTypedLambda,
-                    parameter: parameter
-                ) {
+                        argument,
+                        paramType,
+                        argLocation,
+                        out var targetTypedLambda,
+                        parameter: parameter
+                    ) {
                     convertedArguments.Add(
                         Invariant.Required(
                             targetTypedLambda,
@@ -1561,11 +1574,12 @@ internal partial class OverloadResolver {
         // constructor the same way BindUserInstanceCall enforces it on regular
         // method calls (issue #2058) — a separate binder path resolves
         // constructor calls, so it needs its own accessibility gate.
-        if selectedCtor.DeclaringType is StructSymbol ctorDeclaringType && !AccessibilityChecker.IsAccessible(
-            selectedCtor.Function.Accessibility,
-            ctorDeclaringType,
-            getCurrentFunction()
-        ) {
+        if selectedCtor.DeclaringType is StructSymbol ctorDeclaringType &&
+            !AccessibilityChecker.IsAccessible(
+                selectedCtor.Function.Accessibility,
+                ctorDeclaringType,
+                getCurrentFunction()
+            ) {
             Diagnostics.ReportMemberInaccessible(
                 syntax.Identifier.Location,
                 "init",
@@ -1846,26 +1860,26 @@ internal partial class OverloadResolver {
                 let candidateFunction = CreateConstructedConstructorCandidate(constructor, candidateType)
                 if !IsApplicableUserCallable(candidateFunction, syntax.Arguments.Count, argumentNames) ||
                     !IsRefKindApplicable(
-                    candidateFunction,
-                    syntax.Arguments.Count,
-                    argumentNames,
-                    inferenceBoundArguments,
-                    syntax
-                ) ||
+                        candidateFunction,
+                        syntax.Arguments.Count,
+                        argumentNames,
+                        inferenceBoundArguments,
+                        syntax
+                    ) ||
                     !IsConvertibilityApplicable(
-                    candidateFunction,
-                    syntax.Arguments.Count,
-                    argumentNames,
-                    inferenceBoundArguments,
-                    callSyntax: syntax
-                ) ||
+                        candidateFunction,
+                        syntax.Arguments.Count,
+                        argumentNames,
+                        inferenceBoundArguments,
+                        callSyntax: syntax
+                    ) ||
                     !ConstructorAcceptsTypedInlineOutArguments(
-                    syntax,
-                    candidateFunction,
-                    argumentNames,
-                    inlineOutArgumentIndices,
-                    inferenceArgumentTypes
-                ) {
+                        syntax,
+                        candidateFunction,
+                        argumentNames,
+                        inlineOutArgumentIndices,
+                        inferenceArgumentTypes
+                    ) {
                     continue
                 }
                 candidates.Add((candidateFunction, candidateSubstitution))
@@ -1879,11 +1893,11 @@ internal partial class OverloadResolver {
                     if inferredCandidateCount == 0 {
                         let hasFailedExplicitInlineOutType = !inlineOutArgumentIndices.IsDefaultOrEmpty &&
                             inlineOutArgumentIndices.Any(
-                            (index int32) -> (
-                                cast[RefArgumentExpressionSyntax](UnwrapNamedArgumentValue(syntax.Arguments[index]))
-                            ).DeclaredType != nil &&
-                                inferenceArgumentTypes[index] == TypeSymbol.Error
-                        )
+                                (index int32) -> (
+                                    cast[RefArgumentExpressionSyntax](UnwrapNamedArgumentValue(syntax.Arguments[index]))
+                                ).DeclaredType != nil &&
+                                    inferenceArgumentTypes[index] == TypeSymbol.Error
+                            )
                         if !hasFailedExplicitInlineOutType {
                             Diagnostics.ReportTypeArgumentInferenceFailed(
                                 syntax.Identifier.Location,
@@ -1898,23 +1912,31 @@ internal partial class OverloadResolver {
                 }
             } else if candidates.Count == 1 {
                 substitution = candidates[0].Substitution
-            } else if candidates.Skip(1).All(
-                (candidate(Function FunctionSymbol, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])) -> tps
-                    .All(
-                    (tp TypeParameterSymbol) -> DeclarationBinder.TypeSignaturesEquivalent(
-                        candidate.Substitution[tp],
-                        candidates[0].Substitution[tp]
-                    )
-                )
-            ) {
+            } else if candidates
+                .Skip(1)
+                .All(
+                    (
+                        candidate(Function FunctionSymbol, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])
+                    ) -> tps
+                        .All(
+                            (tp TypeParameterSymbol) -> DeclarationBinder.TypeSignaturesEquivalent(
+                                candidate.Substitution[tp],
+                                candidates[0].Substitution[tp]
+                            )
+                        )
+                ) {
                 substitution = candidates[0].Substitution
             } else {
                 let selected FunctionSymbol? = SelectBestInstanceOverload(
-                    candidates.Select(
-                        (
-                            candidate(Function FunctionSymbol, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])
-                        ) -> candidate.Function
-                    )
+                    candidates
+                        .Select(
+                            (
+                                candidate(
+                                    Function FunctionSymbol,
+                                    Substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+                                )
+                            ) -> candidate.Function
+                        )
                         .ToImmutableArray(),
                     syntax.Arguments.Count,
                     argumentNames,
@@ -1931,11 +1953,12 @@ internal partial class OverloadResolver {
                     }
                     return false
                 }
-                substitution = candidates.First(
-                    (
-                        candidate(Function FunctionSymbol, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])
-                    ) -> object.ReferenceEquals(candidate.Function, selected)
-                )
+                substitution = candidates
+                    .First(
+                        (
+                            candidate(Function FunctionSymbol, Substitution Dictionary[TypeParameterSymbol, TypeSymbol])
+                        ) -> object.ReferenceEquals(candidate.Function, selected)
+                    )
                     .Substitution
             }
         }
@@ -2064,13 +2087,14 @@ internal partial class OverloadResolver {
 
     private func GetAccessibleExplicitConstructorsOrAll(classType StructSymbol) ImmutableArray[ConstructorSymbol] {
         let constructors = classType.EffectiveExplicitConstructors
-        let accessibleConstructors = constructors.Where(
-            (constructor ConstructorSymbol) -> AccessibilityChecker.IsAccessible(
-                constructor.Function.Accessibility,
-                constructor.DeclaringType ?? classType,
-                getCurrentFunction()
+        let accessibleConstructors = constructors
+            .Where(
+                (constructor ConstructorSymbol) -> AccessibilityChecker.IsAccessible(
+                    constructor.Function.Accessibility,
+                    constructor.DeclaringType ?? classType,
+                    getCurrentFunction()
+                )
             )
-        )
             .ToImmutableArray()
         return if accessibleConstructors.IsDefaultOrEmpty {
             constructors
@@ -2319,7 +2343,7 @@ internal partial class OverloadResolver {
             )
             return BoundErrorExpression(syntax)
         }
-        var parameterSyntax[]ExpressionSyntax?
+        var parameterSyntax []ExpressionSyntax?
         var boundArgs = boundArgsBuilder
         if !argumentNames.IsDefault || requestedArgCount < parameters.Length {
             if !TryReorderUserCallArgumentsWithDefaults(
@@ -2427,23 +2451,24 @@ internal partial class OverloadResolver {
                 let pointee TypeSymbol? = addrInit.Operand?.Type
                 if pointee == TypeSymbol.Error &&
                     argumentSyntax is RefArgumentExpressionSyntax{
-                    IsInlineDeclaration: true,
-                    DeclaredType: nil
-                } inlineOut {
+                        IsInlineDeclaration: true,
+                        DeclaredType: nil
+                    } inlineOut {
                     convertedArgs.Add(bindRefArgumentExpression(inlineOut, parameter))
                     continue
                 }
                 if pointee == TypeSymbol.Error ||
                     parameter.Type == TypeSymbol.Error ||
                     (
-                    pointee != nil && conversions.CheckByRefArgumentStorage(
-                        argLocation,
-                        parameter,
-                        pointee,
-                        parameter.Type,
-                        addrInit
-                    )
-                ) {
+                        pointee != nil &&
+                            conversions.CheckByRefArgumentStorage(
+                                argLocation,
+                                parameter,
+                                pointee,
+                                parameter.Type,
+                                addrInit
+                            )
+                    ) {
                     convertedArgs.Add(argument)
                     continue
                 }
@@ -2463,12 +2488,12 @@ internal partial class OverloadResolver {
                 if pointee == TypeSymbol.Error ||
                     parameter.Type == TypeSymbol.Error ||
                     conversions.CheckByRefArgumentStorage(
-                    argLocation,
-                    parameter,
-                    pointee,
-                    parameter.Type,
-                    condAddrInit
-                ) {
+                        argLocation,
+                        parameter,
+                        pointee,
+                        parameter.Type,
+                        condAddrInit
+                    ) {
                     convertedArgs.Add(argument)
                     continue
                 }
@@ -2500,8 +2525,8 @@ internal partial class OverloadResolver {
                 convertedArgs.Add(argument)
                 continue
             }
-            if argument.Type != parameter.Type && !conversions.ClassifyArgumentConversion(argument, parameter.Type)
-                .IsImplicit {
+            if argument.Type != parameter.Type &&
+                !conversions.ClassifyArgumentConversion(argument, parameter.Type).IsImplicit {
                 if TryConvertLiteralArgumentToExpressionTree(
                     argument,
                     parameter.Type,
@@ -2520,12 +2545,12 @@ internal partial class OverloadResolver {
                 // Issues #889/#3465: contextually bind lambda/delegate arguments.
                 if parameter.RefKind == RefKind.None &&
                     TryConvertLambdaArgumentWithTarget(
-                    argument,
-                    parameter.Type,
-                    argLocation,
-                    out var targetTypedLambda,
-                    parameter: parameter
-                ) {
+                        argument,
+                        parameter.Type,
+                        argLocation,
+                        out var targetTypedLambda,
+                        parameter: parameter
+                    ) {
                     convertedArgs.Add(
                         Invariant.Required(
                             targetTypedLambda,
@@ -2593,7 +2618,7 @@ internal partial class OverloadResolver {
         parameters ImmutableArray[ParameterSymbol],
         callableName string,
         diagnosticLocation TextLocation,
-        out parameterSyntax[]ExpressionSyntax?,
+        out parameterSyntax []ExpressionSyntax?,
         out permutedBound ImmutableArray[BoundExpression],
         effectiveParameterTypes ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) bool {
@@ -2738,7 +2763,8 @@ internal partial class OverloadResolver {
         private func LowerImportedDataClassConstruction(ctorCall BoundConstructorCallExpression) BoundExpression {
             let classType = ctorCall.StructType
             let parameters = classType.PrimaryConstructorParameters
-            if classType.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clrType) &&
+            if classType.IsClass &&
+                MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clrType) &&
                 ctorCall.Arguments.Length == parameters.Length &&
                 ImportedTypeSymbol.FindPrimaryConstructor(clrType, parameters) is {} primaryConstructor {
                 return BoundClrConstructorCallExpression(
@@ -2867,12 +2893,12 @@ internal partial class OverloadResolver {
                 if parameterIndex < 0 ||
                     parameterIndex >= parameterTypes.Length ||
                     !ByRefStorageMatching.AreSameStorageType(
-                    argumentType,
-                    parameterTypes[parameterIndex],
-                    out _,
-                    out _,
-                    out _
-                ) {
+                        argumentType,
+                        parameterTypes[parameterIndex],
+                        out _,
+                        out _,
+                        out _
+                    ) {
                     return false
                 }
             }
@@ -2936,12 +2962,12 @@ internal partial class OverloadResolver {
                     parameterIndex >= constructor.Parameters.Length ||
                     argumentTypes[argumentIndex] is not{} argumentType ||
                     !ByRefStorageMatching.AreSameStorageType(
-                    argumentType,
-                    constructor.Parameters[parameterIndex].Type,
-                    out _,
-                    out _,
-                    out _
-                ) {
+                        argumentType,
+                        constructor.Parameters[parameterIndex].Type,
+                        out _,
+                        out _,
+                        out _
+                    ) {
                     return false
                 }
             }

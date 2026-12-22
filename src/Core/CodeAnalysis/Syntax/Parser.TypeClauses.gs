@@ -12,33 +12,31 @@ import System.Linq
 import System.Runtime.CompilerServices
 
 open partial class Parser {
-    private func IsReadOnlySpanHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken && Peek(
-        offset
-    ).Text == "readonly" &&
-        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(offset + 1).Text == "span" && Peek(
-        offset + 2
-    ).Kind == SyntaxKind.OpenSquareBracketToken
+    private func IsReadOnlySpanHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken &&
+        Peek(offset).Text == "readonly" &&
+        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+        Peek(offset + 1).Text == "span" &&
+        Peek(offset + 2).Kind == SyntaxKind.OpenSquareBracketToken
 
-    private func IsReadOnlySliceHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken && Peek(
-        offset
-    ).Text == "readonly" &&
-        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(offset + 1).Text == "slice" && Peek(
-        offset + 2
-    ).Kind == SyntaxKind.OpenSquareBracketToken
+    private func IsReadOnlySliceHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken &&
+        Peek(offset).Text == "readonly" &&
+        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+        Peek(offset + 1).Text == "slice" &&
+        Peek(offset + 2).Kind == SyntaxKind.OpenSquareBracketToken
 
     private func IsReadOnlyManagedHead(offset int32 = 0, address bool = false) bool -> Peek(
         offset
     ).Kind == SyntaxKind.IdentifierToken &&
-        Peek(offset).Text == "readonly" && Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(
-        offset + 1
-    ).Text == "managed" &&
+        Peek(offset).Text == "readonly" &&
+        Peek(offset + 1).Kind == SyntaxKind.IdentifierToken &&
+        Peek(offset + 1).Text == "managed" &&
         Peek(offset + 2).Kind == (
-        if address {
-            SyntaxKind.OpenParenthesisToken
-        } else {
-            SyntaxKind.OpenSquareBracketToken
-        }
-    )
+            if address {
+                SyntaxKind.OpenParenthesisToken
+            } else {
+                SyntaxKind.OpenSquareBracketToken
+            }
+        )
 
     // Issue #1602: depth-guarded wrapper — type clauses self-nest through
     // pointers (`*T`), arrays (`[]T`), tuples, function types, and generic
@@ -541,10 +539,9 @@ open partial class Parser {
     private func IsFunctionPointerTypeHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken &&
         Peek(offset).Text == "unmanaged" &&
         (
-        Peek(offset + 1).Kind == SyntaxKind.OpenSquareBracketToken || Peek(
-            offset + 1
-        ).Kind == SyntaxKind.OpenParenthesisToken
-    )
+            Peek(offset + 1).Kind == SyntaxKind.OpenSquareBracketToken ||
+                Peek(offset + 1).Kind == SyntaxKind.OpenParenthesisToken
+        )
 
     private func IsChannelDirectionHead(offset int32 = 0) bool -> Peek(offset).Kind == SyntaxKind.IdentifierToken &&
         (Peek(offset).Text == "in" || Peek(offset).Text == "out") &&
@@ -957,7 +954,8 @@ open partial class Parser {
     }
 
     private func LooksLikeParenthesizedArrowFunctionTypeClauseStart() bool {
-        if Current.Kind != SyntaxKind.OpenParenthesisToken || Peek(1).Kind != SyntaxKind.OpenParenthesisToken ||
+        if Current.Kind != SyntaxKind.OpenParenthesisToken ||
+            Peek(1).Kind != SyntaxKind.OpenParenthesisToken ||
             !LooksLikeArrowFunctionTypeClauseStart(1) {
             return false
         }

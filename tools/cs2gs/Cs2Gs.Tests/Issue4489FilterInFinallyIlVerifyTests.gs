@@ -120,10 +120,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             Assert.Empty(cleanResult.Errors)
             let context = AssemblyLoadContext("issue4489-" + Guid.NewGuid().ToString("N"), isCollectible: true)
             try {
-                let inner Type? = context.LoadFromStream(MemoryStream(image)).GetType(
-                    "Demo.Outer+Inner",
-                    throwOnError: true
-                )
+                let inner Type? = context
+                    .LoadFromStream(MemoryStream(image))
+                    .GetType("Demo.Outer+Inner", throwOnError: true)
                 Assert.Equal("x", inner!!.GetMethod("Run")!!.Invoke(nil, []object? {"x", 1}))
             } finally {
                 context.Unload()
@@ -224,10 +223,10 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
-                        method.RelativeVirtualAddress < h.VirtualAddress +
-                        h.SizeOfRawData
-                )
+                        (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
+                            method.RelativeVirtualAddress < h.VirtualAddress +
+                            h.SizeOfRawData
+                    )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 code = header + ((int32(bytes[header + 1]) >> 4) * 4)
             }
@@ -363,9 +362,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 .MethodDefinitions
                 .Select(md.GetMethodDefinition)
                 .First(
-                (m MethodDefinition) -> md.GetString(m.Name) == methodName &&
-                    pe.GetMethodBody(m.RelativeVirtualAddress).ExceptionRegions.Length > 0
-            )
+                    (m MethodDefinition) -> md.GetString(m.Name) == methodName &&
+                        pe.GetMethodBody(m.RelativeVirtualAddress).ExceptionRegions.Length > 0
+                )
             return pe
                 .GetMethodBody(method.RelativeVirtualAddress)
                 .ExceptionRegions
@@ -384,7 +383,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             return directory
         }
 
-        private func CompileFixture(extraMembers string = "")[]uint8 {
+        private func CompileFixture(extraMembers string = "") []uint8 {
             let source = `namespace Demo
 {
     public static class Outer
@@ -421,7 +420,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             return CompileCSharp(source)
         }
 
-        private func CompileCSharp(source string)[]uint8 {
+        private func CompileCSharp(source string) []uint8 {
             let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let compilation = CSharpCompilation.Create(
                 "Issue4489Fixture" + Guid.NewGuid().ToString("N"),
@@ -442,12 +441,12 @@ open class Issue4489FilterInFinallyIlVerifyTests {
         }
 
         private func PatchIl(
-            image[]uint8,
+            image []uint8,
             methodName string,
             atFilterStart bool,
             expected uint8,
-            replacement[]uint8
-        )[]uint8 {
+            replacement []uint8
+        ) []uint8 {
             let bytes = cast[[]uint8](image.Clone())
             using let pe = PEReader(MemoryStream(image, writable: false))
             let md = pe.GetMetadataReader()
@@ -470,20 +469,20 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
-                    method.RelativeVirtualAddress < h.VirtualAddress +
-                    h.SizeOfRawData
-            )
+                    (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
+                        method.RelativeVirtualAddress < h.VirtualAddress +
+                        h.SizeOfRawData
+                )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
             let tiny = (int32(bytes[header]) & 0x3) == 0x2
             let code = header +
                 (
-                if tiny {
-                    1
-                } else {
-                    (int32(bytes[header + 1]) >> 4) * 4
-                }
-            )
+                    if tiny {
+                        1
+                    } else {
+                        (int32(bytes[header + 1]) >> 4) * 4
+                    }
+                )
             replacement.CopyTo(bytes, code + ilOffset)
             return bytes
         }

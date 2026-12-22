@@ -45,7 +45,7 @@ class InteractiveSessionHost : IDisposable {
     /// @param peImage The emitted PE image.
     /// @param assemblyName The submission assembly's simple name (used for sibling resolution).
     /// @returns The loaded assembly plus the entry point's outcome.
-    func RunSubmission(peImage[]?uint8, assemblyName string) SubmissionRunResult {
+    func RunSubmission(peImage []?uint8, assemblyName string) SubmissionRunResult {
         if peImage == nil {
             throw ArgumentNullException("peImage")
         }
@@ -155,11 +155,12 @@ class InteractiveSessionHost : IDisposable {
         // the submission binds against exactly what it was compiled against.
         var match string? = nil
         for path in referencePaths {
-            if !string.IsNullOrWhiteSpace(path) && string.Equals(
-                Path.GetFileNameWithoutExtension(path),
-                assemblyName.Name,
-                StringComparison.OrdinalIgnoreCase
-            ) &&
+            if !string.IsNullOrWhiteSpace(path) &&
+                string.Equals(
+                    Path.GetFileNameWithoutExtension(path),
+                    assemblyName.Name,
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
                 File.Exists(path) {
                 match = path
                 break

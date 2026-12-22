@@ -18,10 +18,9 @@ class Issue3096CollectionSpreadPipelineTests {
     async func InitializerSpreads_TranslateCompileVerifyAndPreserveRuntimeOrder() {
         let compiler string? = FindCompiler()
         let repoRoot string? = GsharpTestProjectRunner.FindRepoRoot()
-        if compiler == nil || repoRoot == nil || GsharpTestProjectRunner.ResolveLocalSdkPackage(
-            repoRoot,
-            "Debug"
-        ) == nil ||
+        if compiler == nil ||
+            repoRoot == nil ||
+            GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot, "Debug") == nil ||
             !IlVerifyToolAvailable() {
             return
         }

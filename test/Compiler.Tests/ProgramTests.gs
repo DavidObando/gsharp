@@ -1016,9 +1016,9 @@ func Main() {
             Assert.True(File.Exists(absoluteOut), "expected output assembly to exist")
             Assert.True(File.Exists(absolutePdb), "expected sidecar PDB to exist")
             using let peReader = PEReader(MemoryStream(File.ReadAllBytes(absoluteOut)))
-            let cv = peReader.ReadDebugDirectory().Single(
-                (e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView
-            )
+            let cv = peReader
+                .ReadDebugDirectory()
+                .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
             let data = peReader.ReadCodeViewDebugDirectoryData(cv)
             Assert.True(Path.IsPathRooted(data.Path), "expected absolute CodeView PDB path, got: ${data.Path}")
             Assert.EndsWith("RelOut.pdb", data.Path, StringComparison.Ordinal)
@@ -1139,9 +1139,9 @@ func Main() {
             start.ArgumentList.Add("/targetframework:net10.0")
             start.ArgumentList.Add("/r:" + library)
             let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)
-            for path in ReferenceResolver.HostTrustedPlatformAssemblyPaths().Where(
-                (path string) -> Path.GetDirectoryName(path) == runtimeDirectory
-            ) {
+            for path in ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Where((path string) -> Path.GetDirectoryName(path) == runtimeDirectory) {
                 start.ArgumentList.Add("/r:" + path)
             }
             for option in options.Where((option string) -> option.Length > 0) {

@@ -11,8 +11,8 @@ data class Pet(Name string, OwnerId int32) : IEquatable[Pet] { }
 
 shared class JoinClauseFixture {
     func Run() {
-        let owners[]Owner = []Owner{Owner(1, "ada"), Owner(2, "bea"), Owner(3, "cid")}
-        let pets[]Pet = []Pet{Pet("rex", 2), Pet("tom", 1), Pet("ziggy", 2)}
+        let owners []Owner = []Owner{Owner(1, "ada"), Owner(2, "bea"), Owner(3, "cid")}
+        let pets []Pet = []Pet{Pet("rex", 2), Pet("tom", 1), Pet("ziggy", 2)}
         let matched = owners.Join(
             pets,
             (o Owner) -> o.Id,

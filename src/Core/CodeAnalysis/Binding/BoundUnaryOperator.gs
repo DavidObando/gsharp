@@ -50,7 +50,7 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
     }
 
     shared {
-        private var supportedOperators[]BoundUnaryOperator = BuildSupportedOperators()
+        private var supportedOperators []BoundUnaryOperator = BuildSupportedOperators()
 
         /// Binds a syntax kind and a type symbol to the corresponding bound unary operator, or
         /// null if the syntax kind isn't a unary operator, or is not a supported unary operator.
@@ -109,12 +109,12 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
             return nil
         }
 
-        private func BuildSupportedOperators()[]BoundUnaryOperator {
+        private func BuildSupportedOperators() []BoundUnaryOperator {
             let list = List[BoundUnaryOperator]{
                 BoundUnaryOperator(SyntaxKind.BangToken, BoundUnaryOperatorKind.LogicalNegation, TypeSymbol.Bool)
             }
             // ADR-0044: unary +, -, ~ on every signed integral primitive.
-            let signed[]TypeSymbol = []TypeSymbol{
+            let signed []TypeSymbol = []TypeSymbol{
                 TypeSymbol.Int8,
                 TypeSymbol.Int16,
                 TypeSymbol.Int32,
@@ -128,7 +128,7 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
             }
             // Unsigned integrals: unary + and ~ only (C# does not define unary
             // minus on unsigned types directly; users can cast first).
-            let unsigned[]TypeSymbol = []TypeSymbol{
+            let unsigned []TypeSymbol = []TypeSymbol{
                 TypeSymbol.UInt8,
                 TypeSymbol.UInt16,
                 TypeSymbol.UInt32,
@@ -142,7 +142,7 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
             // char: unary + only (treat as identity); ~ and - require explicit promotion.
             list.Add(BoundUnaryOperator(SyntaxKind.PlusToken, BoundUnaryOperatorKind.Identity, TypeSymbol.Char))
             // Floating-point + decimal: unary + and -.
-            let floats[]TypeSymbol = []TypeSymbol{TypeSymbol.Float32, TypeSymbol.Float64, TypeSymbol.Decimal}
+            let floats []TypeSymbol = []TypeSymbol{TypeSymbol.Float32, TypeSymbol.Float64, TypeSymbol.Decimal}
             for t in floats {
                 list.Add(BoundUnaryOperator(SyntaxKind.PlusToken, BoundUnaryOperatorKind.Identity, t))
                 list.Add(BoundUnaryOperator(SyntaxKind.MinusToken, BoundUnaryOperatorKind.Negation, t))

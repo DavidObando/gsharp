@@ -125,28 +125,28 @@ public static class C
 {
     public static int Calls;
     ` + (
-            if empty {
-                "[return: MaybeNull]"
-            } else {
-                ""
-            }
-        ) + `
+                if empty {
+                    "[return: MaybeNull]"
+                } else {
+                    ""
+                }
+            ) + `
     public static Task<int> Empty() { Calls++; return ` + (
-            if empty {
-                "null"
-            } else {
-                "Task.FromResult(1)"
-            }
-        ) + `; }
+                if empty {
+                    "null"
+                } else {
+                    "Task.FromResult(1)"
+                }
+            ) + `; }
     public static Task<int> Read()
     {
         ` + (
-            if throughInterface {
-                "CReaderContract"
-            } else {
-                "CReader"
-            }
-        ) + ` reader = new CReader();
+                if throughInterface {
+                    "CReaderContract"
+                } else {
+                    "CReader"
+                }
+            ) + ` reader = new CReader();
         return reader.Read();
     }
 }
@@ -359,12 +359,12 @@ public static class Producer
     {
         await Task.Yield();
         return ` + (
-            if useCall {
-                "Identity(value)"
-            } else {
-                "value"
-            }
-        ) + `;
+                if useCall {
+                    "Identity(value)"
+                } else {
+                    "value"
+                }
+            ) + `;
     }
     public static Task<string> Forward(Task<string> value) => value;
 }
@@ -432,12 +432,12 @@ public static class P
     func SpeculativeReturnContracts_UseEffectiveBodies(replacementNull bool, specialFirst bool) {
         let Body = (returnsNull bool) -> "{ calls++; return " +
             (
-            if returnsNull {
-                "Empty()"
-            } else {
-                "Task.FromResult(1)"
-            }
-        ) +
+                if returnsNull {
+                    "Empty()"
+                } else {
+                    "Task.FromResult(1)"
+                }
+            ) +
             "; }"
         let Source = (returnsNull bool) -> `
 #nullable disable
@@ -475,11 +475,11 @@ public static class P
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculative
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculative
+                )
         )
         let supplied = speculative ?? throw InvalidOperationException("Speculative model missing.")
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
@@ -1290,10 +1290,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -1431,7 +1431,7 @@ namespace Library
     public interface ITaskProp { Task<int> Current { get; set; } }
     public interface ITaskPayloadProp { Task<string> Current { get; } }
 }`
-        let TranslateMultiFile = (consumerFiles[](Path string, Source string)) -> {
+        let TranslateMultiFile = (consumerFiles [](Path string, Source string)) -> {
             let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
             let library = CSharpCompilation.Create(
                 "Library",
@@ -1713,7 +1713,7 @@ namespace Library
         public GenericHolder(T value) { Value = value; }
     }
 }`
-        let TranslateMultiFile = (consumerFiles[](Path string, Source string)) -> {
+        let TranslateMultiFile = (consumerFiles [](Path string, Source string)) -> {
             let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
             let library = CSharpCompilation.Create(
                 "Library",
@@ -1946,10 +1946,12 @@ namespace Library
 }`
         let independentContracts = string.Join(
             "\n",
-            Enumerable.Range(0, 32).Select(
-                (i int32) ->
-                "namespace Library { public interface IIndependent$i { System.Threading.Tasks.Task<int> Current { get; } } }"
-            )
+            Enumerable
+                .Range(0, 32)
+                .Select(
+                    (i int32) ->
+                    "namespace Library { public interface IIndependent$i { System.Threading.Tasks.Task<int> Current { get; } } }"
+                )
         )
         let libraryTree = CSharpSyntaxTree.ParseText(librarySource + independentContracts, path: "Library.cs")
         let library = CSharpCompilation.Create(
@@ -1996,10 +1998,10 @@ namespace Library
             let diagnostics = context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             return (
                 Diagnostics: diagnostics,
@@ -3021,10 +3023,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -3571,9 +3573,8 @@ public sealed class ReimplPropValue : ReimplPropMid, ITaskProp { }
         let reimplPropDiags = TranslateConsumer(reimplPropSource)
         let reimplPropDiag = Assert.Single(
             reimplPropDiags,
-            (d TranslationDiagnostic) -> d.ConstructKind == "ClassDeclaration" && d.Message!!.Contains(
-                "ReimplPropMid.Current"
-            )
+            (d TranslationDiagnostic) -> d.ConstructKind == "ClassDeclaration" &&
+                d.Message!!.Contains("ReimplPropMid.Current")
         )
         Assert.True(reimplPropDiag.IsUnsupported)
         Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, reimplPropDiag.DiagnosticId)
@@ -4169,10 +4170,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -4305,10 +4306,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -4465,10 +4466,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -4569,7 +4570,7 @@ namespace Library
         let emit = library.Emit(image)
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
-        let TranslateFiles = (files[](string, Source string)) -> {
+        let TranslateFiles = (files [](string, Source string)) -> {
             let consumer = CSharpProjectLoader.LoadInMemory(
                 files,
                 CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
@@ -4673,10 +4674,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -4810,10 +4811,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -4922,10 +4923,10 @@ namespace Library
             let diags = context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             return (Diagnostics: diags, AliasEdgeVisits: edgeVisits)
         }
@@ -5045,10 +5046,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -5184,10 +5185,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -5344,10 +5345,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -5479,10 +5480,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -10463,7 +10464,8 @@ class P
             )
             Assert.Equal("translation-unsupported", consumerApp.FailureCategory)
 
-            let producerGsPath = Directory.GetFiles(unannotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+            let producerGsPath = Directory
+                .GetFiles(unannotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
             let producerGsText = File.ReadAllText(producerGsPath)
             Assert.Contains("func Read() Task[int32]", producerGsText, StringComparison.Ordinal)
@@ -10483,7 +10485,8 @@ class P
             let standaloneOut = Path.Combine(root, "out-standalone")
             let standaloneRun = await RunDriver(standaloneCorpus, standaloneOut, "translate")
             Assert.Equal(0, standaloneRun.ExitCode)
-            let standaloneGsPath = Directory.GetFiles(standaloneRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+            let standaloneGsPath = Directory
+                .GetFiles(standaloneRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
             Assert.Equal(producerHash, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(standaloneGsPath))))
 
@@ -10491,25 +10494,22 @@ class P
                 unannotatedRun.RunDir,
                 MigrationPipeline.SanitizeAppId(consumerApp.AppId)
             )
-            let artifactFiles = Directory.GetFiles(
-                consumerArtifactDir,
-                "translate-*.json",
-                SearchOption.TopDirectoryOnly
-            )
+            let artifactFiles = Directory
+                .GetFiles(consumerArtifactDir, "translate-*.json", SearchOption.TopDirectoryOnly)
                 .ToList()
             Assert.NotEmpty(artifactFiles)
             let triageArtifacts = artifactFiles
                 .Select(
-                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
-                    File.ReadAllText(p),
-                    TriageSerialization.Options
+                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                        File.ReadAllText(p),
+                        TriageSerialization.Options
+                    )
                 )
-            )
                 .Where(
-                (a TriageArtifact) -> a
-                    .Diagnostic
-                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             let contractArtifact = Assert.Single(triageArtifacts)
             Assert.Equal("translate", contractArtifact.Stage)
@@ -10538,13 +10538,11 @@ class P
             Assert.NotEmpty(annotatedRun.RunResult.Apps)
             Assert.All(annotatedRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
 
-            let annotatedProducerGs = Directory.GetFiles(annotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+            let annotatedProducerGs = Directory
+                .GetFiles(annotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
-            let annotatedConsumerGs = Directory.GetFiles(
-                annotatedRun.RunDir,
-                "Consumer.gs",
-                SearchOption.AllDirectories
-            )
+            let annotatedConsumerGs = Directory
+                .GetFiles(annotatedRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
             let gscOutDir = Path.Combine(root, "gsc-out")
             Directory.CreateDirectory(gscOutDir)
@@ -10642,21 +10640,21 @@ class P { static void Main() { _ = new Value(); } }
             )
             let assignNilArtifacts = Directory
                 .GetFiles(
-                Path.Combine(assignNilRun.RunDir, MigrationPipeline.SanitizeAppId(assignNilConsumer.AppId)),
-                "translate-*.json",
-                SearchOption.TopDirectoryOnly
-            )
-                .Select(
-                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
-                    File.ReadAllText(p),
-                    TriageSerialization.Options
+                    Path.Combine(assignNilRun.RunDir, MigrationPipeline.SanitizeAppId(assignNilConsumer.AppId)),
+                    "translate-*.json",
+                    SearchOption.TopDirectoryOnly
                 )
-            )
+                .Select(
+                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                        File.ReadAllText(p),
+                        TriageSerialization.Options
+                    )
+                )
                 .Where(
-                (a TriageArtifact) -> a
-                    .Diagnostic
-                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             let assignNilDiag = Assert.Single(assignNilArtifacts)
             Assert.Contains("Value.Read", assignNilDiag.Diagnostic!!.Message, StringComparison.Ordinal)
@@ -10686,21 +10684,24 @@ class P { static void Main() { _ = new Value(); } }
             )
             let repeatedHelperArtifacts = Directory
                 .GetFiles(
-                Path.Combine(repeatedHelperRun.RunDir, MigrationPipeline.SanitizeAppId(repeatedHelperConsumer.AppId)),
-                "translate-*.json",
-                SearchOption.TopDirectoryOnly
-            )
-                .Select(
-                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
-                    File.ReadAllText(p),
-                    TriageSerialization.Options
+                    Path.Combine(
+                        repeatedHelperRun.RunDir,
+                        MigrationPipeline.SanitizeAppId(repeatedHelperConsumer.AppId)
+                    ),
+                    "translate-*.json",
+                    SearchOption.TopDirectoryOnly
                 )
-            )
+                .Select(
+                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                        File.ReadAllText(p),
+                        TriageSerialization.Options
+                    )
+                )
                 .Where(
-                (a TriageArtifact) -> a
-                    .Diagnostic
-                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             let repeatedHelperDiag = Assert.Single(repeatedHelperArtifacts)
             Assert.Contains("Value.Read", repeatedHelperDiag.Diagnostic!!.Message, StringComparison.Ordinal)
@@ -10733,21 +10734,21 @@ class P { static void Main() { _ = new Value(); } }
             )
             let coalesceUdcArtifacts = Directory
                 .GetFiles(
-                Path.Combine(coalesceUdcRun.RunDir, MigrationPipeline.SanitizeAppId(coalesceUdcConsumer.AppId)),
-                "translate-*.json",
-                SearchOption.TopDirectoryOnly
-            )
-                .Select(
-                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
-                    File.ReadAllText(p),
-                    TriageSerialization.Options
+                    Path.Combine(coalesceUdcRun.RunDir, MigrationPipeline.SanitizeAppId(coalesceUdcConsumer.AppId)),
+                    "translate-*.json",
+                    SearchOption.TopDirectoryOnly
                 )
-            )
+                .Select(
+                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                        File.ReadAllText(p),
+                        TriageSerialization.Options
+                    )
+                )
                 .Where(
-                (a TriageArtifact) -> a
-                    .Diagnostic
-                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
             let coalesceUdcDiag = Assert.Single(coalesceUdcArtifacts)
             Assert.Contains("Value.Read", coalesceUdcDiag.Diagnostic!!.Message, StringComparison.Ordinal)
@@ -10799,17 +10800,11 @@ class P
             Assert.True(postconditionRun.RunResult.Succeeded)
             Assert.NotEmpty(postconditionRun.RunResult.Apps)
             Assert.All(postconditionRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
-            let postconditionLibGs = Directory.GetFiles(
-                postconditionRun.RunDir,
-                "Library.gs",
-                SearchOption.AllDirectories
-            )
+            let postconditionLibGs = Directory
+                .GetFiles(postconditionRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
-            let postconditionConsumerGs = Directory.GetFiles(
-                postconditionRun.RunDir,
-                "Consumer.gs",
-                SearchOption.AllDirectories
-            )
+            let postconditionConsumerGs = Directory
+                .GetFiles(postconditionRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
             let postconditionGscDir = Path.Combine(root, "gsc-postcondition")
             Directory.CreateDirectory(postconditionGscDir)
@@ -10893,7 +10888,7 @@ class P
                 fixtureName string,
                 libSource string,
                 consumerSource string,
-                expectedMembers[]string,
+                expectedMembers []string,
                 extraName string? = nil,
                 extraSource string? = nil,
                 otherDiagnosticId string? = nil
@@ -10919,25 +10914,26 @@ class P
                 )
                 let artifacts = Directory
                     .GetFiles(
-                    Path.Combine(run.RunDir, MigrationPipeline.SanitizeAppId(app.AppId)),
-                    "translate-*.json",
-                    SearchOption.TopDirectoryOnly
-                )
-                    .Select(
-                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
-                        File.ReadAllText(p),
-                        TriageSerialization.Options
+                        Path.Combine(run.RunDir, MigrationPipeline.SanitizeAppId(app.AppId)),
+                        "translate-*.json",
+                        SearchOption.TopDirectoryOnly
                     )
-                )
+                    .Select(
+                        (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                            File.ReadAllText(p),
+                            TriageSerialization.Options
+                        )
+                    )
                     .ToList()
                 if otherDiagnosticId != nil {
                     Assert.Contains(artifacts, (a TriageArtifact) -> a.Diagnostic?.Id == otherDiagnosticId)
                 }
-                let diags = artifacts.Where(
-                    (a TriageArtifact) -> a
-                        .Diagnostic
-                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-                )
+                let diags = artifacts
+                    .Where(
+                        (a TriageArtifact) -> a
+                            .Diagnostic
+                            ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    )
                     .ToList()
                 Assert.True(
                     expectedMembers.Length == diags.Count,
@@ -12539,7 +12535,8 @@ class P
             Assert.True(round6Run.ExitCode == 0, round6Run.Output)
             Assert.True(round6Run.RunResult.Succeeded)
             let round6LibGs = Directory.GetFiles(round6Run.RunDir, "Library.gs", SearchOption.AllDirectories).Single()
-            let round6ConsumerGs = Directory.GetFiles(round6Run.RunDir, "Consumer.gs", SearchOption.AllDirectories)
+            let round6ConsumerGs = Directory
+                .GetFiles(round6Run.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
             let round6GscDir = Path.Combine(root, "gsc-round6")
             Directory.CreateDirectory(round6GscDir)
@@ -12667,9 +12664,11 @@ class P
             Directory.CreateDirectory(readonlyGscDir)
             let readonlyLibDll = Path.Combine(readonlyGscDir, "Library.dll")
             let readonlyConsumerDll = Path.Combine(readonlyGscDir, "Consumer.dll")
-            let readonlyLibGs = Directory.GetFiles(readonlyRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+            let readonlyLibGs = Directory
+                .GetFiles(readonlyRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
-            let readonlyConsumerGs = Directory.GetFiles(readonlyRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
+            let readonlyConsumerGs = Directory
+                .GetFiles(readonlyRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
             let readonlyConsumerText = File.ReadAllText(readonlyConsumerGs)
             Assert.Contains("let T Task[int32]", readonlyConsumerText, StringComparison.Ordinal)
@@ -12844,13 +12843,11 @@ class P
             Assert.True(assignNonNullRun.RunResult.Succeeded)
             Assert.NotEmpty(assignNonNullRun.RunResult.Apps)
             Assert.All(assignNonNullRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
-            let assignLibGs = Directory.GetFiles(assignNonNullRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+            let assignLibGs = Directory
+                .GetFiles(assignNonNullRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
-            let assignConsumerGs = Directory.GetFiles(
-                assignNonNullRun.RunDir,
-                "Consumer.gs",
-                SearchOption.AllDirectories
-            )
+            let assignConsumerGs = Directory
+                .GetFiles(assignNonNullRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
             let assignGscDir = Path.Combine(root, "gsc-assign-nonnull")
             Directory.CreateDirectory(assignGscDir)
@@ -13424,10 +13421,10 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
                 .ToList()
         }
 
@@ -14072,8 +14069,8 @@ namespace Other
             ) -> {
                 if printed
                     .Contains(
-                    "shared class Source"
-                ) {
+                        "shared class Source"
+                    ) {
                     Assert.Contains(
                         "func Value() string? -> nil",
                         printed

@@ -103,9 +103,9 @@ class Issue3347RemainingSpillInventoryTests {
         let repoRoot = GsharpTestProjectRunner.FindRepoRoot()!!
         if CommittedCompilerSource.IsGSharp(repoRoot) {
             // Issue #4656: the committed G# translator is checked directly.
-            let committedSpills = CommittedCompilerSource.GSharpFiles(repoRoot, "tools/cs2gs/Cs2Gs.Translator").Sum(
-                (file string) -> CountOccurrences(StripCommentLines(File.ReadAllText(file)), "let __spill")
-            )
+            let committedSpills = CommittedCompilerSource
+                .GSharpFiles(repoRoot, "tools/cs2gs/Cs2Gs.Translator")
+                .Sum((file string) -> CountOccurrences(StripCommentLines(File.ReadAllText(file)), "let __spill"))
             Assert.Equal(0, committedSpills)
             return
         }
@@ -560,11 +560,9 @@ public static class C
 
         private func CountOccurrences(haystack string, needle string) int32 {
             var count = 0
-            for var index = haystack.IndexOf(needle, StringComparison.Ordinal); index >= 0; index = haystack.IndexOf(
-                needle,
-                index + needle.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = haystack.IndexOf(needle, StringComparison.Ordinal);
+                index >= 0;
+                index = haystack.IndexOf(needle, index + needle.Length, StringComparison.Ordinal) {
                 count++
             }
             return count
@@ -575,16 +573,16 @@ public static class C
             .DescendantNodes()
             .OfType[PostfixUnaryExpressionSyntax]()
             .Count(
-            (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind == int32(
-                Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-            ) &&
-                UnwrapCSharpParentheses(postfix.Operand) is Microsoft
-                .CodeAnalysis
-                .CSharp
-                .Syntax
-                .BinaryExpressionSyntax binary &&
-                binary.RawKind == int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression)
-        )
+                (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind == int32(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) &&
+                    UnwrapCSharpParentheses(postfix.Operand) is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .BinaryExpressionSyntax binary &&
+                    binary.RawKind == int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression)
+            )
 
         private func CountTranslatedAssertedAsConversions(printed string) int32 {
             let tree = GSharpSyntaxTree.Parse(printed)

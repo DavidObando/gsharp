@@ -217,7 +217,7 @@ stderr:
             }
         }
 
-        private func CompileAndVerify(sources[]string, references[]string) {
+        private func CompileAndVerify(sources []string, references []string) {
             let workDir = CreateTestDirectory()
             try {
                 let outPath = Path.Combine(workDir, "test.dll")

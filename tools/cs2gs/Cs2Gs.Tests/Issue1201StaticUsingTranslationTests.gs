@@ -186,10 +186,8 @@ namespace Corpus.Main
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = project.Documents.Single(
                 (d LoadedDocument) -> d.FilePath.EndsWith("Caller.cs", StringComparison.Ordinal)

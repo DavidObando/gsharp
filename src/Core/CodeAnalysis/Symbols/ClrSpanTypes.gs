@@ -67,14 +67,14 @@ internal shared class ClrSpanTypes {
             return Utf8LiteralMembers(false, resolvedSpan, nil, nil)
         }
         for method in helpers.GetMethods(BindingFlags.Public | BindingFlags.Static) {
-            if method.Name != "CreateSpan" || !method.IsGenericMethodDefinition || method.GetGenericArguments()
-                .Length != 1 {
+            if method.Name != "CreateSpan" ||
+                !method.IsGenericMethodDefinition ||
+                method.GetGenericArguments().Length != 1 {
                 continue
             }
             let parameters = method.GetParameters()
-            if parameters.Length == 1 && parameters[0].ParameterType == references.GetCoreType(
-                "System.RuntimeFieldHandle"
-            ) {
+            if parameters.Length == 1 &&
+                parameters[0].ParameterType == references.GetCoreType("System.RuntimeFieldHandle") {
                 let constructed = method.MakeGenericMethod([]Type{byteType})
                 if constructed.ReturnType == resolvedSpan {
                     return Utf8LiteralMembers(true, resolvedSpan, constructed, slice)
@@ -93,13 +93,13 @@ internal shared class ClrSpanTypes {
             .GetCoreType("System.Object")
             .Assembly
             .GetType(
-            if readOnly {
-                "System.ReadOnlySpan`1"
-            } else {
-                "System.Span`1"
-            },
-            throwOnError: false
-        )
+                if readOnly {
+                    "System.ReadOnlySpan`1"
+                } else {
+                    "System.Span`1"
+                },
+                throwOnError: false
+            )
         definition = resolved
         return resolved != nil &&
             resolved.IsGenericTypeDefinition &&

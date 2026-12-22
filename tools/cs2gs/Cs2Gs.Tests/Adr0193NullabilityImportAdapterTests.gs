@@ -55,29 +55,31 @@ public class ObliviousC
 
         Assert.True(NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("string"), nullableRef).IsNullable)
         Assert.False(
-            NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("string"){IsNullable = true}, nonNullRef)
+            NullabilityImportAdapter
+                .ApplyToDeclaration(NamedTypeReference("string"){IsNullable = true}, nonNullRef)
                 .IsNullable
         )
         Assert.False(
-            NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("string"){IsNullable = true}, obliviousRef)
+            NullabilityImportAdapter
+                .ApplyToDeclaration(NamedTypeReference("string"){IsNullable = true}, obliviousRef)
                 .IsNullable
         )
         Assert.False(NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("int32"), valueField).IsNullable)
         Assert.True(
-            NullabilityImportAdapter.ApplyToDeclaration(
-                NamedTypeReference("int32"){IsNullable = true},
-                nullableValueField
-            )
+            NullabilityImportAdapter
+                .ApplyToDeclaration(NamedTypeReference("int32"){IsNullable = true}, nullableValueField)
                 .IsNullable
         )
         Assert.True(NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("TRef"), nullableRefTp).IsNullable)
         Assert.False(
-            NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("TRef"){IsNullable = true}, nonNullRefTp)
+            NullabilityImportAdapter
+                .ApplyToDeclaration(NamedTypeReference("TRef"){IsNullable = true}, nonNullRefTp)
                 .IsNullable
         )
         // ADR-0224: unconstrained source `T?` lowers to bare `T` in G#.
         Assert.False(
-            NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("TUnconstrained"), unconstrainedAnnotatedTp)
+            NullabilityImportAdapter
+                .ApplyToDeclaration(NamedTypeReference("TUnconstrained"), unconstrainedAnnotatedTp)
                 .IsNullable
         )
         Assert.False(NullabilityImportAdapter.ApplyToDeclaration(NamedTypeReference("TVal"), valueTp).IsNullable)
@@ -142,16 +144,14 @@ public class ObliviousOpenSlots<T>
             NullabilityImportAdapter.ApplyToOpenSlot(NamedTypeReference("int32"), annotatedSlot, valueInt).IsNullable
         )
         Assert.False(
-            NullabilityImportAdapter.ApplyToOpenSlot(
-                NamedTypeReference("UUnconstrained"),
-                annotatedSlot,
-                unconstrainedArg
-            )
+            NullabilityImportAdapter
+                .ApplyToOpenSlot(NamedTypeReference("UUnconstrained"), annotatedSlot, unconstrainedArg)
                 .IsNullable
         )
         // Reference-constrained type parameter widens at Annotated slot.
         Assert.True(
-            NullabilityImportAdapter.ApplyToOpenSlot(NamedTypeReference("URef"), annotatedSlot, refConstrainedArg)
+            NullabilityImportAdapter
+                .ApplyToOpenSlot(NamedTypeReference("URef"), annotatedSlot, refConstrainedArg)
                 .IsNullable
         )
     }

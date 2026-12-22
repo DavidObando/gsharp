@@ -22,7 +22,9 @@ class Issue3086GeneratedRegexPipelineTests {
     async func GeneratedRegexDeclaringParts_TranslateCompileVerifyAndRun() {
         let compiler string? = FindCompiler()
         let repoRoot string? = GsharpTestProjectRunner.FindRepoRoot()
-        if compiler == nil || repoRoot == nil || GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot) == nil ||
+        if compiler == nil ||
+            repoRoot == nil ||
+            GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot) == nil ||
             !IlVerifyToolAvailable() {
             return
         }

@@ -1275,12 +1275,14 @@ open class Issue5144StatementBinderHandleBackedTests {
         // Load exact same PE bytes via reflection so the selected MethodInfo carries the exact MVID & MetadataToken.
         let loadedAsm = Assembly.Load(multiImg)
         let loadedType = loadedAsm.GetType("N5144.MultiPair", throwOnError: true)!!
-        let voidDeconstruct = loadedType.GetMethods(BindingFlags.Public | BindingFlags.Instance).Single(
-            (m MethodInfo) -> m.Name == "Deconstruct" &&
-                !m.IsGenericMethod &&
-                m.ReturnType.FullName == "System.Void" &&
-                m.GetParameters().Length == 2
-        )
+        let voidDeconstruct = loadedType
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Single(
+                (m MethodInfo) -> m.Name == "Deconstruct" &&
+                    !m.IsGenericMethod &&
+                    m.ReturnType.FullName == "System.Void" &&
+                    m.GetParameters().Length == 2
+            )
 
         Assert.True(
             StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
@@ -9053,7 +9055,7 @@ func Probe(
             return (stream.ToArray(), disagreements)
         }
 
-        private func SerializePe(mb MetadataBuilder)[]uint8 {
+        private func SerializePe(mb MetadataBuilder) []uint8 {
             let peBuilder = ManagedPEBuilder(
                 PEHeaderBuilder.CreateLibraryHeader(),
                 MetadataRootBuilder(mb),
@@ -9101,7 +9103,7 @@ func Probe(
             return (mb, runtimeRef, objRef)
         }
 
-        private func BuildSimpleClassImage(assemblyName string, ns string, name string)[]uint8 {
+        private func BuildSimpleClassImage(assemblyName string, ns string, name string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let _ = mb.AddTypeDefinition(
                 TypeAttributes.Public | TypeAttributes.Class,
@@ -9114,7 +9116,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildExceptionSubclassImage(assemblyName string, ns string, name string)[]uint8 {
+        private func BuildExceptionSubclassImage(assemblyName string, ns string, name string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let exRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Exception"))
             let _ = mb.AddTypeDefinition(
@@ -9133,7 +9135,7 @@ func Probe(
             ifaceNamespace string,
             ifaceName string,
             implName string
-        )[]uint8 {
+        ) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let ifaceDef = mb.AddTypeDefinition(
                 TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
@@ -9154,11 +9156,9 @@ func Probe(
                 MetadataTokens.MethodDefinitionHandle(1)
             )
             let specBlob = BlobBuilder()
-            let specEnc = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
-                ifaceDef,
-                1,
-                isValueType: false
-            )
+            let specEnc = BlobEncoder(specBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(ifaceDef, 1, isValueType: false)
             specEnc.AddArgument().String()
             let ifaceSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(specBlob))
             let _ = mb.AddInterfaceImplementation(implDef, ifaceSpec)
@@ -9176,11 +9176,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let ctorSig = BlobBuilder()
-            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ctorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ctorRef = mb.AddMemberReference(nullableAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ctorSig))
             let blob = BlobBuilder()
             blob.WriteUInt16(0x0001)
@@ -9189,7 +9191,7 @@ func Probe(
             let _ = mb.AddCustomAttribute(target, ctorRef, mb.GetOrAddBlob(blob))
         }
 
-        private func BuildPatternEnumerableImage(assemblyName string)[]uint8 {
+        private func BuildPatternEnumerableImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
 
@@ -9275,7 +9277,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildPatternAsyncEnumerableImage(assemblyName string)[]uint8 {
+        private func BuildPatternAsyncEnumerableImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
             let vtBoolRef = mb.AddTypeReference(
@@ -9365,7 +9367,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildRefStructAndSpoofDisposableImage(assemblyName string)[]uint8 {
+        private func BuildRefStructAndSpoofDisposableImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valueTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -9512,7 +9514,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildExternalDisposableStructImage(assemblyName string)[]uint8 {
+        private func BuildExternalDisposableStructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let valueTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -9577,7 +9579,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildOrdinaryAndSpoofedDisposableInterfacesImage(assemblyName string)[]uint8 {
+        private func BuildOrdinaryAndSpoofedDisposableInterfacesImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let coreVtRef = mb.AddTypeReference(
                 runtimeRef,
@@ -9694,7 +9696,7 @@ func Probe(
             return cast[StatementBinder](field.GetValue(binder)!!)
         }
 
-        private func BuildRecursiveValueStructImage(assemblyName string)[]uint8 {
+        private func BuildRecursiveValueStructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valueTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -9722,11 +9724,9 @@ func Probe(
             let nodeHandle = MetadataTokens.TypeDefinitionHandle(3)
 
             let childrenFieldSig = BlobBuilder()
-            let chEnc = BlobEncoder(childrenFieldSig).FieldSignature().GenericInstantiation(
-                immArrayRef,
-                1,
-                isValueType: true
-            )
+            let chEnc = BlobEncoder(childrenFieldSig)
+                .FieldSignature()
+                .GenericInstantiation(immArrayRef, 1, isValueType: true)
             chEnc.AddArgument().Type(nodeHandle, isValueType: true)
             let childrenField = mb.AddFieldDefinition(
                 FieldAttributes.Public,
@@ -9735,11 +9735,9 @@ func Probe(
             )
 
             let firstFieldSig = BlobBuilder()
-            let fEnc = BlobEncoder(firstFieldSig).FieldSignature().GenericInstantiation(
-                immArrayRef,
-                1,
-                isValueType: true
-            )
+            let fEnc = BlobEncoder(firstFieldSig)
+                .FieldSignature()
+                .GenericInstantiation(immArrayRef, 1, isValueType: true)
             fEnc.AddArgument().Int32()
             let firstField = mb.AddFieldDefinition(
                 FieldAttributes.Public,
@@ -9748,11 +9746,9 @@ func Probe(
             )
 
             let secondFieldSig = BlobBuilder()
-            let sEnc = BlobEncoder(secondFieldSig).FieldSignature().GenericInstantiation(
-                immArrayRef,
-                1,
-                isValueType: true
-            )
+            let sEnc = BlobEncoder(secondFieldSig)
+                .FieldSignature()
+                .GenericInstantiation(immArrayRef, 1, isValueType: true)
             sEnc.AddArgument().Type(targetHandle, isValueType: false)
             let _ = mb.AddFieldDefinition(
                 FieldAttributes.Public,
@@ -9787,7 +9783,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildInheritedPatternEnumerableInterfaceImage(assemblyName string)[]uint8 {
+        private func BuildInheritedPatternEnumerableInterfaceImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
 
@@ -9881,7 +9877,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildSpoofedNonGenericIEnumerableImage(assemblyName string)[]uint8 {
+        private func BuildSpoofedNonGenericIEnumerableImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
 
@@ -9975,7 +9971,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildMultiDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildMultiDeconstructImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let p1 = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("x"), 1)
             let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("y"), 2)
@@ -10053,7 +10049,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildDeepExceptionHierarchyImage(assemblyName string, depth int32)[]uint8 {
+        private func BuildDeepExceptionHierarchyImage(assemblyName string, depth int32) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let exRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Exception"))
             var parentHandle EntityHandle = exRef
@@ -10070,7 +10066,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildExtensionDeconstructNullableOutImage(assemblyName string)[]uint8 {
+        private func BuildExtensionDeconstructNullableOutImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let boxHandle = MetadataTokens.TypeDefinitionHandle(2)
 
@@ -10124,7 +10120,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -10191,7 +10187,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildInternalDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildInternalDeconstructImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let p1 = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("item"), 1)
             let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 2)
@@ -10225,7 +10221,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildInheritedInterfaceDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildInheritedInterfaceDeconstructImage(assemblyName string) []uint8 {
             let (mb, _, _) = InitBuilder(assemblyName)
             let p1 = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("item"), 1)
             let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 2)
@@ -10269,18 +10265,16 @@ func Probe(
             let _ = mb.AddGenericParameter(iChildDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
 
             let specBlob = BlobBuilder()
-            let specEnc = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
-                iParentDef,
-                1,
-                isValueType: false
-            )
+            let specEnc = BlobEncoder(specBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iParentDef, 1, isValueType: false)
             specEnc.AddArgument().GenericTypeParameter(0)
             let parentSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(specBlob))
             let _ = mb.AddInterfaceImplementation(iChildDef, parentSpec)
             return SerializePe(mb)
         }
 
-        private func BuildNestedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNestedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -10379,7 +10373,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableAndRepeatedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableAndRepeatedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -10502,11 +10496,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ctorSig = BlobBuilder()
-            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ctorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ctorRef = mb.AddMemberReference(ctxAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ctorSig))
             let blob = BlobBuilder()
             blob.WriteUInt16(0x0001)
@@ -10515,7 +10511,7 @@ func Probe(
             let _ = mb.AddCustomAttribute(target, ctorRef, mb.GetOrAddBlob(blob))
         }
 
-        private func BuildClassConstrainedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildClassConstrainedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let (extAttrCtor, emptyBlobHandle) = AddExtensionAttributeCtor(mb, runtimeRef)
             let ienumRef = mb.AddTypeReference(
@@ -10567,7 +10563,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNullableStrictDictExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNullableStrictDictExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let (extAttrCtor, emptyBlobHandle) = AddExtensionAttributeCtor(mb, runtimeRef)
             let collectionsRef = mb.AddAssemblyReference(
@@ -10624,7 +10620,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildExplicitOrdinaryInterfaceDisposeImage(assemblyName string)[]uint8 {
+        private func BuildExplicitOrdinaryInterfaceDisposeImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let coreVtRef = mb.AddTypeReference(
                 runtimeRef,
@@ -10746,7 +10742,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildDerivedHidingInvalidDisposeImage(assemblyName string)[]uint8 {
+        private func BuildDerivedHidingInvalidDisposeImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let coreVtRef = mb.AddTypeReference(
                 runtimeRef,
@@ -10846,7 +10842,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildPairRepeatedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildPairRepeatedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let (extAttrCtor, emptyBlobHandle) = AddExtensionAttributeCtor(mb, runtimeRef)
             let pairHandle = MetadataTokens.TypeDefinitionHandle(2)
@@ -10903,7 +10899,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildSiblingGenericStructFieldsImage(assemblyName string)[]uint8 {
+        private func BuildSiblingGenericStructFieldsImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let valTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -10959,7 +10955,7 @@ func Probe(
             assemblyName string,
             constraintNamespace string,
             constraintName string
-        )[]uint8 {
+        ) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11029,7 +11025,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildFakeValueTaskAndAsyncResourceImage(assemblyName string)[]uint8 {
+        private func BuildFakeValueTaskAndAsyncResourceImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11074,7 +11070,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildAsyncInterfacesBackportImage(assemblyName string, signedWithContractsKey bool)[]uint8 {
+        private func BuildAsyncInterfacesBackportImage(assemblyName string, signedWithContractsKey bool) []uint8 {
             let mb = MetadataBuilder()
             mb.AddModule(
                 0,
@@ -11195,7 +11191,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNullableStrictEnumerableStringDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNullableStrictEnumerableStringDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11227,11 +11223,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -11278,7 +11276,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildGenericEnumerableExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildGenericEnumerableExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11341,7 +11339,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNullableIListStringConstrainedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNullableIListStringConstrainedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11377,11 +11375,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -11427,11 +11427,9 @@ func Probe(
             let _ = mb.AddCustomAttribute(extClass, ncCtor, ncBlobHandle)
 
             let ilistStrBlob = BlobBuilder()
-            let ilistStrEnc = BlobEncoder(ilistStrBlob).TypeSpecificationSignature().GenericInstantiation(
-                ilistRef,
-                1,
-                isValueType: false
-            )
+            let ilistStrEnc = BlobEncoder(ilistStrBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(ilistRef, 1, isValueType: false)
             ilistStrEnc.AddArgument().String()
             let ilistStrSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(ilistStrBlob))
 
@@ -11440,7 +11438,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildAnnotatedRowsAndChildInterfaceDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildAnnotatedRowsAndChildInterfaceDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -11466,11 +11464,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -11509,11 +11509,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -11571,11 +11573,9 @@ func Probe(
 
             // Base TypeSpec: List<string>
             let listStrBlob = BlobBuilder()
-            let listStrEnc = BlobEncoder(listStrBlob).TypeSpecificationSignature().GenericInstantiation(
-                listRef,
-                1,
-                isValueType: false
-            )
+            let listStrEnc = BlobEncoder(listStrBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(listRef, 1, isValueType: false)
             listStrEnc.AddArgument().String()
             let listStrSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(listStrBlob))
 
@@ -11600,11 +11600,9 @@ func Probe(
                 extDecon
             )
             let parentStrBlob = BlobBuilder()
-            let parentStrEnc = BlobEncoder(parentStrBlob).TypeSpecificationSignature().GenericInstantiation(
-                iParentDef,
-                1,
-                isValueType: false
-            )
+            let parentStrEnc = BlobEncoder(parentStrBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iParentDef, 1, isValueType: false)
             parentStrEnc.AddArgument().String()
             let parentStrSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(parentStrBlob))
             let implHandle = mb.AddInterfaceImplementation(iChildDef, parentStrSpec)
@@ -11642,7 +11640,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildGenericInterfaceResourceImage(assemblyName string)[]uint8 {
+        private func BuildGenericInterfaceResourceImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let vtRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11699,11 +11697,9 @@ func Probe(
                 MetadataTokens.MethodDefinitionHandle(3)
             )
             let iresSpecBlob = BlobBuilder()
-            let iresSpecEnc = BlobEncoder(iresSpecBlob).TypeSpecificationSignature().GenericInstantiation(
-                iresDef,
-                1,
-                isValueType: false
-            )
+            let iresSpecEnc = BlobEncoder(iresSpecBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iresDef, 1, isValueType: false)
             iresSpecEnc.AddArgument().GenericTypeParameter(0)
             let iresSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(iresSpecBlob))
             let _ = mb.AddInterfaceImplementation(implDef, iresSpec)
@@ -11713,7 +11709,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildInheritedNullableCollectionsImage(assemblyName string)[]uint8 {
+        private func BuildInheritedNullableCollectionsImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -11744,11 +11740,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -11782,11 +11780,9 @@ func Probe(
 
             // Dictionary<string, string>
             let dictStrBlob = BlobBuilder()
-            let dictStrEnc = BlobEncoder(dictStrBlob).TypeSpecificationSignature().GenericInstantiation(
-                dictRef,
-                2,
-                isValueType: false
-            )
+            let dictStrEnc = BlobEncoder(dictStrBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(dictRef, 2, isValueType: false)
             dictStrEnc.AddArgument().String()
             dictStrEnc.AddArgument().String()
             let dictStrSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(dictStrBlob))
@@ -11840,7 +11836,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildPatternReturnNullableEnumeratorsImage(assemblyName string)[]uint8 {
+        private func BuildPatternReturnNullableEnumeratorsImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -11858,11 +11854,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -11882,11 +11880,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -12076,7 +12076,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildValueAndRefStructGenericResourceImage(assemblyName string)[]uint8 {
+        private func BuildValueAndRefStructGenericResourceImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let valTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12184,7 +12184,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildFakeDisposableAndAsyncDisposableNamesakeImage(assemblyName string)[]uint8 {
+        private func BuildFakeDisposableAndAsyncDisposableNamesakeImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let vtRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12241,7 +12241,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNestedCovariantIEnumerableObjectConstraintImage(assemblyName string)[]uint8 {
+        private func BuildNestedCovariantIEnumerableObjectConstraintImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12272,11 +12272,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -12327,11 +12329,9 @@ func Probe(
 
             // TypeSpec: IEnumerable<IEnumerable<object>>
             let nestedBlob = BlobBuilder()
-            let outerEnc = BlobEncoder(nestedBlob).TypeSpecificationSignature().GenericInstantiation(
-                ienumRef,
-                1,
-                isValueType: false
-            )
+            let outerEnc = BlobEncoder(nestedBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(ienumRef, 1, isValueType: false)
             let innerEnc = outerEnc.AddArgument().GenericInstantiation(ienumRef, 1, isValueType: false)
             innerEnc.AddArgument().Object()
             let nestedSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(nestedBlob))
@@ -12341,7 +12341,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildByRefLikeInterfaceExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildByRefLikeInterfaceExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12444,7 +12444,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildDependentBoundWhereTColonUDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildDependentBoundWhereTColonUDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -12483,11 +12483,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -12501,11 +12503,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -12603,7 +12607,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildHidingNonPublicNullConstImage(assemblyName string)[]uint8 {
+        private func BuildHidingNonPublicNullConstImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
             let strSig = BlobBuilder()
             BlobEncoder(strSig).FieldSignature().String()
@@ -12680,7 +12684,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableOfNullableObjectArrayConstraintImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableOfNullableObjectArrayConstraintImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12711,11 +12715,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -12729,11 +12735,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -12806,7 +12814,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableOfObject2DArrayConstraintImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableOfObject2DArrayConstraintImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -12837,11 +12845,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -12907,7 +12917,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildIGroupingRepeatedExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildIGroupingRepeatedExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -12946,11 +12956,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13001,7 +13013,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildMixedVarianceIGroupingExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildMixedVarianceIGroupingExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -13054,11 +13066,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13129,7 +13143,7 @@ func Probe(
             }
         }
 
-        private func BuildIGroupingArrayExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildIGroupingArrayExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -13168,11 +13182,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13223,7 +13239,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableTupleAndFuncExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableTupleAndFuncExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -13257,11 +13273,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13356,7 +13374,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildDerivedFromNullableGenericBaseImage(assemblyName string)[]uint8 {
+        private func BuildDerivedFromNullableGenericBaseImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ncAttrRef = mb.AddTypeReference(
                 runtimeRef,
@@ -13364,11 +13382,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let nc1Blob = BlobBuilder()
             nc1Blob.WriteUInt16(0x0001)
@@ -13382,11 +13402,13 @@ func Probe(
                 mb.GetOrAddString("NullableAttribute")
             )
             let nullableArrCtorSig = BlobBuilder()
-            BlobEncoder(nullableArrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-            )
+            BlobEncoder(nullableArrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+                )
             let nullableArrCtor = mb.AddMemberReference(
                 nullableAttrRef,
                 mb.GetOrAddString(".ctor"),
@@ -13448,11 +13470,9 @@ func Probe(
 
             // Derived : Base<string?>
             let baseSpecSig = BlobBuilder()
-            let gi = BlobEncoder(baseSpecSig).TypeSpecificationSignature().GenericInstantiation(
-                baseDef,
-                1,
-                isValueType: false
-            )
+            let gi = BlobEncoder(baseSpecSig)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(baseDef, 1, isValueType: false)
             gi.AddArgument().String()
             let baseSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(baseSpecSig))
 
@@ -13469,7 +13489,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNestedIEnumerableExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNestedIEnumerableExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -13500,11 +13520,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13555,7 +13577,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildConcreteLeafVarianceExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildConcreteLeafVarianceExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -13607,11 +13629,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13698,7 +13722,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildUpperBoundCandidateExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildUpperBoundCandidateExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -13738,11 +13762,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -13795,7 +13821,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildThreeLevelPrivateShadowingImage(assemblyName string)[]uint8 {
+        private func BuildThreeLevelPrivateShadowingImage(assemblyName string) []uint8 {
             let (mb, _, objRef) = InitBuilder(assemblyName)
 
             // 1. N5144.Item
@@ -13902,7 +13928,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildClosedGenericAndArrayPatternDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildClosedGenericAndArrayPatternDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -13947,11 +13973,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14041,7 +14069,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildConstrainedMixedBoundsDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildConstrainedMixedBoundsDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -14086,11 +14114,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14141,7 +14171,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildOpenContravariantDeferredPatternImage(assemblyName string)[]uint8 {
+        private func BuildOpenContravariantDeferredPatternImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -14186,11 +14216,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14280,7 +14312,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildNotNullConstrainedMixedBoundsDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildNotNullConstrainedMixedBoundsDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -14320,11 +14352,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14404,7 +14438,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildAnnotatedConstraintMixedBoundsDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildAnnotatedConstraintMixedBoundsDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -14449,11 +14483,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14511,7 +14547,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableListExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableListExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let collectionsRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Collections"),
@@ -14555,11 +14591,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14609,7 +14647,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildEnumerableTExtensionDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildEnumerableTExtensionDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let ienumRef = mb.AddTypeReference(
                 runtimeRef,
@@ -14640,11 +14678,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)
@@ -14693,7 +14733,7 @@ func Probe(
             return SerializePe(mb)
         }
 
-        private func BuildClassIDisposableConstrainedMixedBoundsDeconstructImage(assemblyName string)[]uint8 {
+        private func BuildClassIDisposableConstrainedMixedBoundsDeconstructImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let linqRef = mb.AddAssemblyReference(
                 mb.GetOrAddString("System.Linq"),
@@ -14738,11 +14778,13 @@ func Probe(
                 mb.GetOrAddString("NullableContextAttribute")
             )
             let ncCtorSig = BlobBuilder()
-            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-            )
+            BlobEncoder(ncCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+                )
             let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
             let ncBlob = BlobBuilder()
             ncBlob.WriteUInt16(0x0001)

@@ -173,10 +173,8 @@ await for x in gen() {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -207,12 +205,12 @@ await for x in gen() {
                 let hasByRefFields = asm
                     .GetTypes()
                     .SelectMany(
-                    func (t Type) IEnumerable[FieldInfo] {
-                        return t.GetFields(
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
-                        )
-                    }
-                )
+                        func(t Type) IEnumerable[FieldInfo] {
+                            return t.GetFields(
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                            )
+                        }
+                    )
                     .Any((f FieldInfo) -> f.FieldType.IsByRef)
                 return (captured.ToString(), hasByRefFields)
             } finally {

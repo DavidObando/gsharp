@@ -116,9 +116,9 @@ public static class Consumer2519
             let compilation = CSharpCompilation.Create(
                 "Issue2519.Consumer",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
-                TrustedPlatformAssemblies().Select((path string) -> MetadataReference.CreateFromFile(path)).Append(
-                    MetadataReference.CreateFromFile(assemblyPath)
-                ),
+                TrustedPlatformAssemblies()
+                    .Select((path string) -> MetadataReference.CreateFromFile(path))
+                    .Append(MetadataReference.CreateFromFile(assemblyPath)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             using let stream = MemoryStream()
@@ -126,7 +126,7 @@ public static class Consumer2519
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func TrustedPlatformAssemblies()[]string -> (
+        private func TrustedPlatformAssemblies() []string -> (
             cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
         ).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
     }

@@ -459,8 +459,8 @@ func Use() { let x = Target() }
             .Diagnostics
             .AddRange(program.Diagnostics)
             .Where(
-            (item Diagnostic) -> item.Id == "GS0204" && item.Location.Span.Start == source.LastIndexOf("Target()")
-        )
+                (item Diagnostic) -> item.Id == "GS0204" && item.Location.Span.Start == source.LastIndexOf("Target()")
+            )
             .ToArray()
         Assert.Contains(reports, (item Diagnostic) -> item.IsError && item.Message.Contains("constructor error"))
     }
@@ -954,12 +954,13 @@ func Consume(value Legacy) {
             .ToList()
         Assert.True(
             diagnostics.Count == 2,
-            "Expected two GS0204 diagnostics; got: " + string.Join(
-                "; ",
-                GetBinderDiagnostics(globalScope).Select(
-                    (d Diagnostic) -> "${d.Id} at ${d.Location.Span.Start}: ${d.Message}"
+            "Expected two GS0204 diagnostics; got: " +
+                string.Join(
+                    "; ",
+                    GetBinderDiagnostics(globalScope).Select(
+                        (d Diagnostic) -> "${d.Id} at ${d.Location.Span.Start}: ${d.Message}"
+                    )
                 )
-            )
         )
         Assert.All(diagnostics, (d Diagnostic) -> Assert.Equal(DiagnosticSeverity.Error, d.Severity))
         Assert.Equal(source.IndexOf("Legacy", source.IndexOf("class Derived")), diagnostics[0].Location.Span.Start)

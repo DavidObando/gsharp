@@ -56,8 +56,10 @@ for value in Factory[int32]().make[string]()(42, "ok") {
                     .TypeDefinitions
                     .Select(metadata.GetTypeDefinition)
                     .Single(
-                    (type TypeDefinition) -> metadata.GetString(type.Name).Contains(">d__", StringComparison.Ordinal)
-                )
+                        (type TypeDefinition) -> metadata
+                            .GetString(type.Name)
+                            .Contains(">d__", StringComparison.Ordinal)
+                    )
                 Assert.Equal(2, stateMachine.GetGenericParameters().Count)
                 AssertFieldTypeParameterOrdinal(metadata, stateMachine, "<>3__first", 0)
                 AssertFieldTypeParameterOrdinal(metadata, stateMachine, "<>3__second", 1)
@@ -79,10 +81,10 @@ for value in Factory[int32]().make[string]()(42, "ok") {
                     .Select(metadata.GetMethodDefinition)
                     .Where((method MethodDefinition) -> metadata.GetString(method.Name) == "get_Current")
                     .Select(
-                    func (method MethodDefinition) int32? {
-                        return ReadMethodReturnTypeParameterOrdinal(metadata, method)
-                    }
-                )
+                        func(method MethodDefinition) int32? {
+                            return ReadMethodReturnTypeParameterOrdinal(metadata, method)
+                        }
+                    )
                     .Single((ordinal int32?) -> (ordinal != nil))
                 Assert.Equal(1, currentOrdinal)
             }
@@ -210,7 +212,7 @@ for value in values() {
 }`, "9\n")
         }
 
-        private func Case(name string, source string, expectedOutput string)[]object -> []object{
+        private func Case(name string, source string, expectedOutput string) []object -> []object{
             name,
             source,
             expectedOutput

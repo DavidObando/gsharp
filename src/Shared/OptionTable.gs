@@ -43,14 +43,14 @@ internal data class OptionEntry(
     ValueKind OptionValueKind,
     Help string,
     ValueSyntax string,
-    Aliases[]string,
-    Choices[]string,
+    Aliases []string,
+    Choices []string,
     ValuePresence OptionValuePresence = OptionValuePresence.Required,
     Suffix OptionSuffix = OptionSuffix.None,
     Audience OptionAudience = OptionAudience.User
 ) {
     /// The canonical name followed by the aliases.
-    func Names()[]string -> []string{Name}.Concat(Aliases).ToArray()
+    func Names() []string -> []string{Name}.Concat(Aliases).ToArray()
 
     /// Whether `name` is this entry's name or one of its aliases.
     func Answers(name string) bool -> Name == name || Aliases.Contains(name)
@@ -59,26 +59,26 @@ internal data class OptionEntry(
     func AcceptsToggle() bool -> ValueKind == OptionValueKind.Boolean || Suffix == OptionSuffix.PlusMinus
 
     /// A copy of this entry that also answers to `aliases`.
-    func WithAliases(aliases ...string) OptionEntry -> this with{Aliases = aliases}
+    func WithAliases(aliases ...string) OptionEntry -> this with { Aliases = aliases }
 
     /// A copy of this entry that also accepts a `+` or `-` suffix; its value is then optional.
-    func WithPlusMinus() OptionEntry -> this with{
+    func WithPlusMinus() OptionEntry -> this with {
         Suffix = OptionSuffix.PlusMinus,
         ValuePresence = OptionValuePresence.Optional
     }
 
     /// A copy of this entry whose value may be left out.
-    func WithOptionalValue() OptionEntry -> this with{ValuePresence = OptionValuePresence.Optional}
+    func WithOptionalValue() OptionEntry -> this with { ValuePresence = OptionValuePresence.Optional }
 
     /// A copy of this entry that is for the repository's own runs, so the user documentation leaves it out.
-    func ForMaintainers() OptionEntry -> this with{Audience = OptionAudience.Maintainer}
+    func ForMaintainers() OptionEntry -> this with { Audience = OptionAudience.Maintainer }
 }
 
 /// An option name as written, resolved to its entry and its suffix.
 internal data class OptionUse(Entry OptionEntry, Toggle OptionToggle)
 
 /// A tool's option table.
-internal data class OptionTable(Entries[]OptionEntry) {
+internal data class OptionTable(Entries []OptionEntry) {
     /// The entry that answers to `name`, or nil.
     func Find(name string) OptionEntry? -> Entries.FirstOrDefault((entry OptionEntry) -> entry.Answers(name))
 
@@ -105,7 +105,8 @@ internal data class OptionTable(Entries[]OptionEntry) {
     }
 
     /// The entries that the user documentation lists.
-    func ForUsers()[]OptionEntry -> Entries.Where((entry OptionEntry) -> entry.Audience == OptionAudience.User)
+    func ForUsers() []OptionEntry -> Entries
+        .Where((entry OptionEntry) -> entry.Audience == OptionAudience.User)
         .ToArray()
 }
 

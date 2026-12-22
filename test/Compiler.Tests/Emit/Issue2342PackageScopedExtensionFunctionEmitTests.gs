@@ -177,7 +177,8 @@ class Worker {
                 File.WriteAllText(srcPaths[i], sources[i])
             }
             let outPath = Path.Combine(tempDir, "test.dll")
-            let args = []string{"/out:" + outPath, "/target:library", "/targetframework:net10.0"}.Concat(srcPaths)
+            let args = []string{"/out:" + outPath, "/target:library", "/targetframework:net10.0"}
+                .Concat(srcPaths)
                 .ToArray()
             let compileExit = RunCompiler(args, out var compileOut, out var compileErr)
             Assert.True(compileExit == 0, (`gsc failed:
@@ -198,7 +199,8 @@ stderr:
                     File.WriteAllText(srcPaths[i], sources[i])
                 }
                 let outPath = Path.Combine(tempDir, "test.dll")
-                let args = []string{"/out:" + outPath, "/target:library", "/targetframework:net10.0"}.Concat(srcPaths)
+                let args = []string{"/out:" + outPath, "/target:library", "/targetframework:net10.0"}
+                    .Concat(srcPaths)
                     .ToArray()
                 let compileExit = RunCompiler(args, out var compileOut, out var compileErr)
                 Assert.True(compileExit != 0, "expected gsc to report errors but it succeeded")
@@ -211,7 +213,7 @@ stderr:
             }
         }
 
-        private func RunCompiler(args[]string, out stdout string, out stderr string) int32 {
+        private func RunCompiler(args []string, out stdout string, out stderr string) int32 {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

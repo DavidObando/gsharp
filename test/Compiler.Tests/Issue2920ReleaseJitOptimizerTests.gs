@@ -41,7 +41,8 @@ func Value() int {
 `))
         try {
             let arguments = []string? {"/out:" + outputPath, "/target:library", debugFlag, optimizeFlag, sourcePath}
-                .OfType[string]().ToArray()
+                .OfType[string]()
+                .ToArray()
             let exit = Program.Main(arguments)
             Assert.Equal(0, exit)
             Assert.True(File.Exists(outputPath))

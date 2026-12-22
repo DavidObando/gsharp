@@ -31,10 +31,9 @@ open class DocumentContent {
         Version = version
         // Issue #6325: resolve workspace-owned projects through the workspace instead of holding a
         // strong reference, so removing a project makes it eligible for GC even while documents remain open.
-        if workspace != nil && project != nil && object.ReferenceEquals(
-            workspace.GetProject(project.ProjectFilePath),
-            project
-        ) {
+        if workspace != nil &&
+            project != nil &&
+            object.ReferenceEquals(workspace.GetProject(project.ProjectFilePath), project) {
             workspaceProjectPath = project.ProjectFilePath
             directProject = nil
         } else {

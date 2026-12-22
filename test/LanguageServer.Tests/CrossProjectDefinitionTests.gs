@@ -408,10 +408,11 @@ let result = add(1, 2)
                         )
                         Assert.True(
                             libResult.Success,
-                            "Lib should compile: " + string.Join(
-                                ", ",
-                                libResult.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                            )
+                            "Lib should compile: " +
+                                string.Join(
+                                    ", ",
+                                    libResult.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                                )
                         )
                     }
                 }

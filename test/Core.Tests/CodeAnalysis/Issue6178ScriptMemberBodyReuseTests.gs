@@ -270,18 +270,18 @@ func After(y int32) int32 {
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()
             .First(
-            (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "baseValue" &&
-                n.Span.Start > baseValueDecl.Span.End &&
-                n.Span.Start < editedSource.IndexOf("func After", StringComparison.Ordinal)
-        )
+                (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "baseValue" &&
+                    n.Span.Start > baseValueDecl.Span.End &&
+                    n.Span.Start < editedSource.IndexOf("func After", StringComparison.Ordinal)
+            )
         let baseValueInAfter = editedTree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()
             .Single(
-            (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "baseValue" &&
-                n.Span.Start > editedSource.IndexOf("func After", StringComparison.Ordinal)
-        )
+                (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "baseValue" &&
+                    n.Span.Start > editedSource.IndexOf("func After", StringComparison.Ordinal)
+            )
         let localSumDecl = editedTree
             .Root
             .DescendantNodes()
@@ -836,11 +836,9 @@ let after = System + 2
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()
             .Single(
-            (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "System" && n.Span.Start > editedSource.IndexOf(
-                "let after =",
-                StringComparison.Ordinal
+                (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "System" &&
+                    n.Span.Start > editedSource.IndexOf("let after =", StringComparison.Ordinal)
             )
-        )
 
         let forkModel = fork.GetSemanticModel(editedTree)
         let freshModel = fresh.GetSemanticModel(editedTree)
@@ -1148,7 +1146,7 @@ defer Cleanup()
             )
         )
 
-        private func EmitPdbBytes(compilation Compilation, assemblyName string)[]uint8 {
+        private func EmitPdbBytes(compilation Compilation, assemblyName string) []uint8 {
             using let pe = MemoryStream()
             using let pdb = MemoryStream()
             let result = compilation.Emit(pe, pdb, refStream: nil, assemblyName: assemblyName)
@@ -1157,7 +1155,7 @@ defer Cleanup()
             return pdb.ToArray()
         }
 
-        private func EmitNonDebugPeBytes(compilation Compilation, assemblyName string)[]uint8 {
+        private func EmitNonDebugPeBytes(compilation Compilation, assemblyName string) []uint8 {
             let saved = compilation.DebugInformation
             compilation.DebugInformation = DebugInformationOptions(){
                 Format = DebugInformationFormat.None,
@@ -1177,7 +1175,7 @@ defer Cleanup()
             }
         }
 
-        private func DescribePortablePdb(pdbBytes[]uint8) string {
+        private func DescribePortablePdb(pdbBytes []uint8) string {
             let sb = StringBuilder()
             using let stream = MemoryStream(pdbBytes)
             using let provider = MetadataReaderProvider.FromPortablePdbStream(stream)

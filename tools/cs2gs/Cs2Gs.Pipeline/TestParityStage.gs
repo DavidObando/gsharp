@@ -311,21 +311,21 @@ partial class TestParityStage : IMigrationStage {
         let parity = StdoutParity.CompareFile(context.App.StdoutGolden, stdout)
         let note = "stdout parity: exit=$exit; match=${parity.IsMatch}; timedOut=$timedOut." +
             (
-            if parity.IsMatch {
-                string.Empty
-            } else {
-                " " + parity.Describe()
-            }
-        ) +
+                if parity.IsMatch {
+                    string.Empty
+                } else {
+                    " " + parity.Describe()
+                }
+            ) +
             (
-            if string.IsNullOrWhiteSpace(stderr) {
-                string.Empty
-            } else {
-                `
+                if string.IsNullOrWhiteSpace(stderr) {
+                    string.Empty
+                } else {
+                    `
 stderr:
 ` + stderr
-            }
-        )
+                }
+            )
         this.Note(context, note)
         if timedOut {
             // A codegen bug producing an infinite loop must surface as a named
@@ -359,12 +359,12 @@ stderr:
         // stage records the reason and skips rather than fabricating a pass.
         let requestedSdkVersion = context.Options.RepositorySdkVersion ??
             (
-            if context.Options.OutputLayout == MigrationOutputLayout.Repository {
-                context.Options.SdkVersion
-            } else {
-                default(string?)
-            }
-        )
+                if context.Options.OutputLayout == MigrationOutputLayout.Repository {
+                    context.Options.SdkVersion
+                } else {
+                    default(string?)
+                }
+            )
         let sdk = this.libraryRunner.ResolveSdkPackage(requestedSdkVersion)
         let sdkVersion = sdk?.Version ?? requestedSdkVersion
         let supportsScopedConditionalSymbols = sdk != nil &&
@@ -618,9 +618,9 @@ stderr:
             let counted = HashSet[string](StringComparer.OrdinalIgnoreCase)
             var facts = 0
             for file in context.EmittedFiles {
-                if file.IsFromReferencedProject || string.IsNullOrEmpty(file.CsFilePath) || !counted.Add(
-                    file.CsFilePath
-                ) ||
+                if file.IsFromReferencedProject ||
+                    string.IsNullOrEmpty(file.CsFilePath) ||
+                    !counted.Add(file.CsFilePath) ||
                     (file.GeneratedSource == nil && !File.Exists(file.CsFilePath)) {
                     continue
                 }
@@ -643,9 +643,9 @@ stderr:
                 .DescendantNodes()
                 .OfType[MethodDeclarationSyntax]()
                 .Count(
-                (method MethodDeclarationSyntax) -> HasFactAttribute(method) &&
-                    method.Ancestors().OfType[TypeDeclarationSyntax]().All(IsDiscoverableTestClass)
-            )
+                    (method MethodDeclarationSyntax) -> HasFactAttribute(method) &&
+                        method.Ancestors().OfType[TypeDeclarationSyntax]().All(IsDiscoverableTestClass)
+                )
         }
 
         /// Whether a containing type declaration can itself host xunit-discoverable
@@ -655,41 +655,39 @@ stderr:
         /// class only through its closures. Anything uncertain is left uncounted so
         /// the bound stays a bound.
         private func IsDiscoverableTestClass(type TypeDeclarationSyntax) bool -> type.TypeParameterList == nil &&
-            type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) && !type.Modifiers.Any(
-            (m SyntaxToken) -> m.IsKind(SyntaxKind.AbstractKeyword)
-        ) &&
+            type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) &&
+            !type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.AbstractKeyword)) &&
             !type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.StaticKeyword))
 
         private func HasFactAttribute(method MethodDeclarationSyntax) bool -> method
             .AttributeLists
             .SelectMany(
-            func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
-                return list.Attributes
-            }
-        )
+                func(list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                    return list.Attributes
+                }
+            )
             .Select((attribute AttributeSyntax) -> attribute.Name.ToString())
             .Select(
-            (name string) -> if name.Contains('.') {
-                name.Substring(name.LastIndexOf('.') + 1)
-            } else {
-                name
-            }
-        )
-            .Any(
-            (name string) -> string.Equals(name, "Fact", StringComparison.Ordinal) || string.Equals(
-                name,
-                "FactAttribute",
-                StringComparison.Ordinal
+                (name string) -> if name.Contains('.') {
+                    name.Substring(name.LastIndexOf('.') + 1)
+                } else {
+                    name
+                }
             )
-        )
+            .Any(
+                (name string) -> string.Equals(name, "Fact", StringComparison.Ordinal) ||
+                    string.Equals(name, "FactAttribute", StringComparison.Ordinal)
+            )
 
         private func IsStdoutEligible(context StageExecutionContext) bool -> context.App.TargetKind == TargetKind.Exe &&
-            !string.IsNullOrEmpty(context.App.StdoutGolden) && File.Exists(context.App.StdoutGolden)
+            !string.IsNullOrEmpty(context.App.StdoutGolden) &&
+            File.Exists(context.App.StdoutGolden)
 
         private func IsLibraryEligible(context StageExecutionContext) bool -> !string.IsNullOrEmpty(
             context.App.TestsProjectPath
         ) &&
-            File.Exists(context.App.TestsProjectPath) && !string.IsNullOrEmpty(context.App.TestsBaselinePath) &&
+            File.Exists(context.App.TestsProjectPath) &&
+            !string.IsNullOrEmpty(context.App.TestsBaselinePath) &&
             File.Exists(context.App.TestsBaselinePath)
 
         /// Issue #3501: this app's mirrored-test budget, derived from the number of
@@ -707,52 +705,59 @@ stderr:
             let declaredTestProject = project
                 .Descendants()
                 .Where(
-                (element XElement) -> element.Name.LocalName.Equals("IsTestProject", StringComparison.OrdinalIgnoreCase)
-            )
+                    (element XElement) -> element
+                        .Name
+                        .LocalName
+                        .Equals("IsTestProject", StringComparison.OrdinalIgnoreCase)
+                )
                 .Any(
-                (element XElement) -> string.Equals(element.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)
-            )
+                    (element XElement) -> string.Equals(
+                        element.Value.Trim(),
+                        "true",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
             let testPackage = project
                 .Descendants()
                 .Where(
-                (element XElement) -> element
-                    .Name
-                    .LocalName
-                    .Equals("PackageReference", StringComparison.OrdinalIgnoreCase)
-            )
-                .Select(
-                (element XElement) -> element
-                    .Attributes()
-                    .FirstOrDefault(
-                    (attribute XAttribute) -> attribute
+                    (element XElement) -> element
                         .Name
                         .LocalName
-                        .Equals("Include", StringComparison.OrdinalIgnoreCase)
+                        .Equals("PackageReference", StringComparison.OrdinalIgnoreCase)
                 )
-                    ?.Value
-            )
+                .Select(
+                    (element XElement) -> element
+                        .Attributes()
+                        .FirstOrDefault(
+                            (attribute XAttribute) -> attribute
+                                .Name
+                                .LocalName
+                                .Equals("Include", StringComparison.OrdinalIgnoreCase)
+                        )
+                        ?.Value
+                )
                 .Any(
-                ($package string) -> string.Equals(
-                    $package,
-                    "Microsoft.NET.Test.Sdk",
-                    StringComparison.OrdinalIgnoreCase
+                    ($package string) -> string.Equals(
+                        $package,
+                        "Microsoft.NET.Test.Sdk",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
             let projectName = Path.GetFileNameWithoutExtension(projectPath)
-            let segments = Path.GetFullPath(projectPath).Split(
-                []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
-                StringSplitOptions.RemoveEmptyEntries
-            )
-            return declaredTestProject || testPackage || projectName.EndsWith(
-                ".Tests",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                projectName.EndsWith(".Test", StringComparison.OrdinalIgnoreCase) || segments.Any(
-                (segment string) -> segment.Equals("tests", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                    "test",
-                    StringComparison.OrdinalIgnoreCase
+            let segments = Path
+                .GetFullPath(projectPath)
+                .Split(
+                    []char{Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar},
+                    StringSplitOptions.RemoveEmptyEntries
                 )
-            )
+            return declaredTestProject ||
+                testPackage ||
+                projectName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase) ||
+                projectName.EndsWith(".Test", StringComparison.OrdinalIgnoreCase) ||
+                segments.Any(
+                    (segment string) -> segment.Equals("tests", StringComparison.OrdinalIgnoreCase) ||
+                        segment.Equals("test", StringComparison.OrdinalIgnoreCase)
+                )
         }
 
         private async func TranslateProjectAsync(
@@ -762,11 +767,12 @@ stderr:
             cancellationToken CancellationToken
         ) TranslatedProject {
             let project = (
-                await CSharpProjectLoader.LoadProjectAsync(
-                    projectPath,
-                    cancellationToken,
-                    configuration: DeclaredProjectItems.WorkspaceConfiguration(projectPath, config)
-                )
+                await CSharpProjectLoader
+                    .LoadProjectAsync(
+                        projectPath,
+                        cancellationToken,
+                        configuration: DeclaredProjectItems.WorkspaceConfiguration(projectPath, config)
+                    )
                     .ConfigureAwait(false)
             )
             // Issue #1742: same load-failure gate as TranslateStage, scoped to the

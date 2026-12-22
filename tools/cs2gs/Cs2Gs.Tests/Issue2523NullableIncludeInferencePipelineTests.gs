@@ -113,10 +113,9 @@ public static class Query
             result.Apps,
             (current AppResult) -> Assert.True(
                 current.Succeeded,
-                current.AppId + " should compile through default --via-sdk/gsc. Stages: " + string.Join(
-                    "; ",
-                    current.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                current.AppId +
+                    " should compile through default --via-sdk/gsc. Stages: " +
+                    string.Join("; ", current.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         let appResult = result.Apps.Single((current AppResult) -> current.AppId == app.Id)

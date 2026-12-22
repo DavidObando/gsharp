@@ -86,7 +86,7 @@ Z
 W
 `, live, region: true))
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return FrozenCompilerSnapshots.LiveText("zzz\n", live, region: true)
             }
         )
@@ -118,7 +118,7 @@ W
                 StringComparison.Ordinal
             )
             await Assert.ThrowsAsync[InvalidOperationException](
-                func () Task {
+                func() Task {
                     return SelfMigratedCompilerSource.LoadAsync(
                         root,
                         "tools/cs2gs/Demo",
@@ -147,7 +147,7 @@ W
         try {
             File.WriteAllText(Path.Combine(parser, "Parser.cs"), "namespace GSharp; public class Parser {}")
             var loads = 0
-            let loader = func (_ string) Task[LoadedCSharpProject] {
+            let loader = func(_ string) Task[LoadedCSharpProject] {
                 loads++
                 return Task.FromResult(
                     CSharpProjectLoader.LoadInMemory(

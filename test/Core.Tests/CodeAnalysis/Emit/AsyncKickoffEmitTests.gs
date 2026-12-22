@@ -211,8 +211,8 @@ doIt()
         let methods = smType
             .GetMethods()
             .Select(
-            (mh MethodDefinitionHandle) -> metadataReader.GetString(metadataReader.GetMethodDefinition(mh).Name)
-        )
+                (mh MethodDefinitionHandle) -> metadataReader.GetString(metadataReader.GetMethodDefinition(mh).Name)
+            )
             .ToList()
         Assert.Contains("MoveNext", methods)
         Assert.Contains("SetStateMachine", methods)
@@ -264,10 +264,8 @@ Console.WriteLine(t2.IsCompletedSuccessfully)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

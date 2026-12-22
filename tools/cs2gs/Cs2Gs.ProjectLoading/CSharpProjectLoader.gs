@@ -157,10 +157,11 @@ shared class CSharpProjectLoader {
             loadDiagnostics.AddRange(ownDiagnostics)
         }
         for activeRefPath in ReadActiveProjectReferencePaths(fullPath, configuration) {
-            if !File.Exists(activeRefPath) && !loadDiagnostics.Any(
-                (d Diagnostic) -> d.Id == WorkspaceLoadFailureDiagnosticId &&
-                    MessageMentionsPath(d.GetMessage(), activeRefPath)
-            ) {
+            if !File.Exists(activeRefPath) &&
+                !loadDiagnostics.Any(
+                    (d Diagnostic) -> d.Id == WorkspaceLoadFailureDiagnosticId &&
+                        MessageMentionsPath(d.GetMessage(), activeRefPath)
+                ) {
                 loadDiagnostics.Add(
                     Diagnostic.Create(
                         MSBuildWorkspaceLoadFailureDescriptor,
@@ -257,10 +258,11 @@ shared class CSharpProjectLoader {
             rootDiagnostics.AddRange(ownDiagnostics)
         }
         for activeRefPath in ReadActiveProjectReferencePaths(fullPath, configuration) {
-            if !File.Exists(activeRefPath) && !rootDiagnostics.Any(
-                (d Diagnostic) -> d.Id == WorkspaceLoadFailureDiagnosticId &&
-                    MessageMentionsPath(d.GetMessage(), activeRefPath)
-            ) {
+            if !File.Exists(activeRefPath) &&
+                !rootDiagnostics.Any(
+                    (d Diagnostic) -> d.Id == WorkspaceLoadFailureDiagnosticId &&
+                        MessageMentionsPath(d.GetMessage(), activeRefPath)
+                ) {
                 rootDiagnostics.Add(
                     Diagnostic.Create(
                         MSBuildWorkspaceLoadFailureDescriptor,
@@ -291,10 +293,8 @@ shared class CSharpProjectLoader {
                 includedReferencedPaths.Add(referencedPath)
             }
             let referencedDiagnostics = List[Diagnostic]()
-            if !string.IsNullOrEmpty(referencedPath) && diagnosticsByProject.TryGetValue(
-                referencedPath,
-                out var assignedDiagnostics
-            ) {
+            if !string.IsNullOrEmpty(referencedPath) &&
+                diagnosticsByProject.TryGetValue(referencedPath, out var assignedDiagnostics) {
                 referencedDiagnostics.AddRange(assignedDiagnostics)
             }
             results.Add(
@@ -415,17 +415,14 @@ shared class CSharpProjectLoader {
                 .CurrentSolution
                 .Projects
                 .FirstOrDefault(
-                (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
-                    Path.GetFullPath(p.FilePath!!),
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
+                    (p Project) -> !string.IsNullOrEmpty(p.FilePath) &&
+                        string.Equals(Path.GetFullPath(p.FilePath!!), fullPath, StringComparison.OrdinalIgnoreCase)
                 )
-            )
             if existing == nil {
                 try {
-                    await workspace.OpenProjectAsync(fullPath, cancellationToken: cancellationToken).ConfigureAwait(
-                        false
-                    )
+                    await workspace
+                        .OpenProjectAsync(fullPath, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false)
                 } catch (ex Exception) when ex is not OperationCanceledException { }
             }
         }
@@ -434,12 +431,9 @@ shared class CSharpProjectLoader {
                 .CurrentSolution
                 .Projects
                 .FirstOrDefault(
-                (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
-                    Path.GetFullPath(p.FilePath!!),
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
+                    (p Project) -> !string.IsNullOrEmpty(p.FilePath) &&
+                        string.Equals(Path.GetFullPath(p.FilePath!!), fullPath, StringComparison.OrdinalIgnoreCase)
                 )
-            )
             if project == nil {
                 result[fullPath] = Array.Empty[string]()
                 continue
@@ -476,9 +470,14 @@ shared class CSharpProjectLoader {
             throw ArgumentNullException("sources")
         }
         let parseOptions = CSharpParseOptions(LanguageVersion.Latest)
-        let trees = sources.Select(
-            (s(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(s.Source, parseOptions, path: s.FileName)
-        )
+        let trees = sources
+            .Select(
+                (s(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    s.Source,
+                    parseOptions,
+                    path: s.FileName
+                )
+            )
             .ToImmutableArray()
         let resolvedReferences = references ?? RuntimeReferences()
         let compilation = CSharpCompilation.Create(
@@ -632,7 +631,8 @@ shared class CSharpProjectLoader {
         }
         if IsWellFormedProjectXml(rootProjectPath, out _) {
             for referencedPath in referencedPaths {
-                if !IsWellFormedProjectXml(referencedPath, out var xmlError) && !string.IsNullOrWhiteSpace(xmlError) &&
+                if !IsWellFormedProjectXml(referencedPath, out var xmlError) &&
+                    !string.IsNullOrWhiteSpace(xmlError) &&
                     message.Contains(xmlError, StringComparison.OrdinalIgnoreCase) {
                     return referencedPath
                 }
@@ -663,10 +663,8 @@ shared class CSharpProjectLoader {
         let full = Path.GetFullPath(candidatePath)
         let slash = full.Replace('\\', '/')
         let backslash = full.Replace('/', '\\')
-        if message.Contains(full, StringComparison.OrdinalIgnoreCase) || message.Contains(
-            slash,
-            StringComparison.OrdinalIgnoreCase
-        ) ||
+        if message.Contains(full, StringComparison.OrdinalIgnoreCase) ||
+            message.Contains(slash, StringComparison.OrdinalIgnoreCase) ||
             message.Contains(backslash, StringComparison.OrdinalIgnoreCase) {
             return true
         }
@@ -675,10 +673,8 @@ shared class CSharpProjectLoader {
         if !string.IsNullOrEmpty(parentDir) && !string.IsNullOrEmpty(fileName) {
             let shortSlash = parentDir + "/" + fileName
             let shortBackslash = parentDir + "\\" + fileName
-            if message.Contains(shortSlash, StringComparison.OrdinalIgnoreCase) || message.Contains(
-                shortBackslash,
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if message.Contains(shortSlash, StringComparison.OrdinalIgnoreCase) ||
+                message.Contains(shortBackslash, StringComparison.OrdinalIgnoreCase) {
                 return true
             }
         }
@@ -761,11 +757,8 @@ shared class CSharpProjectLoader {
                 }
                 EvaluateXmlProjectContainer(root, projectDir, projectDir, properties, customItems, paths, visitedFiles)
                 var importDirectoryTargets = true
-                if properties.TryGetValue("ImportDirectoryBuildTargets", out var importTargetsProp) && string.Equals(
-                    importTargetsProp.Trim(),
-                    "false",
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if properties.TryGetValue("ImportDirectoryBuildTargets", out var importTargetsProp) &&
+                    string.Equals(importTargetsProp.Trim(), "false", StringComparison.OrdinalIgnoreCase) {
                     importDirectoryTargets = false
                 }
                 if importDirectoryTargets {
@@ -893,14 +886,14 @@ shared class CSharpProjectLoader {
                     properties,
                     customItems
                 )
-                if string.IsNullOrWhiteSpace(rawImport) || rawImport.Contains("$$(", StringComparison.Ordinal) ||
+                if string.IsNullOrWhiteSpace(rawImport) ||
+                    rawImport.Contains("$$(", StringComparison.Ordinal) ||
                     rawImport.Contains("@(", StringComparison.Ordinal) {
                     continue
                 }
-                let normalizedImport = rawImport.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                    '/',
-                    Path.DirectorySeparatorChar
-                )
+                let normalizedImport = rawImport
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar)
                 let importPath = Path.GetFullPath(Path.Combine(currentFileDir, normalizedImport))
                 if !File.Exists(importPath) || !visitedFiles.Add(importPath) {
                     continue
@@ -931,12 +924,12 @@ shared class CSharpProjectLoader {
                     if branch.Name.LocalName.Equals("When", StringComparison.OrdinalIgnoreCase) {
                         if !matchedBranch &&
                             EvaluateMsbuildCondition(
-                            branch.Attribute(XName?("Condition")!!)?.Value,
-                            properties,
-                            currentFileDir,
-                            customItems,
-                            rootProjectDir
-                        ) {
+                                branch.Attribute(XName?("Condition")!!)?.Value,
+                                properties,
+                                currentFileDir,
+                                customItems,
+                                rootProjectDir
+                            ) {
                             matchedBranch = true
                             EvaluateXmlProjectContainer(
                                 branch,
@@ -994,7 +987,8 @@ shared class CSharpProjectLoader {
                         if !string.IsNullOrWhiteSpace(removeSpec) {
                             for part in removeSpec.Split(';', StringSplitOptions.RemoveEmptyEntries) {
                                 let trimmed = part.Trim()
-                                if string.IsNullOrEmpty(trimmed) || trimmed.Contains("$$(", StringComparison.Ordinal) ||
+                                if string.IsNullOrEmpty(trimmed) ||
+                                    trimmed.Contains("$$(", StringComparison.Ordinal) ||
                                     trimmed.Contains("@(", StringComparison.Ordinal) {
                                     continue
                                 }
@@ -1009,23 +1003,21 @@ shared class CSharpProjectLoader {
                             properties,
                             customItems
                         )
-                        if string.IsNullOrWhiteSpace(includeSpec) || includeSpec.Contains(
-                            "$$(",
-                            StringComparison.Ordinal
-                        ) ||
+                        if string.IsNullOrWhiteSpace(includeSpec) ||
+                            includeSpec.Contains("$$(", StringComparison.Ordinal) ||
                             includeSpec.Contains("@(", StringComparison.Ordinal) {
                             continue
                         }
                         let refOutput = item.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                             item
-                            .Elements()
-                            .FirstOrDefault(
-                            (e XElement) -> e
-                                .Name
-                                .LocalName
-                                .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-                        )
-                            ?.Value
+                                .Elements()
+                                .FirstOrDefault(
+                                    (e XElement) -> e
+                                        .Name
+                                        .LocalName
+                                        .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                                )
+                                ?.Value
                         if string.Equals(refOutput?.Trim(), "false", StringComparison.OrdinalIgnoreCase) {
                             continue
                         }
@@ -1039,10 +1031,8 @@ shared class CSharpProjectLoader {
                         if !string.IsNullOrWhiteSpace(excludeSpec) {
                             for part in excludeSpec.Split(';', StringSplitOptions.RemoveEmptyEntries) {
                                 let trimmed = part.Trim()
-                                if !string.IsNullOrEmpty(trimmed) && !trimmed.Contains(
-                                    "$$(",
-                                    StringComparison.Ordinal
-                                ) &&
+                                if !string.IsNullOrEmpty(trimmed) &&
+                                    !trimmed.Contains("$$(", StringComparison.Ordinal) &&
                                     !trimmed.Contains("@(", StringComparison.Ordinal) {
                                     excludePatterns.Add(trimmed)
                                 }
@@ -1050,7 +1040,8 @@ shared class CSharpProjectLoader {
                         }
                         for part in includeSpec.Split(';', StringSplitOptions.RemoveEmptyEntries) {
                             let trimmed = part.Trim()
-                            if string.IsNullOrEmpty(trimmed) || trimmed.Contains("$$(", StringComparison.Ordinal) ||
+                            if string.IsNullOrEmpty(trimmed) ||
+                                trimmed.Contains("$$(", StringComparison.Ordinal) ||
                                 trimmed.Contains("@(", StringComparison.Ordinal) {
                                 continue
                             }
@@ -1089,10 +1080,10 @@ shared class CSharpProjectLoader {
                                         StringComparison.OrdinalIgnoreCase
                                     ) ||
                                         MatchesProjectReferenceSpec(
-                                        ResolveProjectReferencePath(existing, rootProjectDir),
-                                        trimmed,
-                                        rootProjectDir
-                                    )
+                                            ResolveProjectReferencePath(existing, rootProjectDir),
+                                            trimmed,
+                                            rootProjectDir
+                                        )
                                 )
                             }
                         }
@@ -1224,7 +1215,7 @@ shared class CSharpProjectLoader {
         return results
     }
 
-    private func ExpandWildcardSegments(currentDir string, segments[]string, index int, results List[string]) {
+    private func ExpandWildcardSegments(currentDir string, segments []string, index int, results List[string]) {
         if !Directory.Exists(currentDir) || index >= segments.Length {
             return
         }
@@ -1301,7 +1292,7 @@ shared class CSharpProjectLoader {
         }
     }
 
-    private func MatchPathSegments(pathSegs[]string, pIdx int, patSegs[]string, patIdx int) bool {
+    private func MatchPathSegments(pathSegs []string, pIdx int, patSegs []string, patIdx int) bool {
         if patIdx == patSegs.Length {
             return pIdx == pathSegs.Length
         }
@@ -1511,7 +1502,8 @@ shared class CSharpProjectLoader {
                 continue
             }
             let start = i
-            while i < len && !char.IsWhiteSpace(expanded[i]) &&
+            while i < len &&
+                !char.IsWhiteSpace(expanded[i]) &&
                 expanded[i] != '(' &&
                 expanded[i] != ')' &&
                 expanded[i] != '!' &&
@@ -1582,13 +1574,13 @@ shared class CSharpProjectLoader {
         let left = ParseConditionOperand(tokens, ref index, baseDir)
         if index < tokens.Count &&
             (
-            tokens[index].Item1 == "==" ||
-                tokens[index].Item1 == "!=" ||
-                tokens[index].Item1 == "<" ||
-                tokens[index].Item1 == "<=" ||
-                tokens[index].Item1 == ">" ||
-                tokens[index].Item1 == ">="
-        ) {
+                tokens[index].Item1 == "==" ||
+                    tokens[index].Item1 == "!=" ||
+                    tokens[index].Item1 == "<" ||
+                    tokens[index].Item1 == "<=" ||
+                    tokens[index].Item1 == ">" ||
+                    tokens[index].Item1 == ">="
+            ) {
             let op = tokens[index].Item1
             index += 1
             let right = ParseConditionOperand(tokens, ref index, baseDir)
@@ -1635,7 +1627,8 @@ shared class CSharpProjectLoader {
                 false
             }
         }
-        if Version.TryParse(left, out var leftVer) && Version.TryParse(right, out var rightVer) &&
+        if Version.TryParse(left, out var leftVer) &&
+            Version.TryParse(right, out var rightVer) &&
             leftVer != nil &&
             rightVer != nil {
             let cmp = leftVer.CompareTo(rightVer)
@@ -1659,7 +1652,8 @@ shared class CSharpProjectLoader {
             return string.Empty
         }
         let token = tokens[index]
-        if token.Item1 == "val" && string.Equals(token.Item2, "Exists", StringComparison.OrdinalIgnoreCase) &&
+        if token.Item1 == "val" &&
+            string.Equals(token.Item2, "Exists", StringComparison.OrdinalIgnoreCase) &&
             index +
             1 < tokens.Count &&
             tokens[index + 1].Item1 == "(" {
@@ -1672,14 +1666,14 @@ shared class CSharpProjectLoader {
             if index < tokens.Count && tokens[index].Item1 == ")" {
                 index += 1
             }
-            if string.IsNullOrWhiteSpace(pathArg) || pathArg.Contains("$$(", StringComparison.Ordinal) ||
+            if string.IsNullOrWhiteSpace(pathArg) ||
+                pathArg.Contains("$$(", StringComparison.Ordinal) ||
                 pathArg.Contains("@(", StringComparison.Ordinal) {
                 return "false"
             }
-            let normalized = pathArg.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                '/',
-                Path.DirectorySeparatorChar
-            )
+            let normalized = pathArg
+                .Replace('\\', Path.DirectorySeparatorChar)
+                .Replace('/', Path.DirectorySeparatorChar)
             let resolved = if string.IsNullOrEmpty(baseDir) {
                 Path.GetFullPath(normalized)
             } else {
@@ -1722,21 +1716,21 @@ shared class CSharpProjectLoader {
         }
         try {
             let document = XDocument.Load(projectPath)
-            for element in document.Descendants().Where(
-                (e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)
-            ) {
+            for element in document
+                .Descendants()
+                .Where((e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)) {
                 if !EvaluateSimpleMsbuildCondition(element.Attribute(XName?("Condition")!!)?.Value, configuration) {
                     continue
                 }
                 let rawPath = element.Attribute(XName?("Project")!!)?.Value
-                if string.IsNullOrWhiteSpace(rawPath) || rawPath.Contains("$$(", StringComparison.Ordinal) ||
+                if string.IsNullOrWhiteSpace(rawPath) ||
+                    rawPath.Contains("$$(", StringComparison.Ordinal) ||
                     rawPath.Contains("@(", StringComparison.Ordinal) {
                     continue
                 }
-                let normalized = rawPath.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                    '/',
-                    Path.DirectorySeparatorChar
-                )
+                let normalized = rawPath
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar)
                 paths.Add(Path.GetFullPath(Path.Combine(projectDir, normalized)))
             }
         } catch (ex Exception) when ex is IOException || ex is XmlException || ex is UnauthorizedAccessException {
@@ -1806,7 +1800,8 @@ shared class CSharpProjectLoader {
             for reference in project.MetadataReferences {
                 cancellationToken.ThrowIfCancellationRequested()
                 var owned = reference
-                if fileInputs != nil && fileInputs.Contains(reference) &&
+                if fileInputs != nil &&
+                    fileInputs.Contains(reference) &&
                     reference is PortableExecutableReference{FilePath: {} path} {
                     try {
                         if TranslationContext.TryCreateOwnedMetadataReference(
@@ -1859,7 +1854,8 @@ shared class CSharpProjectLoader {
             .AnalyzerConfigOptionsProvider
             .GlobalOptions
             .TryGetValue("build_property.IsTestProject", out var isTestProject) &&
-            bool.TryParse(isTestProject, out var value) && value
+            bool.TryParse(isTestProject, out var value) &&
+            value
     }
 
     /// Issue #2223: the non-source generator inputs the project exposes to
@@ -1872,7 +1868,7 @@ shared class CSharpProjectLoader {
     private func DiscoverAdditionalFiles(project Project, projectDirectory string?) IReadOnlyList[string] {
         let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let result = List[string]()
-        let Add = func (path string?) {
+        let Add = func(path string?) {
             if string.IsNullOrEmpty(path) || !File.Exists(path) {
                 return
             }
@@ -1902,10 +1898,8 @@ shared class CSharpProjectLoader {
         let objPrefix = Path.Combine(projectDirectory, "obj").Replace('\\', '/').TrimEnd('/') + "/"
         let binPrefix = Path.Combine(projectDirectory, "bin").Replace('\\', '/').TrimEnd('/') + "/"
         let normalized = fullPath.Replace('\\', '/')
-        return normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(
-            binPrefix,
-            StringComparison.OrdinalIgnoreCase
-        )
+        return normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) ||
+            normalized.StartsWith(binPrefix, StringComparison.OrdinalIgnoreCase)
     }
 
     /// Issue #2215: the on-disk analyzer/generator assembly paths the project
@@ -1954,14 +1948,12 @@ shared class CSharpProjectLoader {
         return Directory
             .EnumerateFiles(projectDirectory, "*.resx", SearchOption.AllDirectories)
             .Where(
-            (path string) -> {
-                let normalized = path.Replace('\\', '/')
-                return !normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) && !normalized.StartsWith(
-                    binPrefix,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            }
-        )
+                (path string) -> {
+                    let normalized = path.Replace('\\', '/')
+                    return !normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !normalized.StartsWith(binPrefix, StringComparison.OrdinalIgnoreCase)
+                }
+            )
             .OrderBy((path string) -> path, StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray()
     }
@@ -2016,11 +2008,9 @@ shared class CSharpProjectLoader {
         }
         if !includeAutoGenerated ||
             (
-            includedAutoGeneratedPaths != nil && !includedAutoGeneratedPaths.Contains(
-                Path.GetFullPath(filePath),
-                StringComparer.OrdinalIgnoreCase
-            )
-        ) {
+                includedAutoGeneratedPaths != nil &&
+                    !includedAutoGeneratedPaths.Contains(Path.GetFullPath(filePath), StringComparer.OrdinalIgnoreCase)
+            ) {
             return true
         }
         return false

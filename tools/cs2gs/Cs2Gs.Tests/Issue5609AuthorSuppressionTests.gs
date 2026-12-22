@@ -384,23 +384,23 @@ public static class Host {
                     .Cli
                     .Program
                     .Main(
-                    []string{
-                        "migrate",
-                        "--corpus",
-                        root,
-                        "--out",
-                        Path.Combine(directory, "migrated"),
-                        "--artifacts",
-                        Path.Combine(directory, "runs"),
-                        "--gsc",
-                        compiler!!,
-                        "--sdk-version",
-                        sdk!!,
-                        "--no-format",
-                        "--stop-after",
-                        "translate"
-                    }
-                )
+                        []string{
+                            "migrate",
+                            "--corpus",
+                            root,
+                            "--out",
+                            Path.Combine(directory, "migrated"),
+                            "--artifacts",
+                            Path.Combine(directory, "runs"),
+                            "--gsc",
+                            compiler!!,
+                            "--sdk-version",
+                            sdk!!,
+                            "--no-format",
+                            "--stop-after",
+                            "translate"
+                        }
+                    )
                     .GetAwaiter()
                     .GetResult()
             } finally {

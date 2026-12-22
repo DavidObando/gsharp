@@ -142,17 +142,19 @@ open class Issue6187FailedOperatorOperandTests {
             }
         }
 
-        private func Render(source string, compilation Compilation)[]string -> compilation
+        private func Render(source string, compilation Compilation) []string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-            (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
-                ": " +
-                d.Message
-        )
+                (d Diagnostic) -> d.Id +
+                    " " +
+                    source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                    ": " +
+                    d.Message
+            )
             .ToArray()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

@@ -159,7 +159,7 @@ open class Issue4067UnforwardedGsDeclaredGenericBaseTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("ForwardedConstraints")
-    func AForwardedGsDeclaredInstantiation_CompilesVerifiesAndRuns(name string, body string, expectedLines[]string) {
+    func AForwardedGsDeclaredInstantiation_CompilesVerifiesAndRuns(name string, body string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4067_ok_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

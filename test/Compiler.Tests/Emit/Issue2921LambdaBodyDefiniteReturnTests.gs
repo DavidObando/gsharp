@@ -161,9 +161,9 @@ func F(xs []int32) int32 {
 Console.WriteLine(F([]int32{1, 2, 3}))`)
         }
 
-        private func Case(name string, source string)[]object -> []object{name, source}
+        private func Case(name string, source string) []object -> []object{name, source}
 
-        private func Case(name string, expectedOutput string, source string)[]object -> []object{
+        private func Case(name string, expectedOutput string, source string) []object -> []object{
             name,
             expectedOutput,
             source

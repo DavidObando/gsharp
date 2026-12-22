@@ -95,10 +95,11 @@ internal shared class AsyncReturnTypeNormalizer {
                     conAnnotated.Definition,
                     "System.Threading.Tasks.Task`1"
                 )
-                let isValTask = !isTask && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    conAnnotated.Definition,
-                    "System.Threading.Tasks.ValueTask`1"
-                )
+                let isValTask = !isTask &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        conAnnotated.Definition,
+                        "System.Threading.Tasks.ValueTask`1"
+                    )
                 if isTask || isValTask {
                     let arg = if current.TryGetAnnotatedTypeArgument(0, out var annotatedArg) {
                         annotatedArg

@@ -62,12 +62,13 @@ class GsToCSharpTypeSpeller {
                 }
             }
             case _ when eraseReferenceNullability && TupleTypeSymbol.TryGetTupleShape(type, out var tupleElements) {
-                return "(" + string.Join(
-                    ", ",
-                    tupleElements.Select(
-                        (element TypeSymbol) -> SpellCore(element, eraseReferenceNullability: true, recordFallback)
-                    )
-                ) +
+                return "(" +
+                    string.Join(
+                        ", ",
+                        tupleElements.Select(
+                            (element TypeSymbol) -> SpellCore(element, eraseReferenceNullability: true, recordFallback)
+                        )
+                    ) +
                     ")"
             }
             case tp is TypeParameterSymbol {
@@ -101,12 +102,13 @@ class GsToCSharpTypeSpeller {
                 return SpellCore(byRef.PointeeType, eraseReferenceNullability, recordFallback)
             }
             case tuple is TupleTypeSymbol {
-                return "(" + string.Join(
-                    ", ",
-                    tuple.ElementTypes.Select(
-                        (element TypeSymbol) -> SpellCore(element, eraseReferenceNullability, recordFallback)
-                    )
-                ) +
+                return "(" +
+                    string.Join(
+                        ", ",
+                        tuple.ElementTypes.Select(
+                            (element TypeSymbol) -> SpellCore(element, eraseReferenceNullability, recordFallback)
+                        )
+                    ) +
                     ")"
             }
             case function is FunctionTypeSymbol {
@@ -222,12 +224,13 @@ class GsToCSharpTypeSpeller {
             "global::$packageName.$name"
         }
         if !typeArguments.IsDefaultOrEmpty {
-            spelled += "<" + string.Join(
-                ", ",
-                typeArguments.Select(
-                    (argument TypeSymbol) -> SpellCore(argument, eraseReferenceNullability, recordFallback)
-                )
-            ) +
+            spelled += "<" +
+                string.Join(
+                    ", ",
+                    typeArguments.Select(
+                        (argument TypeSymbol) -> SpellCore(argument, eraseReferenceNullability, recordFallback)
+                    )
+                ) +
                 ">"
         }
         return spelled

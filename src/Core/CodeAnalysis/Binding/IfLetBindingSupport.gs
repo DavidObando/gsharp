@@ -70,9 +70,8 @@ internal shared class IfLetBindingSupport {
             // underlying (non-null) type. A nullable spelling would be
             // self-defeating — reject it through the standard
             // initializer-type diagnostic by widening to the nullable.
-            if declaredUnderlying != nil && declaredUnderlying.TryGetStatedNullableUnderlying(
-                out var declaredNullableUnderlying
-            ) {
+            if declaredUnderlying != nil &&
+                declaredUnderlying.TryGetStatedNullableUnderlying(out var declaredNullableUnderlying) {
                 declaredUnderlying = declaredNullableUnderlying
             }
         }
@@ -140,9 +139,8 @@ internal shared class IfLetBindingSupport {
             }
             underlying = declaredUnderlying
             nullableStorageType = NullableTypeSymbol.Get(declaredUnderlying)
-        } else if initializerType is TypeParameterSymbol tpInitializer && !Binder.SatisfiesNotNullConstraint(
-            tpInitializer
-        ) {
+        } else if initializerType is TypeParameterSymbol tpInitializer &&
+            !Binder.SatisfiesNotNullConstraint(tpInitializer) {
             underlying = tpInitializer
             nullableStorageType = tpInitializer
         } else {
@@ -157,12 +155,12 @@ internal shared class IfLetBindingSupport {
             }
             let errorVarType = declaredUnderlying ??
                 (
-                if TypeSymbol.ContainsNeverType(initializerType) {
-                    TypeSymbol.Error
-                } else {
-                    initializerType
-                }
-            )
+                    if TypeSymbol.ContainsNeverType(initializerType) {
+                        TypeSymbol.Error
+                    } else {
+                        initializerType
+                    }
+                )
             let errorVar = declareLocal(binding.Identifier, true, errorVarType)
             return BoundIfLetBinding(errorVar, nil, initializerExpr)
         }
@@ -373,11 +371,9 @@ internal shared class IfLetBindingSupport {
                 for child in source.GetChildren() {
                     if child is SyntaxToken token &&
                         (
-                        token.Kind == SyntaxKind.EqualsToken || SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-                            token.Kind,
-                            out _
-                        )
-                    ) {
+                            token.Kind == SyntaxKind.EqualsToken ||
+                                SyntaxFacts.TryGetCompoundAssignmentBaseOperator(token.Kind, out _)
+                        ) {
                         isAssignment = true
                     } else if child is ExpressionSyntax operand {
                         nextSource = operand
@@ -434,10 +430,8 @@ internal shared class IfLetBindingSupport {
                     // contextual target cannot rule out a Boolean value.
                     continue
                 }
-                case conversion is BoundConversionExpression when conversion.Syntax == nil || object.ReferenceEquals(
-                    conversion.Syntax,
-                    conversion.Expression.Syntax
-                ) {
+                case conversion is BoundConversionExpression when conversion.Syntax == nil ||
+                    object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
                     pending.Push(conversion.Expression)
                 }
                 case conditional is BoundConditionalExpression {
@@ -462,7 +456,8 @@ internal shared class IfLetBindingSupport {
                     while left.ImplicitConversionOperand is BoundExpression originalLeft {
                         left = originalLeft
                     }
-                    if BoundBinaryOperator.Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)
+                    if BoundBinaryOperator
+                        .Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)
                         ?.Type != TypeSymbol.Bool {
                         return false
                     }

@@ -58,7 +58,7 @@ run()`
     }
 
     shared {
-        private func CompileAndRun(source string, ilVerifyIgnored[]string) string {
+        private func CompileAndRun(source string, ilVerifyIgnored []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1325_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

@@ -117,7 +117,7 @@ unsafe {
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",
@@ -156,7 +156,7 @@ stdout:
 stderr:
 ` + "$standardError"))
                 let opcodes = methods.ToDictionary(
-                    func (method string) string {
+                    func(method string) string {
                         return method
                     },
                     (method string) -> ReadMethodIl(outputPath, method)
@@ -198,7 +198,7 @@ stderr:
             }
         }
 
-        private func ReadMethodIl(assemblyPath string, methodName string)[]uint8 {
+        private func ReadMethodIl(assemblyPath string, methodName string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let peReader = PEReader(stream)
             let metadata = peReader.GetMetadataReader()

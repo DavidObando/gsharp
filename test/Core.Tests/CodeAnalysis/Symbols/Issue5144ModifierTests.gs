@@ -150,9 +150,9 @@ open class Issue5144ModifierTests {
                         .Reader
                         .GetFieldDefinition(callback.Handle)
                         .DecodeSignature[TypeSymbol, MetadataGenericContext](
-                        module.Decoder,
-                        MetadataGenericContext.Empty
-                    )
+                            module.Decoder,
+                            MetadataGenericContext.Empty
+                        )
                 )
             ).ReturnType
         )
@@ -196,12 +196,12 @@ open class Issue5144ModifierTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
 
-        private func WriteImage(image[]uint8) string {
+        private func WriteImage(image []uint8) string {
             let directory = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
             let path = Path.Combine(directory, "Mods5144B.dll")
@@ -214,7 +214,7 @@ open class Issue5144ModifierTests {
         //   GoneModifier int with modreq of a type from an assembly that is not supplied
         //   Plain        int
         //   Callback     an unmanaged function pointer to void() with modopt(CallConvCdecl) on its return type
-        private func BuildModifierImage()[]uint8 {
+        private func BuildModifierImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -320,7 +320,7 @@ open class Issue5144ModifierTests {
 
         // Writes an assembly with S: a pointer field whose pointee has modopt(IsConst), the same pointer without it,
         // and a constructor whose void return has modopt(IsConst).
-        private func BuildNestedImage()[]uint8 {
+        private func BuildNestedImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -385,11 +385,9 @@ open class Issue5144ModifierTests {
             let ctorBlob = BlobBuilder()
             var ctorReturn ReturnTypeEncoder = default(ReturnTypeEncoder)
             var ctorParameters ParametersEncoder = default(ParametersEncoder)
-            BlobEncoder(ctorBlob).MethodSignature(SignatureCallingConvention.Default, 0, true).Parameters(
-                0,
-                out ctorReturn,
-                out ctorParameters
-            )
+            BlobEncoder(ctorBlob)
+                .MethodSignature(SignatureCallingConvention.Default, 0, true)
+                .Parameters(0, out ctorReturn, out ctorParameters)
             ctorReturn.CustomModifiers().AddModifier(isConst, true)
             ctorReturn.Void()
             metadata.AddMethodDefinition(
@@ -441,11 +439,9 @@ open class Issue5144ModifierTests {
 
         private func CallbackField(cdecl EntityHandle) BlobBuilder {
             let blob = BlobBuilder()
-            let signature = BlobEncoder(blob).FieldSignature().FunctionPointer(
-                SignatureCallingConvention.Unmanaged,
-                FunctionPointerAttributes.None,
-                0
-            )
+            let signature = BlobEncoder(blob)
+                .FieldSignature()
+                .FunctionPointer(SignatureCallingConvention.Unmanaged, FunctionPointerAttributes.None, 0)
             var returnType ReturnTypeEncoder = default(ReturnTypeEncoder)
             var parameters ParametersEncoder = default(ParametersEncoder)
             signature.Parameters(0, out returnType, out parameters)

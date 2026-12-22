@@ -145,9 +145,8 @@ func Main() {
         }
 
         private func EmitFixture(path string) {
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((reference string) -> MetadataReference.CreateFromFile(reference))
             let compilation = CSharpCompilation.Create(
                 "Oahu.Cli",

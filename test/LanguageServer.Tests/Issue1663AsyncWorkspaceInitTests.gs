@@ -121,7 +121,8 @@ open class Issue1663AsyncWorkspaceInitTests {
                 await WaitForAsync(
                     () -> {
                         let proj ProjectState? = workspace.GetProjectForFile(filePath)
-                        return proj != nil && proj.TryGetSyntaxTree(filePath, out var t) &&
+                        return proj != nil &&
+                            proj.TryGetSyntaxTree(filePath, out var t) &&
                             t.Text.ToString() == bufferText
                     }
                 )

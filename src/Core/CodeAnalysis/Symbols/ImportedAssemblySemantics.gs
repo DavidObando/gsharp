@@ -155,10 +155,8 @@ internal shared class ImportedAssemblySemantics {
         let tokens = semantics.PrimaryConstructorParameterFieldTokens
         if !tokens.IsDefaultOrEmpty && index < tokens.Length && tokens[index] != 0 {
             return fields.FirstOrDefault(
-                (field FieldInfo) -> field.MetadataToken == tokens[index] && object.ReferenceEquals(
-                    field.Module,
-                    type.Module
-                )
+                (field FieldInfo) -> field.MetadataToken == tokens[index] &&
+                    object.ReferenceEquals(field.Module, type.Module)
             )
         }
         let name = semantics.PrimaryConstructorParameterNames[index]
@@ -167,9 +165,9 @@ internal shared class ImportedAssemblySemantics {
             cast[MemberInfo](field)
         } else {
             // Primary storage must not use a property lookup that walks base types.
-            ClrTypeUtilities.SafeGetProperties(type, flags).FirstOrDefault(
-                (candidate PropertyInfo) -> candidate.Name == name
-            )
+            ClrTypeUtilities
+                .SafeGetProperties(type, flags)
+                .FirstOrDefault((candidate PropertyInfo) -> candidate.Name == name)
         }
     }
 
@@ -194,9 +192,10 @@ internal shared class ImportedAssemblySemantics {
                     break
                 }
             }
-            if allNamesMatch && ClrNullability.GetSignatureType(parameters[index]).Equals(
-                GetPositionalValueSignatureType(inheritedProp)
-            ) {
+            if allNamesMatch &&
+                ClrNullability
+                    .GetSignatureType(parameters[index])
+                    .Equals(GetPositionalValueSignatureType(inheritedProp)) {
                 return parameters[index]
             }
         }
@@ -279,9 +278,11 @@ internal shared class ImportedAssemblySemantics {
             if ClrTypeUtilities.SafeGetFields(baseType, flags).Any((candidate FieldInfo) -> candidate.Name == name) {
                 return nil
             }
-            let prop = ClrTypeUtilities.SafeGetProperties(baseType, flags).FirstOrDefault(
-                (candidate PropertyInfo) -> candidate.Name == name && candidate.GetIndexParameters().Length == 0
-            )
+            let prop = ClrTypeUtilities
+                .SafeGetProperties(baseType, flags)
+                .FirstOrDefault(
+                    (candidate PropertyInfo) -> candidate.Name == name && candidate.GetIndexParameters().Length == 0
+                )
             if prop != nil {
                 return prop
             }
@@ -302,9 +303,9 @@ internal shared class ImportedAssemblySemantics {
     /// Checks CLR eligibility, C# 15 closed-type metadata, and the declaring G# assembly's inheritance policy.
     /// @param type The imported base class.
     /// @returns Whether a different compilation may derive from the class.
-    func IsInheritableClass(type Type) bool -> type.IsClass && !type.IsSealed && !ClosedTypeMetadata.IsClosedType(
-        type
-    ) &&
+    func IsInheritableClass(type Type) bool -> type.IsClass &&
+        !type.IsSealed &&
+        !ClosedTypeMetadata.IsClosedType(type) &&
         (!TryGetTypeSemantics(type, out var semantics) || semantics.InheritanceMode == ImportedInheritanceMode.Open)
 
     /// Issue #3329: looks up [`type`](paramref)'s magic-collection-field
@@ -326,10 +327,8 @@ internal shared class ImportedAssemblySemantics {
         try {
             let markers = Cache.GetValue(type.Assembly, ReadAssemblySemantics)
             if markers.HasStableMarkers {
-                return GetDefinitionName(type) is {} name && markers.MagicCollectionFieldsByName.TryGetValue(
-                    name,
-                    out fieldKinds
-                )
+                return GetDefinitionName(type) is {} name &&
+                    markers.MagicCollectionFieldsByName.TryGetValue(name, out fieldKinds)
             }
             return markers.MagicCollectionFieldsByMetadataToken.TryGetValue(type.MetadataToken, out fieldKinds)
         } catch {
@@ -374,7 +373,9 @@ internal shared class ImportedAssemblySemantics {
         @NotNullWhen(true) out semantics ImportedTypeSemantics?
     ) bool {
         semantics = nil
-        if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+        if type == nil ||
+            type.IsPrimitive ||
+            ClrTypeUtilities.SafeIsEnum(type) ||
             type.IsInterface ||
             type.IsGenericTypeDefinition {
             return false
@@ -427,8 +428,8 @@ internal shared class ImportedAssemblySemantics {
             }
             var hasClone = false
             for method in ClrTypeUtilities.SafeGetMethods(type, BindingFlags.Public | BindingFlags.Instance) {
-                if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) && method.GetParameters()
-                    .Length == 0 &&
+                if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) &&
+                    method.GetParameters().Length == 0 &&
                     ClrTypeUtilities.IsAssignableByName(type, method.ReturnType) {
                     hasClone = true
                     break
@@ -491,7 +492,7 @@ internal shared class ImportedAssemblySemantics {
         if !type.IsSealed {
             return false
         }
-        let IsCompilerGenerated = func (member MemberInfo) bool {
+        let IsCompilerGenerated = func(member MemberInfo) bool {
             for attribute in member.GetCustomAttributesData() {
                 if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute" {
                     return true
@@ -506,8 +507,8 @@ internal shared class ImportedAssemblySemantics {
             } else {
                 Type.EmptyTypes
             }
-            if interfaceType.IsGenericType && interfaceType.GetGenericTypeDefinition()
-                .FullName == "System.IEquatable`1" &&
+            if interfaceType.IsGenericType &&
+                interfaceType.GetGenericTypeDefinition().FullName == "System.IEquatable`1" &&
                 arguments.Length == 1 &&
                 arguments[0].FullName == type.FullName {
                 implementsSelfEquatable = true
@@ -847,7 +848,8 @@ internal shared class ImportedAssemblySemantics {
                 continue
             }
             let sig = method.Signature
-            if sig.Parameters.Length == 1 && MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+            if sig.Parameters.Length == 1 &&
+                MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
                 IsMetadataStringBuilderType(sig.Parameters[0].Type) {
                 hasPrintMembers = true
                 break
@@ -873,10 +875,10 @@ internal shared class ImportedAssemblySemantics {
                     (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                     method.Signature.Parameters.IsEmpty &&
                     MetadataAssignability.IsAssignableTo(
-                    type.Module.Set,
-                    type,
-                    MetadataModifiers.Strip(method.Signature.ReturnType)
-                ) {
+                        type.Module.Set,
+                        type,
+                        MetadataModifiers.Strip(method.Signature.ReturnType)
+                    ) {
                     hasClone = true
                     break
                 }
@@ -979,28 +981,24 @@ internal shared class ImportedAssemblySemantics {
                 sig.Parameters.IsEmpty &&
                 MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} ret &&
                 (
-                object.ReferenceEquals(ret, TypeSymbol.String) ||
-                    (
-                    ret is MetadataTypeSymbol retMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                        retMeta,
-                        "System.String"
-                    )
-                )
-            ) {
+                    object.ReferenceEquals(ret, TypeSymbol.String) ||
+                        (
+                            ret is MetadataTypeSymbol retMeta &&
+                                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(retMeta, "System.String")
+                        )
+                ) {
                 hasToString = true
             } else if method.Name == "GetHashCode" &&
                 !isStatic &&
                 sig.Parameters.IsEmpty &&
                 MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} hashRet &&
                 (
-                object.ReferenceEquals(hashRet, TypeSymbol.Int32) ||
-                    (
-                    hashRet is MetadataTypeSymbol hashMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                        hashMeta,
-                        "System.Int32"
-                    )
-                )
-            ) {
+                    object.ReferenceEquals(hashRet, TypeSymbol.Int32) ||
+                        (
+                            hashRet is MetadataTypeSymbol hashMeta &&
+                                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(hashMeta, "System.Int32")
+                        )
+                ) {
                 hasGetHashCode = true
             }
         }
@@ -1009,10 +1007,8 @@ internal shared class ImportedAssemblySemantics {
 
     private func IsMetadataStringBuilderType(type TypeSymbol?) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-            meta,
-            "System.Text.StringBuilder"
-        )
+        return bare is MetadataTypeSymbol meta &&
+            MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(meta, "System.Text.StringBuilder")
     }
 
     private func MatchesMetadataSelfType(candidate TypeSymbol?, selfDef MetadataTypeSymbol) bool {
@@ -1020,10 +1016,8 @@ internal shared class ImportedAssemblySemantics {
         if selfDef.GenericParameters.IsEmpty {
             return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
         }
-        if bare is not ConstructedMetadataTypeSymbol con || !MetadataTypeSymbolQueries.AreSameDefinition(
-            con.Definition,
-            selfDef
-        ) {
+        if bare is not ConstructedMetadataTypeSymbol con ||
+            !MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, selfDef) {
             return false
         }
         let ownParameters = selfDef.TypeParameters

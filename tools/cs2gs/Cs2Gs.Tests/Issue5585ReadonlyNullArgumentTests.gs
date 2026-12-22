@@ -223,13 +223,13 @@ public class Holder {
             }
         )
             .Replace(
-            "OFFSET",
-            if layout == "Explicit" {
-                "[FieldOffset(0)]"
-            } else {
-                ""
-            }
-        )
+                "OFFSET",
+                if layout == "Explicit" {
+                    "[FieldOffset(0)]"
+                } else {
+                    ""
+                }
+            )
         let compilation = Compile(source)
         let tree = Assert.Single(compilation.SyntaxTrees)
         let model = compilation.GetSemanticModel(tree)
@@ -344,7 +344,7 @@ public class Holder {
             )
         }
 
-        private func BindDiagnostics(printed string)[]GSharpDiagnostic {
+        private func BindDiagnostics(printed string) []GSharpDiagnostic {
             let tree = GSharpSyntaxTree.Parse(SourceText.From(printed, "Probe.gs"))
             using let references = ReferenceResolver.WithRuntimeReferences(nil)
             let compilation = GSharpCompilation(references, tree)
@@ -365,19 +365,17 @@ public class Holder {
                 )
             )
             Assert.Empty(
-                compilation.GetDiagnostics().Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                )
+                compilation
+                    .GetDiagnostics()
+                    .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
             )
             return compilation
         }
 
         internal func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references {

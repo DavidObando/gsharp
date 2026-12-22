@@ -229,9 +229,9 @@ Translated G#:
   "runtimeOptions": {
     "tfm": "net10.0",
 ` + "    \"framework\": { \"name\": \"Microsoft.NETCore.App\", \"version\": \"" + Environment
-                    .Version
-                    .Major
-                    .ToString() + `.0.0" }
+                        .Version
+                        .Major
+                        .ToString() + `.0.0" }
   }
 }
 `)
@@ -243,10 +243,8 @@ Translated G#:
             let result = IlVerifyRunner().Verify(dllPath)
             Assert.True(
                 result.Errors.Count == 0,
-                "ilverify reported findings:\n" + string.Join(
-                    Environment.NewLine,
-                    result.Errors.Select((e IlVerifyError) -> e.RawLine)
-                )
+                "ilverify reported findings:\n" +
+                    string.Join(Environment.NewLine, result.Errors.Select((e IlVerifyError) -> e.RawLine))
             )
         }
 

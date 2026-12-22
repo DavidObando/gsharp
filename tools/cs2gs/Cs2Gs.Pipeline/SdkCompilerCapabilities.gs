@@ -81,12 +81,10 @@ internal shared class SdkCompilerCapabilities {
         // NuGet pack can write redundant separators such as tools/compiler//GSharp.Core.dll (#6256).
         for entry in archive.Entries {
             let segments = entry.FullName.Split([]char{'/', '\\'}, StringSplitOptions.RemoveEmptyEntries)
-            if segments.Length == 3 && string.Equals(segments[0], "tools", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(segments[1], "compiler", StringComparison.OrdinalIgnoreCase) && string.Equals(
-                segments[2],
-                "GSharp.Core.dll",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+            if segments.Length == 3 &&
+                string.Equals(segments[0], "tools", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(segments[1], "compiler", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(segments[2], "GSharp.Core.dll", StringComparison.OrdinalIgnoreCase) {
                 return entry
             }
         }
@@ -133,9 +131,8 @@ internal shared class SdkCompilerCapabilities {
             let metadata = pe.GetMetadataReader()
             for handle in metadata.TypeDefinitions {
                 let definition = metadata.GetTypeDefinition(handle)
-                if metadata.GetString(definition.Namespace) == "GSharp.Core.CodeAnalysis" && metadata.GetString(
-                    definition.Name
-                ) == "ConditionalSymbols" &&
+                if metadata.GetString(definition.Namespace) == "GSharp.Core.CodeAnalysis" &&
+                    metadata.GetString(definition.Name) == "ConditionalSymbols" &&
                     (definition.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes.Public {
                     return true
                 }

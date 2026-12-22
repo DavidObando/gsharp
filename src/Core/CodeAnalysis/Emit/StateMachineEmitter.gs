@@ -244,11 +244,9 @@ internal class StateMachineEmitter {
         for candidate in this._runtimeAsyncPlans {
             if candidate.Function == function ||
                 (
-                function.Declaration != nil && object.ReferenceEquals(
-                    candidate.Function.Declaration,
-                    function.Declaration
-                )
-            ) {
+                    function.Declaration != nil &&
+                        object.ReferenceEquals(candidate.Function.Declaration, function.Declaration)
+                ) {
                 plan = candidate
                 return true
             }
@@ -641,9 +639,10 @@ internal class StateMachineEmitter {
                 hoistedFields[local] = field
             }
             let smClass = StructSymbol(
-                name: "<" + plan.Function.Name + ">d__" + Interlocked.Increment(&this.closures.Counter).ToString(
-                    CultureInfo.InvariantCulture
-                ),
+                name: "<" +
+                    plan.Function.Name +
+                    ">d__" +
+                    Interlocked.Increment(&this.closures.Counter).ToString(CultureInfo.InvariantCulture),
                 fields: fields.ToImmutable(),
                 accessibility: Accessibility.Internal,
                 declaration: nil,
@@ -705,9 +704,9 @@ internal class StateMachineEmitter {
             let elementNeedsSymbolicEnumerator = TypeSymbol.RequiresSymbolicProjection(plan.ElementType) ||
                 legacyElementClr == nil ||
                 (
-                plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
-                    EmitMetadataHelpers.IsImportedOrBuiltInValueType(planElemUnderlying)
-            )
+                    plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
+                        EmitMetadataHelpers.IsImportedOrBuiltInValueType(planElemUnderlying)
+                )
             let getEnumeratorType = if elementNeedsSymbolicEnumerator {
                 cast[TypeSymbol](
                     ImportedTypeSymbol.GetConstructed(
@@ -769,18 +768,19 @@ internal class StateMachineEmitter {
                     reset
                 )
             )
-            let moveNextBody = IteratorMoveNextBodyBuilder.BuildWithFieldAccess(
-                plan,
-                stateField,
-                currentField,
-                Invariant.Required(
-                    moveNext.ThisParameter,
-                    "a state-machine method has an instance receiver",
-                    expression: "moveNext.ThisParameter"
-                ),
-                smClass,
-                fieldMap
-            )
+            let moveNextBody = IteratorMoveNextBodyBuilder
+                .BuildWithFieldAccess(
+                    plan,
+                    stateField,
+                    currentField,
+                    Invariant.Required(
+                        moveNext.ThisParameter,
+                        "a state-machine method has an instance receiver",
+                        expression: "moveNext.ThisParameter"
+                    ),
+                    smClass,
+                    fieldMap
+                )
                 .Body
             this.lambdaBodies[moveNext] = moveNextBody
             this.lambdaBodies[getCurrent] = Lowerer.Lower(
@@ -981,10 +981,10 @@ internal class StateMachineEmitter {
             "a state-machine method has an instance receiver",
             expression: "method.ThisParameter"
         )
-        let Read = func (field FieldSymbol) BoundExpression {
+        let Read = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParameter), smClass, field)
         }
-        let Write = func (field FieldSymbol, value BoundExpression) BoundStatement {
+        let Write = func(field FieldSymbol, value BoundExpression) BoundStatement {
             return BoundExpressionStatement(
                 nil,
                 BoundFieldAssignmentExpression(nil, thisParameter, smClass, field, value)
@@ -1020,7 +1020,7 @@ internal class StateMachineEmitter {
             reuse.Add(Write(thisProxyField, thisValue))
         }
         reuse.Add(BoundReturnStatement(nil, BoundVariableExpression(nil, thisParameter)))
-        let ReadParameter = func (parameter ParameterSymbol) BoundExpression {
+        let ReadParameter = func(parameter ParameterSymbol) BoundExpression {
             return Read(replayFields[parameter])
         }
         return Lowerer.Lower(
@@ -1261,9 +1261,10 @@ internal class StateMachineEmitter {
                 awaiterPoolFields[poolKey] = field
             }
             let smClass = StructSymbol(
-                name: "<" + plan.Function.Name + ">d__" + Interlocked.Increment(&this.closures.Counter).ToString(
-                    CultureInfo.InvariantCulture
-                ),
+                name: "<" +
+                    plan.Function.Name +
+                    ">d__" +
+                    Interlocked.Increment(&this.closures.Counter).ToString(CultureInfo.InvariantCulture),
                 fields: fields.ToImmutable(),
                 accessibility: Accessibility.Internal,
                 declaration: nil,
@@ -1353,9 +1354,9 @@ internal class StateMachineEmitter {
                 let enumeratorType = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
                     legacyElementClr == nil ||
                     (
-                    elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                        EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
-                ) {
+                        elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                            EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
+                    ) {
                     cast[TypeSymbol](
                         ImportedTypeSymbol.GetConstructed(
                             typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(typeof(object)),
@@ -1922,10 +1923,10 @@ internal class StateMachineEmitter {
             expression: "getAsyncEnumerator.ThisParameter"
         )
         let ctParam = getAsyncEnumerator.Parameters[0]
-        let Read = func (field FieldSymbol) BoundExpression {
+        let Read = func(field FieldSymbol) BoundExpression {
             return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, field)
         }
-        let WriteTo = func (target VariableSymbol, field FieldSymbol, value BoundExpression) BoundStatement {
+        let WriteTo = func(target VariableSymbol, field FieldSymbol, value BoundExpression) BoundStatement {
             return BoundExpressionStatement(nil, BoundFieldAssignmentExpression(nil, target, smClass, field, value))
         }
         let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -2021,10 +2022,9 @@ internal class StateMachineEmitter {
         }
         // Issue #6575 / ADR-0040: link kickoff and GetAsyncEnumerator tokens when both
         // can be canceled and differ; avoid allocating a CancellationTokenSource otherwise.
-        if ecParam != nil && combinedTokensField != nil && parameterFields.TryGetValue(
-            ecParam,
-            out var activeEcField
-        ) &&
+        if ecParam != nil &&
+            combinedTokensField != nil &&
+            parameterFields.TryGetValue(ecParam, out var activeEcField) &&
             replayFields.TryGetValue(ecParam, out var replayEcField) {
             let ctType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(CancellationToken),
@@ -2435,13 +2435,13 @@ internal class StateMachineEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("MoveNext"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyResult.BodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("MoveNext"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyResult.BodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
         // Phase 4/5 (ADR-0027 §7.7a): MoveNext is the visible body for an async
         // method post-lowering; sequence points and locals captured here surface
         // in debugger stack traces, locals window, and `step` commands across
@@ -2450,15 +2450,15 @@ internal class StateMachineEmitter {
             .emitCtx
             .Pdb
             ?.RecordMethod(
-            moveNextHandle,
-            bodyResult.SequencePoints,
-            bodyResult.Locals,
-            bodyResult.Constants,
-            bodyResult.CodeSize,
-            bodyResult.LocalsSignature,
-            plan.KickoffMethod?.Declaration?.SyntaxTree,
-            bodyResult.AsyncStepping
-        )
+                moveNextHandle,
+                bodyResult.SequencePoints,
+                bodyResult.Locals,
+                bodyResult.Constants,
+                bodyResult.CodeSize,
+                bodyResult.LocalsSignature,
+                plan.KickoffMethod?.Declaration?.SyntaxTree,
+                bodyResult.AsyncStepping
+            )
     }
 
     /// Emits the `SetStateMachine(IAsyncStateMachine)` method for an
@@ -2483,13 +2483,13 @@ internal class StateMachineEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("SetStateMachine"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("SetStateMachine"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     /// Emits the kickoff body for an async function: creates the state-machine

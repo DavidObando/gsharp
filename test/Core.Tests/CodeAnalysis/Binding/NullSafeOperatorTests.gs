@@ -63,9 +63,8 @@ x!!
         Assert.IsType[InvalidOperationException](result.UnhandledException)
         Assert.Contains(
             result.Diagnostics,
-            (d Diagnostic) -> d.Message.Contains("Nullable object must have a value") || d.Message.Contains(
-                "Nullable object that has no value"
-            )
+            (d Diagnostic) -> d.Message.Contains("Nullable object must have a value") ||
+                d.Message.Contains("Nullable object that has no value")
         )
     }
 

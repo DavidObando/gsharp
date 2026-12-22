@@ -27,7 +27,7 @@ class Outer[T] {
     data class SelfNested(X int32) : IEquatable[Outer[T].SelfNested]
 }`)){IsLibrary = true}
         let structs = compilation.GlobalScope.Structs
-        let Count = func (name string) int32 {
+        let Count = func(name string) int32 {
             return structs.Single((s StructSymbol) -> s.Name == name).ImplementedClrInterfaces.Length
         }
         Assert.Equal(1, Count("Plain"))

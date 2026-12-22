@@ -236,13 +236,14 @@ open class Adr0227FixAllTests {
                     ImmutableArray.Create(context.Diagnostic),
                     "test.cross",
                     (ct CancellationToken) -> FixChanges(
-                        trees.Select(
-                            (t SyntaxTree) -> DocumentChanges(
-                                t,
-                                ImmutableArray.Create(TextChange(TextSpan(0, 0), "// x\n")),
-                                ImmutableArray[TextSpan].Empty
+                        trees
+                            .Select(
+                                (t SyntaxTree) -> DocumentChanges(
+                                    t,
+                                    ImmutableArray.Create(TextChange(TextSpan(0, 0), "// x\n")),
+                                    ImmutableArray[TextSpan].Empty
+                                )
                             )
-                        )
                             .ToImmutableArray()
                     )
                 )

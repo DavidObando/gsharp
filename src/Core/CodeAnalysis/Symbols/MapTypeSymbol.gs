@@ -257,7 +257,8 @@ class MapTypeSymbol : TypeSymbol {
                 firstScope() is {} resolvedFirst {
                 return resolvedFirst
             }
-            if second != nil && MetadataTypeSymbolQueries.TryGetLegacyClrType(second, out var secondClr) &&
+            if second != nil &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(second, out var secondClr) &&
                 FindReferenceCarrierAssembly(secondClr) is {} secondAssembly &&
                 ReferenceProjectionScopes.TryGetValue(secondAssembly, out var secondScope) &&
                 secondScope() is {} resolvedSecond {
@@ -493,10 +494,8 @@ class MapTypeSymbol : TypeSymbol {
             } else {
                 keyClrType
             }
-            if carrier.Assembly is not{} carrierAssembly || !ReferenceProjectors.TryGetValue(
-                carrierAssembly,
-                out var project
-            ) {
+            if carrier.Assembly is not{} carrierAssembly ||
+                !ReferenceProjectors.TryGetValue(carrierAssembly, out var project) {
                 return nil
             }
             try {

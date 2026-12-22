@@ -184,7 +184,7 @@ open class KickoffBodyBuilderTests {
         ){IsAsync = true}
         let fieldMap = CreateFieldMap(function, Block())
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return KickoffBodyBuilder.Build(nil, fieldMap)
             }
         )
@@ -199,7 +199,7 @@ open class KickoffBodyBuilderTests {
             $package: Package
         ){IsAsync = true}
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return KickoffBodyBuilder.Build(function, nil)
             }
         )

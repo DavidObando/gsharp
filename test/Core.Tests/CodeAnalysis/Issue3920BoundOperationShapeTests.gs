@@ -366,9 +366,9 @@ func Use() int32 {
                 if operation.CalledFunction.Name != "ReferenceEquals" ||
                     operation.Arguments.Length != 2 ||
                     operation
-                    .CalledFunction
-                    .ContainingType
-                    ?.ToDisplayString(DisplayFormat.FullyQualified) != "global::System.Object" {
+                        .CalledFunction
+                        .ContainingType
+                        ?.ToDisplayString(DisplayFormat.FullyQualified) != "global::System.Object" {
                     return
                 }
                 context.ReportDiagnostic(Diagnostic.Create(Rule, operation.Syntax!!.Location))

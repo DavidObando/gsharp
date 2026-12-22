@@ -854,11 +854,13 @@ api.Long(in value)
 api.Long(ref value)`, "readonlyexplicit6599", true, "/r:" + producer)
         Assert.True(explicitCode == 0, explicitOutput)
         Assert.DoesNotContain("GS0657", explicitOutput)
-        let refs = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator).Select(
-            (path string) -> cast[Microsoft.CodeAnalysis.MetadataReference](
-                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
+        let refs = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator)
+            .Select(
+                (path string) -> cast[Microsoft.CodeAnalysis.MetadataReference](
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
+                )
             )
-        )
         let cs = CSharpCompilation.Create(
             "ReadonlyConstantsOracle6599",
             []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`class Api {

@@ -50,14 +50,14 @@ open class Program {
 
         override func SetLength(value int64) -> this.inner.SetLength(value)
 
-        override func Read(buffer[]uint8, offset int32, count int32) int32 {
+        override func Read(buffer []uint8, offset int32, count int32) int32 {
             let read = this.inner.Read(buffer, offset, count)
             this.Log(buffer, offset, read)
             return read
         }
 
         override async func ReadAsync(
-            buffer[]uint8,
+            buffer []uint8,
             offset int32,
             count int32,
             cancellationToken CancellationToken
@@ -67,12 +67,12 @@ open class Program {
             return read
         }
 
-        override func Write(buffer[]uint8, offset int32, count int32) {
+        override func Write(buffer []uint8, offset int32, count int32) {
             this.inner.Write(buffer, offset, count)
             this.Log(buffer, offset, count)
         }
 
-        override async func WriteAsync(buffer[]uint8, offset int32, count int32, cancellationToken CancellationToken) {
+        override async func WriteAsync(buffer []uint8, offset int32, count int32, cancellationToken CancellationToken) {
             await this.inner.WriteAsync(buffer, offset, count, cancellationToken)
             this.Log(buffer, offset, count)
         }
@@ -84,7 +84,7 @@ open class Program {
             base.Dispose(disposing)
         }
 
-        private func Log(buffer[]uint8, offset int32, count int32) {
+        private func Log(buffer []uint8, offset int32, count int32) {
             if count <= 0 {
                 return
             }
@@ -97,7 +97,7 @@ open class Program {
         /// Entry point for GSharp LanguageServer.
         /// @param args Command line arguments.
         /// @returns A (cref:Task) representing the asynchronous operation.
-        async func Main(args[]string) {
+        async func Main(args []string) {
             if ShouldWaitForDebugger(args) {
                 await Console.Error.WriteLineAsync(
                     "Waiting for debugger attachment to process ${Environment.ProcessId}."
@@ -146,13 +146,13 @@ open class Program {
             }
         }
 
-        internal func ShouldWaitForDebugger(args[]string) bool -> ServerOptions.Value(args, "debug") != nil
+        internal func ShouldWaitForDebugger(args []string) bool -> ServerOptions.Value(args, "debug") != nil
 
         /// Resolves the debug log file path from the command line or protocol trace environment.
         /// @param args The language-server command-line arguments.
         /// @param tracePath The optional trace path supplied by the host environment.
         /// @returns The requested log path, or `null` when logging is disabled.
-        internal func GetLogPath(args[]string, tracePath string? = nil) string? {
+        internal func GetLogPath(args []string, tracePath string? = nil) string? {
             let logValue = ServerOptions.Value(args, "log")
             if logValue == nil {
                 return if string.IsNullOrWhiteSpace(tracePath) {
@@ -200,7 +200,7 @@ open class Program {
             return NetworkStream(socket, ownsSocket: true)
         }
 
-        private func GetPipeName(args[]string) string? {
+        private func GetPipeName(args []string) string? {
             let pipeName = ServerOptions.Value(args, "pipe")
             return if string.IsNullOrEmpty(pipeName) {
                 default(string?)

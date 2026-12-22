@@ -73,11 +73,8 @@ internal shared class SymbolDocumentationIdProvider {
             builder.Append("``").Append(function.TypeParameters.Length)
         }
         AppendParameterList(builder, function, ownerType)
-        if string.Equals(function.Name, "op_Implicit", StringComparison.Ordinal) || string.Equals(
-            function.Name,
-            "op_Explicit",
-            StringComparison.Ordinal
-        ) {
+        if string.Equals(function.Name, "op_Implicit", StringComparison.Ordinal) ||
+            string.Equals(function.Name, "op_Explicit", StringComparison.Ordinal) {
             builder.Append('~')
             AppendTypeReference(builder, function.Type, ownerType, function)
         }
@@ -434,12 +431,12 @@ internal shared class SymbolDocumentationIdProvider {
         )
         let argumentCount = type.ParameterTypes.Length +
             (
-            if returnsVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if returnsVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         if argumentCount == 0 {
             return
         }
@@ -652,11 +649,8 @@ internal shared class SymbolDocumentationIdProvider {
             return false
         }
         for parameter in GetOwnTypeParameters(type) {
-            if object.ReferenceEquals(parameter, typeParameter) || string.Equals(
-                parameter.Name,
-                typeParameter.Name,
-                StringComparison.Ordinal
-            ) {
+            if object.ReferenceEquals(parameter, typeParameter) ||
+                string.Equals(parameter.Name, typeParameter.Name, StringComparison.Ordinal) {
                 return true
             }
         }
@@ -918,19 +912,13 @@ internal shared class SymbolDocumentationIdProvider {
     }
 
     private func IsConstructor(function FunctionSymbol) bool {
-        return string.Equals(function.Name, ".ctor", StringComparison.Ordinal) || string.Equals(
-            function.Name,
-            "#ctor",
-            StringComparison.Ordinal
-        )
+        return string.Equals(function.Name, ".ctor", StringComparison.Ordinal) ||
+            string.Equals(function.Name, "#ctor", StringComparison.Ordinal)
     }
 
     private func IsStaticConstructor(function FunctionSymbol) bool {
-        return string.Equals(function.Name, ".cctor", StringComparison.Ordinal) || string.Equals(
-            function.Name,
-            "#cctor",
-            StringComparison.Ordinal
-        )
+        return string.Equals(function.Name, ".cctor", StringComparison.Ordinal) ||
+            string.Equals(function.Name, "#cctor", StringComparison.Ordinal)
     }
 
     private func EncodeName(name string) string {

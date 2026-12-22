@@ -130,12 +130,13 @@ func main() {
         }
         Assert.True(
             duplicates.Count == 0,
-            "TypeRef table contains duplicate rows: " + string.Join(
-                ", ",
-                duplicates.Select(
-                    (d(Scope int32, Namespace string, Name string)) -> "${d.Namespace}.${d.Name}@0x${d.Scope:X8}"
+            "TypeRef table contains duplicate rows: " +
+                string.Join(
+                    ", ",
+                    duplicates.Select(
+                        (d(Scope int32, Namespace string, Name string)) -> "${d.Namespace}.${d.Name}@0x${d.Scope:X8}"
+                    )
                 )
-            )
         )
     }
 }

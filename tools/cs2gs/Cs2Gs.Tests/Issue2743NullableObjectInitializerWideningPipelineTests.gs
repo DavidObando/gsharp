@@ -95,21 +95,20 @@ True
         let appResult = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         Assert.DoesNotContain("config.Value!!", emitted, StringComparison.Ordinal)
         Assert.DoesNotContain("Maybe[string]()!!", emitted, StringComparison.Ordinal)
         Assert.True(
             appResult.Succeeded,
-            "Expected nullable initializer values to compile and remain null at runtime. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected nullable initializer values to compile and remain null at runtime. Stages: " +
+                string.Join("; ", appResult.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 

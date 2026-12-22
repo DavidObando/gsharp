@@ -85,12 +85,12 @@ class GenericRemapPrecedenceTests {
                 .emitCtx
                 .Metadata
                 .AddModule(
-                0,
-                emitter.emitCtx.Metadata.GetOrAddString("test"),
-                emitter.emitCtx.Metadata.GetOrAddGuid(Guid.Empty),
-                default(GuidHandle),
-                default(GuidHandle)
-            )
+                    0,
+                    emitter.emitCtx.Metadata.GetOrAddString("test"),
+                    emitter.emitCtx.Metadata.GetOrAddGuid(Guid.Empty),
+                    default(GuidHandle),
+                    default(GuidHandle)
+                )
             var handle EntityHandle
             {
                 using let _ = emitter.remaps.PushLambdaMethodRemap(lambda)
@@ -120,9 +120,8 @@ class GenericRemapPrecedenceTests {
                 structs: ImmutableArray[StructSymbol].Empty,
                 interfaces: ImmutableArray[InterfaceSymbol].Empty
             )
-            let constructor = typeof(ReflectionMetadataEmitter).GetConstructors(
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )
+            let constructor = typeof(ReflectionMetadataEmitter)
+                .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
                 .Single()
             return cast[ReflectionMetadataEmitter](
                 constructor.Invoke(

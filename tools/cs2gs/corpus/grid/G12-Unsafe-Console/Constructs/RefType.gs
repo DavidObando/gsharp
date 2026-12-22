@@ -21,7 +21,7 @@ shared class RefTypeFixture {
         Console.WriteLine("RefType: data=${data[0]},${data[1]},${data[2]}, middle=$middle")
     }
 
-    private func Middle(values[]int32) ref int32 {
+    private func Middle(values []int32) ref int32 {
         return ref values[1]
     }
 }

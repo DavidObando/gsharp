@@ -70,9 +70,9 @@ async func pairs() IAsyncEnumerable[KeyValuePair[string, Shape]] {
         let asyncEnumerableType = typeof(System.Collections.Generic.IAsyncEnumerable[_]).MakeGenericType(elementType)
         let asyncEnumeratorType = typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(elementType)
         let programType = assembly.GetTypes().Single((type Type) -> type.Name == "<Program>")
-        let stateMachineType = assembly.GetTypes().Single(
-            (type Type) -> type.IsNested && type.Name.StartsWith("<pairs>d__", StringComparison.Ordinal)
-        )
+        let stateMachineType = assembly
+            .GetTypes()
+            .Single((type Type) -> type.IsNested && type.Name.StartsWith("<pairs>d__", StringComparison.Ordinal))
         Assert.Equal(
             asyncEnumerableType,
             programType.GetMethod(

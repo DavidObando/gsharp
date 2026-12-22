@@ -133,10 +133,8 @@ partial class SemanticModel {
                     AddMetadataMembers(arrayDef, name, result)
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(lookupReceiver, out var clrType) {
                     AddClrMembers(lookupReceiver, clrType, name, result)
-                } else if BuiltInView(lookupReceiver) is {} view && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                    view,
-                    out var viewClrType
-                ) {
+                } else if BuiltInView(lookupReceiver) is {} view &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(view, out var viewClrType) {
                     AddClrMembers(view, viewClrType, name, result)
                 }
             }
@@ -287,10 +285,8 @@ partial class SemanticModel {
             }
             case functionSymbol is FunctionSymbol when owner is (StructSymbol or InterfaceSymbol) {
                 var function = functionSymbol
-                if owner is InterfaceSymbol{Definition: {} ifaceDef} ifaceOwner && !object.ReferenceEquals(
-                    ifaceDef,
-                    ifaceOwner
-                ) &&
+                if owner is InterfaceSymbol{Definition: {} ifaceDef} ifaceOwner &&
+                    !object.ReferenceEquals(ifaceDef, ifaceOwner) &&
                     !function.IsStatic &&
                     function.ReceiverType == nil &&
                     function.Declaration != nil {
@@ -313,10 +309,9 @@ partial class SemanticModel {
                 } else {
                     default(TypeSymbol?)
                 }
-                if object.ReferenceEquals(returnType, function.Type) && !parametersChanged && object.ReferenceEquals(
-                    receiver,
-                    function.ReceiverType
-                ) &&
+                if object.ReferenceEquals(returnType, function.Type) &&
+                    !parametersChanged &&
+                    object.ReferenceEquals(receiver, function.ReceiverType) &&
                     object.ReferenceEquals(staticOwner, function.StaticOwnerType) {
                     return function
                 }
@@ -434,10 +429,8 @@ partial class SemanticModel {
                     AddMetadataMembers(clrInterface, name, candidates)
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(clrInterface, out var clrInterfaceType) {
                     AddClrMembers(clrInterface, clrInterfaceType, name, candidates)
-                } else if BuiltInView(clrInterface) is {} view && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                    view,
-                    out var viewClrType
-                ) {
+                } else if BuiltInView(clrInterface) is {} view &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(view, out var viewClrType) {
                     AddClrMembers(view, viewClrType, name, candidates)
                 }
             }
@@ -492,25 +485,22 @@ partial class SemanticModel {
         let leftMeta = MetadataMemberOf(left)
         let rightMeta = MetadataMemberOf(right)
         if leftMeta != nil || rightMeta != nil {
-            return leftMeta != nil && rightMeta != nil && object.ReferenceEquals(leftMeta, rightMeta) && object.Equals(
-                left.ContainingType,
-                right.ContainingType
-            ) &&
+            return leftMeta != nil &&
+                rightMeta != nil &&
+                object.ReferenceEquals(leftMeta, rightMeta) &&
+                object.Equals(left.ContainingType, right.ContainingType) &&
                 object.Equals(MemberTypeOf(left), MemberTypeOf(right))
         }
         let leftImported = ImportedMemberOf(left)
         let rightImported = ImportedMemberOf(right)
         if leftImported != nil || rightImported != nil {
-            return leftImported != nil && rightImported != nil && ImportedOverrides.SameDefinition(
-                leftImported,
-                rightImported
-            ) &&
+            return leftImported != nil &&
+                rightImported != nil &&
+                ImportedOverrides.SameDefinition(leftImported, rightImported) &&
                 leftImported.DeclaringType is {} leftDeclaring &&
                 rightImported.DeclaringType is {} rightDeclaring &&
-                ClrTypeInspector.IsSameAs(leftDeclaring, rightDeclaring) && object.Equals(
-                MemberTypeOf(left),
-                MemberTypeOf(right)
-            )
+                ClrTypeInspector.IsSameAs(leftDeclaring, rightDeclaring) &&
+                object.Equals(MemberTypeOf(left), MemberTypeOf(right))
         }
         let leftSyntax = DeclarationOf(left)
         let rightSyntax = DeclarationOf(right)
@@ -520,11 +510,11 @@ partial class SemanticModel {
             object.ReferenceEquals(leftSyntax, rightSyntax) {
             return true
         }
-        return left.GetType() == right.GetType() && leftSyntax != nil && object.ReferenceEquals(
-            leftSyntax,
-            rightSyntax
-        ) &&
-            object.Equals(MemberTypeOf(left), MemberTypeOf(right)) && SameParameters(left, right)
+        return left.GetType() == right.GetType() &&
+            leftSyntax != nil &&
+            object.ReferenceEquals(leftSyntax, rightSyntax) &&
+            object.Equals(MemberTypeOf(left), MemberTypeOf(right)) &&
+            SameParameters(left, right)
     }
 
     private func DeclarationOf(symbol Symbol) SyntaxNode? {
@@ -686,9 +676,8 @@ partial class SemanticModel {
             if accessor == nil {
                 return false
             }
-            return slots.Any((o MethodInfo) -> SameDefinition(o, accessor)) || unrecorded.Any(
-                (f FunctionSymbol) -> Overrides(f, accessor)
-            )
+            return slots.Any((o MethodInfo) -> SameDefinition(o, accessor)) ||
+                unrecorded.Any((f FunctionSymbol) -> Overrides(f, accessor))
         }
 
         func CoversMetadata(
@@ -699,9 +688,8 @@ partial class SemanticModel {
             if accessor == nil {
                 return false
             }
-            return slots.Any((o MethodInfo) -> SameMetadataMethod(o, accessor)) || unrecorded.Any(
-                (f FunctionSymbol) -> OverridesMetadata(f, accessor, typeArguments, importContext)
-            )
+            return slots.Any((o MethodInfo) -> SameMetadataMethod(o, accessor)) ||
+                unrecorded.Any((f FunctionSymbol) -> OverridesMetadata(f, accessor, typeArguments, importContext))
         }
 
         shared {
@@ -718,9 +706,9 @@ partial class SemanticModel {
                 try {
                     return left.MetadataToken == MetadataTokens.GetToken(right.Handle) &&
                         MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(
-                        right.Owner,
-                        left.DeclaringType
-                    )
+                            right.Owner,
+                            left.DeclaringType
+                        )
                 } catch (Exception) {
                     return false
                 }
@@ -893,7 +881,8 @@ partial class SemanticModel {
                 for member in TypeMemberModel.EnumerateMembers(declared, MemberQuery.Instance(MemberKinds.Method)) {
                     if member is FunctionSymbol method &&
                         method.Accessibility != Accessibility.Private &&
-                        InterfaceSymbol.HasDefaultBody(method) && !seen.Contains(method) &&
+                        InterfaceSymbol.HasDefaultBody(method) &&
+                        !seen.Contains(method) &&
                         MemberLookup.CollectSourceInstanceMethods(structure, method.Name).IsEmpty {
                         seen.Add(method)
                         AddSourceMember(structure, method, name, access, result)
@@ -1010,12 +999,12 @@ partial class SemanticModel {
         let declared = found
             .Source
             .Select(
-            (f FunctionSymbol) -> (
-                Function: f,
-                File: f.Declaration?.SyntaxTree.Text?.FileName ?? string.Empty,
-                Start: f.Declaration?.Span.Start ?? int32.MaxValue
+                (f FunctionSymbol) -> (
+                    Function: f,
+                    File: f.Declaration?.SyntaxTree.Text?.FileName ?? string.Empty,
+                    Start: f.Declaration?.Span.Start ?? int32.MaxValue
+                )
             )
-        )
             .OrderBy((e(Function FunctionSymbol, File string, Start int32)) -> e.File, StringComparer.Ordinal)
             .ThenBy((e(Function FunctionSymbol, File string, Start int32)) -> e.Start)
         for entry in declared {
@@ -1179,14 +1168,16 @@ partial class SemanticModel {
                 using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
                 let propType = if extProperty.Getter is {} getter {
                     MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
-                } else if extProperty.Setter is {} setter && setter.GetParameters()
-                    .Length >= (
-                    if extProperty.IsStatic {
-                        1
-                    } else {
-                        2
-                    }
-                ) {
+                } else if extProperty.Setter is {} setter &&
+                    setter
+                        .GetParameters()
+                        .Length >= (
+                        if extProperty.IsStatic {
+                            1
+                        } else {
+                            2
+                        }
+                    ) {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         normalizedReceiver,
                         setter,
@@ -1419,10 +1410,10 @@ partial class SemanticModel {
             return ImmutableArray[Symbol].Empty
         }
         let token = MemberGroupToken(node)
-        if token == nil || token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
-            token.SyntaxTree,
-            syntaxTree
-        ) {
+        if token == nil ||
+            token.Kind != SyntaxKind.IdentifierToken ||
+            token.IsMissing ||
+            !object.ReferenceEquals(token.SyntaxTree, syntaxTree) {
             return ImmutableArray[Symbol].Empty
         }
         EnsureReusedBodyIndexedForSpan(token.Span, cancellationToken)
@@ -1490,32 +1481,32 @@ partial class SemanticModel {
         let calledVariable = single is VariableSymbol variable &&
             token.Parent is CallExpressionSyntax{Callee: nil} parentCall &&
             (
-            parentCall.TypeArgumentList == nil ||
-                (
-                referenced is not BoundIndirectCallExpression &&
-                    referenced is not BoundFunctionPointerInvocationExpression &&
-                    referenced is not BoundNullConditionalAccessExpression &&
-                    GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .OverloadResolution
-                    .OverloadResolver
-                    .IsCallableValueType(variable.Type)
+                parentCall.TypeArgumentList == nil ||
+                    (
+                        referenced is not BoundIndirectCallExpression &&
+                            referenced is not BoundFunctionPointerInvocationExpression &&
+                            referenced is not BoundNullConditionalAccessExpression &&
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Binding
+                                .OverloadResolution
+                                .OverloadResolver
+                                .IsCallableValueType(variable.Type)
+                    )
             )
-        )
         if single != nil &&
             (
-            calledVariable ||
-                single is (
-                FunctionSymbol or
-                    ImportedFunctionSymbol or
-                    PropertySymbol or
-                    FieldSymbol or
-                    EventSymbol or
-                    EnumMemberSymbol
-            )
-        ) {
+                calledVariable ||
+                    single is (
+                        FunctionSymbol or
+                            ImportedFunctionSymbol or
+                            PropertySymbol or
+                            FieldSymbol or
+                            EventSymbol or
+                            EnumMemberSymbol
+                    )
+            ) {
             return ImmutableArray.Create(single)
         }
         if token.Parent is {} parent {
@@ -1581,14 +1572,12 @@ partial class SemanticModel {
             if (
                 function.ReceiverType ?? function.StaticOwnerType ?? function.ContainingType
             ) is InterfaceSymbol declaredInterface {
-                if candidateIface.Definition != nil && !object.ReferenceEquals(
-                    candidateIface.Definition,
-                    candidateIface
-                ) &&
+                if candidateIface.Definition != nil &&
+                    !object.ReferenceEquals(candidateIface.Definition, candidateIface) &&
                     object.ReferenceEquals(
-                    candidateIface.Definition ?? candidateIface,
-                    declaredInterface.Definition ?? declaredInterface
-                ) {
+                        candidateIface.Definition ?? candidateIface,
+                        declaredInterface.Definition ?? declaredInterface
+                    ) {
                     return SubstituteSourceMember(candidateIface, function)
                 }
             } else if !function.IsStatic && function.Declaration != nil {
@@ -1919,10 +1908,8 @@ partial class SemanticModel {
         func Equals(
             left(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
             right(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])
-        ) bool -> object.ReferenceEquals(left.Item1, right.Item1) && MetadataConstructedTypeComparer.Instance.Equals(
-            (left.Item2, left.Item3),
-            (right.Item2, right.Item3)
-        )
+        ) bool -> object.ReferenceEquals(left.Item1, right.Item1) &&
+            MetadataConstructedTypeComparer.Instance.Equals((left.Item2, left.Item3), (right.Item2, right.Item3))
 
         func GetHashCode(key(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) int32 {
             var hash = HashCode()
@@ -2107,12 +2094,9 @@ partial class SemanticModel {
             }
             if overridden != nil &&
                 (
-                overridden.CoversMetadata(getter, typeArguments, importContext) || overridden.CoversMetadata(
-                    setter,
-                    typeArguments,
-                    importContext
-                )
-            ) {
+                    overridden.CoversMetadata(getter, typeArguments, importContext) ||
+                        overridden.CoversMetadata(setter, typeArguments, importContext)
+                ) {
                 continue
             }
             let cachedProperty = metadataMembers.GetOrAdd(
@@ -2129,7 +2113,8 @@ partial class SemanticModel {
                         propType = byRef.PointeeType
                     }
                     let returnRefKind = GetMetadataPropertyReturnRefKind(property, getter)
-                    let isInitOnly = setter != nil && MetadataMemberLookup.HasCompleteReadableSignature(setter) &&
+                    let isInitOnly = setter != nil &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(setter) &&
                         IsMetadataInitOnlySetter(setter)
                     let getterAccessibility = if getter == nil {
                         default(Accessibility?)
@@ -2348,11 +2333,11 @@ partial class SemanticModel {
         let reader = property.Owner.Module.Reader
         if HasRequiredMetadataModifier(rawPropType, "System.Runtime.InteropServices.InAttribute") ||
             MetadataAttributes.HasAttribute(
-            reader,
-            property.Handle,
-            MetadataAttributes.CompilerServicesNamespace,
-            MetadataAttributes.IsReadOnlyName
-        ) {
+                reader,
+                property.Handle,
+                MetadataAttributes.CompilerServicesNamespace,
+                MetadataAttributes.IsReadOnlyName
+            ) {
             return RefKind.RefReadOnly
         }
         if getter != nil {
@@ -2489,10 +2474,11 @@ partial class SemanticModel {
     // CLR type, so that `[Nullable]` metadata and the receiver's type arguments apply.
     private func CreateImportedMemberSymbol(receiver TypeSymbol?, member MemberInfo) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let owner = receiver ?? ImportedTypeSymbol.GetWithoutNullability(
-            member.DeclaringType ?? typeof(object),
-            NullabilityFreeReason.TypeStructure
-        )
+        let owner = receiver ??
+            ImportedTypeSymbol.GetWithoutNullability(
+                member.DeclaringType ?? typeof(object),
+                NullabilityFreeReason.TypeStructure
+            )
         let declaringType = ImportedTypeSymbol.GetWithoutNullability(
             member.DeclaringType ?? typeof(object),
             NullabilityFreeReason.TypeStructure
@@ -2583,7 +2569,7 @@ partial class SemanticModel {
     }
 
     // The most accessible of the accessors, as C# reports a property's declared accessibility.
-    private func ClrAccessibility(accessors[]MethodInfo) Accessibility {
+    private func ClrAccessibility(accessors []MethodInfo) Accessibility {
         if accessors.Any((a MethodInfo) -> a.IsPublic) {
             return Accessibility.Public
         }
@@ -2703,21 +2689,19 @@ partial class SemanticModel {
                 enclosingFunction != nil &&
                 !IsStaticMember(member) &&
                 AccessibilityChecker.ViolatesProtectedReceiverRule(
-                accessibility,
-                declaring,
-                receiver,
-                enclosingFunction
-            ) {
+                    accessibility,
+                    declaring,
+                    receiver,
+                    enclosingFunction
+                ) {
                 return false
             }
             if declaring is InterfaceSymbol declaringInterface {
                 if enclosingFunction != nil {
                     return AccessibilityChecker.IsAccessible(accessibility, declaring, enclosingFunction)
                 }
-                return enclosingInterface != nil && AccessibilityChecker.SameDeclaringInterface(
-                    enclosingInterface,
-                    declaringInterface
-                )
+                return enclosingInterface != nil &&
+                    AccessibilityChecker.SameDeclaringInterface(enclosingInterface, declaringInterface)
             }
             // The function knows its lexical enclosing types, a nested interface's among them.
             if enclosingFunction != nil {

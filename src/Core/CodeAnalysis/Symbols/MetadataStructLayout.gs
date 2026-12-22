@@ -892,7 +892,7 @@ internal shared class MetadataStructLayout {
         return false
     }
 
-    private let BuiltInSpecialTypes[]SpecialType = []SpecialType{
+    private let BuiltInSpecialTypes []SpecialType = []SpecialType{
         SpecialType.Boolean,
         SpecialType.Char,
         SpecialType.SByte,
@@ -986,8 +986,11 @@ internal shared class MetadataStructLayout {
         out layout MetadataComputedLayout?
     ) bool {
         layout = nil
-        if type is MissingTypeSymbol || type is TypeParameterSymbol || object.ReferenceEquals(type, TypeSymbol.Error) ||
-            object.ReferenceEquals(type, TypeSymbol.Void) || object.ReferenceEquals(type, TypeSymbol.Null) ||
+        if type is MissingTypeSymbol ||
+            type is TypeParameterSymbol ||
+            object.ReferenceEquals(type, TypeSymbol.Error) ||
+            object.ReferenceEquals(type, TypeSymbol.Void) ||
+            object.ReferenceEquals(type, TypeSymbol.Null) ||
             object.ReferenceEquals(type, TypeSymbol.Never) {
             return false
         }
@@ -1332,7 +1335,8 @@ internal shared class MetadataStructLayout {
                     if !prop_.IsStatic &&
                         !prop_.IsIndexer &&
                         prop_.BackingField is {} backing &&
-                        prop_.OwnsBackingField(structSym) && seenFieldNames.Add(backing.Name) {
+                        prop_.OwnsBackingField(structSym) &&
+                        seenFieldNames.Add(backing.Name) {
                         fields.Add((backing.Name, backing.Type, backing.ExplicitOffset ?? -1))
                     }
                 }
@@ -1391,16 +1395,16 @@ internal shared class MetadataStructLayout {
         for attr in structSym.Attributes {
             let attrType = attr.AttributeType
             let isInlineArray = (
-                attrType is MetadataTypeSymbol metaAttr && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    metaAttr,
-                    "System.Runtime.CompilerServices.InlineArrayAttribute"
-                )
+                attrType is MetadataTypeSymbol metaAttr &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        metaAttr,
+                        "System.Runtime.CompilerServices.InlineArrayAttribute"
+                    )
             ) ||
                 (
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var attrClr) && attrClr.IsSameAs(
-                    typeof(InlineArrayAttribute)
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var attrClr) &&
+                        attrClr.IsSameAs(typeof(InlineArrayAttribute))
                 )
-            )
             if !isInlineArray {
                 continue
             }
@@ -1883,10 +1887,9 @@ internal shared class MetadataStructLayout {
             }
             return false
         }
-        if type is MissingTypeSymbol || object.ReferenceEquals(type, TypeSymbol.Null) || object.ReferenceEquals(
-            type,
-            TypeSymbol.Never
-        ) {
+        if type is MissingTypeSymbol ||
+            object.ReferenceEquals(type, TypeSymbol.Null) ||
+            object.ReferenceEquals(type, TypeSymbol.Never) {
             return false
         }
         if type is ByRefTypeSymbol {
@@ -2005,26 +2008,24 @@ internal shared class MetadataStructLayout {
             if structSym.BaseClass is {} baseClass && !BlittableDetector().IsBlittableBaseLayout(baseClass, visiting) {
                 return false
             }
-            if structSym.ImportedBaseType is {} importedBase && !BlittableDetector().IsBlittableBaseLayout(
-                importedBase,
-                visiting
-            ) {
+            if structSym.ImportedBaseType is {} importedBase &&
+                !BlittableDetector().IsBlittableBaseLayout(importedBase, visiting) {
                 return false
             }
             for field in structSym.Fields {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
-                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(
-                    KnownAttributes.GetFieldMarshallingAttributes(field)
-                ) != nil {
+                if !unmanaged &&
+                    !callback &&
+                    KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field)) != nil {
                     return false
                 }
                 if callback &&
                     ClassifyUnmanagedCallbackSourceField(
-                    field,
-                    KnownAttributes.GetSourceStructCharSet(structSym)
-                ) is {} fieldResult {
+                        field,
+                        KnownAttributes.GetSourceStructCharSet(structSym)
+                    ) is {} fieldResult {
                     if !fieldResult {
                         return false
                     }
@@ -2032,15 +2033,15 @@ internal shared class MetadataStructLayout {
                 }
                 if field.Type is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
-                    field.Type,
-                    visiting,
-                    memo,
-                    unmanaged,
-                    callback,
-                    context,
-                    depth + 1,
-                    &hitDepthLimit
-                ) {
+                        field.Type,
+                        visiting,
+                        memo,
+                        unmanaged,
+                        callback,
+                        context,
+                        depth + 1,
+                        &hitDepthLimit
+                    ) {
                     return false
                 }
             }
@@ -2050,9 +2051,12 @@ internal shared class MetadataStructLayout {
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
                         let backingField = property.BackingField
-                        if !unmanaged && !callback && backingField != nil && KnownAttributes.FindMarshalAs(
-                            KnownAttributes.GetFieldMarshallingAttributes(backingField)
-                        ) != nil {
+                        if !unmanaged &&
+                            !callback &&
+                            backingField != nil &&
+                            KnownAttributes.FindMarshalAs(
+                                KnownAttributes.GetFieldMarshallingAttributes(backingField)
+                            ) != nil {
                             return false
                         }
                         let classification = if backingField != nil {
@@ -2076,15 +2080,15 @@ internal shared class MetadataStructLayout {
                         }
                         if property.Type is StructSymbol{IsClass: true} ||
                             !ClassifyBlittableCore(
-                            property.Type,
-                            visiting,
-                            memo,
-                            unmanaged,
-                            callback,
-                            context,
-                            depth + 1,
-                            &hitDepthLimit
-                        ) {
+                                property.Type,
+                                visiting,
+                                memo,
+                                unmanaged,
+                                callback,
+                                context,
+                                depth + 1,
+                                &hitDepthLimit
+                            ) {
                             return false
                         }
                     }
@@ -2239,15 +2243,15 @@ internal shared class MetadataStructLayout {
                 }
                 if fieldType is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
-                    fieldType,
-                    visiting,
-                    memo,
-                    unmanaged,
-                    callback,
-                    effectiveContext,
-                    depth + 1,
-                    &hitDepthLimit
-                ) {
+                        fieldType,
+                        visiting,
+                        memo,
+                        unmanaged,
+                        callback,
+                        effectiveContext,
+                        depth + 1,
+                        &hitDepthLimit
+                    ) {
                     return false
                 }
             }
@@ -2346,11 +2350,12 @@ internal shared class MetadataStructLayout {
     // and 128-bit numeric intrinsics (`Int128`, `UInt128`, `Decimal128`, which use 16-byte alignment on 64-bit Unix
     // vs 8-byte alignment on Windows/32-bit, so pointerSize alone cannot determine their alignment).
     private func IsUnsupportedIntrinsicLayoutStruct(definition MetadataTypeSymbol) bool {
-        let isCoreOrVectors = definition.Module.IsCoreLibrary || string.Equals(
-            definition.Module.Identity.Name,
-            "System.Numerics.Vectors",
-            StringComparison.OrdinalIgnoreCase
-        )
+        let isCoreOrVectors = definition.Module.IsCoreLibrary ||
+            string.Equals(
+                definition.Module.Identity.Name,
+                "System.Numerics.Vectors",
+                StringComparison.OrdinalIgnoreCase
+            )
         if !isCoreOrVectors {
             return false
         }

@@ -206,7 +206,7 @@ async func MeasureChanAsync(capacity int32, count int32)(TimeSpan, int64, int64)
     let allocBefore = GC.GetTotalAllocatedBytes(precise: true)
     let sw = Stopwatch.StartNew()
     let producer = Task.Run(
-        async func () {
+        async func() {
             await ProduceAsync(ch, count)
         }
     )
@@ -256,7 +256,7 @@ async func MeasureChanCallAsync(count int32)(TimeSpan, int64, int64) {
     let allocBefore = GC.GetTotalAllocatedBytes(precise: true)
     let sw = Stopwatch.StartNew()
     let producer = Task.Run(
-        async func () {
+        async func() {
             for var i = 0; i < count; i++ {
                 await SendOneAsync(ch, i)
             }
@@ -307,7 +307,7 @@ func MeasureChanCallSuspend(count int32)(TimeSpan, int64, int64) {
 
 // --- 200k parked receivers: depth 1 and depth 4, async ValueTask vs ADR-0174 suspend func ---
 
-func InitializeParkedSink(count int32)[]int64 {
+func InitializeParkedSink(count int32) []int64 {
     let sink = [count]int64
     for var i = 0; i < count; i++ {
         sink[i] = BenchConfig.ParkedSinkSentinel
@@ -315,18 +315,19 @@ func InitializeParkedSink(count int32)[]int64 {
     return sink
 }
 
-func ValidateAndChecksumParkedSink(sink[]int64) int64 {
+func ValidateAndChecksumParkedSink(sink []int64) int64 {
     var checksum int64 = 0
     for var i = 0; i < sink.Length; i++ {
         let expected = int64(i) + 1
         let actual = sink[i]
         if actual != expected {
             throw InvalidOperationException(
-                "Parked receiver sink mismatch at index " + i.ToString(CultureInfo.InvariantCulture) +
+                "Parked receiver sink mismatch at index " +
+                    i.ToString(CultureInfo.InvariantCulture) +
                     ": expected " +
-                    expected.ToString(CultureInfo.InvariantCulture) + ", got " + actual.ToString(
-                    CultureInfo.InvariantCulture
-                )
+                    expected.ToString(CultureInfo.InvariantCulture) +
+                    ", got " +
+                    actual.ToString(CultureInfo.InvariantCulture)
             )
         }
         checksum = checksum + actual
@@ -335,7 +336,7 @@ func ValidateAndChecksumParkedSink(sink[]int64) int64 {
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-async func ParkAsyncD1(ch in chan[int32], sink[]int64, idx int32) ValueTask {
+async func ParkAsyncD1(ch in chan[int32], sink []int64, idx int32) ValueTask {
     let (v, ok) = <-ch
     sink[idx] = if ok {
         int64(v)
@@ -345,17 +346,17 @@ async func ParkAsyncD1(ch in chan[int32], sink[]int64, idx int32) ValueTask {
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-async func ParkAsyncD4L3(ch in chan[int32], sink[]int64, idx int32) ValueTask {
+async func ParkAsyncD4L3(ch in chan[int32], sink []int64, idx int32) ValueTask {
     await ParkAsyncD1(ch, sink, idx)
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-async func ParkAsyncD4L2(ch in chan[int32], sink[]int64, idx int32) ValueTask {
+async func ParkAsyncD4L2(ch in chan[int32], sink []int64, idx int32) ValueTask {
     await ParkAsyncD4L3(ch, sink, idx)
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-async func ParkAsyncD4(ch in chan[int32], sink[]int64, idx int32) ValueTask {
+async func ParkAsyncD4(ch in chan[int32], sink []int64, idx int32) ValueTask {
     await ParkAsyncD4L2(ch, sink, idx)
 }
 
@@ -403,7 +404,7 @@ class ParkCounter {
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-suspend func ParkSuspendD1(ch in chan[int32], sink[]int64, idx int32, counter ParkCounter) {
+suspend func ParkSuspendD1(ch in chan[int32], sink []int64, idx int32, counter ParkCounter) {
     Interlocked.Increment(&counter.Entered)
     let (v, ok) = <-ch
     sink[idx] = if ok {
@@ -414,17 +415,17 @@ suspend func ParkSuspendD1(ch in chan[int32], sink[]int64, idx int32, counter Pa
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-suspend func ParkSuspendD4L3(ch in chan[int32], sink[]int64, idx int32, counter ParkCounter) {
+suspend func ParkSuspendD4L3(ch in chan[int32], sink []int64, idx int32, counter ParkCounter) {
     ParkSuspendD1(ch, sink, idx, counter)
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-suspend func ParkSuspendD4L2(ch in chan[int32], sink[]int64, idx int32, counter ParkCounter) {
+suspend func ParkSuspendD4L2(ch in chan[int32], sink []int64, idx int32, counter ParkCounter) {
     ParkSuspendD4L3(ch, sink, idx, counter)
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
-suspend func ParkSuspendD4(ch in chan[int32], sink[]int64, idx int32, counter ParkCounter) {
+suspend func ParkSuspendD4(ch in chan[int32], sink []int64, idx int32, counter ParkCounter) {
     ParkSuspendD4L2(ch, sink, idx, counter)
 }
 
@@ -496,9 +497,10 @@ func InspectSelfMetadata(dllPath string) {
         }
     }
     Console.WriteLine(
-        "metadata types " + totalTypes.ToString(CultureInfo.InvariantCulture) + " methods " + totalMethods.ToString(
-            CultureInfo.InvariantCulture
-        ) +
+        "metadata types " +
+            totalTypes.ToString(CultureInfo.InvariantCulture) +
+            " methods " +
+            totalMethods.ToString(CultureInfo.InvariantCulture) +
             " state_machines " +
             stateMachines.ToString(CultureInfo.InvariantCulture) +
             " runtime_async_methods " +
@@ -510,12 +512,13 @@ func Report(name string, elapsed TimeSpan, bytes int64, count int32, checksum in
     let nsPerOp = elapsed.TotalNanoseconds / float64(count)
     let bytesPerOp = float64(bytes) / float64(count)
     Console.WriteLine(
-        name + " ns_per_op " + nsPerOp.ToString("F2", CultureInfo.InvariantCulture) +
+        name +
+            " ns_per_op " +
+            nsPerOp.ToString("F2", CultureInfo.InvariantCulture) +
             " bytes_per_op " +
-            bytesPerOp.ToString("F1", CultureInfo.InvariantCulture) + " ms " + elapsed.TotalMilliseconds.ToString(
-            "F1",
-            CultureInfo.InvariantCulture
-        ) +
+            bytesPerOp.ToString("F1", CultureInfo.InvariantCulture) +
+            " ms " +
+            elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture) +
             " checksum " +
             checksum.ToString(CultureInfo.InvariantCulture)
     )
@@ -643,15 +646,16 @@ async func RunOne(scenario string) {
     }
 }
 
-public async func Main(args[]string) int32 {
+public async func Main(args []string) int32 {
     if args.Length == 2 && args[0] == "--inspect" {
         InspectSelfMetadata(args[1])
         return 0
     }
     Console.WriteLine(
-        "runtime " + Environment.Version.ToString() + " cores " + Environment.ProcessorCount.ToString(
-            CultureInfo.InvariantCulture
-        )
+        "runtime " +
+            Environment.Version.ToString() +
+            " cores " +
+            Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture)
     )
     let selected = if args.Length > 0 {
         args

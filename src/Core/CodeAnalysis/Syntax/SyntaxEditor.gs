@@ -158,12 +158,12 @@ class SyntaxEditor {
     private func Ordered() sequence[RecordedEdit] -> edits
         .OrderBy((e RecordedEdit) -> e.Change.Span.Start)
         .ThenBy(
-        (e RecordedEdit) -> if e.Change.Span.Length == 0 {
-            0
-        } else {
-            1
-        }
-    )
+            (e RecordedEdit) -> if e.Change.Span.Length == 0 {
+                0
+            } else {
+                1
+            }
+        )
         .ThenBy((e RecordedEdit) -> e.Order)
 
     private func Add(span TextSpan, newText string) {

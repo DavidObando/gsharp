@@ -26,7 +26,7 @@ var x = 1
         using let cts = CancellationTokenSource()
         cts.Cancel()
         Assert.Throws[OperationCanceledException](
-            func () object? {
+            func() object? {
                 return CompletionComputer.ComputeCompletions(content, Position(2, 0), cts.Token)
             }
         )

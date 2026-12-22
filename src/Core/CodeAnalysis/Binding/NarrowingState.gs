@@ -108,10 +108,9 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
     func WithExternalCallables(variables IReadOnlyCollection[VariableSymbol]) NarrowingState {
         if unreachable ||
             (
-            callables.Length == variables.Count && callables.All(
-                (variable VariableSymbol) -> variables.Contains(variable)
-            )
-        ) {
+                callables.Length == variables.Count &&
+                    callables.All((variable VariableSymbol) -> variables.Contains(variable))
+            ) {
             return this
         }
         let next = variables.ToImmutableArray()
@@ -159,20 +158,20 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
                 (path.HasMembers && effects.MayMutateMemberPaths) ||
                 (effects.MayMutateGlobalRoots && path.Root is GlobalVariableSymbol) ||
                 (
-                effects.MayRunEscapedClosure &&
-                    mayBeWrittenByEscapedClosure != nil &&
-                    mayBeWrittenByEscapedClosure(path.Root)
-            ) ||
+                    effects.MayRunEscapedClosure &&
+                        mayBeWrittenByEscapedClosure != nil &&
+                        mayBeWrittenByEscapedClosure(path.Root)
+                ) ||
                 (effects.MayMutateWritableReferenceRoots && IsByReferenceParameter(path.Root)) ||
                 (effects.MayMutateAnyRootViaPointer && (path.HasMembers || !path.Root.IsReadOnly)) ||
                 (effects.MayMutateAnyRoot && mayBeIndirectlyWritten != nil && mayBeIndirectlyWritten(path.Root)),
             (variable VariableSymbol) -> effects.AssignsRoot(variable) ||
                 (effects.MayMutateGlobalRoots && variable is GlobalVariableSymbol) ||
                 (
-                effects.MayRunEscapedClosure &&
-                    mayBeWrittenByEscapedClosure != nil &&
-                    mayBeWrittenByEscapedClosure(variable)
-            ) ||
+                    effects.MayRunEscapedClosure &&
+                        mayBeWrittenByEscapedClosure != nil &&
+                        mayBeWrittenByEscapedClosure(variable)
+                ) ||
                 (effects.MayMutateWritableReferenceRoots && IsByReferenceParameter(variable)) ||
                 effects.MayMutateAnyRootViaPointer ||
                 (effects.MayMutateAnyRoot && mayBeIndirectlyWritten != nil && mayBeIndirectlyWritten(variable))
@@ -339,13 +338,13 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
         /// root class of row R15 (#5237).
         func OwnsClosureWritableStorage(root VariableSymbol) bool -> !root.IsReadOnly &&
             (
-            (root is ParameterSymbol && root.RefKind is not(RefKind.Ref or RefKind.Out)) ||
-                (
-                root is LocalVariableSymbol local &&
-                    local.RefKind == RefKind.None &&
-                    local.ManagedReferenceOrigin == nil
+                (root is ParameterSymbol && root.RefKind is not(RefKind.Ref or RefKind.Out)) ||
+                    (
+                        root is LocalVariableSymbol local &&
+                            local.RefKind == RefKind.None &&
+                            local.ManagedReferenceOrigin == nil
+                    )
             )
-        )
 
         /// Whether the fact [`joined`](paramref) adds nothing to the fact [`held`](paramref): the held
         /// type is the joined type, or converts to it without changing what the value is. The one
@@ -370,10 +369,8 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             if object.Equals(held, joined) || Conversion.IsRepresentationPreservingImplicit(held, joined) {
                 return true
             }
-            if joined.TryGetStatedNullableUnderlying(out var joinedUnderlying) && object.Equals(
-                held,
-                joinedUnderlying
-            ) {
+            if joined.TryGetStatedNullableUnderlying(out var joinedUnderlying) &&
+                object.Equals(held, joinedUnderlying) {
                 return true
             }
             return IsBoxedSupertype(held, joined)

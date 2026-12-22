@@ -267,7 +267,8 @@ namespace Demo.Other
             let roundTrip RoundTripResult? = TranslationTestValidation.AssertBinds(printedList.ToArray())
             Assert.True(
                 roundTrip!!.Success,
-                "Translated G# must bind cleanly. Errors:\n" + string.Join("\n", roundTrip!!.Errors) +
+                "Translated G# must bind cleanly. Errors:\n" +
+                    string.Join("\n", roundTrip!!.Errors) +
                     "\n\nPrinted:\n" +
                     string.Join("\n---\n", printedList)
             )
@@ -331,15 +332,15 @@ namespace Demo.Other
                         let unexpected = verify
                             .Errors
                             .Where(
-                            (e IlVerifyError) -> !(e.Code is "UnmanagedPointer" or "StackUnexpected" or "StackByRef")
-                        )
+                                (e IlVerifyError) -> !(
+                                    e.Code is "UnmanagedPointer" or "StackUnexpected" or "StackByRef"
+                                )
+                            )
                             .ToList()
                         Assert.True(
                             unexpected.Count == 0,
-                            "Unexpected ILVerify errors beyond known unsafe-pointer codes:\n" + string.Join(
-                                "\n",
-                                unexpected.Select((e IlVerifyError) -> e.RawLine)
-                            )
+                            "Unexpected ILVerify errors beyond known unsafe-pointer codes:\n" +
+                                string.Join("\n", unexpected.Select((e IlVerifyError) -> e.RawLine))
                         )
                     }
                 }

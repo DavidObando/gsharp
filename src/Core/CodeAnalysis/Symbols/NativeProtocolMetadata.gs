@@ -41,10 +41,10 @@ internal shared class NativeProtocolMetadata {
     private let compilerFeatureRequiredOwner AssemblyIdentity = IdentityOf(
         typeof(CompilerFeatureRequiredAttribute).Assembly
     )
-    private let coreLibToken[]uint8 = []uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}
-    private let systemRuntimeToken[]uint8 = []uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}
-    private let mscorlibToken[]uint8 = []uint8{0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89}
-    private let netstandardToken[]uint8 = []uint8{0xCC, 0x7B, 0x13, 0xFF, 0xCD, 0x2D, 0xDD, 0x51}
+    private let coreLibToken []uint8 = []uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}
+    private let systemRuntimeToken []uint8 = []uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}
+    private let mscorlibToken []uint8 = []uint8{0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89}
+    private let netstandardToken []uint8 = []uint8{0xCC, 0x7B, 0x13, 0xFF, 0xCD, 0x2D, 0xDD, 0x51}
 
     private func IdentityOf(assembly Assembly) AssemblyIdentity {
         let name = assembly.GetName()
@@ -117,24 +117,27 @@ internal shared class NativeProtocolMetadata {
     }
 
     internal func Signature(method FunctionSymbol, localAssembly string) string ->
-    method.Name + "(" + string.Join(
-        ",",
-        method.Parameters.Select(
-            (parameter ParameterSymbol) -> parameter.RefKind.ToString() +
-                ":" +
-                TypeSignature(parameter.Type, localAssembly)
-        )
-    ) +
+    method.Name +
+        "(" +
+        string.Join(
+            ",",
+            method.Parameters.Select(
+                (parameter ParameterSymbol) -> parameter.RefKind.ToString() +
+                    ":" +
+                    TypeSignature(parameter.Type, localAssembly)
+            )
+        ) +
         ")->" +
-        method.ReturnRefKind.ToString() + ":" + TypeSignature(method.Type, localAssembly)
+        method.ReturnRefKind.ToString() +
+        ":" +
+        TypeSignature(method.Type, localAssembly)
 
     private func TypeSignature(type TypeSymbol, localAssembly string) string ->
     TypeShape(type, localAssembly) + "[" + string.Join(",", NullableFlagsBuilder.Build(type)) + "]"
 
     internal func TypesMatch(left TypeSymbol, right TypeSymbol) bool -> left == right ||
-        MetadataTypeSymbolQueries.IsImportedOrBuiltInType(left) && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
-        right
-    ) &&
+        MetadataTypeSymbolQueries.IsImportedOrBuiltInType(left) &&
+        MetadataTypeSymbolQueries.IsImportedOrBuiltInType(right) &&
         TypeSignature(left, string.Empty) == TypeSignature(right, string.Empty)
 
     private func TypeShape(type TypeSymbol, localAssembly string) string {
@@ -162,7 +165,8 @@ internal shared class NativeProtocolMetadata {
             return "array[0](" + TypeShape(slice.ElementType, localAssembly) + ")"
         }
         if type is RectangularArrayTypeSymbol rectangular {
-            return "rectangular[" + rectangular.Rank.ToString() +
+            return "rectangular[" +
+                rectangular.Rank.ToString() +
                 "](" +
                 TypeShape(rectangular.ElementType, localAssembly) +
                 ")"
@@ -189,26 +193,28 @@ internal shared class NativeProtocolMetadata {
                 } else {
                     conMeta.TypeArguments
                 }
-                return "tuple(" + string.Join(
-                    ",",
-                    tuplePositions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
-                ) +
+                return "tuple(" +
+                    string.Join(
+                        ",",
+                        tuplePositions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
+                    ) +
                     ")"
             }
             let positions = conMeta.TypeArguments
             let metaIdentity = conMeta.Definition.Module.Identity.ToString() + "|" + conMeta.Definition.FullName
             return metaIdentity +
                 (
-                if positions.IsDefaultOrEmpty {
-                    string.Empty
-                } else {
-                    "<" + string.Join(
-                        ",",
-                        positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
-                    ) +
-                        ">"
-                }
-            )
+                    if positions.IsDefaultOrEmpty {
+                        string.Empty
+                    } else {
+                        "<" +
+                            string.Join(
+                                ",",
+                                positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
+                            ) +
+                            ">"
+                    }
+                )
         }
         let clr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
         let definition = if clr is {IsGenericType: true} generic {
@@ -229,14 +235,11 @@ internal shared class NativeProtocolMetadata {
                 TypeShape(positions.Single(), localAssembly) +
                 ")"
         }
-        if type is TupleTypeSymbol || definition?.FullName is {} definitionName && definitionName.StartsWith(
-            "System.ValueTuple`",
-            StringComparison.Ordinal
-        ) {
-            return "tuple(" + string.Join(
-                ",",
-                positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
-            ) +
+        if type is TupleTypeSymbol ||
+            definition?.FullName is {} definitionName &&
+            definitionName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
+            return "tuple(" +
+                string.Join(",", positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))) +
                 ")"
         }
         let identity = if definition != nil {
@@ -246,17 +249,22 @@ internal shared class NativeProtocolMetadata {
         }
         return identity +
             (
-            if positions.IsDefaultOrEmpty {
-                string.Empty
-            } else {
-                "<" + string.Join(",", positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))) +
-                    ">"
-            }
-        )
+                if positions.IsDefaultOrEmpty {
+                    string.Empty
+                } else {
+                    "<" +
+                        string.Join(
+                            ",",
+                            positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
+                        ) +
+                        ">"
+                }
+            )
     }
 
     internal func Require(element JsonElement, name string, kind JsonValueKind) JsonElement {
-        if element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value) ||
+        if element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(name, out var value) ||
             value.ValueKind != kind {
             throw InvalidDataException("missing or malformed native protocol field '" + name + "'")
         }
@@ -355,12 +363,12 @@ internal shared class NativeProtocolMetadata {
                 ) &&
                     HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
                     IsCanonicalMetadataAttributeType(
-                    module,
-                    typeHandle,
-                    "System.Reflection",
-                    "AssemblyMetadataAttribute",
-                    assemblyMetadataOwner
-                )
+                        module,
+                        typeHandle,
+                        "System.Reflection",
+                        "AssemblyMetadataAttribute",
+                        assemblyMetadataOwner
+                    )
                 if isCanonical && canonicalCtor.IsNil {
                     canonicalCtor = ctor
                 } else if !isCanonical && nonCanonicalCtor.IsNil {
@@ -475,12 +483,12 @@ internal shared class NativeProtocolMetadata {
             ) ||
                 !HasStringFirstParam(reader, sigHandle) ||
                 !IsCanonicalMetadataAttributeType(
-                type.Module,
-                typeHandle,
-                "System.Runtime.CompilerServices",
-                "CompilerFeatureRequiredAttribute",
-                compilerFeatureRequiredOwner
-            ) {
+                    type.Module,
+                    typeHandle,
+                    "System.Runtime.CompilerServices",
+                    "CompilerFeatureRequiredAttribute",
+                    compilerFeatureRequiredOwner
+                ) {
                 continue
             }
             try {
@@ -541,7 +549,8 @@ internal shared class NativeProtocolMetadata {
             return false
         }
         let targetDef = targetModule.Reader.GetTypeDefinition(resolved.Handle)
-        if !targetDef.GetDeclaringType().IsNil || targetModule.Reader.GetString(targetDef.Namespace) != expectedNs ||
+        if !targetDef.GetDeclaringType().IsNil ||
+            targetModule.Reader.GetString(targetDef.Namespace) != expectedNs ||
             targetModule.Reader.GetString(targetDef.Name) != expectedName {
             return false
         }
@@ -549,22 +558,26 @@ internal shared class NativeProtocolMetadata {
             (IsCanonicalCoreFrameworkIdentity(targetModule.Identity) && targetModule.IsCoreLibrary)
     }
 
-    private func HasStorageMarker(member MemberInfo) bool -> member.GetCustomAttributesData().Any(
-        (attribute CustomAttributeData) ->
-        IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
-            attribute.ConstructorArguments.Count == 1 &&
-            attribute.ConstructorArguments[0].Value is string feature &&
-            feature == StorageFeatureName
-    )
+    private func HasStorageMarker(member MemberInfo) bool -> member
+        .GetCustomAttributesData()
+        .Any(
+            (attribute CustomAttributeData) ->
+            IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
+                attribute.ConstructorArguments.Count == 1 &&
+                attribute.ConstructorArguments[0].Value is string feature &&
+                feature == StorageFeatureName
+        )
 
     internal func HasFeatureMarker(member MemberInfo) bool -> HasNativeImage(member.Module.Assembly) &&
-        member.GetCustomAttributesData().Any(
-        (attribute CustomAttributeData) ->
-        IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
-            attribute.ConstructorArguments.Count == 1 &&
-            attribute.ConstructorArguments[0].Value is string feature &&
-            feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal)
-    )
+        member
+            .GetCustomAttributesData()
+            .Any(
+                (attribute CustomAttributeData) ->
+                IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
+                    attribute.ConstructorArguments.Count == 1 &&
+                    attribute.ConstructorArguments[0].Value is string feature &&
+                    feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal)
+            )
 
     /// Handle-backed check for `[CompilerFeatureRequired("GSharp.NativeProtocols.*")]` on a
     /// (cref:MetadataTypeSymbol) (ADR-0209 PR 6b).
@@ -585,12 +598,12 @@ internal shared class NativeProtocolMetadata {
             ) ||
                 !HasStringFirstParam(reader, sigHandle) ||
                 !IsCanonicalMetadataAttributeType(
-                type.Module,
-                typeHandle,
-                "System.Runtime.CompilerServices",
-                "CompilerFeatureRequiredAttribute",
-                compilerFeatureRequiredOwner
-            ) {
+                    type.Module,
+                    typeHandle,
+                    "System.Runtime.CompilerServices",
+                    "CompilerFeatureRequiredAttribute",
+                    compilerFeatureRequiredOwner
+                ) {
                 continue
             }
             try {
@@ -616,12 +629,12 @@ internal shared class NativeProtocolMetadata {
         let markers = member
             .GetCustomAttributesData()
             .Where(
-            (attribute CustomAttributeData) ->
-            IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
-                attribute.ConstructorArguments.Count == 1 &&
-                attribute.ConstructorArguments[0].Value is string feature &&
-                feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal)
-        )
+                (attribute CustomAttributeData) ->
+                IsAttributeType(attribute, typeof(CompilerFeatureRequiredAttribute)) &&
+                    attribute.ConstructorArguments.Count == 1 &&
+                    attribute.ConstructorArguments[0].Value is string feature &&
+                    feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal)
+            )
             .ToArray()
         return markers.Length == 1 &&
             markers[0].ConstructorArguments[0].Value is string feature &&
@@ -785,13 +798,13 @@ internal shared class NativeProtocolMetadata {
                 ) &&
                     HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
                     IsCanonicalAttributeType(
-                    origin,
-                    reader,
-                    typeHandle,
-                    "System.Reflection",
-                    "AssemblyMetadataAttribute",
-                    assemblyMetadataOwner
-                )
+                        origin,
+                        reader,
+                        typeHandle,
+                        "System.Reflection",
+                        "AssemblyMetadataAttribute",
+                        assemblyMetadataOwner
+                    )
                 if isCanonical && canonicalCtor.IsNil {
                     canonicalCtor = ctor
                 } else if !isCanonical && nonCanonicalCtor.IsNil {
@@ -900,13 +913,13 @@ internal shared class NativeProtocolMetadata {
                 ) &&
                     HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
                     IsCanonicalAttributeType(
-                    origin,
-                    reader,
-                    typeHandle,
-                    "System.Reflection",
-                    "AssemblyMetadataAttribute",
-                    assemblyMetadataOwner
-                )
+                        origin,
+                        reader,
+                        typeHandle,
+                        "System.Reflection",
+                        "AssemblyMetadataAttribute",
+                        assemblyMetadataOwner
+                    )
                 if isCanonical && canonicalAsmCtor.IsNil {
                     canonicalAsmCtor = ctor
                 } else if !isCanonical && nonCanonicalAsmCtor.IsNil {
@@ -950,7 +963,7 @@ internal shared class NativeProtocolMetadata {
         // Resolve canonical CompilerFeatureRequiredAttribute constructors once instead of per CustomAttribute row.
         var singleCtor = default(EntityHandle)
         var extraCtors HashSet[EntityHandle]? = nil
-        let RecordCtor = func (ctorHandle EntityHandle) {
+        let RecordCtor = func(ctorHandle EntityHandle) {
             if singleCtor.IsNil {
                 singleCtor = ctorHandle
             } else if ctorHandle != singleCtor {
@@ -984,13 +997,13 @@ internal shared class NativeProtocolMetadata {
             }
             if HasStringFirstParam(reader, mr.Signature) &&
                 IsCanonicalAttributeType(
-                origin,
-                reader,
-                resolvedType,
-                "System.Runtime.CompilerServices",
-                "CompilerFeatureRequiredAttribute",
-                compilerFeatureRequiredOwner
-            ) {
+                    origin,
+                    reader,
+                    resolvedType,
+                    "System.Runtime.CompilerServices",
+                    "CompilerFeatureRequiredAttribute",
+                    compilerFeatureRequiredOwner
+                ) {
                 RecordCtor(mrHandle)
             }
         }
@@ -1037,10 +1050,9 @@ internal shared class NativeProtocolMetadata {
         }
         try {
             let value = blob.ReadSerializedString()
-            return value == Key || value == FeatureKey || value?.StartsWith(
-                "GSharp.NativeProtocols.",
-                StringComparison.Ordinal
-            ) == true
+            return value == Key ||
+                value == FeatureKey ||
+                value?.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal) == true
         } catch (BadImageFormatException) {
             return false
         }
@@ -1051,8 +1063,13 @@ internal shared class NativeProtocolMetadata {
             return false
         }
         var sig = reader.GetBlobReader(sigHandle)
-        return sig.RemainingBytes == 5 && sig.ReadByte() == 0x20 && sig.ReadCompressedInteger() == 2 &&
-            sig.ReadByte() == 0x01 && sig.ReadByte() == 0x0E && sig.ReadByte() == 0x0E && sig.RemainingBytes == 0
+        return sig.RemainingBytes == 5 &&
+            sig.ReadByte() == 0x20 &&
+            sig.ReadCompressedInteger() == 2 &&
+            sig.ReadByte() == 0x01 &&
+            sig.ReadByte() == 0x0E &&
+            sig.ReadByte() == 0x0E &&
+            sig.RemainingBytes == 0
     }
 
     private func IsCanonicalAttributeType(
@@ -1111,9 +1128,9 @@ internal shared class NativeProtocolMetadata {
                     if DefinesTopLevelType(targetReader, expectedNs, expectedName) {
                         let isCanonical = MatchesFrameworkOwner(actualIdentity, expectedOwner) ||
                             (
-                            IsCanonicalCoreFrameworkIdentity(actualIdentity) &&
-                                DefinesTopLevelType(targetReader, "System", "Object")
-                        )
+                                IsCanonicalCoreFrameworkIdentity(actualIdentity) &&
+                                    DefinesTopLevelType(targetReader, "System", "Object")
+                            )
                         return (true, isCanonical, default(AssemblyIdentity?))
                     }
                     for expHandle in targetReader.ExportedTypes {
@@ -1152,10 +1169,8 @@ internal shared class NativeProtocolMetadata {
             if !td.GetDeclaringType().IsNil {
                 continue
             }
-            if reader.StringComparer.Equals(td.Name, expectedName) && reader.StringComparer.Equals(
-                td.Namespace,
-                expectedNs
-            ) {
+            if reader.StringComparer.Equals(td.Name, expectedName) &&
+                reader.StringComparer.Equals(td.Namespace, expectedNs) {
                 return true
             }
         }
@@ -1189,11 +1204,8 @@ internal shared class NativeProtocolMetadata {
         actual.PublicKeyToken.AsSpan().SequenceEqual(expected.PublicKeyToken.AsSpan())
 
     private func MatchesFrameworkOwner(actual AssemblyIdentity, expected AssemblyIdentity) bool ->
-    string.Equals(actual.Name, expected.Name, StringComparison.OrdinalIgnoreCase) && string.Equals(
-        actual.CultureName,
-        expected.CultureName,
-        StringComparison.OrdinalIgnoreCase
-    ) &&
+    string.Equals(actual.Name, expected.Name, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(actual.CultureName, expected.CultureName, StringComparison.OrdinalIgnoreCase) &&
         actual.PublicKeyToken.AsSpan().SequenceEqual(expected.PublicKeyToken.AsSpan())
 
     private func HasStringFirstParam(reader MetadataReader, sigHandle BlobHandle) bool {
@@ -1219,9 +1231,7 @@ internal shared class NativeProtocolMetadata {
         if actualAssembly.FullName == expected.Assembly.FullName {
             return true
         }
-        return IsCanonicalCoreFrameworkIdentity(IdentityOf(actualAssembly)) && actualAssembly.GetType(
-            "System.Object",
-            throwOnError: false
-        ) != nil
+        return IsCanonicalCoreFrameworkIdentity(IdentityOf(actualAssembly)) &&
+            actualAssembly.GetType("System.Object", throwOnError: false) != nil
     }
 }

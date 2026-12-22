@@ -254,10 +254,9 @@ func native_time(ref t int64) int64;`
                 let sigBytes = md.GetBlobBytes(m.Signature)
                 if name == "native_time" && Enumerable.Contains(sigBytes, uint8(SignatureTypeCode.ByReference)) {
                     outerWithByRef++
-                } else if name.Contains("native_time") && name.Contains("PInvoke") && Enumerable.Contains(
-                    sigBytes,
-                    uint8(SignatureTypeCode.ByReference)
-                ) {
+                } else if name.Contains("native_time") &&
+                    name.Contains("PInvoke") &&
+                    Enumerable.Contains(sigBytes, uint8(SignatureTypeCode.ByReference)) {
                     innerWithByRef++
                 }
             }

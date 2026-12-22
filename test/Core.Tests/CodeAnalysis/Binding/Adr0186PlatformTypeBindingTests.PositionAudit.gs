@@ -67,7 +67,7 @@ partial class Adr0186PlatformTypeBindingTests {
         let compiled = world.Compile(body, NullabilityMode.PlatformTypes, AuditHelpers)
         Assert.True(compiled.Success, site + ": " + Describe(compiled))
         let failure = Assert.ThrowsAny[Exception](
-            func () object? {
+            func() object? {
                 return world.Run(body, NullabilityMode.PlatformTypes, AuditHelpers)
             }
         )
@@ -171,7 +171,8 @@ partial class Adr0186PlatformTypeBindingTests {
         Assert.Contains("may be nil", report.Message, StringComparison.Ordinal)
         Assert.Equal(
             "F",
-            world.Run("    let x Fns? = Ob.LiveFns()\n    Console.WriteLine(x?.F())", NullabilityMode.PlatformTypes)
+            world
+                .Run("    let x Fns? = Ob.LiveFns()\n    Console.WriteLine(x?.F())", NullabilityMode.PlatformTypes)
                 .Trim()
         )
     }

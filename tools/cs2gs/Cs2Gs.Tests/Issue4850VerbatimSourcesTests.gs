@@ -76,7 +76,8 @@ class Issue4850VerbatimSourcesTests : IDisposable {
                 "foreign/foreign.gsproj",
                 DirectoryInfo(this.root).Name + ".slnx"
             }
-                .Select((path string) -> path.Replace('/', Path.DirectorySeparatorChar)).ToArray()
+                .Select((path string) -> path.Replace('/', Path.DirectorySeparatorChar))
+                .ToArray()
             for path in additional {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(destination, path))!!)
                 File.WriteAllText(Path.Combine(destination, path), "<Project />")
@@ -242,9 +243,8 @@ class Issue4850VerbatimSourcesTests : IDisposable {
             Assert.Empty(failures)
             Assert.True(File.Exists(Path.Combine(destination, "a", "Cond.cs")))
             Assert.True(File.Exists(Path.Combine(destination, "a", "Cond.gs")))
-            let additional = []string{"a/a.gsproj", DirectoryInfo(this.root).Name + ".slnx"}.Select(
-                (path string) -> path.Replace('/', Path.DirectorySeparatorChar)
-            )
+            let additional = []string{"a/a.gsproj", DirectoryInfo(this.root).Name + ".slnx"}
+                .Select((path string) -> path.Replace('/', Path.DirectorySeparatorChar))
                 .ToArray()
             for path in additional {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(destination, path))!!)

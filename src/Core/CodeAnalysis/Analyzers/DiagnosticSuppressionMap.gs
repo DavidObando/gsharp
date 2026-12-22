@@ -178,11 +178,8 @@ class DiagnosticSuppressionMap {
                 return false
             }
             let name = annotation.GetNameText()
-            return string.Equals(name, "SuppressDiagnostic", StringComparison.Ordinal) || string.Equals(
-                name,
-                "SuppressDiagnosticAttribute",
-                StringComparison.Ordinal
-            )
+            return string.Equals(name, "SuppressDiagnostic", StringComparison.Ordinal) ||
+                string.Equals(name, "SuppressDiagnosticAttribute", StringComparison.Ordinal)
         }
 
         /// Extracts the diagnostic IDs named by a `@SuppressDiagnostic`

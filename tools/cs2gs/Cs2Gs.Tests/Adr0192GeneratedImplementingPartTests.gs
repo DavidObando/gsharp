@@ -192,9 +192,8 @@ namespace App
                 "GsgenBackTranslate",
                 trees,
                 CSharpProjectLoader.RuntimeReferences(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             let errors = compilation

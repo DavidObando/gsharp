@@ -137,7 +137,7 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
             assemblyName: "Constraint6023.A"
         )
 
-        private func Compile(directory string, expression string, references[]string)(
+        private func Compile(directory string, expression string, references []string)(
             ExitCode int32,
             Output string,
             AssemblyPath string

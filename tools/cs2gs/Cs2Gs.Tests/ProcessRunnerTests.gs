@@ -68,7 +68,7 @@ open class ProcessRunnerTests {
     /// the class of bug `GscInvoker`'s old quoting had (#1748 item 4).
     @Fact
     func Run_ArgumentsWithSpacesAndQuotes_PassThroughExactly() {
-        let args[]string = []string{"arg with spaces", "arg\"with\"quotes", "trailing\\backslash\\"}
+        let args []string = []string{"arg with spaces", "arg\"with\"quotes", "trailing\\backslash\\"}
         // `sh -c '... "$@"' _ <args>`: $0 becomes the placeholder "_", and the
         // real arguments land in "$@" exactly as ArgumentList delivered them.
         let shArgs = []string{"-c", "for a in \"$$@\"; do printf '%s\\n' \"$$a\"; done", "_"}.Concat(args).ToArray()
@@ -208,7 +208,7 @@ open class ProcessRunnerTests {
         await Task.Delay(TimeSpan.FromMilliseconds(300))
         cts.Cancel()
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return runTask
             }
         )

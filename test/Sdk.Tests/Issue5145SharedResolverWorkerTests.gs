@@ -240,9 +240,9 @@ public open class Runner {
                             out var workerExit
                         )
                     )
-                    let completionLine = messages.Skip(beforeCount).Single(
-                        (m string) -> m.Contains("worker completed:")
-                    )
+                    let completionLine = messages
+                        .Skip(beforeCount)
+                        .Single((m string) -> m.Contains("worker completed:"))
                     let (pid, _retained, _ws, retire) = ParseCompletion(completionLine)
                     Assert.False(retire)
                     pids.Add(pid)
@@ -546,9 +546,9 @@ public open class Runner {
         let compiler = CompilerPath()
         let referencesXml = string.Join(
             "",
-            RuntimeReferences().OrderBy((p string) -> p, StringComparer.Ordinal).Select(
-                (p string) -> "<Refs Include=\"$p\"/>"
-            )
+            RuntimeReferences()
+                .OrderBy((p string) -> p, StringComparer.Ordinal)
+                .Select((p string) -> "<Refs Include=\"$p\"/>")
         )
         File.WriteAllText(Path.Combine(directory, "input.gs"), "public open class Sample { func Value() int32 -> 42 }")
         for name in[]string{"first", "second"} {
@@ -628,21 +628,26 @@ public open class Runner {
             )
         }
 
-        private func WithReferences(arguments[]string, extraReferences[]string)[]string -> arguments.Concat(
-            RuntimeReferences()
-                .OrderBy((path string) -> path, StringComparer.Ordinal)
-                .Concat(extraReferences)
-                .Select((path string) -> "/r:" + path)
-        )
+        private func WithReferences(arguments []string, extraReferences []string) []string -> arguments
+            .Concat(
+                RuntimeReferences()
+                    .OrderBy((path string) -> path, StringComparer.Ordinal)
+                    .Concat(extraReferences)
+                    .Select((path string) -> "/r:" + path)
+            )
             .ToArray()
 
-        private func RuntimeReferences()[]string {
+        private func RuntimeReferences() []string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> string.Equals(Path.GetDirectoryName(path), runtime, StringComparison.OrdinalIgnoreCase)
-            )
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtime,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             return paths
@@ -657,9 +662,9 @@ public open class Runner {
 
         private func CaptureStandalone(
             workingDirectory string,
-            arguments[]string,
+            arguments []string,
             outFileName string,
-            extraReferences[]string
+            extraReferences []string
         )(Exit int32, Diagnostics string, Bytes[]uint8) {
             let (exit, diag) = Standalone(workingDirectory, arguments, extraReferences)
             let outPath = Path.Combine(workingDirectory, outFileName)
@@ -673,7 +678,7 @@ public open class Runner {
             return (exit, diag, bytes)
         }
 
-        private func Standalone(workingDirectory string, arguments[]string, extraReferences[]string)(
+        private func Standalone(workingDirectory string, arguments []string, extraReferences []string)(
             Exit int32,
             Diagnostics string
         ) {
@@ -710,7 +715,7 @@ public open class Runner {
             }
         }
 
-        private func RunMsBuild(projectPath string, workingDirectory string, extraArgs[]string)(
+        private func RunMsBuild(projectPath string, workingDirectory string, extraArgs []string)(
             Exit int32,
             Output string
         ) {

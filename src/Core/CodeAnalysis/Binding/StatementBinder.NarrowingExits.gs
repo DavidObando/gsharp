@@ -252,7 +252,8 @@ internal partial class StatementBinder {
         aliasesAtEntry IReadOnlyCollection[VariableSymbol]
     ) {
         var statement = statement
-        while statement is BoundBlockStatement labeledBlock && !object.ReferenceEquals(exitOwner, statement) &&
+        while statement is BoundBlockStatement labeledBlock &&
+            !object.ReferenceEquals(exitOwner, statement) &&
             labeledBlock.Syntax is LabeledStatementSyntax &&
             labeledBlock.Statements.Length == 2 &&
             labeledBlock.Statements[0] is BoundLabelStatement {

@@ -181,9 +181,9 @@ public static class Consumer2494
             let compilation = CSharpCompilation.Create(
                 "Issue2494.ConsumerProbe",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(consumerSource)},
-                TrustedPlatformAssemblies().Select((path string) -> MetadataReference.CreateFromFile(path)).Append(
-                    MetadataReference.CreateFromFile(outPath)
-                ),
+                TrustedPlatformAssemblies()
+                    .Select((path string) -> MetadataReference.CreateFromFile(path))
+                    .Append(MetadataReference.CreateFromFile(outPath)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             using let stream = MemoryStream()

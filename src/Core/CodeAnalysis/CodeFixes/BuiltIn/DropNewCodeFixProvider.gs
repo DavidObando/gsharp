@@ -29,11 +29,9 @@ internal class DropNewCodeFixProvider : GSharpCodeFixProvider {
             return
         }
         let next SyntaxToken? = FixSyntax.NextRealToken(tree, token)
-        if next == nil || next.Kind != SyntaxKind.IdentifierToken || !FixSyntax.SameLine(
-            tree.Text,
-            token.Span.Start,
-            next.Span.Start
-        ) {
+        if next == nil ||
+            next.Kind != SyntaxKind.IdentifierToken ||
+            !FixSyntax.SameLine(tree.Text, token.Span.Start, next.Span.Start) {
             return
         }
         let call CallExpressionSyntax? = tree

@@ -219,11 +219,11 @@ open class Issue3764CrossContextValueTypeCallShapeTests {
                     .EnumerateDirectories(packRoot)
                     .OrderBy((version string) -> version, StringComparer.Ordinal)
                     .Select(
-                    (version string) -> Directory
-                        .EnumerateDirectories(Path.Combine(version, "ref"))
-                        .OrderBy((framework string) -> framework, StringComparer.Ordinal)
-                        .LastOrDefault()
-                )
+                        (version string) -> Directory
+                            .EnumerateDirectories(Path.Combine(version, "ref"))
+                            .OrderBy((framework string) -> framework, StringComparer.Ordinal)
+                            .LastOrDefault()
+                    )
                     .LastOrDefault((candidate string) -> candidate != nil)
                 Assert.False(
                     string.IsNullOrEmpty(referenceDirectory),

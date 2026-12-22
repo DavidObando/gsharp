@@ -145,10 +145,9 @@ open class Adr0227SyntaxEditorTests {
             .Root
             .DescendantNodes()
             .Where(
-            (n SyntaxNode) -> n.Kind == SyntaxKind.StructDeclaration && n.DescendantTokens().Any(
-                (t SyntaxToken) -> t.Text == "Some"
+                (n SyntaxNode) -> n.Kind == SyntaxKind.StructDeclaration &&
+                    n.DescendantTokens().Any((t SyntaxToken) -> t.Text == "Some")
             )
-        )
             .ToList()
         Assert.NotEmpty(cases)
         Assert.All(cases, (n SyntaxNode) -> Assert.Throws[InvalidOperationException](() -> editor.ReplaceNode(n, "x")))

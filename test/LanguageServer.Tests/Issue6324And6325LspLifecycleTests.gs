@@ -329,13 +329,13 @@ func Use() int32 {
             .Syntax
             .SyntaxTree
             .Parse(
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Text
-                .SourceText
-                .From("import System\nlet u = Uri(\"https://example.org\")\n", filePath)
-        )
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Text
+                    .SourceText
+                    .From("import System\nlet u = Uri(\"https://example.org\")\n", filePath)
+            )
         let snapshotLease = project.AcquireCompilationForSnapshot(filePath, snapshotTree)
         let maybeHolder1 = project.CurrentResolverHolder
         Assert.NotNull(maybeHolder1)
@@ -402,27 +402,27 @@ func Use() int32 {
         let readers = Enumerable
             .Range(0, 4)
             .Select(
-            (_ int32) -> Task.Run(
-                () -> {
-                    try {
-                        while !token.IsCancellationRequested {
-                            using let lease = project.AcquireCompilation()
-                            let holder = project.CurrentResolverHolder
-                            if holder != nil {
-                                observedHolders.TryAdd(holder, 0)
+                (_ int32) -> Task.Run(
+                    () -> {
+                        try {
+                            while !token.IsCancellationRequested {
+                                using let lease = project.AcquireCompilation()
+                                let holder = project.CurrentResolverHolder
+                                if holder != nil {
+                                    observedHolders.TryAdd(holder, 0)
+                                }
+                                let resolver ReferenceResolver? = lease.Compilation.References
+                                if resolver != nil {
+                                    let _ = resolver.TryResolveType("System.Object", out _)
+                                }
+                                let _ = lease.Compilation.GetDiagnostics()
                             }
-                            let resolver ReferenceResolver? = lease.Compilation.References
-                            if resolver != nil {
-                                let _ = resolver.TryResolveType("System.Object", out _)
-                            }
-                            let _ = lease.Compilation.GetDiagnostics()
+                        } catch (OperationCanceledException) { } catch (ex Exception) {
+                            errors.Enqueue(ex)
                         }
-                    } catch (OperationCanceledException) { } catch (ex Exception) {
-                        errors.Enqueue(ex)
                     }
-                }
+                )
             )
-        )
             .ToArray()
 
         let writer = Task.Run(
@@ -698,13 +698,13 @@ func Use() int32 {
                 .Syntax
                 .SyntaxTree
                 .Parse(
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Text
-                    .SourceText
-                    .From("import System\nfunc Greet() string -> \"updated\"\n", filePath)
-            )
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Text
+                        .SourceText
+                        .From("import System\nfunc Greet() string -> \"updated\"\n", filePath)
+                )
             let snapshotLease = project.AcquireCompilationForSnapshot(filePath, snapshotTree)
             Assert.False(holder.IsRetired)
             Assert.False(holder.IsDisposed)
