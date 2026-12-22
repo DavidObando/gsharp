@@ -312,6 +312,22 @@ class BoundStructLiteralExpression : BoundExpression {
             type.HasDataConstructionPrimary
         }
 
+        /// Gets whether an imported record class can only be constructed through
+        /// its positional constructor, so brace inputs stage like primary arguments.
+        internal func UsesImportedPositionalConstructor(type StructSymbol) bool -> type.IsClass &&
+            !type.PrimaryConstructorParameters.IsDefaultOrEmpty &&
+            !ReflectionMetadataEmitter.IsUserGenericTypeReference(type) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) &&
+            imported.GetConstructor(Type.EmptyTypes) == nil &&
+            ResolveImportedPositionalConstructor(imported, type.PrimaryConstructorParameters.Length) != nil &&
+            type.PrimaryConstructorParameters.All(
+                (parameter ParameterSymbol) -> GetPrimaryMember(type, parameter.Name) != nil
+            )
+
+        /// Gets whether brace inputs supply constructor arguments before construction.
+        internal func StagesPositionalInputs(type StructSymbol) bool ->
+        UsesPrimaryConstructor(type) || UsesImportedPositionalConstructor(type)
+
         internal func CanWriteInitializerField(type StructSymbol, field FieldSymbol) bool ->
         !(MetadataTypeSymbolQueries.IsImportedAggregate(type) && field.Accessibility == Accessibility.Private) &&
             (!field.IsReadOnly || !MetadataTypeSymbolQueries.IsImportedAggregate(type))

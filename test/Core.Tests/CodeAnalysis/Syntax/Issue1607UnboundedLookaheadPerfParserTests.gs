@@ -5,7 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis.Syntax
 
 import GSharp.Core.CodeAnalysis.Syntax
-import System.Diagnostics
+import GSharp.Tests
 import System.Linq
 import Xunit
 
@@ -17,68 +17,47 @@ import Xunit
 /// invoked per statement/position, an unbalanced construct repeated many
 /// times made parsing O(N^2). All five are now capped at the same
 /// `LookaheadMaxScan` bound already used by `LooksLikeLambdaStart`,
-/// so a malformed lookahead bails out quickly instead of scanning to EOF.
+/// so a malformed lookahead stops after a fixed number of tokens instead of scanning to EOF.
 open class Issue1607UnboundedLookaheadPerfParserTests {
+    // ADR-0238: parser work is measured in compiler events, not elapsed time.
     @Fact
-    func Many_Unbalanced_Index_Assignments_Parse_Quickly() {
+    func Many_Unbalanced_Index_Assignments_Parse_In_Linear_Work() {
         // Each `a[` opens TryFindMatchingCloseBracketFollowedByEquals with no
         // matching `]` anywhere in the file. Before the fix, each occurrence
         // rescanned the remaining tokens to EOF -> O(N^2). The index content is
         // a literal (not another unclosed `ident[`) so each statement's index
         // expression terminates on its own instead of chaining into the next
         // statement's unclosed bracket (a separate, pre-existing recursion
-        // concern unrelated to this lookahead-bound fix).
-        const statementCount = 3000
-        let source = `package p
-func F() {
-` + string.Join("\n", Enumerable.Range(0, statementCount).Select((i int32) -> "a$i[$i")) + "\n}"
-        // Warm up JIT once, then take the best (minimum) of several runs.
-        // Minimum excludes cold-JIT and GC/scheduler spikes that make a
-        // single wall-clock sample flaky on shared CI hardware; the 2000ms
-        // bound still has ~1000x headroom over the linear parse while
-        // catching a regression back to the quadratic scan-to-EOF.
-        SyntaxTree.Parse(source)
-        var bestMs = int64.MaxValue
-        var tree SyntaxTree? = nil
-        for var run = 0; run < 3; run++ {
-            let stopwatch = Stopwatch.StartNew()
-            tree = SyntaxTree.Parse(source)
-            stopwatch.Stop()
-            if stopwatch.ElapsedMilliseconds < bestMs {
-                bestMs = stopwatch.ElapsedMilliseconds
-            }
-        }
-        Assert.NotEmpty(tree!!.Diagnostics)
-        Assert.True(
-            bestMs < int64(2000),
-            "Parsing $statementCount unbalanced '[' statements took ${bestMs}ms, expected < 2000ms (quadratic before issue #1607 fix)."
+        // concern unrelated to this lookahead-bound fix). 3000 statements are
+        // about 12000 tokens, past LookaheadMaxScan, so capped scans grow linearly.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue1607-index",
+            (statementCount int32) -> {
+                let source = "package p\nfunc F() {\n" +
+                    string.Join("\n", Enumerable.Range(0, statementCount).Select((i int32) -> "a$i[$i")) +
+                    "\n}"
+                Assert.NotEmpty(SyntaxTree.Parse(source).Diagnostics)
+            },
+            3000
         )
+        Assert.True(violations.Count == 0, "Superlinear unbalanced '[' work:\n" + string.Join("\n", violations))
     }
 
     @Fact
-    func Many_Unclosed_If_Blocks_Parse_Quickly() {
+    func Many_Unclosed_If_Blocks_Parse_In_Linear_Work() {
         // Each nested `if` inside a block expression invokes LooksLikeIfExpression,
         // which used to walk to EOF when the `{` never closes.
-        const nestCount = 3000
-        let source = `package p
-let x = {
-` + string.Join("\n", Enumerable.Range(0, nestCount).Select((i int32) -> "if true {")) + "\n}"
-        // Warm up JIT once, then take the best (minimum) of several runs to
-        // avoid cold-JIT / GC-spike flakiness on shared CI hardware.
-        SyntaxTree.Parse(source)
-        var bestMs = int64.MaxValue
-        for var run = 0; run < 3; run++ {
-            let stopwatch = Stopwatch.StartNew()
-            SyntaxTree.Parse(source)
-            stopwatch.Stop()
-            if stopwatch.ElapsedMilliseconds < bestMs {
-                bestMs = stopwatch.ElapsedMilliseconds
-            }
-        }
-        Assert.True(
-            bestMs < int64(2000),
-            "Parsing $nestCount unclosed 'if' blocks took ${bestMs}ms, expected < 2000ms (quadratic before issue #1607 fix)."
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue1607-if",
+            (nestCount int32) -> {
+                let source = "package p\nlet x = {\n" +
+                    string.Join("\n", Enumerable.Repeat("if true {", nestCount)) +
+                    "\n}"
+                SyntaxTree.Parse(source)
+            },
+            1500
         )
+        Assert.True(violations.Count == 0, "Superlinear unclosed 'if' work:\n" + string.Join("\n", violations))
     }
 
     @Fact

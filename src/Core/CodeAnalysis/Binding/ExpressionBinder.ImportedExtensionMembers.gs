@@ -2514,7 +2514,8 @@ internal partial class ExpressionBinder {
                         }
                         let isExpandedParamsSlot = isExpanded && paramIndex == parameters.Length - 1
                         var openParamClr = parameterInfo.ParameterType
-                        if isExpandedParamsSlot && openParamClr.GetElementType() is {} elemClr {
+                        if isExpandedParamsSlot &&
+                            ClrOverloadResolution.GetParamsElementClrType(openParamClr) is {} elemClr {
                             openParamClr = elemClr
                         }
                         if !AllMethodTypeParametersResolved(openParamClr, impl, symTypeArgsArray) {
@@ -2540,9 +2541,8 @@ internal partial class ExpressionBinder {
                             paramIndex,
                             symTypeArgs
                         )
-                        if isExpandedParamsSlot &&
-                            expectedParamType.GetElementPositions() is {Length: 1} elemPositions {
-                            expectedParamType = elemPositions[0]
+                        if isExpandedParamsSlot {
+                            expectedParamType = VariadicCarriers.GetElementType(expectedParamType)
                         }
                         if expectedParamType is ByRefTypeSymbol byRef && parameterInfo.ParameterType.IsByRef {
                             expectedParamType = byRef.PointeeType
@@ -2631,7 +2631,8 @@ internal partial class ExpressionBinder {
                             break
                         }
                         var slotClr = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
-                        if isExpandedLambdaSlot && slotClr.GetElementType() is {} elemClr {
+                        if isExpandedLambdaSlot &&
+                            ClrOverloadResolution.GetParamsElementClrType(slotClr) is {} elemClr {
                             slotClr = elemClr
                         }
                         if !slotClr.IsByRef &&
@@ -2745,7 +2746,7 @@ internal partial class ExpressionBinder {
                             var slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                             if isExpanded &&
                                 paramIndex == parameters.Length - 1 &&
-                                slotType.GetElementType() is {} elem {
+                                ClrOverloadResolution.GetParamsElementClrType(slotType) is {} elem {
                                 slotType = elem
                             }
                             if slotType.IsGenericParameter &&
@@ -3125,7 +3126,8 @@ internal partial class ExpressionBinder {
                                     }
                                     let isExpParamSlot = simExpanded && pIdx == srcParams.Length - 1
                                     var openPClr = pInfo.ParameterType
-                                    if isExpParamSlot && openPClr.GetElementType() is {} elemPClr {
+                                    if isExpParamSlot &&
+                                        ClrOverloadResolution.GetParamsElementClrType(openPClr) is {} elemPClr {
                                         openPClr = elemPClr
                                     }
                                     if !AllMethodTypeParametersResolved(openPClr, srcImpl, simSymArray) {
@@ -3151,8 +3153,8 @@ internal partial class ExpressionBinder {
                                         pIdx,
                                         simSymImm
                                     )
-                                    if isExpParamSlot && expectedPType.GetElementPositions() is {Length: 1} pElemPos {
-                                        expectedPType = pElemPos[0]
+                                    if isExpParamSlot {
+                                        expectedPType = VariadicCarriers.GetElementType(expectedPType)
                                     }
                                     if expectedPType is ByRefTypeSymbol byRefP {
                                         expectedPType = byRefP.PointeeType
@@ -3836,8 +3838,7 @@ internal partial class ExpressionBinder {
                 return if isExpandedParams &&
                     hasParams &&
                     paramIndex == paramsIndex &&
-                    raw.IsArray &&
-                    raw.GetElementType() is {} elemClr {
+                    ClrOverloadResolution.GetParamsElementClrType(raw) is {} elemClr {
                     elemClr
                 } else {
                     raw
@@ -4108,17 +4109,7 @@ internal partial class ExpressionBinder {
             return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
         }
-        var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
-        if argClr == nil && argExpr.Type != TypeSymbol.Null {
-            MemberLookup.TryProjectErasedClrType(argExpr.Type, $scope.References, out argClr)
-        }
-        return argClr != nil &&
-            ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                impl,
-                paramsParameter,
-                argClr,
-                explicitMethodTypeArguments: nil
-            )
+        return true
     }
 
     private func AreStaticExtensionNonDeferredArgumentsApplicable(
@@ -4165,19 +4156,6 @@ internal partial class ExpressionBinder {
             sourceByParam[paramIndex] = sourceIndex
             if !deferredSet.Contains(sourceIndex) {
                 mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
-                if hasParams &&
-                    paramIndex == paramsIndex &&
-                    !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
-                    !CanBindStaticExtSingleParamsNormalForm(
-                        targetType,
-                        impl,
-                        parameters[paramsIndex],
-                        boundArgs[sourceIndex],
-                        symTypeArgsArray,
-                        resolvedSymTypeArgs
-                    ) {
-                    isExpandedParams = true
-                }
             } else if hasParams && paramIndex == paramsIndex {
                 isExpandedParams = true
             }
@@ -4399,7 +4377,7 @@ internal partial class ExpressionBinder {
         inferReturn = false
         let isImplicitIn = ConversionClassifier.IsImplicitInClrParameter(parameter)
         var paramType = ConversionClassifier.GetPlainValueClrParameterType(parameter)
-        if isExpandedLambdaSlot && paramType.GetElementType() is {} elemDelegateClr {
+        if isExpandedLambdaSlot && ClrOverloadResolution.GetParamsElementClrType(paramType) is {} elemDelegateClr {
             paramType = elemDelegateClr
         }
         if !paramType.IsByRef && MemberLookup.TryGetExpressionTreeDelegateType(paramType, out var exprDelegateClr) {
@@ -4416,8 +4394,8 @@ internal partial class ExpressionBinder {
             if isImplicitIn && subParam is ByRefTypeSymbol byRefSub {
                 subParam = byRefSub.PointeeType
             }
-            if isExpandedLambdaSlot && subParam.GetElementPositions() is {Length: 1} elemPositions {
-                subParam = elemPositions[0]
+            if isExpandedLambdaSlot {
+                subParam = VariadicCarriers.GetElementType(subParam)
             }
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(subParam, out var subFn) || subFn == nil {
                 let strippedSub = StripTopLevelNullability(subParam)
@@ -4446,8 +4424,8 @@ internal partial class ExpressionBinder {
             if isImplicitIn && subParam is ByRefTypeSymbol byRefSub {
                 subParam = byRefSub.PointeeType
             }
-            if isExpandedLambdaSlot && subParam.GetElementPositions() is {Length: 1} elemPositions {
-                subParam = elemPositions[0]
+            if isExpandedLambdaSlot {
+                subParam = VariadicCarriers.GetElementType(subParam)
             }
             let strippedSub = StripTopLevelNullability(subParam)
             return MemberLookupHandleQueries.AcceptsDelegateValueType(strippedSub)
@@ -4475,8 +4453,8 @@ internal partial class ExpressionBinder {
         if isImplicitIn && substitutedParamType is ByRefTypeSymbol byRefSubParam {
             substitutedParamType = byRefSubParam.PointeeType
         }
-        if isExpandedLambdaSlot && substitutedParamType.GetElementPositions() is {Length: 1} elemPositions {
-            substitutedParamType = elemPositions[0]
+        if isExpandedLambdaSlot {
+            substitutedParamType = VariadicCarriers.GetElementType(substitutedParamType)
         }
         if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(substitutedParamType, out var resolvedFn) ||
             resolvedFn == nil ||
@@ -6237,16 +6215,7 @@ internal partial class ExpressionBinder {
                 paramsPos,
                 mergedTypeArgs
             )
-            let unwrapped = carrierType.UnwrapAnyNullability()
-            var elemType TypeSymbol = if unwrapped is SliceTypeSymbol slice {
-                slice.ElementType
-            } else if unwrapped.GetElementPositions() is {Length: 1} positions {
-                positions[0]
-            } else if paramsInfo.ParameterType.GetElementType() is {} clrElem {
-                TypeSymbol.FromClrTypeWithoutNullability(clrElem, NullabilityFreeReason.TypeStructure)
-            } else {
-                TypeSymbol.Object
-            }
+            let elemType = VariadicCarriers.GetElementType(carrierType)
             let packedCount = Math.Max(0, boundIndices.Length - fixedCount)
             let packed = ImmutableArray.CreateBuilder[BoundExpression](packedCount)
             for var m = fixedCount; m < boundIndices.Length; m++ {
@@ -6272,7 +6241,18 @@ internal partial class ExpressionBinder {
                 }
                 packed.Add(conversions.BindConversion(argLoc, rawArg, elemType))
             }
-            argsBuilder.Add(BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable()))
+            let packedArray = BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable())
+            argsBuilder.Add(
+                VariadicCarriers.WrapImportedParams(
+                    conversions,
+                    Diagnostics,
+                    packedArray.Syntax,
+                    paramsInfo.ParameterType,
+                    carrierType,
+                    elemType,
+                    packedArray
+                )
+            )
         }
         refKinds = refKindsBuilder.MoveToImmutable()
         return argsBuilder.MoveToImmutable()
@@ -6956,7 +6936,9 @@ internal partial class ExpressionBinder {
                 continue
             }
             var paramClr = methodParams[slot].ParameterType
-            if isExpanded && slot == paramsIndex && paramClr.GetElementType() is {} elemClr {
+            if isExpanded &&
+                slot == paramsIndex &&
+                ClrOverloadResolution.GetParamsElementClrType(paramClr) is {} elemClr {
                 paramClr = elemClr
             }
             if paramClr.IsByRef || paramClr.GetMethod("Invoke") is not{} invoke {
@@ -7220,10 +7202,10 @@ internal partial class ExpressionBinder {
                 if targetClr.IsByRef && projectedTarget is ByRefTypeSymbol byRefProj {
                     projectedTarget = byRefProj.PointeeType
                 }
-                if parameter.ParameterType.IsArray &&
-                    !ClrTypeUtilities.AreSame(parameter.ParameterType, targetClr) &&
-                    projectedTarget.GetElementPositions() is {Length: 1} elemPos {
-                    projectedTarget = elemPos[0]
+                if ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                    ClrOverloadResolution.GetParamsElementClrType(parameter.ParameterType) != nil &&
+                    !ClrTypeUtilities.AreSame(parameter.ParameterType, targetClr) {
+                    projectedTarget = VariadicCarriers.GetElementType(projectedTarget)
                 }
                 if !targetClr.IsByRef && TypeSymbol.ContainsSameCompilationUserType(projectedTarget) {
                     let sourceArgType = arguments[index].Type
@@ -7274,38 +7256,39 @@ internal partial class ExpressionBinder {
             } else {
                 cast[IReadOnlyList[string?]](argumentNames)
             }
+            let RecoverSymbols = func(method MethodInfo, isExpanded bool) ImmutableArray[TypeSymbol?] {
+                let refinedArgs = RefineSymbolicArgsForMethodGroups(
+                    method,
+                    arguments,
+                    argSymbols,
+                    receiverArgCount: 0,
+                    isExpanded: isExpanded,
+                    argumentNames: nullableArgNames,
+                    parameterMapping: default(ImmutableArray[int32]),
+                    methodGroupSlots: out var groupSlots
+                )
+                groupSlots = MergeMethodGroupArgumentSlots(
+                    arguments,
+                    receiverArgCount: 0,
+                    refinedArgs.Length,
+                    groupSlots
+                )
+                return MemberLookup.BuildSymbolicMethodTypeArgs(
+                    method,
+                    default(ImmutableArray[TypeSymbol]),
+                    refinedArgs,
+                    isExpanded,
+                    nullableArgNames,
+                    groupSlots
+                )
+            }
             return ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,
                 explicitTypeArgs: nil,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: argNameList,
-                recoverTypeArgSymbols: (method MethodInfo, isExpanded bool) -> {
-                    let refinedArgs = RefineSymbolicArgsForMethodGroups(
-                        method,
-                        arguments,
-                        argSymbols,
-                        receiverArgCount: 0,
-                        isExpanded: isExpanded,
-                        argumentNames: nullableArgNames,
-                        parameterMapping: default(ImmutableArray[int32]),
-                        methodGroupSlots: out var groupSlots
-                    )
-                    groupSlots = MergeMethodGroupArgumentSlots(
-                        arguments,
-                        receiverArgCount: 0,
-                        refinedArgs.Length,
-                        groupSlots
-                    )
-                    return MemberLookup.BuildSymbolicMethodTypeArgs(
-                        method,
-                        default(ImmutableArray[TypeSymbol]),
-                        refinedArgs,
-                        isExpanded,
-                        nullableArgNames,
-                        groupSlots
-                    )
-                },
+                recoverTypeArgSymbols: RecoverSymbols,
                 constantNarrowingArgumentCheck: constCheck,
                 structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
                     arguments,
@@ -7324,7 +7307,16 @@ internal partial class ExpressionBinder {
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
                 interpolatedStringArgs: interpolatedStringArgs,
                 symbolicArgTypes: argSymbols,
-                symbolicArgumentConversionClassifier: effectiveClassifier
+                symbolicArgumentConversionClassifier: effectiveClassifier,
+                symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> {
+                    var typeArgs = default(ImmutableArray[TypeSymbol?])
+                    if method is MethodInfo info {
+                        if !symByMethod.TryGetValue(info, out typeArgs) || typeArgs.IsDefaultOrEmpty {
+                            typeArgs = RecoverSymbols(info, isExpanded)
+                        }
+                    }
+                    return MemberLookup.GetClrMethodParameterTypeSymbol(targetTypeSym, method, index, typeArgs)
+                }
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.
@@ -7419,7 +7411,9 @@ internal partial class ExpressionBinder {
             }
             if slot >= 0 && slot < ps.Length {
                 paramInfo = ps[slot]
-                if res.IsExpanded && slot == ps.Length - 1 && ps[slot].ParameterType.GetElementType() is {} elem {
+                if res.IsExpanded &&
+                    slot == ps.Length - 1 &&
+                    ClrOverloadResolution.GetParamsElementClrType(ps[slot].ParameterType) is {} elem {
                     targetType = elem
                 } else {
                     targetType = ps[slot].ParameterType

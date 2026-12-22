@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -355,19 +356,18 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
 
     /// Guard 5 (#6442): Large synthetic member scaling (N = 60 vs N = 240 statements, 4x size) with
     /// nested narrowing, LINQ extension overloads, and trailing diagnostics must scale sub-quadratically
-    /// in allocations and perform strictly 1 body rebind per cut with 0 full-program passes.
+    /// in compiler events and perform strictly 1 body rebind per cut with 0 full-program passes.
     @Fact
     func LargeSyntheticMember_ScalesSubQuadratically_AndPreservesHierarchyNullability() {
-        let smallAlloc = MeasureLargeMemberSteadyAlloc(bodyStatements: 60)
-        let largeAlloc = MeasureLargeMemberSteadyAlloc(bodyStatements: 240)
-        let ratio = float64(largeAlloc) / Math.Max(1.0, float64(smallAlloc))
-        output.WriteLine(
-            "Large member steady-state alloc: N=60 -> ${smallAlloc / 1024} KB, N=240 (4x) -> ${largeAlloc / 1024} KB, ratio=${ratio:F2}x"
-        )
+        // ADR-0238: compare compiler events, not allocated bytes.
+        let small = MeasureLargeMemberSteadyWork(bodyStatements: 60)
+        let large = MeasureLargeMemberSteadyWork(bodyStatements: 240)
+        Assert.True(small.ContainsKey("binder.expressions"))
         // Linear scaling for 4x statements is <= 4x; quadratic would be ~16x.
+        let violations = CompilerEventRecorder.SuperlinearCounters(small, large, maxRatio: 6.5)
         Assert.True(
-            ratio < 6.5,
-            "Expected sub-quadratic allocation scaling for 4x larger open member, got ${ratio:F2}x (N=60: ${smallAlloc}, N=240: ${largeAlloc})."
+            violations.Count == 0,
+            "Expected sub-quadratic work for a 4x larger open member:\n" + string.Join("\n", violations)
         )
 
         // Verify cached CLR hierarchy projection preserves exact inner nullability and cross-assembly
@@ -392,7 +392,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(diags1.Length, diags3.Length)
     }
 
-    private func MeasureLargeMemberSteadyAlloc(bodyStatements int32) int64 {
+    private func MeasureLargeMemberSteadyWork(bodyStatements int32) IReadOnlyDictionary[string, int64] {
         let hostSource = BuildHostWithStaticInitAndTrailingDiagnostics(bodyStatements, trailingDiagMethods: 8)
         let baseTree = SyntaxTree.Parse(SourceText.From(hostSource, "large_${bodyStatements}.gs"))
         let compilation = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
@@ -414,27 +414,34 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         )
         var prev = compilation.Fork(baseTree, t1).BindPrefix(t1, cut1, options)
 
-        let allocs = List[int64]()
+        let work = Dictionary[string, int64](StringComparer.Ordinal)
         for offset in[]int32{3, 2, 1} {
             let cut = stmtEnds[stmtEnds.Count - offset]
             let tree = SyntaxTree.Parse(
                 SourceText.From(BuildSealedHostText(hostSource, targetBody, cut), baseTree.Text.FileName)
             )
-            using let measurements = CompilationMeasurements.Start("issue6442-scale-${bodyStatements}")
-            let alloc0 = GC.GetAllocatedBytesForCurrentThread()
+            using let events = CompilerEventRecorder("issue6442-scale-${bodyStatements}")
+            let measurements = events.Measurements
             let fork = compilation.Fork(baseTree, tree)
             let result = fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
-            let alloc = GC.GetAllocatedBytesForCurrentThread() - alloc0
             Assert.Null(fork.PublishedBoundProgram)
             let rep = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
             Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, rep.Kind)
             Assert.Equal(1, rep.ReboundBodyCount)
             Assert.Equal(0L, measurements.GetCounter("bodies.full-program-passes"))
-            allocs.Add(alloc)
+            for entry in events.Counters {
+                work[entry.Key] = (
+                    if work.TryGetValue(entry.Key, out var value) {
+                        value
+                    } else {
+                        0
+                    }
+                ) +
+                    entry.Value
+            }
             prev = result
         }
-        allocs.Sort()
-        return allocs[allocs.Count / 2]
+        return work
     }
 
     /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bam5G):

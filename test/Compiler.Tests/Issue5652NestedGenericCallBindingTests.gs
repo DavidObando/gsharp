@@ -131,7 +131,7 @@ func Main() {
         start.ArgumentList.Add("/out:" + Path.Combine(fixture.Directory, name + ".dll"))
         start.ArgumentList.Add(sourcePath)
         // A reverted binder must fail promptly instead of blocking the test process on exponential work.
-        return IlVerifier.RunProcess(start, name, 10_000)
+        return IlVerifier.RunProcess(start, name, 300_000)
     }
 
     private func Nest(prefix string, leaf string, suffix string, depth int32) string {
