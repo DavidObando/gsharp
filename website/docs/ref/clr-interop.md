@@ -720,7 +720,7 @@ func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 
 The compiler encodes `UnmanagedType` values and their marshalling descriptors. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. Array size, array subtype, safe-array subtype, and interface IID parameter index settings are preserved. Invalid type combinations report GS0358.
 
-String overrides require a string native representation or a custom marshaler. Numeric, interface, and function-pointer representations on `string` report GS0358.
+String overrides require a string native representation or a custom marshaler. Numeric, interface, and function-pointer representations on `string` report GS0358. The reverse also reports GS0358: a string native representation (`LPStr`, `LPWStr`, `LPTStr`, `LPUTF8Str`, `BStr`, `ByValTStr`, `AnsiBStr`, `TBStr`, or `VBByRefStr`) on any type other than `string`.
 
 `[]T`, `[N]T`, and rectangular arrays have CLR array signatures and support array descriptors. `ByValArray` with `SizeConst` gives an array field inline unmanaged storage. A `fixed name [N]T` buffer instead uses an inline value-type backing field; it needs no `ByValArray` annotation. Applying that array-only override to a fixed buffer reports GS0358.
 

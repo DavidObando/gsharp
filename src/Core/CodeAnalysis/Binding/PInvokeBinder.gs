@@ -963,30 +963,14 @@ internal shared class PInvokeBinder {
 
         }
         if paramType == TypeSymbol.String {
-            switch unmanagedType {
-                case UnmanagedType.LPStr,
-                UnmanagedType.LPWStr,
-                UnmanagedType.LPTStr,
-                UnmanagedType.LPUTF8Str,
-                UnmanagedType.BStr,
-                UnmanagedType.ByValTStr,
-                UnmanagedType.CustomMarshaler {
-                    return true
-                }
-                default {
-                    // Preserve legacy string descriptors without referencing obsolete enum members.
-                    return unmanagedType.ToString() is "AnsiBStr" or "TBStr" or "VBByRefStr"
-                }
-            }
+            return unmanagedType == UnmanagedType.CustomMarshaler || IsStringOnlyMarshalAs(unmanagedType)
+        }
+        // Issue #6639: a string-only form on any other type is the inverse
+        // mismatch, which the runtime rejects at call time.
+        if IsStringOnlyMarshalAs(unmanagedType) {
+            return false
         }
         switch unmanagedType {
-            case UnmanagedType.LPStr,
-            UnmanagedType.LPWStr,
-            UnmanagedType.LPUTF8Str,
-            UnmanagedType.BStr,
-            UnmanagedType.ByValTStr {
-                return paramType == TypeSymbol.String
-            }
             case UnmanagedType.Bool, UnmanagedType.VariantBool {
                 return paramType == TypeSymbol.Bool
             }
@@ -1019,6 +1003,24 @@ internal shared class PInvokeBinder {
             }
             default {
                 return paramType != TypeSymbol.Void
+            }
+        }
+    }
+
+    /// The native types that marshal only a managed `string`.
+    private func IsStringOnlyMarshalAs(unmanagedType UnmanagedType) bool {
+        switch unmanagedType {
+            case UnmanagedType.LPStr,
+            UnmanagedType.LPWStr,
+            UnmanagedType.LPTStr,
+            UnmanagedType.LPUTF8Str,
+            UnmanagedType.BStr,
+            UnmanagedType.ByValTStr {
+                return true
+            }
+            default {
+                // Legacy string descriptors, matched without referencing obsolete enum members.
+                return unmanagedType.ToString() is "AnsiBStr" or "TBStr" or "VBByRefStr"
             }
         }
     }
