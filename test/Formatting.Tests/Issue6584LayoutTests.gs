@@ -528,6 +528,30 @@ func Literal() []int32 -> []int32{1, 2}
         )
     }
 
+    @Fact
+    func Format_PutsEachCallOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsTheReceiverOfTwoCallsWhoseLastHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n"
+        )
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

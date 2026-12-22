@@ -662,8 +662,8 @@ shared class GSharpFormatter {
         // A call that is a link of a short member chain keeps its receiver on its
         // line (`child.Diagnostics.PushPremiseIf(`), unless an earlier link is a
         // call that the chain continues from (`entries.Select(…).Aggregate(…)`):
-        // that chain lays out link by link, like a long one. A block argument that
-        // forces a break keeps the receiver either way
+        // that chain lays out link by link, like a long one. A block argument of the last
+        // call, which forces a break, keeps the receiver either way
         // (`Console.WriteLine(func … { … })`). O(k) in the argument tokens.
         private func IsLinkDot(index int32) bool {
             return index < tokens.Count &&
@@ -675,7 +675,7 @@ shared class GSharpFormatter {
             let chain = LinkChain(tokens[$open])
             return chain is {} link &&
                 link.Links <= MemberChainBreakThreshold &&
-                (!link.CallContinues || HasForcedBreak($open + 1, close))
+                (!link.CallContinues || HasForcedBreak($open + 1, close) && !IsLinkDot(close + 1))
         }
 
         // A link of a chain that breaks at its dots: its arguments nest under the
