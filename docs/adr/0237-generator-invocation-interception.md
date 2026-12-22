@@ -15,7 +15,7 @@ The compiler must not silently use a stale or incompatible interceptor.
 
 The generator host adds projected invocation witnesses to its C# declaration projection.
 It orders them by source identity and maps Roslyn interceptor locations back to the original G# call.
-Witnesses keep the syntax shape of the G# call, because some generators classify calls by syntax: a call written with a receiver to an extension method stays in reduced form (`receiver.Name(...)`), and a function literal argument for a delegate parameter stays a lambda (#6722).
+Witnesses keep the syntax shape of the G# call, because some generators classify calls by syntax: a call written with a receiver to an extension method stays in reduced form (`receiver.Name(...)`), and a function literal argument for a delegate parameter stays a lambda (#6722). Witnesses also carry the bound types without casts, so semantic generators resolve the same method that G# bound: a lambda is explicitly typed with an explicit return type from the bound delegate's `Invoke` (for example `void (int value) => throw null!`), and a reduced receiver keeps its static type before implicit conversions. Only a lambda receiver gets a delegate cast. A test checks that Roslyn resolves each witness to the method that G# bound, by documentation ID.
 A mapped identity contains the source file name, source checksum, and call position.
 The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
 The host translates generated C# as before, after it replaces projected location data with the mapped identity.
