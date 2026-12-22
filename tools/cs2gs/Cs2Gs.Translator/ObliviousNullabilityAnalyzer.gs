@@ -7599,14 +7599,16 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `?:` arms, switch-expression arms, `??` operands, parentheses and suppressions,
     // and yields each leaf. `Boundary` marks a leaf whose path from the value crosses a
     // user-defined conversion: such a leaf is never an accepted null or handoff.
+    // Issue #6725: a null or default leaf on the left of a `??` is eliminated, because the
+    // coalesce replaces it before the value flows anywhere; it is not yielded.
     private func NullArgumentBranchLeaves(value ExpressionSyntax, model SemanticModel) List[
         (Leaf ExpressionSyntax, Boundary bool)
     ] {
         let branches = List[(Leaf ExpressionSyntax, Boundary bool)]()
-        let pending = Stack[(Value ExpressionSyntax, Boundary bool)]()
-        pending.Push((value, false))
+        let pending = Stack[(Value ExpressionSyntax, Boundary bool, Eliminated bool)]()
+        pending.Push((value, false, false))
         while pending.Count > 0 {
-            let (next, inherited) = pending.Pop()
+            let (next, inherited, eliminated) = pending.Pop()
             var expression = next
             var boundary = inherited || model.GetConversion(expression).IsUserDefined
             while Unwrap(expression, unwrapSuppressions: true) != expression {
@@ -7618,20 +7620,22 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             switch expression {
                 case conditional is ConditionalExpressionSyntax {
-                    pending.Push((conditional.WhenFalse, boundary))
-                    pending.Push((conditional.WhenTrue, boundary))
+                    pending.Push((conditional.WhenFalse, boundary, eliminated))
+                    pending.Push((conditional.WhenTrue, boundary, eliminated))
                 }
                 case switched is SwitchExpressionSyntax {
                     for var i = switched.Arms.Count - 1; i >= 0; i-- {
-                        pending.Push((switched.Arms[i].Expression, boundary))
+                        pending.Push((switched.Arms[i].Expression, boundary, eliminated))
                     }
                 }
                 case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    pending.Push((coalesce.Right, boundary))
-                    pending.Push((coalesce.Left, boundary))
+                    pending.Push((coalesce.Right, boundary, eliminated))
+                    pending.Push((coalesce.Left, boundary, true))
                 }
                 default {
-                    branches.Add((expression, boundary))
+                    if !eliminated || !ArgumentWritesNullValue(model, expression) {
+                        branches.Add((expression, boundary))
+                    }
                 }
             }
         }

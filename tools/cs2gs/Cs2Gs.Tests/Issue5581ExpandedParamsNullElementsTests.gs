@@ -59,10 +59,15 @@ public static class P {
     @InlineData(0)
     @InlineData(1)
     @InlineData(2)
+    @InlineData(3)
+    @InlineData(4)
     func Issue6687_NormalParamsBranches_WidenEveryProducer(shape int32) {
+        // Shapes 3 and 4 (issue #6725): `??` removes the null leaf before the call.
         let input = switch shape {
             case 0: "flag ? Empty() : Empty()"
             case 1: "flag switch { true => Empty(), _ => Empty() }"
+            case 3: "(flag ? null : Empty()) ?? Empty()"
+            case 4: "(flag ? default : Empty()) ?? Empty()"
             default: "Empty() ?? Empty()"
         }
         WithTranslation(`
