@@ -1089,7 +1089,7 @@ public class Other { public static int Use() => Old1.M(); }
         Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
     }
 
-    private func TranslateAndEmit(sources[](string, string), packages[]string)(
+    private func TranslateAndEmit(sources [](string, string), packages []string)(
         string,
         string,
         System.Collections.Generic.List[Diagnostic]
@@ -1121,10 +1121,9 @@ public class Other { public static int Use() => Old1.M(); }
         }
         using let stream = MemoryStream()
         let diagnostics = compilation.Emit(stream).Diagnostics.ToList()
-        let output = string.Join("\n", printed) + "\n" + string.Join(
-            "\n",
-            diagnostics.Select((d Diagnostic) -> d.ToString())
-        )
+        let output = string.Join("\n", printed) +
+            "\n" +
+            string.Join("\n", diagnostics.Select((d Diagnostic) -> d.ToString()))
         return (output, string.Join(" ", translation), diagnostics)
     }
 }
