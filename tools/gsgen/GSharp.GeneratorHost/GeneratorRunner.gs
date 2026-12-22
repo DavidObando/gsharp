@@ -111,7 +111,7 @@ shared class GeneratorRunner {
         }
     }
 
-    private const StubAssemblyName string = "GsgenStubs"
+    internal const StubAssemblyName string = "GsgenStubs"
 
     /// Runs the supplied generator instances against the stub C#. Intended for
     /// tests and callers that already hold generator instances.
