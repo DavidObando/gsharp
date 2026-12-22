@@ -1,0 +1,1261 @@
+// <copyright file="Issue6618ImportedParamsCollectionsTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests.Emit
+
+import GSharp.Compiler
+import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Text
+import Xunit
+
+@Collection("Issue6618Console")
+open class Issue6618ImportedParamsCollectionsTests {
+    @Fact
+    func ImportedCollections_ExecuteAndVerifyInBothMetadataModes() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(Contracts.Read())
+Console.WriteLine(Contracts.Read(7, 9))
+Console.WriteLine(Contracts.Write(8, 9))
+Console.WriteLine(Contracts.Pick())
+Console.WriteLine(Contracts.Pick(1, 2))
+Console.WriteLine(Contracts.Generic(1, 2))
+Console.WriteLine(Contracts.Nullable(nil, "ok"))
+Console.WriteLine(Contracts.Immutable(4, 5))
+Console.WriteLine(Contracts.Immutable())
+Console.WriteLine(Contracts.Immutable(Contracts.GetImmutable()))
+Console.WriteLine(Contracts.Sequence(6, 7))
+Console.WriteLine(Contracts.Sequence())
+Console.WriteLine(Contracts.Sequence(Contracts.GetSequence()))
+Console.WriteLine(Contracts.Mutable(2, 3))
+Console.WriteLine(Contracts.ListItems(2, 3))
+Console.WriteLine(Contracts.ListItems())
+Console.WriteLine(Contracts.ListItems(Contracts.GetList()))
+Console.WriteLine(Contracts.ReadOnlyCollection(1, 2))
+Console.WriteLine(Contracts.ReadOnlyCollection())
+Console.WriteLine(Contracts.ReadOnlyList(1, 2))
+Console.WriteLine(Contracts.ReadOnlyList())
+Console.WriteLine(Contracts.MutableList(1, 2))
+Console.WriteLine(Contracts.MutableList())
+Console.WriteLine(Contracts.PickBoth(1, 2))
+Console.WriteLine(Contracts.CSharpPickBoth())
+Console.WriteLine(Contracts.GenericBuilder(1, 2))
+let local = Local()
+Console.WriteLine(Contracts.TypeName(local))
+Console.WriteLine(Contracts.BuilderTypeName(local))
+Console.WriteLine(Contracts.Builder(8, 9))
+Console.WriteLine(Contracts.Builder())
+Console.WriteLine(Contracts.Builder(Contracts.GetBuilder()))
+let values = []int32{3, 4}
+let span = ReadOnlySpan[int32](values)
+Console.WriteLine(Contracts.Read(span))
+class Local { }
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    "0\n207\n208\nread\nread\n2\n2\n209\n0\n209\n213\n0\n213\n306\n205\n0\n205\n2\n0\n2\n0\n3\n1\nread\nread\n2\nLocal\nLocal\n217\n0\n217\n203\n"
+                ),
+                fixture.Run()
+            )
+        }
+    }
+
+    @Fact
+    func ExpandedConsumersPreserveBehavior() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+let indexed = Indexed()
+Console.WriteLine(indexed[1, 2])
+Console.WriteLine(indexed[Contracts.GetList()])
+indexed[1, 2] = 5
+Console.WriteLine(indexed.Last)
+Console.WriteLine(FixedIndexed()[7])
+Console.WriteLine(FixedArrayIndexed()[8])
+Console.WriteLine(NullableIndexed()[nil, "ok"])
+let ext = Extended()
+Console.WriteLine(ext[1, 2])
+ext[2, 3] = 4
+Console.WriteLine(ext.Last)
+Console.WriteLine(Derived().Value)
+Console.WriteLine(Base().Value)
+Console.WriteLine(Base(Contracts.GetList()).Value)
+Console.WriteLine(FormatDerived().Value)
+Console.WriteLine(GenericDerived().Value)
+Console.WriteLine(EmptyGenericDerived().Value)
+Console.WriteLine(NullableDerived().Value)
+Console.WriteLine(Contracts.Apply((x int32) -> x + 1))
+Console.WriteLine(Contracts.Apply(Contracts.PlusOne))
+Console.WriteLine(Contracts.ApplyGeneric(41, (x int32) -> x + 1))
+Console.WriteLine(Contracts.Format("v=${3}"))
+Console.WriteLine(Contracts.OrderList(b: Contracts.Trace(1), a: Contracts.Trace(2)))
+Console.WriteLine(Contracts.OrderSpan(b: Contracts.Trace(3), a: Contracts.Trace(4)))
+Console.WriteLine(Contracts.OrderBag(b: Contracts.Trace(5), a: Contracts.Trace(6)))
+Console.WriteLine(Contracts.OrderInterface(b: Contracts.Trace(7), a: Contracts.Trace(8)))
+class Derived : Base {
+    init() : base(1, 2) { }
+}
+class FormatDerived : FormatBase {
+    init() : base("v=${3}") { }
+}
+class Local { }
+class GenericDerived : GenericBase[Local] {
+    init() : base(Local(), Local()) { }
+}
+class EmptyGenericDerived : GenericBase[Local] {
+    init() : base() { }
+}
+class NullableDerived : NullableBase {
+    init() : base(nil, "ok") { }
+}
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    "3\n5\n8\n7\n8\n2\n3\n9\n3\n0\n5\nv=3\nLocal\nLocal\n2\n42\n42\n42\nv=3\n1\n2\n21\n3\n4\n43\n5\n6\n65\n7\n8\n87\n"
+                ),
+                fixture.Run()
+            )
+        }
+    }
+
+    @Fact
+    func OptionalIndexer() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Read(OptionalIndexer()))
+func Read[T IOptionalIndexer notnull](value T) int32 -> value[1]
+`, "1\n")
+    }
+
+    @Fact
+    func GenericNormalFormWithUntypedLambda() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.Map(x -> x + 1, Contracts.GetList()))
+Console.WriteLine(Contracts.MapSequence(x -> x + 1, Contracts.GetImmutable()))
+`, "3\n5\n")
+    }
+
+    @Fact
+    func GenericStaticExtensionWithSourceElement() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(List[Local].CountItems(Local(), Local()))
+class Local { }
+`, "2\n")
+    }
+
+    @Fact
+    func SymbolicIndexerPrefersSpan() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(GenericIndexer[Local]()[Local()])
+class Local { }
+`, "span\n")
+    }
+
+    @Fact
+    func WriteOnlyExtensionIndexerPrefersSpan() {
+        AssertRuntime(`import System
+import Probe
+let obj = WriteOnlyExtended()
+obj[1, 2] = 3
+Console.WriteLine(obj.Last)
+`, "span:3\n")
+    }
+
+    private func AssertRuntime(source string, expected string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(source)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes(expected), fixture.Run())
+        }
+    }
+
+    @Fact
+    func MutableInterfacesWorkWithTargetingPack() {
+        using let fixture = Fixture(referencePack: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(Contracts.Mutable(2, 3))
+Console.WriteLine(Contracts.MutableList(1, 2))
+`, referencePack: true)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes("306\n3\n"), fixture.Run())
+        }
+    }
+
+    @Fact
+    func InaccessibleBuilderIsDiagnosed() {
+        using let fixture = Fixture()
+        fixture.UseInaccessibleBuilder()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() int32 -> HiddenContracts.Hidden(1)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0544", log, StringComparison.Ordinal)
+            let (indexExit, indexLog) = fixture.Compile(`import Probe
+func f() int32 -> HiddenIndexer()[1, 2, 3]
+`, library: true)
+            Assert.NotEqual(0, indexExit)
+            Assert.Contains("GS0544", indexLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", indexLog, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func FriendAssemblyCanAccessInternalBuilder() {
+        using let fixture = Fixture()
+        fixture.UseInaccessibleBuilder(friend: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(HiddenContracts.Hidden(1))
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath, fixture.ExtraReference!!})
+            Assert.Equal(Encoding.UTF8.GetBytes("0\n"), fixture.Run())
+        }
+    }
+
+    @Fact
+    func ExpandedSpanCannotEscape() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0219", log, StringComparison.Ordinal)
+        }
+    }
+
+    /// Roslyn (C# 13) compares only argument-corresponding parameters before the
+    /// non-generic tie-break, so omitted optional parameters and empty params
+    /// tails do not block it: `OmitMixed(1)` and `TailMixed(1)` pick the
+    /// non-generic overload, and `TailCarrier(1)` picks span. The final
+    /// params-collection rule compares whole carriers, so `TailSpecific(1)` and
+    /// `TailSpecific(1, 2)` pick `params List<T>` over `params IEnumerable<T>`.
+    /// The more-specific rule pairs the parameters that receive the same named
+    /// argument, so `NamedSpecific` picks `List<T>` in either argument order.
+    @Fact
+    func OmittedParametersAndEmptyTailsFollowRoslynTieBreaks() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(Contracts.OmitMixed(1))
+Console.WriteLine(Contracts.TailMixed(1))
+Console.WriteLine(Contracts.TailCarrier(1))
+Console.WriteLine(Contracts.TailSpecific(1))
+Console.WriteLine(Contracts.TailSpecific(1, 2))
+Console.WriteLine(Contracts.NamedSpecific(b: Object(), a: List[int]()))
+Console.WriteLine(Contracts.NamedSpecific(a: List[int](), b: Object()))
+`, "nongeneric\nnongeneric\nspan\nlist\nlist\nlist\nlist\n")
+    }
+
+    /// Roslyn reports CS0121 for both calls: the candidates differ only in an
+    /// omitted optional parameter or in an empty params tail's element, and an
+    /// omitted optional parameter does not take part in the more-specific rule.
+    /// `NamedAmbiguous` must pair `a` with `a` and `b` with `b`, not compare
+    /// declaration positions.
+    @Theory
+    @InlineData("Contracts.OmitGeneric(1)")
+    @InlineData("Contracts.OmitSpecific(1)")
+    @InlineData("Contracts.NamedAmbiguous(a: 1, b: Object())")
+    @InlineData("Contracts.TailElement(1)")
+    func OmittedParametersAndEmptyTailsRemainAmbiguous(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+func f() string -> ` + call + `
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NormalFormGenericCandidatesRemainAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+func f() string -> Contracts.NormalChoice(nil, Object(), []object{Object()})
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func BaseInitializerRequiresIdenticalSymbolicElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+class Derived : Dual[A, B] { init() : base() { } }
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(4,", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+class Derived : Dual[A, A] { init() : base() { } }
+Console.WriteLine(Derived().Kind)
+`, "span\n")
+    }
+
+    @Fact
+    func ArrayIsNormalFormForGenericSpanParams() {
+        AssertRuntime(`import System
+import Probe
+let values = []int32{2}
+Console.WriteLine(Contracts.MapSpan(0, x -> x + 1, values))
+Console.WriteLine(Contracts.MapSpan(0, x -> x + 1, Span[int32](values)))
+Console.WriteLine(Contracts.MapNested(0, x -> x + 1, values))
+`, "3\n3\n3\n")
+    }
+
+    @Fact
+    func NormalFormInferenceWidensAcrossCarrierArgument() {
+        // Roslyn C# 13 prints Object/Object/2 for the array, List, IEnumerable and ImmutableArray
+        // carriers. The span case matches Roslyn LangVersion 14 first-class span inference.
+        AssertRuntime(`import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import Probe
+let two = []object{Object(), Object()}
+Console.WriteLine(Contracts.MapSpan("seed", x -> x, []object{Object()}).GetType().Name)
+Console.WriteLine(Contracts.MapSeedSequence("seed", x -> x, List[object]([]object{Object()})).GetType().Name)
+Console.WriteLine(Contracts.ShapeArr("seed", x -> x, two))
+Console.WriteLine(Contracts.ShapeArr(1, x -> x, two))
+Console.WriteLine(Contracts.ShapeSpan("seed", x -> x, two))
+Console.WriteLine(Contracts.ShapeSeq("seed", x -> x, List[object](two)))
+Console.WriteLine(Contracts.ShapeSeq(1, x -> x, ImmutableArray.Create[object](two)))
+Console.WriteLine(Contracts.ShapeList("seed", x -> x, List[object](two)))
+`, "Object\nObject\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\nObject/Object/2\n")
+    }
+
+    @Fact
+    func NormalFormInferenceRejectsUnrelatedSpanElement() {
+        // Roslyn reports CS1503 (C# 13) or CS0411 (C# 14); no common T exists for string and Base.
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+open class Base { }
+func f() string -> Contracts.ShapeSpan("seed", x -> x, []Base{Base()})
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func ExpandedDefaultAndNilElementsTakeTheElementType() {
+        AssertRuntime(`import System
+import Probe
+class Ints : DefaultsBase { init() : base(1, 7, 2) { } }
+class Refs : RefDefaultsBase { init() : base(nil, "x", nil) { } }
+Console.WriteLine(Contracts.Defaults(default, default))
+Console.WriteLine(Contracts.DefaultsArr(default, default))
+Console.WriteLine(Contracts.DefaultsList(default, default))
+Console.WriteLine(Contracts.RefDefaults(default, default))
+Console.WriteLine(Contracts.RefDefaultsArr(default, default))
+Console.WriteLine(Contracts.RefDefaultsList(default, default))
+Console.WriteLine(Contracts.RefDefaults(nil, "a", nil))
+Console.WriteLine(Contracts.RefDefaultsArr(nil, "a", nil))
+Console.WriteLine(Contracts.RefDefaultsList(nil, "a", nil))
+Console.WriteLine(Ints().Value)
+Console.WriteLine(Refs().Value)
+`, "span:0,0\narr:0,0\nlist:0,0\nspan:null,null\narr:null,null\nlist:null,null\nspan:null,a,null\narr:null,a,null\nlist:null,a,null\n1,7,2\nnull,x,null\n")
+    }
+
+    @Fact
+    func ExpandedElementsRejectImplicitDowncastLikeArrayLiteral() {
+        // Roslyn reports CS1503 for every call: B has no implicit conversion to D.
+        let calls = []string{
+            "Contracts.ElementArr[D]([]D{B()})",
+            "Contracts.Generic[D](B())",
+            "Contracts.Generic[D](D(), B())",
+            "Contracts.ElementArr[D](B())",
+            "Contracts.ElementList[D](B())",
+            "Contracts.ElementSeq[D](B())",
+            "Contracts.GenericBuilder[D](B())",
+        }
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for call in calls {
+                let (exit, log) = fixture.Compile(
+                    "import Probe\nopen class B { }\nclass D : B { }\nfunc f() int32 -> " + call + "\n",
+                    library: true
+                )
+                Assert.NotEqual(0, exit)
+                Assert.Contains(
+                    "GS0156: Cannot convert type 'B' to 'D'. An explicit conversion exists",
+                    log,
+                    StringComparison.Ordinal
+                )
+            }
+            let (exit, log) = fixture.Compile(`import Probe
+open class B { }
+class D : B { }
+class X : GenericBase[D] { init() : base(B()) { } }
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(4,", log, StringComparison.Ordinal)
+            Assert.Contains(
+                "GS0156: Cannot convert type 'B' to 'D'. An explicit conversion exists",
+                log,
+                StringComparison.Ordinal
+            )
+        }
+    }
+
+    @Fact
+    func ExpandedElementsKeepImplicitUpcastsAndWidening() {
+        AssertRuntime(`import System
+import Probe
+open class B { }
+class D : B { }
+class X : GenericBase[B] { init() : base(D()) { } }
+let n int32 = 1
+Console.WriteLine(Contracts.Generic[B](D()))
+Console.WriteLine(Contracts.ElementArr[B](D(), B()))
+Console.WriteLine(Contracts.ElementList[B](D()))
+Console.WriteLine(Contracts.ElementSeq[B](D()))
+Console.WriteLine(Contracts.Generic[int64](n, 2))
+Console.WriteLine(X().Value)
+`, "1\n2\n1\n1\n2\nB\n")
+    }
+
+    @Fact
+    func SymbolicArrayAndInterfaceTargetsRemainAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Mixed(nil)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func ImportedFrameworkOverloadsPreserveArrayAndHandleConversions() {
+        AssertRuntime(`import System
+import System.Collections.Immutable
+import System.Reflection.Metadata.Ecma335
+let values = []int32{1, 2}
+Console.WriteLine(ImmutableArray.Create(values).Length)
+Console.WriteLine(MetadataTokens.GetToken(MetadataTokens.TypeDefinitionHandle(1)))
+`, "2\n33554433\n")
+    }
+
+    @Fact
+    func ExpandedAndNormalCandidatesUseBetterConversions() {
+        // Roslyn C# 13 selects the array, span, and array overloads respectively.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ObjectOrArray(1))
+Console.WriteLine(Contracts.ObjectOrSpan(1))
+Console.WriteLine(Contracts.LongOrArray(1))
+`, "array\nspan\narray\n")
+    }
+
+    @Fact
+    func ExpandedErasedElementDoesNotCompeteWithNormalCollection() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import System.Collections.Immutable
+class Local { }
+let target = ImmutableArray.CreateRange([]Local{})
+let items = List[Local]()
+items.Add(Local())
+Console.WriteLine(target.AddRange(items).Length)
+`, "1\n")
+    }
+
+    @Fact
+    func ExpandedFormsRespectRequiredArgumentsAndBetterMemberRules() {
+        // Roslyn C# 13 picks object, fixed-array, and in respectively.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.RequiredFixed(1))
+Console.WriteLine(Contracts.RequiredOptional(1))
+Console.WriteLine(Contracts.FixedExpanded(1, 2))
+Console.WriteLine(Contracts.NonGenericExpanded(1, 2))
+Console.WriteLine(Contracts.InOrExpanded(1))
+Console.WriteLine(Contracts.SymbolicOrObject[First](Second()))
+class First { }
+class Second { }
+`, "object\noptional\nfixed-array\nnon-generic\nin\nobject\n")
+    }
+
+    @Fact
+    func ExpandedFormsRejectOmittedRequiredFixedArguments() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, _) = fixture.Compile(`import Probe
+func f() int32 -> Contracts.RequiredSpan()
+`, library: true)
+            Assert.NotEqual(0, exit)
+        }
+    }
+
+    @Fact
+    func NormalFormBreaksOnlyEqualConversionTies() {
+        // Roslyn C# 13 prefers the non-generic overload first, then normal form.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.GenericOrArray(1))
+Console.WriteLine(Contracts.OptionalOrArray(1))
+`, "array\nnormal\n")
+    }
+
+    @Fact
+    func MixedFormsWithIncomparableConversionsStayAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            // Roslyn C# 13 reports CS0121: each overload has a better conversion.
+            let (exit, log) = fixture.Compile(`import Probe
+func f() string -> Contracts.CrossedConversions(1, 1)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NumericLambdaTargetsPreferTheClosestReturnType() {
+        // Roslyn C# 13 chooses long over decimal and nullable decimal.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.NumericDelegate((x uint32) -> x))
+Console.WriteLine(Contracts.DecimalDelegate((x uint32) -> x))
+Console.WriteLine(Contracts.NullableLongOnly((x uint32) -> x))
+`, "long\ndecimal\n7\n")
+    }
+
+    @Fact
+    func NumericLambdaPrefersSignedReturnTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.SignedLambda((x uint32) -> x))
+`, "long\n")
+    }
+
+    @Fact
+    func NullableNumericLambdaPrefersNarrowerLiftedReturnTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.LiftedLambda((x int32) -> cast[int32?](x)))
+`, "long?\n")
+    }
+
+    @Fact
+    func StoredDelegateCannotBeWidenedWithoutAnAdapter() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, _) = fixture.Compile(`import System
+import Probe
+func f() int64? {
+    let stored Func[uint32, uint32] = (x uint32) -> x
+    return Contracts.NullableLongOnly(stored)
+}
+`, library: true)
+            Assert.NotEqual(0, exit)
+        }
+    }
+
+    @Fact
+    func IncomparableLiftedLambdaReturnTargetsStayAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            // Roslyn C# 13 reports CS0121 for nullable long versus decimal.
+            let (exit, log) = fixture.Compile(`import Probe
+func f() string -> Contracts.NumericIncomparable((x uint32) -> x)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NumericLambdaRankingPreservesSymbolicParameterTypes() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B]().Numeric(x -> uint32(1))
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A]().Numeric(x -> uint32(1)))
+`, "long\n")
+    }
+
+    @Fact
+    func StaticExtensionEmptyTailRetainsReceiverSymbols() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B].BlockPick()
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A].BlockPick())
+`, "span\n")
+    }
+
+    @Fact
+    func StringConvertsToNormalFormSpan() {
+        AssertRuntime(`import System
+import Probe
+func first(seed char) char -> Contracts.MapSpan(seed, x -> x, "abc")
+Console.WriteLine(first('z'))
+`, "a\n")
+    }
+
+    @Fact
+    func NormalFormSpanPreservesSymbolicElements() {
+        AssertRuntime(`import System
+import Probe
+class Local { }
+func name[T](value T) string -> Contracts.TypeName(Span[T]([]T{value}))
+Console.WriteLine(Contracts.TypeName(Span[Local]([]Local{Local()})))
+Console.WriteLine(name[Local](Local()))
+`, "Local\nLocal\n")
+    }
+
+    @Fact
+    func LargeExpandedTailRanksWithoutRepeatedInference() {
+        let values = string.Join(", ", Enumerable.Repeat("1", 200))
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Dual[int32, int32](0).Pick(VALUES))
+`.Replace("VALUES", values), "span\n")
+    }
+
+    @Fact
+    func DuplicateFrameworkExtensionMethodsResolve() {
+        using let fixture = Fixture(referencePack: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import System.Reflection
+Console.WriteLine("abc".AsSpan().Length)
+Console.WriteLine(typeof(String).GetCustomAttribute[ObsoleteAttribute]() == nil)
+func reflected() Attribute? -> typeof(String).GetCustomAttribute[Attribute]()
+`, referencePack: true)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes("3\nTrue\n"), fixture.Run())
+        }
+    }
+
+    @Fact
+    func FixedSymbolicTargetsMustMatchBeforeCarrierPreference() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).PickFixed(nil)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            let (sameExit, sameLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Same(nil)
+`, library: true)
+            Assert.NotEqual(0, sameExit)
+            Assert.Contains("GS0160", sameLog, StringComparison.Ordinal)
+            let (sameTypeExit, sameTypeLog) = fixture.Compile(`import Probe
+class A { }
+func f() string -> Dual[A, A](0).Same(nil)
+`, library: true)
+            Assert.NotEqual(0, sameTypeExit)
+            Assert.Contains("GS0160", sameTypeLog, StringComparison.Ordinal)
+            let (optionalExit, optionalLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).PickOptional()
+`, library: true)
+            Assert.NotEqual(0, optionalExit)
+            Assert.Contains("GS0160", optionalLog, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A](0).PickFixed(nil))
+Console.WriteLine(Dual[A, A](0).PickOptional(nil))
+`, "span\nspan\n")
+    }
+
+    @Fact
+    func RetainingBuilderCannotEscape() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func leak(x int32) Retained[int32] -> Contracts.EchoRetained(x, x)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0219", log, StringComparison.Ordinal)
+            let (safeExit, safeLog) = fixture.Compile(`import Probe
+func safe(x int32) int32 -> Contracts.EchoRetained(x, x).Length
+`, library: true)
+            Assert.True(safeExit == 0, "$mode: $safeLog")
+        }
+    }
+
+    @Fact
+    func SymbolicCarrierPreferenceRequiresIdenticalElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Pick()
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            let (staticExit, staticLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Contracts.Dual[A, B]()
+`, library: true)
+            Assert.NotEqual(0, staticExit)
+            Assert.Contains("GS0160", staticLog, StringComparison.Ordinal)
+            let (constraintExit, constraintLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f[T IDual[A, B] notnull](x T) string -> x.Pick()
+`, library: true)
+            Assert.NotEqual(0, constraintExit)
+            Assert.Contains("GS0160", constraintLog, StringComparison.Ordinal)
+            let (constraintSafeExit, constraintSafeLog) = fixture.Compile(`import Probe
+class A { }
+func f[T IDual[A, A] notnull](x T) string -> x.Pick()
+`, library: true)
+            Assert.True(constraintSafeExit == 0, "$mode: $constraintSafeLog")
+            let (ctorExit, ctorLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() Dual[A, B] -> Dual[A, B]()
+`, library: true)
+            Assert.NotEqual(0, ctorExit)
+            Assert.Contains("GS0160", ctorLog, StringComparison.Ordinal)
+            let (indexExit, indexLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0)[nil]
+`, library: true)
+            Assert.NotEqual(0, indexExit)
+            Assert.True(indexLog.Contains("GS0266", StringComparison.Ordinal), indexLog)
+            let (emptyIndexExit, emptyIndexLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0)[0]
+`, library: true)
+            Assert.NotEqual(0, emptyIndexExit)
+            Assert.True(emptyIndexLog.Contains("GS0266", StringComparison.Ordinal), emptyIndexLog)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Contracts.Dual[A, A]())
+Console.WriteLine(Dual[A, A]().Kind)
+Console.WriteLine(Dual[A, A](0).Pick())
+Console.WriteLine(Dual[A, A](0)[A()])
+Console.WriteLine(Dual[A, A](0)[0])
+`, "span\nspan\nspan\nspan\nspan\n")
+    }
+
+    @Fact
+    func EmptySpanOverloadsWithDifferentElementsAreAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+func f() string -> String.Join(",")
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func IndexerRejectsNilNonNullableElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() int32 -> RequiredIndexed()[nil, nil]
+`, library: true)
+            Assert.True(exit != 0, "$mode: $log")
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func BaseConstructorRejectsNilNonNullableElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class Bad : RequiredBase {
+    init() : base(nil, nil) { }
+}
+`, library: true)
+            Assert.True(exit != 0, "$mode: $log")
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NonNullableElementRejectsNil() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() int32 -> Contracts.Required(nil)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("(2,38,2,41): error GS0155", log, StringComparison.Ordinal)
+        }
+    }
+
+    private class Fixture : IDisposable {
+        private let root string
+        prop ContractPath string
+        prop OutputPath string
+        var ExtraReference string? = nil
+
+        init(referencePack bool = false) {
+            root = Path.Combine(AppContext.BaseDirectory, "issue6618-" + Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(root)
+            ContractPath = Path.Combine(root, "Probe.dll")
+            OutputPath = Path.Combine(root, "App.dll")
+            let frameworkReferences = if referencePack {
+                ReferenceClosure.RefPackAssemblies()
+            } else {
+                TrustedPlatformAssemblies()
+            }
+            let references = frameworkReferences.Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+            let compilation = CSharpCompilation.Create(
+                "Probe",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(ContractSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let result = compilation.Emit(ContractPath)
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+        }
+
+        func UseInaccessibleBuilder(friend bool = false) {
+            let typesPath = Path.Combine(root, "HiddenTypes.dll")
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .ToArray()
+            let options = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            let types = CSharpCompilation.Create(
+                "HiddenTypes",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(HiddenTypesSource)},
+                references,
+                options
+            )
+            let typesResult = types.Emit(typesPath)
+            Assert.True(typesResult.Success, string.Join(Environment.NewLine, typesResult.Diagnostics))
+            let api = CSharpCompilation.Create(
+                "HiddenApi",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(HiddenApiSource)},
+                references.Append(MetadataReference.CreateFromFile(typesPath)),
+                options
+            )
+            let apiPath = Path.Combine(root, "HiddenApi.dll")
+            let apiResult = api.Emit(apiPath)
+            Assert.True(apiResult.Success, string.Join(Environment.NewLine, apiResult.Diagnostics))
+            let friendAttribute = if friend {
+                "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")]\n"
+            } else {
+                ""
+            }
+            let hiddenSource = HiddenTypesSource
+                .Replace("namespace Probe", friendAttribute + "namespace Probe")
+                .Replace("public static class HiddenContainer", "internal static class HiddenContainer")
+            let hiddenTypes = CSharpCompilation.Create(
+                "HiddenTypes",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(hiddenSource)},
+                references,
+                options
+            )
+            let hiddenResult = hiddenTypes.Emit(typesPath)
+            Assert.True(hiddenResult.Success, string.Join(Environment.NewLine, hiddenResult.Diagnostics))
+            ContractPath = apiPath
+            ExtraReference = typesPath
+        }
+
+        func Compile(source string, library bool = false, referencePack bool = false)(int32, string) {
+            let sourcePath = Path.Combine(root, "App.gs")
+            File.WriteAllText(sourcePath, source)
+            let args = List[string]{
+                "/out:" + OutputPath,
+                "/assemblyname:App",
+                if library {
+                    "/target:library"
+                } else {
+                    "/target:exe"
+                },
+                "/targetframework:net10.0",
+                "/reference:" + ContractPath
+            }
+            if ExtraReference != nil {
+                args.Add("/reference:" + ExtraReference)
+            }
+            let frameworkReferences = if referencePack {
+                ReferenceClosure.RefPackAssemblies()
+            } else {
+                TrustedPlatformAssemblies()
+            }
+            args.AddRange(frameworkReferences.Select((path string) -> "/reference:" + path))
+            args.Add(sourcePath)
+            using let stdout = StringWriter()
+            using let stderr = StringWriter()
+            let previousOut = Console.Out
+            let previousError = Console.Error
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+            var exit int32
+            try {
+                exit = Program.Main(args.ToArray())
+            } finally {
+                Console.SetOut(previousOut)
+                Console.SetError(previousError)
+            }
+            return (exit, stdout.ToString() + stderr.ToString())
+        }
+
+        func Run() []uint8 {
+            File.WriteAllText(Path.ChangeExtension(OutputPath, "runtimeconfig.json"), `{
+  "runtimeOptions": { "tfm": "net10.0", "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" } }
+}`)
+            let info = ProcessStartInfo("dotnet"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            info.ArgumentList.Add("exec")
+            info.ArgumentList.Add(OutputPath)
+            using let process = Process.Start(info)!!
+            let output = process.StandardOutput.ReadToEnd()
+            let error = process.StandardError.ReadToEnd()
+            process.WaitForExit()
+            Assert.True(process.ExitCode == 0, error)
+            return Encoding.UTF8.GetBytes(output.Replace("\r\n", "\n"))
+        }
+
+        func Dispose() {
+            Directory.Delete(root, recursive: true)
+        }
+    }
+
+    @CollectionDefinition("Issue6618Console", DisableParallelization = true)
+    class ConsoleCollection { }
+
+    shared {
+        private func TrustedPlatformAssemblies() IEnumerable[string] {
+            let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
+            return if string.IsNullOrEmpty(tpa) {
+                Enumerable.Empty[string]()
+            } else {
+                tpa.Split(Path.PathSeparator).Where(File.Exists)
+            }
+        }
+
+        private const HiddenTypesSource string = `using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+namespace Probe {
+ [CollectionBuilder(typeof(HiddenContainer.Builder), "Create")]
+ public class HiddenBag<T> : IEnumerable<T> {
+   public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)Array.Empty<T>()).GetEnumerator();
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public static class HiddenContainer { public static class Builder { public static HiddenBag<T> Create<T>(ReadOnlySpan<T> xs) => new(); } }
+}`
+        private const HiddenApiSource string = `namespace Probe { public class HiddenIndexer { public int this[int first, params HiddenBag<int> xs] => 0; } public static class HiddenContracts { public static int Hidden(params HiddenBag<int> xs) => 0; } }`
+
+        private const ContractSource string = `using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+namespace Probe {
+ [CollectionBuilder(typeof(BagBuilder), "Create")]
+ public class Bag<T> : IEnumerable<T> {
+   readonly T[] values;
+   public Bag(T[] values) { this.values = values; }
+   public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)values).GetEnumerator();
+   IEnumerator IEnumerable.GetEnumerator() => values.GetEnumerator();
+   public int Length => values.Length;
+   public T this[int index] => values[index];
+ }
+ public static class BagBuilder { public static Bag<T> Create<T>(ReadOnlySpan<T> items) => new(items.ToArray()); }
+ [CollectionBuilder(typeof(RetainedBuilder), "Create")]
+ public readonly ref struct Retained<T> : IEnumerable<T> {
+  private readonly ReadOnlySpan<T> values;
+  public Retained(ReadOnlySpan<T> values) => this.values = values;
+  public int Length => values.Length;
+  IEnumerator<T> IEnumerable<T>.GetEnumerator() => throw new NotSupportedException();
+  IEnumerator IEnumerable.GetEnumerator() => throw new NotSupportedException();
+ }
+ public static class RetainedBuilder { public static Retained<T> Create<T>(ReadOnlySpan<T> values) => new(values); }
+ public interface IDual<T, U> {
+  string Pick(params T[] xs);
+  string Pick(params ReadOnlySpan<U> xs);
+ }
+ public class Dual<T, U> {
+  public string Kind;
+  public Dual(int marker) => Kind = "fixed";
+  public Dual(params T[] xs) => Kind = "array";
+  public Dual(params ReadOnlySpan<U> xs) => Kind = "span";
+  public string Same(T? first) => "first";
+  public string Same(U? first) => "second";
+  public string Mixed(T[]? first, params int[] xs) => "array";
+  public string Mixed(IEnumerable<U>? first, params ReadOnlySpan<int> xs) => "span";
+  public string PickFixed(T? first, params int[] xs) => "array";
+  public string PickFixed(U? first, params ReadOnlySpan<int> xs) => "span";
+  public string PickOptional(T? first = default, params int[] xs) => "array";
+  public string PickOptional(U? first = default, params ReadOnlySpan<int> xs) => "span";
+  public string Pick(params T[] xs) => "array";
+  public string Pick(params ReadOnlySpan<U> xs) => "span";
+  public string Numeric(Func<T, long> f) => "long";
+  public string Numeric(Func<U, decimal> f) => "decimal";
+  public string this[params T[] xs] => "array";
+  public string this[params ReadOnlySpan<U> xs] => "span";
+  public string this[int marker, params T[] xs] => "array";
+  public string this[int marker, params ReadOnlySpan<U> xs] => "span";
+ }
+
+ public class Extended { public int Last; }
+ public static class Extensions {
+  extension(Extended e) {
+   public int this[params List<int> xs] { get => xs[0] + xs[1]; set => e.Last = xs[0] + xs[1] + value; }
+  }
+ }
+ public interface IOptionalIndexer { int this[int key, int fallback = 0, params List<int> xs] { get; } }
+ public class OptionalIndexer : IOptionalIndexer { public int this[int key, int fallback = 0, params List<int> xs] => key + fallback + xs.Count; }
+ public class GenericIndexer<T> { public string this[params T[] xs] => "array"; public string this[params ReadOnlySpan<T> xs] => "span"; }
+ public class WriteOnlyExtended { public string Last = ""; }
+ public static class MoreExtensions {
+  extension<T>(List<T>) { public static int CountItems(params ReadOnlySpan<T> xs) => xs.Length; }
+  extension<T, U>(Dual<T, U>) {
+   public static string BlockPick(params T[] xs) => "array";
+   public static string BlockPick(params ReadOnlySpan<U> xs) => "span";
+  }
+  extension(WriteOnlyExtended x) {
+   public int this[params int[] xs] { set => x.Last = "array:" + value; }
+   public int this[params ReadOnlySpan<int> xs] { set => x.Last = "span:" + value; }
+  }
+ }
+ public class NullableIndexed { public int this[params List<string?> xs] => xs.Count; }
+ public class RequiredIndexed { public int this[params List<string> xs] => xs.Count; }
+ public class FixedArrayIndexed { public int this[int first, params int[] xs] => first + xs.Length; }
+ public class FixedIndexed { public int this[int first, params List<int> xs] => first + xs.Count; }
+ public class Indexed { public int Last; public int this[params List<int> xs] { get => xs.Count == 0 ? 0 : xs[0] + xs[1]; set => Last = xs[0] + xs[1] + value; } }
+ public class FormatBase { public string Value; public FormatBase(params ReadOnlySpan<FormattableString> xs) { Value = xs[0].ToString(); } }
+ public class GenericBase<T> { public string Value; public GenericBase(params List<T> xs) { Value = typeof(T).Name; } }
+ public class DefaultsBase { public string Value; public DefaultsBase(params ReadOnlySpan<int> xs) { Value = string.Join(",", xs.ToArray()); } }
+ public class RefDefaultsBase { public string Value; public RefDefaultsBase(params List<string?> xs) { Value = Contracts.Show(xs); } }
+ public class RequiredBase { public RequiredBase(params List<string> xs) { } }
+ public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
+ public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
+ public static class Contracts {
+  public static string RequiredFixed(object x) => "object";
+  public static string RequiredFixed(int x, int y, params int[] tail) => "wrong";
+  public static string RequiredOptional(int x, int y = 0, params int[] tail) => "optional";
+  public static int RequiredSpan(int x, params ReadOnlySpan<int> tail) => x;
+  public static string FixedExpanded(int first, params int[] tail) => "fixed-array";
+  public static string FixedExpanded(params ReadOnlySpan<int> tail) => "span";
+  public static string NonGenericExpanded<T>(T first, params T[] tail) => "generic-fixed";
+  public static string NonGenericExpanded(params int[] tail) => "non-generic";
+  public static string InOrExpanded(in int value) => "in";
+  public static string InOrExpanded(params ReadOnlySpan<int> tail) => "span";
+  public static string SymbolicOrObject<T>(params T[] tail) => "wrong";
+  public static string SymbolicOrObject<T>(object value) => "object";
+  public static string ObjectOrArray(object x) => "object";
+  public static string ObjectOrArray(params int[] xs) => "array";
+  public static string ObjectOrSpan(object x) => "object";
+  public static string ObjectOrSpan(params ReadOnlySpan<int> xs) => "span";
+  public static string LongOrArray(long x) => "long";
+  public static string LongOrArray(params int[] xs) => "array";
+  public static string GenericOrArray<T>(T x) => "generic";
+  public static string GenericOrArray(params int[] xs) => "array";
+  public static string OptionalOrArray(int x, int y = 0) => "normal";
+  public static string OptionalOrArray(params int[] xs) => "array";
+  public static string CrossedConversions(int a, object b) => "normal";
+  public static string CrossedConversions(object a, int b, params int[] tail) => "expanded";
+  public static string SignedLambda(Func<uint, long> f) => "long";
+  public static string SignedLambda(Func<uint, ulong> f) => "ulong";
+  public static string LiftedLambda(Func<int, long?> f) => "long?";
+  public static string LiftedLambda(Func<int, double?> f) => "double?";
+  public static string NumericDelegate(Func<uint, long> f) => "long";
+  public static string NumericDelegate(Func<uint, decimal> f) => "decimal";
+  public static string NumericDelegate(Func<uint, decimal?> f) => "nullable decimal";
+  public static string DecimalDelegate(Func<uint, decimal> f) => "decimal";
+  public static string DecimalDelegate(Func<uint, decimal?> f) => "nullable decimal";
+  public static long? NullableLongOnly(Func<uint, long?> f) => f(7);
+  public static string NumericIncomparable(Func<uint, long?> f) => "nullable long";
+  public static string NumericIncomparable(Func<uint, decimal> f) => "decimal";
+  public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
+  public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
+  public static string ShapeSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Length;
+  public static string ShapeSeq<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + System.Linq.Enumerable.Count(xs);
+  public static string ShapeList<T, R>(T seed, Func<T, R> f, params List<T> xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Count;
+  public static string ShapeArr<T, R>(T seed, Func<T, R> f, params T[] xs) => typeof(T).Name + "/" + typeof(R).Name + "/" + xs.Length;
+  public static R MapSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => f(xs[0]);
+  public static R MapSeedSequence<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
+  public static R MapNested<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<IEnumerable<T>> xs) => f(System.Linq.Enumerable.First(xs[0]));
+  public static string NormalChoice<T, U>(IEnumerable<U>? first, U second, params T[] xs) => "first";
+  public static string OmitGeneric<T>(T x, int y = 0) => "int";
+  public static string OmitGeneric<T>(T x, string y = "") => "string";
+  public static string OmitMixed<T>(T x, int y = 0) => "generic";
+  public static string OmitMixed(int x, string y = "") => "nongeneric";
+  public static string TailMixed<T>(T a, params T[] xs) => "generic";
+  public static string TailMixed(int a, params string[] xs) => "nongeneric";
+  public static string TailCarrier(int a, params int[] xs) => "array";
+  public static string TailCarrier(int a, params ReadOnlySpan<int> xs) => "span";
+  public static string TailElement(int a, params int[] xs) => "int";
+  public static string TailElement(int a, params string[] xs) => "string";
+  public static string OmitSpecific<T>(T x, IEnumerable<T>? y = null) => "enumerable";
+  public static string OmitSpecific<T>(T x, List<T>? y = null) => "list";
+  public static string TailSpecific<T>(T x, params IEnumerable<T> ys) => "enumerable";
+  public static string TailSpecific<T>(T x, params List<T> ys) => "list";
+  public static string NamedAmbiguous<T>(T a, object b, int unused = 0) => "first";
+  public static string NamedAmbiguous<T>(string unused = "", T a = default!, object b = null!) => "second";
+  public static string NamedSpecific<T>(T a, object b) => "open";
+  public static string NamedSpecific<T>(object b, List<T> a) => "list";
+  public static string NormalChoice<T, U>(IEnumerable<T>? first, U second, params T[] xs) => "second";
+  public static int PlusOne(int x) => x + 1;
+  public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
+  public static T ApplyGeneric<T>(T value, params ReadOnlySpan<Func<T, T>> fs) => fs[0](value);
+  public static string Format(params ReadOnlySpan<FormattableString> fs) => fs[0].ToString();
+  public static int Trace(int x) { Console.WriteLine(x); return x; }
+  public static int OrderList(int a, int b, params List<int> xs) => a * 10 + b;
+  public static int OrderSpan(int a, int b, params ReadOnlySpan<int> xs) => a * 10 + b;
+  public static int OrderBag(int a, int b, params Bag<int> xs) => a * 10 + b;
+  public static int OrderInterface(int a, int b, params ICollection<int> xs) => a * 10 + b;
+  public static int Read(params ReadOnlySpan<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] : 0);
+  public static int Write(params Span<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] : 0);
+  public static string Pick(params int[] xs) => "array";
+  public static string Pick(params ReadOnlySpan<int> xs) => "read";
+  public static int Generic<T>(params ReadOnlySpan<T> xs) => xs.Length;
+  public static int ElementArr<T>(params T[] xs) => xs.Length;
+  public static string Show(IEnumerable<string?> xs) => string.Join(",", System.Linq.Enumerable.Select(xs, x => x ?? "null"));
+  public static string Defaults(params ReadOnlySpan<int> xs) => "span:" + string.Join(",", xs.ToArray());
+  public static string DefaultsArr(params int[] xs) => "arr:" + string.Join(",", xs);
+  public static string DefaultsList(params List<int> xs) => "list:" + string.Join(",", xs);
+  public static string RefDefaults(params ReadOnlySpan<string?> xs) => "span:" + Show(xs.ToArray());
+  public static string RefDefaultsArr(params string?[] xs) => "arr:" + Show(xs);
+  public static string RefDefaultsList(params List<string?> xs) => "list:" + Show(xs);
+  public static int ElementList<T>(params List<T> xs) => xs.Count;
+  public static int ElementSeq<T>(params IEnumerable<T> xs) => System.Linq.Enumerable.Count(xs);
+  public static int Nullable(params ReadOnlySpan<string?> xs) => xs.Length;
+  public static ImmutableArray<int> GetImmutable() => ImmutableArray.Create(4, 5);
+  public static int Immutable(params ImmutableArray<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] + xs[1] : 0);
+  public static IEnumerable<int> GetSequence() => new int[] { 6, 7 };
+  public static int Sequence(params IEnumerable<int> xs) { int n = 0, sum = 0; foreach (var x in xs) { n++; sum += x; } return n * 100 + sum; }
+  public static List<int> GetList() => new() { 2, 3 };
+  public static int ReadOnlyCollection(params IReadOnlyCollection<int> xs) => xs.Count;
+  public static int ReadOnlyList(params IReadOnlyList<int> xs) => xs.Count;
+  public static int MutableList(params IList<int> xs) { xs.Add(1); return xs.Count; }
+  public static int ListItems(params List<int> xs) => xs.Count * 100 + (xs.Count > 0 ? xs[0] + xs[1] : 0);
+  public static int Required(params ReadOnlySpan<string> xs) => xs.Length;
+  public static int Mutable(params ICollection<int> xs) { xs.Add(1); return xs.Count * 100 + (xs is List<int> ? 6 : 0); }
+  public static string PickBoth(params ReadOnlySpan<int> xs) => "read";
+  public static string PickBoth(params Span<int> xs) => "write";
+  public static string CSharpPickBoth() => PickBoth(1, 2);
+  public static string Dual<T, U>(params T[] xs) => "array";
+  public static string Dual<T, U>(params ReadOnlySpan<U> xs) => "span";
+  public static int GenericBuilder<T>(params Bag<T> xs) => xs.Length;
+  public static string TypeName<T>(params ReadOnlySpan<T> xs) => typeof(T).Name;
+  public static string BuilderTypeName<T>(params Bag<T> xs) => typeof(T).Name;
+  public static Bag<int> GetBuilder() => new(new int[] { 8, 9 });
+  public static int Builder(params Bag<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] + xs[1] : 0);
+  public static ReadOnlySpan<int> Echo([System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<int> xs) => xs;
+  public static Retained<int> EchoRetained([System.Diagnostics.CodeAnalysis.UnscopedRef] params Retained<int> xs) => xs;
+ }
+}`
+    }
+}

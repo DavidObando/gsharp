@@ -2179,7 +2179,13 @@ internal partial class ExpressionBinder {
                     nativeConversions: conversions,
                     openGenericDefinition: openGenericDefinition,
                     symbolicTypeArguments: symbolicTypeArgs
-                )
+                ),
+                symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
+                    .GetClrMethodParameterTypeSymbol(
+                        BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
+                        method,
+                        index
+                    )
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3113,13 +3119,9 @@ internal partial class ExpressionBinder {
             // A trailing `params` array also takes the literal as an element of its expanded form.
             let last = parameters.Length - 1
             if last >= 0 && index >= last && ClrOverloadResolution.IsParamsArrayParameter(parameters[last]) {
-                AddAlternative(
-                    Invariant.Required(
-                        parameters[last].ParameterType.GetElementType(),
-                        "a params array has an element type",
-                        expression: "parameters[last].ParameterType.GetElementType()"
-                    )
-                )
+                if ClrOverloadResolution.GetParamsElementClrType(parameters[last].ParameterType) is {} elementType {
+                    AddAlternative(elementType)
+                }
             }
             if index < parameters.Length {
                 let slotParameterType = ConversionClassifier.GetPlainValueClrParameterType(parameters[index])
@@ -4352,12 +4354,8 @@ internal partial class ExpressionBinder {
                 let rawParameterType = ConversionClassifier.GetPlainValueClrParameterType(
                     parameters[effectiveParamIndex]
                 )
-                let parameterType = if isExpandedParams && rawParameterType.IsArray {
-                    Invariant.Required(
-                        rawParameterType.GetElementType(),
-                        "a params array has an element type",
-                        expression: "rawParameterType.GetElementType()"
-                    )
+                let parameterType = if isExpandedParams {
+                    ClrOverloadResolution.GetParamsElementClrType(rawParameterType) ?? rawParameterType
                 } else {
                     rawParameterType
                 }
@@ -4388,13 +4386,8 @@ internal partial class ExpressionBinder {
                 }
                 // The delegate slot's bare shape: a function literal is never nil.
                 let rawParameterTypeSymbol = ClrNullability.GetParameterTypeSymbol(parameters[effectiveParamIndex])
-                let parameterElementPositions = if isExpandedParams {
-                    rawParameterTypeSymbol.GetElementPositions()
-                } else {
-                    default(ImmutableArray[TypeSymbol])
-                }
-                let parameterTypeSymbol = if isExpandedParams && !parameterElementPositions.IsDefaultOrEmpty {
-                    parameterElementPositions[0]
+                let parameterTypeSymbol = if isExpandedParams {
+                    VariadicCarriers.GetElementType(rawParameterTypeSymbol)
                 } else {
                     rawParameterTypeSymbol
                 }
