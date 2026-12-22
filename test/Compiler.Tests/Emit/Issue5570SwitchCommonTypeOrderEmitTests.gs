@@ -404,6 +404,54 @@ func Main() {
         Assert.Contains("swap 4 4 4 4", output)
     }
 
+    @Fact
+    func EndToEnd_SameShapeSiblingUnionCases_KeepEachArmValueInAllForms() {
+        // Issue #6663: each arm keeps its own case at run time instead of being projected into its sibling.
+        let source = `package Probe
+import System
+
+enum Reply {
+    Request(Value int32);
+    Response(Value int32)
+}
+
+func Name(r Reply) string -> r.GetType().Name
+
+func SwitchAB(i int32) Reply {
+    let r = switch i {
+        case 0: Request(1)
+        default: Response(2)
+    }
+    return r
+}
+
+func SwitchBA(i int32) Reply {
+    let r = switch i {
+        case 0: Response(2)
+        default: Request(1)
+    }
+    return r
+}
+
+func IfAB(i int32) Reply {
+    let r = if i == 0 { Request(1) } else { Response(2) }
+    return r
+}
+
+func CondBA(i int32) Reply {
+    let r = i == 0 ? Response(2) : Request(1)
+    return r
+}
+
+func Main() {
+    Console.WriteLine("switch ${Name(SwitchAB(0))} ${Name(SwitchAB(1))} ${Name(SwitchBA(0))} ${Name(SwitchBA(1))}")
+    Console.WriteLine("if ${Name(IfAB(0))} ${Name(IfAB(1))} ${Name(CondBA(0))} ${Name(CondBA(1))}")
+}`
+        let output = CompileVerifyAndRun(source)
+        Assert.Contains("switch Request Response Response Request", output)
+        Assert.Contains("if Request Response Response Request", output)
+    }
+
     shared {
         private func CompileOnly(source string)(int32, string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_5570_err_").FullName

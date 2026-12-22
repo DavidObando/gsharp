@@ -967,8 +967,25 @@ internal partial class ExpressionBinder {
             if validCandidates.Count == 1 {
                 return validCandidates[0]
             }
-            let deduped = List[TypeSymbol](validCandidates.Count)
+            // Issue #6663: an ADR-0148 structural projection constructs a new value of the candidate type.
+            // When some candidate keeps every arm's value (sibling union cases and their union), choose only
+            // among such candidates, so an arm is never silently rebuilt as a same-shaped sibling.
+            let preserving = List[TypeSymbol](validCandidates.Count)
             for candidate in validCandidates {
+                if AllArmsReachWithoutStructuralProjection(significant, candidate) {
+                    preserving.Add(candidate)
+                }
+            }
+            let candidates = if preserving.Count > 0 {
+                preserving
+            } else {
+                validCandidates
+            }
+            if candidates.Count == 1 {
+                return candidates[0]
+            }
+            let deduped = List[TypeSymbol](candidates.Count)
+            for candidate in candidates {
                 var merged = false
                 for var i = 0; i < deduped.Count; i++ {
                     if AreEquivalentCommonTypeCandidates(deduped[i], candidate) {
@@ -1026,6 +1043,21 @@ internal partial class ExpressionBinder {
                 }
             }
             return best
+        }
+
+        private func AllArmsReachWithoutStructuralProjection(
+            armTypes IReadOnlyList[TypeSymbol],
+            candidate TypeSymbol
+        ) bool {
+            for armType in armTypes {
+                if object.ReferenceEquals(armType, candidate) {
+                    continue
+                }
+                if Conversion.Classify(armType, candidate).IsStructuralProjection {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #5570: restores agreeing tuple element names recursively across tuples and

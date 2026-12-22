@@ -460,7 +460,49 @@ func Pick(i int32) int32 {
         Assert.Empty(diagnostics)
     }
 
+    @Theory
+    @InlineData("switch i { case 0: Request(1)\n default: Response(2) }")
+    @InlineData("switch i { case 0: Response(2)\n default: Request(1) }")
+    @InlineData("if i == 0 { Request(1) } else { Response(2) }")
+    @InlineData("if i == 0 { Response(2) } else { Request(1) }")
+    @InlineData("i == 0 ? Request(1) : Response(2)")
+    @InlineData("i == 0 ? Response(2) : Request(1)")
+    func UntargetedSameShapeSiblingUnionCases_UnifyToTheUnion(expr string) {
+        // Issue #6663: same-shaped sibling cases project into each other (ADR-0148), but the union keeps each value.
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        Assert.Equal("Reply", scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type.Name)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Request(1)\n default: Dto(2) }", "GS0179")
+    @InlineData("switch i { case 0: Dto(2)\n default: Request(1) }", "GS0179")
+    @InlineData("if i == 0 { Request(1) } else { Dto(2) }", "GS0263")
+    @InlineData("if i == 0 { Dto(2) } else { Request(1) }", "GS0263")
+    @InlineData("i == 0 ? Request(1) : Dto(2)", "GS0263")
+    @InlineData("i == 0 ? Dto(2) : Request(1)", "GS0263")
+    func UntargetedUnionCaseAndSameShapeUnrelatedClass_RejectsInBothOrders(expr string, id string) {
+        // Issue #6663: mutual projections have no common type, so no arm order may pick one silently.
+        let diagnostics = Bind(SiblingCases + `
+func Pick(i int32) {
+    let x = ` + expr + `
+}
+`)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
     shared {
+        private const SiblingCases string = `
+enum Reply {
+    Request(Value int32);
+    Response(Value int32)
+}
+data class Dto(Value int32)
+`
+
         private const InterfaceHierarchy string = `
 interface ILeft { func Left() int32; }
 interface IRight { func Right() int32; }

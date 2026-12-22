@@ -4229,6 +4229,11 @@ internal partial class ExpressionBinder {
                 return left
             }
             if leftImplicit && rightImplicit {
+                // Issue #6663: a structural projection rebuilds the arm as the other type, so a mutual pair
+                // such as same-shaped sibling union cases has no pairwise type; the best common type decides.
+                if leftToRight.IsStructuralProjection || rightToLeft.IsStructuralProjection {
+                    return nil
+                }
                 // ADR-0037 numeric tie-break: prefer the wider canonical numeric
                 // target when both arms are numeric.
                 let widened TypeSymbol? = TryNumericTieBreak(left, right)
