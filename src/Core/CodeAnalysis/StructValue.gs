@@ -249,10 +249,8 @@ class StructValue {
             }
             let result = CreateDefault()
             for field in symbol.Fields {
-                if fields.TryGetValue(field.Name, out var runtimeField) && value.Fields.TryGetValue(
-                    field.Name,
-                    out var fieldValue
-                ) {
+                if fields.TryGetValue(field.Name, out var runtimeField) &&
+                    value.Fields.TryGetValue(field.Name, out var fieldValue) {
                     runtimeField.SetValue(result, ToRuntimeValue(field.Type, runtimeField.FieldType, fieldValue))
                 }
             }
@@ -265,10 +263,8 @@ class StructValue {
                 StructSymbol,
                 LayoutRuntime
             ]()
-            private let Module ModuleBuilder = AssemblyBuilder.DefineDynamicAssembly(
-                AssemblyName("GSharp.Interpreter.Layouts"),
-                AssemblyBuilderAccess.Run
-            )
+            private let Module ModuleBuilder = AssemblyBuilder
+                .DefineDynamicAssembly(AssemblyName("GSharp.Interpreter.Layouts"), AssemblyBuilderAccess.Run)
                 .DefineDynamicModule("Layouts")
             private let ManagedSizeOfMethod MethodInfo? = typeof(LayoutRuntime).GetMethod(
                 "ManagedSizeOf",
@@ -313,10 +309,11 @@ class StructValue {
                 }
                 let typeId = Interlocked.Increment(&nextId)
                 let targetModule = if needsCollectible {
-                    AssemblyBuilder.DefineDynamicAssembly(
-                        AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
-                        AssemblyBuilderAccess.RunAndCollect
-                    )
+                    AssemblyBuilder
+                        .DefineDynamicAssembly(
+                            AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
+                            AssemblyBuilderAccess.RunAndCollect
+                        )
                         .DefineDynamicModule("Layouts")
                 } else {
                     LayoutRuntime.Module
@@ -355,7 +352,8 @@ class StructValue {
                 if type.Assembly.IsCollectible {
                     return true
                 }
-                if type.HasElementType && type.GetElementType() is {} elementType &&
+                if type.HasElementType &&
+                    type.GetElementType() is {} elementType &&
                     NeedsCollectibleModule(elementType) {
                     return true
                 }

@@ -50,9 +50,9 @@ let c = [2, 2]int32{1, 2, 3, 4}
         Assert.Equal(4, initializer.Elements?.Count)
         Assert.Equal(
             1,
-            allocation.GetChildren().Count(
-                (child SyntaxNode) -> object.ReferenceEquals(child, allocation.Dimensions?[0])
-            )
+            allocation
+                .GetChildren()
+                .Count((child SyntaxNode) -> object.ReferenceEquals(child, allocation.Dimensions?[0]))
         )
         Assert.Equal(
             1,
@@ -75,10 +75,10 @@ let rectangular = [2, 3]int32
             .Select((member GlobalStatementSyntax) -> member.Statement)
             .OfType[VariableDeclarationSyntax]()
             .Select(
-            (declaration VariableDeclarationSyntax) -> Assert.IsType[ArrayCreationExpressionSyntax](
-                declaration.Initializer
+                (declaration VariableDeclarationSyntax) -> Assert.IsType[ArrayCreationExpressionSyntax](
+                    declaration.Initializer
+                )
             )
-        )
             .ToArray()
         Assert.True(creations[0].HasNestedElementTypeClause)
         Assert.Equal(1, creations[0].Rank)

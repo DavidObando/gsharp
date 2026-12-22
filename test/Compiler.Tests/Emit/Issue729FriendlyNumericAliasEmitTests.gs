@@ -164,7 +164,7 @@ stderr:
             }
         }
 
-        private func ExtractAllMethodBodyBytes(assemblyPath string)[]uint8 {
+        private func ExtractAllMethodBodyBytes(assemblyPath string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let md = pe.GetMetadataReader()
@@ -182,7 +182,7 @@ stderr:
                     continue
                 }
                 let body = pe.GetMethodBody(def.RelativeVirtualAddress)
-                let il[]?uint8 = body.GetILBytes()
+                let il []?uint8 = body.GetILBytes()
                 if il == nil {
                     continue
                 }

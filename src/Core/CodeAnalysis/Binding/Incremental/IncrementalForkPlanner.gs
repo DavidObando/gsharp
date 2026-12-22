@@ -271,11 +271,8 @@ internal shared class IncrementalForkPlanner {
             }
             let oldSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(oldTree.Text, oldBodies)
             let newSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(newTree.Text, newBodies)
-            let isBodyOnly = oldBodies.Count == newBodies.Count && string.Equals(
-                oldSkeleton,
-                newSkeleton,
-                StringComparison.Ordinal
-            )
+            let isBodyOnly = oldBodies.Count == newBodies.Count &&
+                string.Equals(oldSkeleton, newSkeleton, StringComparison.Ordinal)
             if !isBodyOnly {
                 allBodyOnly = false
                 if HasParseErrorOutsideBodies(newTree, newBodies) {
@@ -423,11 +420,8 @@ internal shared class IncrementalForkPlanner {
             }
             let oldSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(oldTree.Text, oldBodies)
             let newSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(newTree.Text, newBodies)
-            if oldBodies.Count != newBodies.Count || !string.Equals(
-                oldSkeleton,
-                newSkeleton,
-                StringComparison.Ordinal
-            ) {
+            if oldBodies.Count != newBodies.Count ||
+                !string.Equals(oldSkeleton, newSkeleton, StringComparison.Ordinal) {
                 return Miss(
                     IncrementalReuseMissReason.OverlayMappingFailed,
                     "Declaration skeleton changed across chained fork replacement.",
@@ -517,10 +511,10 @@ internal shared class IncrementalForkPlanner {
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Structs, newScan.Structs, out var structMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Interfaces, newScan.Interfaces, out var interfaceMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(
-                oldScan.Constructors,
-                newScan.Constructors,
-                out var constructorMap
-            ) ||
+                    oldScan.Constructors,
+                    newScan.Constructors,
+                    out var constructorMap
+                ) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Deinits, newScan.Deinits, out var deinitMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Fields, newScan.Fields, out var fieldMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Properties, newScan.Properties, out var propertyMap) ||
@@ -694,7 +688,8 @@ internal shared class IncrementalForkPlanner {
         for var i = 0; i < oldGlobalNodes.Count; i++ {
             let before = oldGlobalNodes[i]
             let after = newGlobalNodes[i]
-            if before.Kind != after.Kind || !spanMap.TryMapSpan(before.Span, out var expectedSpan) ||
+            if before.Kind != after.Kind ||
+                !spanMap.TryMapSpan(before.Span, out var expectedSpan) ||
                 expectedSpan.Start != after.Span.Start ||
                 expectedSpan.Length != after.Span.Length {
                 return false
@@ -1094,10 +1089,10 @@ internal shared class IncrementalForkPlanner {
                     .Root
                     .DescendantNodesAndSelf()
                     .Any(
-                    (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
-                        (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
-                        (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
-                ) {
+                        (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
+                            (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
+                            (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
+                    ) {
                     return Miss(
                         IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
                         "Interceptor mapping changed while declaration initializers exist.",
@@ -1141,15 +1136,14 @@ internal shared class IncrementalForkPlanner {
             // Rebind from scratch rather than reuse their potentially stale diagnostics.
             for tree in baseCompilation.SyntaxTrees {
                 for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                    if InvocationInterception.Key(call) is {} key && changedInterceptorKeys.Contains(key) &&
+                    if InvocationInterception.Key(call) is {} key &&
+                        changedInterceptorKeys.Contains(key) &&
                         !coveredKeys.Contains(key) {
                         if sites == nil {
                             for entry in baseProgram.Functions {
                                 let declaration = entry.Key.Declaration
-                                if declaration?.Body is {} body && object.ReferenceEquals(
-                                    declaration.SyntaxTree,
-                                    tree
-                                ) &&
+                                if declaration?.Body is {} body &&
+                                    object.ReferenceEquals(declaration.SyntaxTree, tree) &&
                                     body.Span.Start <= call.Span.Start &&
                                     body.Span.End >= call.Span.End {
                                     coveredKeys.Add(key)
@@ -2183,7 +2177,7 @@ internal shared class IncrementalForkPlanner {
         let emittedTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
         let emittedSymbols = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
 
-        let emitTreeMethods = func (oldTree SyntaxTree) {
+        let emitTreeMethods = func(oldTree SyntaxTree) {
             if !emittedTrees.Add(oldTree) {
                 return
             }
@@ -2259,15 +2253,14 @@ internal shared class IncrementalForkPlanner {
         let emittedTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
         let emittedSymbols = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
 
-        let emitEditTree = func (edit PendingTopLevelFunctionEdit) {
+        let emitEditTree = func(edit PendingTopLevelFunctionEdit) {
             if !emittedTrees.Add(edit.OldTree) {
                 return
             }
             for fn in baseFunctions {
-                if !removedTopLevel.Contains(fn) && fn.Declaration is {} decl && object.ReferenceEquals(
-                    decl.SyntaxTree,
-                    edit.OldTree
-                ) &&
+                if !removedTopLevel.Contains(fn) &&
+                    fn.Declaration is {} decl &&
+                    object.ReferenceEquals(decl.SyntaxTree, edit.OldTree) &&
                     emittedSymbols.Add(fn) {
                     ordered.Add(fn)
                 }
@@ -2311,10 +2304,8 @@ internal shared class IncrementalForkPlanner {
         }
         for structSym in relevantTypes {
             for field in structSym.Fields.Concat(structSym.StaticFields).Concat(structSym.ConstFields) {
-                if field.Declaration is FieldDeclarationSyntax fieldDecl && IdentifierBodyIndex.ContainsAnyIdentifier(
-                    fieldDecl.Initializer,
-                    names
-                ) {
+                if field.Declaration is FieldDeclarationSyntax fieldDecl &&
+                    IdentifierBodyIndex.ContainsAnyIdentifier(fieldDecl.Initializer, names) {
                     return true
                 }
             }
@@ -2710,10 +2701,8 @@ internal shared class IncrementalForkPlanner {
         }
         for ifaceSym in members.MemberBearingInterfaces {
             for field in ifaceSym.StaticFields.Concat(ifaceSym.ConstFields) {
-                if field.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                    fieldDecl.SyntaxTree,
-                    oldTree
-                ) {
+                if field.Declaration is FieldDeclarationSyntax fieldDecl &&
+                    object.ReferenceEquals(fieldDecl.SyntaxTree, oldTree) {
                     if !fieldMap.TryGetValue(fieldDecl, out var updatedField) {
                         return false
                     }
@@ -2783,16 +2772,12 @@ internal shared class IncrementalForkPlanner {
             }
         }
         for field in structSym.Fields.Concat(structSym.StaticFields).Concat(structSym.ConstFields) {
-            if field.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
-                fieldDecl.SyntaxTree,
-                oldTree
-            ) &&
+            if field.Declaration is FieldDeclarationSyntax fieldDecl &&
+                object.ReferenceEquals(fieldDecl.SyntaxTree, oldTree) &&
                 fieldMap.TryGetValue(fieldDecl, out var mappedField) {
                 syntaxMap[fieldDecl] = mappedField
-            } else if field.Declaration is ParameterSyntax oldParam && object.ReferenceEquals(
-                oldParam.SyntaxTree,
-                oldTree
-            ) &&
+            } else if field.Declaration is ParameterSyntax oldParam &&
+                object.ReferenceEquals(oldParam.SyntaxTree, oldTree) &&
                 newNorm.PrimaryConstructorParameters is {} newPrimaryParams {
                 let mappedParam = newPrimaryParams.FirstOrDefault(
                     (p ParameterSyntax) -> p.Identifier?.ValueText == field.Name
@@ -3116,10 +3101,8 @@ internal shared class IncrementalForkPlanner {
                 }
             }
         }
-        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
-            docSource,
-            out var newDocSource
-        ) {
+        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource &&
+            byOldPart.TryGetValue(docSource, out var newDocSource) {
             newDocSource
         } else {
             oldMerged.DocumentationSource
@@ -3133,15 +3116,15 @@ internal shared class IncrementalForkPlanner {
                 if oldPart.PrimaryConstructorParameters != nil &&
                     newPart.PrimaryConstructorParameters != nil &&
                     (
-                    object.ReferenceEquals(
-                        oldPart.PrimaryConstructorParameters,
-                        oldMerged.PrimaryConstructorParameters
-                    ) ||
                         object.ReferenceEquals(
-                        oldPart.PrimaryConstructorOpenParenthesisToken,
-                        oldMerged.PrimaryConstructorOpenParenthesisToken
-                    )
-                ) {
+                            oldPart.PrimaryConstructorParameters,
+                            oldMerged.PrimaryConstructorParameters
+                        ) ||
+                            object.ReferenceEquals(
+                                oldPart.PrimaryConstructorOpenParenthesisToken,
+                                oldMerged.PrimaryConstructorOpenParenthesisToken
+                            )
+                    ) {
                     updatedPrimaryCtorOpen = newPart.PrimaryConstructorOpenParenthesisToken
                     updatedPrimaryCtorParams = newPart.PrimaryConstructorParameters
                     updatedPrimaryCtorClose = newPart.PrimaryConstructorCloseParenthesisToken
@@ -3299,10 +3282,8 @@ internal shared class IncrementalForkPlanner {
                 }
             }
         }
-        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
-            docSource,
-            out var newDocSource
-        ) {
+        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource &&
+            byOldPart.TryGetValue(docSource, out var newDocSource) {
             newDocSource
         } else {
             oldMerged.DocumentationSource
@@ -3553,11 +3534,11 @@ internal shared class IncrementalForkPlanner {
                 d.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanLength, out var lengthText) &&
                 int32.TryParse(startText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var receiverStart) &&
                 int32.TryParse(
-                lengthText,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var receiverLength
-            ) &&
+                    lengthText,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var receiverLength
+                ) &&
                 receiverStart >= 0 &&
                 receiverLength >= 0 {
                 if mapSpan(TextSpan(receiverStart, receiverLength)) is not{} mappedSpan {
@@ -3574,12 +3555,8 @@ internal shared class IncrementalForkPlanner {
                     changed = true
                 }
             }
-            if d.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var posText) && int32.TryParse(
-                posText,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var lookupPos
-            ) &&
+            if d.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var posText) &&
+                int32.TryParse(posText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lookupPos) &&
                 lookupPos >= 0 {
                 if mapSpan(TextSpan(lookupPos, 0)) is not{} mappedSpan {
                     return false
@@ -3982,10 +3959,8 @@ internal shared class IncrementalForkPlanner {
                 continue
             }
             let diagText = diagnostic.Location.Text
-            if object.ReferenceEquals(diagText, oldText) || SourcePathIdentity.AreSame(
-                diagText?.FileName,
-                oldFileName
-            ) {
+            if object.ReferenceEquals(diagText, oldText) ||
+                SourcePathIdentity.AreSame(diagText?.FileName, oldFileName) {
                 return true
             }
         }
@@ -4228,10 +4203,8 @@ internal shared class IncrementalForkPlanner {
     }
 
     private func MatchesText(locationText SourceText?, targetText SourceText) bool ->
-    object.ReferenceEquals(locationText, targetText) || SourcePathIdentity.AreSame(
-        locationText?.FileName,
-        targetText.FileName
-    )
+    object.ReferenceEquals(locationText, targetText) ||
+        SourcePathIdentity.AreSame(locationText?.FileName, targetText.FileName)
 
     private func Miss(
         reason IncrementalReuseMissReason,

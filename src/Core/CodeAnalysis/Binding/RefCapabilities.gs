@@ -120,9 +120,12 @@ internal shared class RefCapabilities {
         )
         case variable is BoundVariableExpression: knownLocations?.Contains(variable.Variable) == true ||
             (
-            variable.Variable is LocalVariableSymbol{RefKind: not RefKind.None, ManagedReferenceOrigin: {} origin} &&
-                IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
-        )
+                variable.Variable is LocalVariableSymbol{
+                    RefKind: not RefKind.None,
+                    ManagedReferenceOrigin: {} origin
+                } &&
+                    IsBorrowedLocation(origin, knownLocations, captureReferenceOwners)
+            )
         default: expression.Type is ByRefTypeSymbol
     }
 
@@ -299,7 +302,8 @@ internal shared class RefCapabilities {
                 (!requireRefReturn && IsVerifiedNativeFunction(baseInterface.Method)) {
                 // Emitting `base[I].M(...)` on an ordinary value struct boxes `this` onto the heap,
                 // so a by-value call cannot escape the caller's stack storage through `this`.
-                receiver = if !requireRefReturn && !Binder.IsReferenceTypeForConstraint(baseInterface.Receiver.Type) &&
+                receiver = if !requireRefReturn &&
+                    !Binder.IsReferenceTypeForConstraint(baseInterface.Receiver.Type) &&
                     !TypeSymbol.IsByRefLike(baseInterface.Receiver.Type) {
                     default(BoundExpression?)
                 } else {
@@ -327,12 +331,13 @@ internal shared class RefCapabilities {
                 requireRefReturn && method.ReturnRefKind != RefKind.None
             ) ||
                 (
-                !requireRefReturn && !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass) &&
-                    !MetadataTypeSymbolQueries.IsImportedAggregate(
-                    baseClass.BaseClass.Definition ?? baseClass.BaseClass
-                ) &&
-                    IsVerifiedNativeFunction(method)
-            ) {
+                    !requireRefReturn &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass) &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(
+                            baseClass.BaseClass.Definition ?? baseClass.BaseClass
+                        ) &&
+                        IsVerifiedNativeFunction(method)
+                ) {
                 receiver = baseClass.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseClass.Arguments)
                 let paramOffset = GetExplicitReceiverParameterOffset(method, baseClass.Arguments.Length)
@@ -353,14 +358,14 @@ internal shared class RefCapabilities {
                 requireRefReturn && property.ReturnRefKind != RefKind.None
             ) ||
                 (
-                !requireRefReturn && !baseClass.IsSetterAccessor && !MetadataTypeSymbolQueries.IsImportedAggregate(
-                    baseClass.BaseClass
-                ) &&
-                    !MetadataTypeSymbolQueries.IsImportedAggregate(
-                    baseClass.BaseClass.Definition ?? baseClass.BaseClass
-                ) &&
-                    IsVerifiedNativeProperty(property)
-            ) {
+                    !requireRefReturn &&
+                        !baseClass.IsSetterAccessor &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass) &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(
+                            baseClass.BaseClass.Definition ?? baseClass.BaseClass
+                        ) &&
+                        IsVerifiedNativeProperty(property)
+                ) {
                 receiver = baseClass.Receiver
                 isReadOnlyMember = property.IsAutoProperty
                 return true
@@ -655,13 +660,13 @@ internal shared class RefCapabilities {
         case imported is BoundImportedCallExpression: UsesUpdatedEscapeRules(imported.Function.Method)
         case imported is BoundImportedInstanceCallExpression: UsesUpdatedEscapeRules(imported.Method) &&
             (
-            imported.IsNonVirtualBaseCall ||
-                (
-                imported.ConstrainedReceiverTypeParameter == nil &&
-                    imported.ConstrainedInterfaceType == nil &&
-                    IsFixedClrDispatch(imported.Receiver.Type, imported.Method)
+                imported.IsNonVirtualBaseCall ||
+                    (
+                        imported.ConstrainedReceiverTypeParameter == nil &&
+                            imported.ConstrainedInterfaceType == nil &&
+                            IsFixedClrDispatch(imported.Receiver.Type, imported.Method)
+                    )
             )
-        )
         case clrStatic is BoundClrStaticCallExpression: UsesUpdatedEscapeRules(clrStatic.Method)
         case clrCtor is BoundClrConstructorCallExpression: UsesUpdatedEscapeRules(clrCtor.Constructor)
         case BoundClrPropertyAccessExpression{Member: PropertyInfo property} access: property.GetGetMethod(
@@ -669,25 +674,25 @@ internal shared class RefCapabilities {
         ) is {} getter &&
             UsesUpdatedEscapeRules(getter) &&
             (
-            access.Receiver == nil ||
-                (
-                access.ConstrainedReceiverTypeParameter == nil &&
-                    access.ConstrainedInterfaceType == nil &&
-                    IsFixedClrDispatch(access.Receiver.Type, getter)
+                access.Receiver == nil ||
+                    (
+                        access.ConstrainedReceiverTypeParameter == nil &&
+                            access.ConstrainedInterfaceType == nil &&
+                            IsFixedClrDispatch(access.Receiver.Type, getter)
+                    )
             )
-        )
         case BoundClrPropertyAssignmentExpression{Member: PropertyInfo property} assign: (
             property.GetSetMethod(nonPublic: true) ?? property.GetGetMethod(nonPublic: true)
         ) is {} accessor &&
             UsesUpdatedEscapeRules(accessor) &&
             (
-            assign.Receiver == nil ||
-                (
-                assign.ConstrainedReceiverTypeParameter == nil &&
-                    assign.ConstrainedInterfaceType == nil &&
-                    IsFixedClrDispatch(assign.Receiver.Type, accessor)
+                assign.Receiver == nil ||
+                    (
+                        assign.ConstrainedReceiverTypeParameter == nil &&
+                            assign.ConstrainedInterfaceType == nil &&
+                            IsFixedClrDispatch(assign.Receiver.Type, accessor)
+                    )
             )
-        )
         case index is BoundClrIndexExpression: index.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
             UsesUpdatedEscapeRules(getter) &&
             index.ConstrainedReceiverTypeParameter == nil &&
@@ -709,14 +714,14 @@ internal shared class RefCapabilities {
         ) is {} accessor &&
             UsesUpdatedEscapeRules(accessor) &&
             (
-            clrEvSub.Receiver == nil ||
-                clrEvSub.IsNonVirtualBaseCall ||
-                (
-                clrEvSub.ConstrainedReceiverTypeParameter == nil &&
-                    clrEvSub.ConstrainedInterfaceType == nil &&
-                    IsFixedClrDispatch(clrEvSub.Receiver.Type, accessor)
+                clrEvSub.Receiver == nil ||
+                    clrEvSub.IsNonVirtualBaseCall ||
+                    (
+                        clrEvSub.ConstrainedReceiverTypeParameter == nil &&
+                            clrEvSub.ConstrainedInterfaceType == nil &&
+                            IsFixedClrDispatch(clrEvSub.Receiver.Type, accessor)
+                    )
             )
-        )
         default: false
     }
 
@@ -803,7 +808,8 @@ internal shared class RefCapabilities {
     internal func HasVerifiedNativeStructLiteralConstruction(lit BoundStructLiteralExpression) bool {
         let def = lit.StructType.Definition ?? lit.StructType
         if MetadataTypeSymbolQueries.IsImportedAggregate(lit.StructType) ||
-            MetadataTypeSymbolQueries.IsImportedAggregate(def) || def.ImportedBaseType != nil {
+            MetadataTypeSymbolQueries.IsImportedAggregate(def) ||
+            def.ImportedBaseType != nil {
             return false
         }
         for explicitCtor in def.EffectiveExplicitConstructors {
@@ -842,9 +848,9 @@ internal shared class RefCapabilities {
             HasUnverifiedMethodImpl(property.Attributes) ||
             HasUnverifiedMethodImpl(def.Attributes) ||
             !IsSealedOrNonVirtualNativeDispatch(
-            structType,
-            property.IsVirtual || property.IsOverride || property.IsAbstract
-        ) {
+                structType,
+                property.IsVirtual || property.IsOverride || property.IsAbstract
+            ) {
             return false
         }
         if !setter.Parameters.IsDefaultOrEmpty {
@@ -873,10 +879,8 @@ internal shared class RefCapabilities {
         }
         if (function.AssociatedSymbol ?? def.AssociatedSymbol) is PropertySymbol property {
             let propDef = property.OriginalDefinition ?? property
-            if object.ReferenceEquals(function, property.SetterSymbol) || object.ReferenceEquals(
-                def,
-                propDef.SetterSymbol
-            ) {
+            if object.ReferenceEquals(function, property.SetterSymbol) ||
+                object.ReferenceEquals(def, propDef.SetterSymbol) {
                 return HasVerifiedNativePropertySetterBody(property)
             }
             return HasVerifiedNativePropertyBody(property)
@@ -909,7 +913,8 @@ internal shared class RefCapabilities {
             return false
         }
         let def = property.OriginalDefinition ?? property
-        return KnownAttributes.HasUnscopedRef(property.Attributes) || KnownAttributes.HasUnscopedRef(def.Attributes) ||
+        return KnownAttributes.HasUnscopedRef(property.Attributes) ||
+            KnownAttributes.HasUnscopedRef(def.Attributes) ||
             property.GetterSymbol?.HasUnscopedRef == true ||
             def.GetterSymbol?.HasUnscopedRef == true
     }
@@ -981,8 +986,9 @@ internal shared class RefCapabilities {
             uic.Method.IsOverride ||
             uic.Method.IsAbstract ||
             (
-            uic.Method.AssociatedSymbol is PropertySymbol prop && (prop.IsVirtual || prop.IsOverride || prop.IsAbstract)
-        )
+                uic.Method.AssociatedSymbol is PropertySymbol prop &&
+                    (prop.IsVirtual || prop.IsOverride || prop.IsAbstract)
+            )
         return IsSealedOrNonVirtualNativeDispatch(uic.Receiver.Type, isVirtualOrOverride)
     }
 
@@ -1034,7 +1040,8 @@ internal shared class RefCapabilities {
         parameters = ImmutableArray[ParameterSymbol].Empty
         let def = ctor.StructType.Definition ?? ctor.StructType
         if MetadataTypeSymbolQueries.IsImportedAggregate(ctor.StructType) ||
-            MetadataTypeSymbolQueries.IsImportedAggregate(def) || def.ImportedBaseType != nil {
+            MetadataTypeSymbolQueries.IsImportedAggregate(def) ||
+            def.ImportedBaseType != nil {
             return false
         }
         if ctor.SelectedConstructor is {} selected {
@@ -1157,7 +1164,8 @@ internal shared class RefCapabilities {
                 access.ConstrainedReceiverTypeParameter == nil &&
                 access.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
-                property.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
+                property.GetGetMethod(nonPublic: true) is {} getter &&
+                UsesUpdatedEscapeRules(getter) {
                 return HasUnscopedRef(getter)
             }
             case assign is BoundClrPropertyAssignmentExpression when assign.Member is PropertyInfo property &&
@@ -1167,9 +1175,8 @@ internal shared class RefCapabilities {
                 if property.GetSetMethod(nonPublic: true) is {} setter && UsesUpdatedEscapeRules(setter) {
                     return HasUnscopedRef(setter)
                 }
-                if property.GetSetMethod(nonPublic: true) == nil && property.GetGetMethod(
-                    nonPublic: true
-                ) is {} getter &&
+                if property.GetSetMethod(nonPublic: true) == nil &&
+                    property.GetGetMethod(nonPublic: true) is {} getter &&
                     UsesUpdatedEscapeRules(getter) {
                     return HasUnscopedRef(getter)
                 }
@@ -1178,7 +1185,8 @@ internal shared class RefCapabilities {
             case index is BoundClrIndexExpression when index.ConstrainedReceiverTypeParameter == nil &&
                 index.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
-                index.Indexer.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
+                index.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
+                UsesUpdatedEscapeRules(getter) {
                 return IsUnscopedRefIndexerGetter(index.Indexer)
             }
             case indexAssign is BoundClrIndexAssignmentExpression when indexAssign.ConstrainedReceiverTypeParameter == nil &&
@@ -1188,9 +1196,8 @@ internal shared class RefCapabilities {
                     return HasUnscopedRef(setter) ||
                         HasUnscopedRefAttribute(indexAssign.Indexer.GetCustomAttributesData())
                 }
-                if indexAssign.Indexer.GetSetMethod(nonPublic: true) == nil && indexAssign.Indexer.GetGetMethod(
-                    nonPublic: true
-                ) is {} getter &&
+                if indexAssign.Indexer.GetSetMethod(nonPublic: true) == nil &&
+                    indexAssign.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
                     UsesUpdatedEscapeRules(getter) {
                     return IsUnscopedRefIndexerGetter(indexAssign.Indexer)
                 }
@@ -1309,9 +1316,8 @@ internal shared class RefCapabilities {
         case conditional is BoundConditionalAddressExpression: IsReadOnlyReference(conditional.WhenTrueOperand) ||
             IsReadOnlyReference(conditional.WhenFalseOperand)
         case tuple is BoundTupleElementAccessExpression: IsReadOnlyStorage(tuple) || IsReadOnlyReference(tuple.Receiver)
-        case field is BoundFieldAccessExpression: field.Receiver != nil && !Binder.IsReferenceTypeForConstraint(
-            field.Receiver.Type
-        ) &&
+        case field is BoundFieldAccessExpression: field.Receiver != nil &&
+            !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
             IsReadOnlyReference(field.Receiver)
         case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
             clrField.NarrowedType != nil &&
@@ -1396,8 +1402,9 @@ internal shared class RefCapabilities {
                         fieldType is PointerTypeSymbol ||
                         fieldType is TypeParameterSymbol ||
                         (
-                        !Binder.IsReferenceTypeForConstraint(fieldType) && CanHoldRetargetableReferent(fieldType, seen)
-                    ) {
+                            !Binder.IsReferenceTypeForConstraint(fieldType) &&
+                                CanHoldRetargetableReferent(fieldType, seen)
+                        ) {
                         return true
                     }
                 }
@@ -1411,8 +1418,9 @@ internal shared class RefCapabilities {
                         propType is PointerTypeSymbol ||
                         propType is TypeParameterSymbol ||
                         (
-                        !Binder.IsReferenceTypeForConstraint(propType) && CanHoldRetargetableReferent(propType, seen)
-                    ) {
+                            !Binder.IsReferenceTypeForConstraint(propType) &&
+                                CanHoldRetargetableReferent(propType, seen)
+                        ) {
                         return true
                     }
                 }
@@ -1458,9 +1466,11 @@ internal shared class RefCapabilities {
             return false
         }
         let set = def.Module.Set
-        if !def.Kinds.IsValueType || def.Kinds.IsEnum || ConversionMetadataHelpers.IsClrPrimitiveSpecialType(
-            MetadataTypeSubstitution.TryGetSpecialType(set, unwrapped)
-        ) {
+        if !def.Kinds.IsValueType ||
+            def.Kinds.IsEnum ||
+            ConversionMetadataHelpers.IsClrPrimitiveSpecialType(
+                MetadataTypeSubstitution.TryGetSpecialType(set, unwrapped)
+            ) {
             return false
         }
         if ConversionMetadataHelpers.IsReferenceAssembly(def.Module) {
@@ -1481,10 +1491,11 @@ internal shared class RefCapabilities {
                     field.FieldType
                 }
                 var fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rawFieldType)
-                if fieldType != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-                    fieldType,
-                    out var nullableFieldUnderlying
-                ) {
+                if fieldType != nil &&
+                    ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                        fieldType,
+                        out var nullableFieldUnderlying
+                    ) {
                     fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableFieldUnderlying)
                 }
                 if fieldType == nil ||
@@ -1525,7 +1536,8 @@ internal shared class RefCapabilities {
         if !clrType.IsValueType || clrType.IsPrimitive || clrType.IsEnum {
             return false
         }
-        if ClrTypeUtilities.IsTypeBuilderInstantiation(clrType) || ClrTypeUtilities.IsUnfinishedEmitType(clrType) ||
+        if ClrTypeUtilities.IsTypeBuilderInstantiation(clrType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(clrType) ||
             IsReferenceAssembly(clrType.Assembly) {
             return true
         }
@@ -1541,11 +1553,11 @@ internal shared class RefCapabilities {
                     fieldType.IsGenericParameter ||
                     ClrTypeUtilities.IsByRefLike(fieldType) ||
                     (
-                    fieldType.IsValueType &&
-                        !fieldType.IsPrimitive &&
-                        !fieldType.IsEnum &&
-                        CanClrTypeHoldRetargetableReferent(fieldType, seen)
-                ) {
+                        fieldType.IsValueType &&
+                            !fieldType.IsPrimitive &&
+                            !fieldType.IsEnum &&
+                            CanClrTypeHoldRetargetableReferent(fieldType, seen)
+                    ) {
                     return true
                 }
             }
@@ -1562,11 +1574,13 @@ internal shared class RefCapabilities {
             return true
         }
         try {
-            return assembly.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
-            )
+            return assembly
+                .GetCustomAttributesData()
+                .Any(
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
+                )
         } catch {
             return true
         }
@@ -1579,10 +1593,10 @@ internal shared class RefCapabilities {
         }
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(type?.StripToBareShape(), out var clrType) &&
             SafeGetCustomAttributesData(clrType).Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
     }
 
     internal func IsReadOnlyMethod(method MethodInfo) bool {
@@ -1593,10 +1607,10 @@ internal shared class RefCapabilities {
                 .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
         ) ||
             SafeGetCustomAttributesData(metadataMethod.DeclaringType).Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-        )
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
     }
 
     /// Returns whether an imported method advertises `[UnscopedRef]`.
@@ -1616,9 +1630,8 @@ internal shared class RefCapabilities {
         } else {
             metadataMethod.DeclaringType!!
         }
-        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            declaringType
-        ) {
+        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) {
             return false
         }
         return UnscopedRefPropertyAccessors.GetValue(
@@ -1650,10 +1663,8 @@ internal shared class RefCapabilities {
             return false
         }
         let accessorName = method.Name.AsSpan(method.Name.LastIndexOf('.') + 1)
-        return accessorName.StartsWith("get_", StringComparison.Ordinal) || accessorName.StartsWith(
-            "set_",
-            StringComparison.Ordinal
-        )
+        return accessorName.StartsWith("get_", StringComparison.Ordinal) ||
+            accessorName.StartsWith("set_", StringComparison.Ordinal)
     }
 
     /// Returns the by-reference kind encoded by an imported parameter.
@@ -1664,16 +1675,13 @@ internal shared class RefCapabilities {
             return RefKind.None
         }
         let declaringType = parameter.Member.DeclaringType
-        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            declaringType
-        ) {
+        if ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) {
             return ClassifyByRefParameter(parameter)
         }
         // Loaded metadata is immutable, so classify each byref parameter's markers once.
-        return ByRefParameterRefKinds.GetValue(
-            parameter,
-            (p ParameterInfo) -> StrongBox[RefKind](ClassifyByRefParameter(p))
-        )
+        return ByRefParameterRefKinds
+            .GetValue(parameter, (p ParameterInfo) -> StrongBox[RefKind](ClassifyByRefParameter(p)))
             .Value
     }
 
@@ -1820,10 +1828,10 @@ internal shared class RefCapabilities {
                 .Module
                 .GetCustomAttributesData()
                 .Any(
-                (attribute CustomAttributeData) -> KnownAttributes.IsRefSafetyRules(attribute.AttributeType) &&
-                    attribute.ConstructorArguments.Count == 1 &&
-                    attribute.ConstructorArguments[0].Value is 11
-            )
+                    (attribute CustomAttributeData) -> KnownAttributes.IsRefSafetyRules(attribute.AttributeType) &&
+                        attribute.ConstructorArguments.Count == 1 &&
+                        attribute.ConstructorArguments[0].Value is 11
+                )
         } catch {
             return false
         }
@@ -1885,10 +1893,8 @@ internal shared class RefCapabilities {
     /// @param parameter The parameter the argument binds to.
     /// @param argument The bound argument.
     internal func GetInferenceType(parameter ParameterSymbol, argument BoundExpression?) TypeSymbol {
-        if parameter.RefKind == RefKind.Out && ByRefStorageMatching.TryGetStorageType(
-            argument,
-            parameter.RefKind
-        ) is {} storage {
+        if parameter.RefKind == RefKind.Out &&
+            ByRefStorageMatching.TryGetStorageType(argument, parameter.RefKind) is {} storage {
             return storage
         }
         return GetInferenceType(parameter, argument?.Type ?? TypeSymbol.Error)
@@ -1908,14 +1914,16 @@ internal shared class RefCapabilities {
             return RefKind.None
         }
         let parameter = method.ReturnParameter
-        return if parameter.GetRequiredCustomModifiers().Any(
-            (type Type) -> type.FullName == "System.Runtime.InteropServices.InAttribute"
-        ) ||
-            parameter.GetCustomAttributesData().Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-        ) {
+        return if parameter
+            .GetRequiredCustomModifiers()
+            .Any((type Type) -> type.FullName == "System.Runtime.InteropServices.InAttribute") ||
+            parameter
+                .GetCustomAttributesData()
+                .Any(
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                ) {
             RefKind.RefReadOnly
         } else {
             RefKind.Ref
@@ -1926,14 +1934,17 @@ internal shared class RefCapabilities {
         RefKind.None
     } else {
         (
-            if GetReturnRefKind(property.GetMethod) == RefKind.RefReadOnly || property.GetRequiredCustomModifiers().Any(
-                (type Type) -> type.FullName == "System.Runtime.InteropServices.InAttribute"
-            ) ||
-                property.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-            ) {
+            if GetReturnRefKind(property.GetMethod) == RefKind.RefReadOnly ||
+                property
+                    .GetRequiredCustomModifiers()
+                    .Any((type Type) -> type.FullName == "System.Runtime.InteropServices.InAttribute") ||
+                property
+                    .GetCustomAttributesData()
+                    .Any(
+                        (attribute CustomAttributeData) -> attribute
+                            .AttributeType
+                            .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                    ) {
                 RefKind.RefReadOnly
             } else {
                 RefKind.Ref
@@ -2037,19 +2048,19 @@ internal shared class RefCapabilities {
         case dereference is BoundDereferenceExpression: IsReadOnlyReference(dereference.Operand)
         case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.RefReadOnly ||
             (
-            property.Property.ReturnRefKind == RefKind.Ref &&
-                IsReadOnlyValueReceiver(property.Receiver) &&
-                (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
-        )
+                property.Property.ReturnRefKind == RefKind.Ref &&
+                    IsReadOnlyValueReceiver(property.Receiver) &&
+                    (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
+            )
         case call is BoundCallExpression: call.Function.ReturnRefKind == RefKind.RefReadOnly
         case call is BoundFunctionPointerInvocationExpression: call.FunctionPointerType.ReturnRefKind ==
         RefKind.RefReadOnly
         case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly ||
             (
-            call.Method.ReturnRefKind == RefKind.Ref &&
-                IsReadOnlyValueReceiver(call.Receiver) &&
-                ReceiverContributesRefScope(call, call.Receiver)
-        )
+                call.Method.ReturnRefKind == RefKind.Ref &&
+                    IsReadOnlyValueReceiver(call.Receiver) &&
+                    ReceiverContributesRefScope(call, call.Receiver)
+            )
         case call is BoundBaseInterfaceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly
         case call is BoundBaseClassCallExpression: (
             call.Method?.ReturnRefKind ?? call.Property?.ReturnRefKind
@@ -2072,7 +2083,8 @@ internal shared class RefCapabilities {
     }
 
     internal func IsReadOnlyValueReceiver(expression BoundExpression?) bool -> expression != nil &&
-        !Binder.IsReferenceTypeForConstraint(expression.Type) && IsReadOnlyStorage(expression)
+        !Binder.IsReferenceTypeForConstraint(expression.Type) &&
+        IsReadOnlyStorage(expression)
 
     internal func IsReadOnlyValueReference(expression BoundExpression) bool -> !Binder.IsReferenceTypeForConstraint(
         expression.Type
@@ -2137,9 +2149,9 @@ internal shared class RefCapabilities {
                 let unpairedPointeeType = UnwrapByRefType(unpairedOperand.Type)
                 if TypeSymbol.IsByRefLike(unpairedPointeeType) &&
                     (
-                    !unpairedIsByRef ||
-                        !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, unpairedPointeeType)
-                ) {
+                        !unpairedIsByRef ||
+                            !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, unpairedPointeeType)
+                    ) {
                     byValueBuilder.Add(unpairedOperand)
                 }
                 continue
@@ -2157,10 +2169,10 @@ internal shared class RefCapabilities {
             let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argPointeeType)
             if isByRef &&
                 GetEffectiveParameterRefScope(
-                parameter,
-                trustParameterScopedContract,
-                widenUnverifiedOut
-            ) != ParameterRefScope.FunctionLocal {
+                    parameter,
+                    trustParameterScopedContract,
+                    widenUnverifiedOut
+                ) != ParameterRefScope.FunctionLocal {
                 refBuilder.Add(argOperand)
             }
             if isByRefLike &&
@@ -2254,13 +2266,14 @@ internal shared class RefCapabilities {
         }
     }
 
-    internal func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(
-        (parameter ParameterInfo) -> CreateParameterSymbol(
-            parameter,
-            ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape(),
-            "arg${parameter.Position}"
+    internal func ImportParameters(parameters []ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters
+        .Select(
+            (parameter ParameterInfo) -> CreateParameterSymbol(
+                parameter,
+                ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape(),
+                "arg${parameter.Position}"
+            )
         )
-    )
         .ToImmutableArray()
 
     private func UnwrapMetadataMethod(method MethodInfo) MethodInfo {
@@ -2305,14 +2318,12 @@ internal shared class RefCapabilities {
         if (
             target is Type targetType &&
                 (
-                ClrTypeUtilities.IsTypeBuilderInstantiation(targetType) || ClrTypeUtilities.IsUnfinishedEmitType(
-                    targetType
+                    ClrTypeUtilities.IsTypeBuilderInstantiation(targetType) ||
+                        ClrTypeUtilities.IsUnfinishedEmitType(targetType)
                 )
-            )
         ) ||
-            ClrTypeUtilities.IsTypeBuilderInstantiation(target.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
-            target.DeclaringType
-        ) {
+            ClrTypeUtilities.IsTypeBuilderInstantiation(target.DeclaringType) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(target.DeclaringType) {
             return Array.Empty[CustomAttributeData]()
         }
         try {
@@ -2348,10 +2359,12 @@ internal shared class RefCapabilities {
 
     private func HasReadOnlyParameterModifier(parameter ParameterInfo) bool {
         try {
-            return parameter.GetRequiredCustomModifiers().Any(
-                (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute" ||
-                    modifier.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-            )
+            return parameter
+                .GetRequiredCustomModifiers()
+                .Any(
+                    (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute" ||
+                        modifier.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                )
         } catch {
             return false
         }
@@ -2359,9 +2372,11 @@ internal shared class RefCapabilities {
 
     private func HasRequiresLocationParameterModifier(parameter ParameterInfo) bool {
         try {
-            return parameter.GetOptionalCustomModifiers().Any(
-                (modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
-            )
+            return parameter
+                .GetOptionalCustomModifiers()
+                .Any(
+                    (modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
+                )
         } catch {
             return false
         }

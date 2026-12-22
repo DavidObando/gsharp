@@ -197,10 +197,10 @@ public static class Extensions {
                 .Context
                 .Diagnostics
                 .Where(
-                (
-                    item TranslationDiagnostic
-                ) -> item.DiagnosticId == CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
-            )
+                    (
+                        item TranslationDiagnostic
+                    ) -> item.DiagnosticId == CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
+                )
         )
         Assert.True(diagnostic.IsUnsupported)
         Assert.NotNull(diagnostic.Location)

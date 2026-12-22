@@ -97,14 +97,12 @@ shared class AsyncIteratorRewriter {
             return AsyncIteratorRewriteResult(program, plans.ToImmutable())
         }
         // Issue #4663: the name order ties for same-named functions; break ties stably.
-        for pair in candidates.OrderBy(
-            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name,
-            StringComparer.Ordinal
-        )
+        for pair in candidates
+            .OrderBy((p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name, StringComparer.Ordinal)
             .ThenBy(
-            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
-            SymbolSourceOrderComparer.Instance
-        ) {
+                (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
+                SymbolSourceOrderComparer.Instance
+            ) {
             let function = pair.Key
             let body = pair.Value
             let elementType TypeSymbol? = GetAsyncIteratorElementType(function.Type)

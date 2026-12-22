@@ -101,7 +101,8 @@ internal shared class StructLayoutBinder {
         if attributes.IsDefaultOrEmpty {
             return
         }
-        let fieldAttributes = attributes.Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
+        let fieldAttributes = attributes
+            .Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
             .ToImmutableArray()
         if field == nil {
             for attribute in fieldAttributes {
@@ -239,12 +240,12 @@ internal shared class StructLayoutBinder {
         if type is StructSymbol structType {
             return !structType.IsClass &&
                 (
-                (
-                    MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
-                        TryGetClrStorageSize(structClr, out size)
-                ) ||
-                    StructValue.TryGetStorageSize(structType, out size)
-            )
+                    (
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
+                            TryGetClrStorageSize(structClr, out size)
+                    ) ||
+                        StructValue.TryGetStorageSize(structType, out size)
+                )
         }
         // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
         // handle-backed imported types keep the same false result until PR 6 symbolic layout.
@@ -319,10 +320,8 @@ internal shared class StructLayoutBinder {
                 }
                 case "CharSet" {
                     if !(
-                        named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
-                            value,
-                            out var parsed
-                        ) &&
+                        named.Value is {} value &&
+                            KnownAttributes.TryConvertAttributeEnum[CharSet](value, out var parsed) &&
                             Enum.IsDefined(typeof(CharSet), parsed)
                     ) {
                         diagnostics.ReportDllImportInvalidCharSet(
@@ -407,9 +406,10 @@ internal shared class StructLayoutBinder {
             return
         }
         for prop in structSymbol.Properties {
-            if prop.IsStatic || !prop.IsAutoProperty || prop.BackingField == nil || !prop.OwnsBackingField(
-                structSymbol
-            ) {
+            if prop.IsStatic ||
+                !prop.IsAutoProperty ||
+                prop.BackingField == nil ||
+                !prop.OwnsBackingField(structSymbol) {
                 continue
             }
             diagnostics.ReportFieldOffsetRequiredOnExplicitLayout(

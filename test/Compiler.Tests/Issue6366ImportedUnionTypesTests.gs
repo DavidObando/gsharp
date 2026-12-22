@@ -1774,7 +1774,7 @@ namespace ObliviousUnion6366 {
         }
 
         internal prop DirectoryPath string
-        internal prop Net11RefPaths[]string
+        internal prop Net11RefPaths []string
         internal prop CscPath string
 
         internal func CompileCSharp15(source string, assemblyName string, nullableEnable bool = true) string {
@@ -1803,7 +1803,7 @@ namespace ObliviousUnion6366 {
             return outputPath
         }
 
-        internal func CompileGSharpNet11(source string, name string, executable bool, references[]string) string {
+        internal func CompileGSharpNet11(source string, name string, executable bool, references []string) string {
             let (code, output) = TryCompileGSharpNet11(source, name, executable, references)
             Assert.True(code == 0, output)
             let outPath = Path.Combine(DirectoryPath, name + ".dll")
@@ -1813,7 +1813,7 @@ namespace ObliviousUnion6366 {
             return outPath
         }
 
-        internal func TryCompileGSharpNet11(source string, name string, executable bool, references[]string)(
+        internal func TryCompileGSharpNet11(source string, name string, executable bool, references []string)(
             Code int32,
             Output string
         ) {
@@ -1909,16 +1909,15 @@ namespace ObliviousUnion6366 {
                 return candidates
             }
 
-            private func LocateNet11ReferencePaths()[]string {
+            private func LocateNet11ReferencePaths() []string {
                 for root in CandidateDotnetRoots() {
                     let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                     if !Directory.Exists(packRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(packRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net11.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -1934,10 +1933,9 @@ namespace ObliviousUnion6366 {
                     if !Directory.Exists(sdkRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(sdkRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(sdkRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
                         if File.Exists(csc) {
                             return csc

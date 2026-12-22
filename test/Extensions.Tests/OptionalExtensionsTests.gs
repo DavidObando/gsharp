@@ -30,7 +30,7 @@ open class OptionalExtensionsTests {
     func Map_NullProjection_Throws() {
         let value string? = "abc"
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return value.Map[string, string](default((string) -> string))
             }
         )
@@ -40,7 +40,7 @@ open class OptionalExtensionsTests {
     func FlatMap_OnPresent_FlattensInnerNullable() {
         let value string? = "hello"
         let result = value.FlatMap(
-            func (s string) string? {
+            func(s string) string? {
                 return if s.Length > 0 {
                     s.Substring(0, 1)
                 } else {
@@ -55,7 +55,7 @@ open class OptionalExtensionsTests {
     func FlatMap_OnPresent_PropagatesInnerNull() {
         let value string? = ""
         let result = value.FlatMap(
-            func (s string) string? {
+            func(s string) string? {
                 return if s.Length > 0 {
                     s.Substring(0, 1)
                 } else {
@@ -70,7 +70,7 @@ open class OptionalExtensionsTests {
     func FlatMap_OnNull_ReturnsNull() {
         let value string? = nil
         let result = value.FlatMap(
-            func (s string) string? {
+            func(s string) string? {
                 return s.ToUpper()
             }
         )
@@ -103,7 +103,7 @@ open class OptionalExtensionsTests {
         var called = 0
         let value string? = "x"
         let result = value.OrCompute(
-            func () string {
+            func() string {
                 called++
                 return "default"
             }
@@ -117,7 +117,7 @@ open class OptionalExtensionsTests {
         var called = 0
         let value string? = nil
         let result = value.OrCompute(
-            func () string {
+            func() string {
                 called++
                 return "default"
             }
@@ -136,7 +136,7 @@ open class OptionalExtensionsTests {
     func OrThrow_OnNull_ThrowsWithMessage() {
         let value string? = nil
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return value.OrThrow("missing")
             }
         )
@@ -220,7 +220,7 @@ open class OptionalExtensionsTests {
     func Map_ValueReceiver_NullProjection_Throws() {
         let value int32? = 7
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return value.Map[int32, int32](default((int32) -> int32))
             }
         )
@@ -230,7 +230,7 @@ open class OptionalExtensionsTests {
     func FlatMap_ValueReceiver_OnPresent_FlattensInnerNullable() {
         let value int32? = 7
         let result = value.FlatMap(
-            func (n int32) int32? {
+            func(n int32) int32? {
                 return if n > 0 {
                     int32?(n) * 10
                 } else {
@@ -245,7 +245,7 @@ open class OptionalExtensionsTests {
     func FlatMap_ValueReceiver_OnPresent_PropagatesInnerNull() {
         let value int32? = -1
         let result = value.FlatMap(
-            func (n int32) int32? {
+            func(n int32) int32? {
                 return if n > 0 {
                     int32?(n) * 10
                 } else {
@@ -260,7 +260,7 @@ open class OptionalExtensionsTests {
     func FlatMap_ValueReceiver_OnNull_ReturnsNull() {
         let value int32? = nil
         let result = value.FlatMap(
-            func (n int32) int32? {
+            func(n int32) int32? {
                 return int32?((n + 1))
             }
         )
@@ -317,7 +317,7 @@ open class OptionalExtensionsTests {
     func OrThrow_ValueReceiver_OnNull_ThrowsWithMessage() {
         let value int32? = nil
         let ex = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return value.OrThrow("missing")
             }
         )

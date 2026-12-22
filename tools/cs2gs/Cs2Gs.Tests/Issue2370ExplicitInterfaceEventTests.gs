@@ -345,12 +345,16 @@ namespace Corpus.Issue2370
         let translated = project
             .Documents
             .Select(
-            (document LoadedDocument) -> {
-                let documentContext = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                let documentUnit = translator.TranslateDocument(document, documentContext)
-                return (document, documentContext, documentUnit, printed: GSharpPrinter.Print(documentUnit))
-            }
-        )
+                (document LoadedDocument) -> {
+                    let documentContext = TranslationContext(
+                        project.Compilation,
+                        document.SemanticModel,
+                        document.FilePath
+                    )
+                    let documentUnit = translator.TranslateDocument(document, documentContext)
+                    return (document, documentContext, documentUnit, printed: GSharpPrinter.Print(documentUnit))
+                }
+            )
             .ToArray()
         let target = translated.Single(
             (

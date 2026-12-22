@@ -152,16 +152,16 @@ class TypeParameterSymbol : TypeSymbol {
     prop ConstraintReferenceType TypeSymbol? -> ConstraintInterfaceType ??
         EffectiveClassConstraint ??
         (
-        if TypeParameterBound is {} tpBound {
-            if HasNullableClassBound {
-                cast[TypeSymbol](NullableTypeSymbol.Get(tpBound))
+            if TypeParameterBound is {} tpBound {
+                if HasNullableClassBound {
+                    cast[TypeSymbol](NullableTypeSymbol.Get(tpBound))
+                } else {
+                    cast[TypeSymbol](tpBound)
+                }
             } else {
-                cast[TypeSymbol](tpBound)
+                default(TypeSymbol?)
             }
-        } else {
-            default(TypeSymbol?)
-        }
-    )
+        )
 
     /// Gets or sets a value indicating whether this type parameter carries a
     /// reference-type (`class`) constraint (ADR-0097 / issue #775).
@@ -228,10 +228,10 @@ class TypeParameterSymbol : TypeSymbol {
                     (p.InterfaceConstraint != nil && !p.HasNullableInterfaceConstraint) ||
                     p.ClrInterfaceConstraint?.ReferenceNullability == ReferenceNullabilityKind.NotNull ||
                     (
-                    !p.HasNullableClassBound &&
-                        p.ClassConstraint?.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
-                        !(p.ClassConstraint is TypeParameterSymbol)
-                ) {
+                        !p.HasNullableClassBound &&
+                            p.ClassConstraint?.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+                            !(p.ClassConstraint is TypeParameterSymbol)
+                    ) {
                     return true
                 }
                 if p.TypeParameterBound != nil && p.HasNullableClassBound {
@@ -303,19 +303,19 @@ class TypeParameterSymbol : TypeSymbol {
     internal prop RequiresNullableGenericParamAttribute bool -> !HasValueTypeConstraint &&
         !HasUnmanagedConstraint &&
         (
-        HasNullableReferenceTypeConstraint ||
-            (!HasReferenceTypeConstraint && !HasNotNullConstraint && ConstraintReferenceType == nil) ||
-            HasNullableConstraintWithoutNotNull ||
-            (TypeParameterBound != nil && !ProvesNotNullConstraint)
-    )
+            HasNullableReferenceTypeConstraint ||
+                (!HasReferenceTypeConstraint && !HasNotNullConstraint && ConstraintReferenceType == nil) ||
+                HasNullableConstraintWithoutNotNull ||
+                (TypeParameterBound != nil && !ProvesNotNullConstraint)
+        )
 
     internal prop RequiresNotNullGenericParamAttribute bool -> !HasValueTypeConstraint &&
         !HasUnmanagedConstraint &&
         !RequiresNullableGenericParamAttribute &&
         (
-        HasNotNullConstraint ||
-            (TypeParameterBound != nil && ProvesNotNullConstraint && !ProvesNonUniversalReferenceConstraint)
-    )
+            HasNotNullConstraint ||
+                (TypeParameterBound != nil && ProvesNotNullConstraint && !ProvesNonUniversalReferenceConstraint)
+        )
 
     /// Gets or sets a value indicating whether this type parameter is declared
     /// on a generic method (as opposed to a generic type). When
@@ -365,7 +365,11 @@ class TypeParameterSymbol : TypeSymbol {
         }
 
         internal func IsNonUniversalReferenceClassConstraint(clr Type) bool ->
-        !clr.IsGenericParameter && clr.IsClass && !clr.IsValueType && !ClrTypeUtilities.AreSame(clr, typeof(object)) &&
-            !ClrTypeUtilities.AreSame(clr, typeof(ValueType)) && !ClrTypeUtilities.AreSame(clr, typeof(Enum))
+        !clr.IsGenericParameter &&
+            clr.IsClass &&
+            !clr.IsValueType &&
+            !ClrTypeUtilities.AreSame(clr, typeof(object)) &&
+            !ClrTypeUtilities.AreSame(clr, typeof(ValueType)) &&
+            !ClrTypeUtilities.AreSame(clr, typeof(Enum))
     }
 }

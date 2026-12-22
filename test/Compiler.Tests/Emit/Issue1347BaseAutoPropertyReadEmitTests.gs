@@ -158,7 +158,7 @@ open class Deriv : Base {
             let method = reader.GetMethodDefinition(mirrorGetter!!)
             Assert.True(method.RelativeVirtualAddress != 0, "Deriv::get_Mirror must carry a body")
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             // ECMA-335 opcodes: `call` = 0x28; `callvirt` = 0x6F. The base
             // auto-property read MUST be a non-virtual `call` to the

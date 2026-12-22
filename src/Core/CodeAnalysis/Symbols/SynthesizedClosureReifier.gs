@@ -48,12 +48,12 @@ internal shared class SynthesizedClosureReifier {
         // encounter order on ties (e.g. nested generic local functions).
         return referenced
             .OrderBy(
-            (tp TypeParameterSymbol) -> if tp.IsMethodTypeParameter {
-                1
-            } else {
-                0
-            }
-        )
+                (tp TypeParameterSymbol) -> if tp.IsMethodTypeParameter {
+                    1
+                } else {
+                    0
+                }
+            )
             .ThenBy((tp TypeParameterSymbol) -> tp.Ordinal)
             .ToImmutableArray()
     }

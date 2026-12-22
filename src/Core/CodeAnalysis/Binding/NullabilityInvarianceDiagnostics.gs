@@ -102,23 +102,17 @@ internal shared class NullabilityInvarianceDiagnostics {
     /// @returns `true` when the pair is an inner reference-nullability invariance mismatch.
     internal func TryClassify(sourceType TypeSymbol?, targetType TypeSymbol?, out info NullabilityInvarianceInfo) bool {
         info = default(NullabilityInvarianceInfo)
-        if sourceType == nil || targetType == nil || object.ReferenceEquals(sourceType, targetType) ||
-            object.ReferenceEquals(sourceType, TypeSymbol.Error) || object.ReferenceEquals(
-            targetType,
-            TypeSymbol.Error
-        ) ||
-            object.ReferenceEquals(sourceType, TypeSymbol.Null) || object.ReferenceEquals(
-            targetType,
-            TypeSymbol.Null
-        ) ||
-            object.ReferenceEquals(sourceType, TypeSymbol.Void) || object.ReferenceEquals(
-            targetType,
-            TypeSymbol.Void
-        ) ||
-            object.ReferenceEquals(sourceType, TypeSymbol.Never) || object.ReferenceEquals(
-            targetType,
-            TypeSymbol.Never
-        ) {
+        if sourceType == nil ||
+            targetType == nil ||
+            object.ReferenceEquals(sourceType, targetType) ||
+            object.ReferenceEquals(sourceType, TypeSymbol.Error) ||
+            object.ReferenceEquals(targetType, TypeSymbol.Error) ||
+            object.ReferenceEquals(sourceType, TypeSymbol.Null) ||
+            object.ReferenceEquals(targetType, TypeSymbol.Null) ||
+            object.ReferenceEquals(sourceType, TypeSymbol.Void) ||
+            object.ReferenceEquals(targetType, TypeSymbol.Void) ||
+            object.ReferenceEquals(sourceType, TypeSymbol.Never) ||
+            object.ReferenceEquals(targetType, TypeSymbol.Never) {
             return false
         }
 
@@ -181,11 +175,11 @@ internal shared class NullabilityInvarianceDiagnostics {
             isSupertypeProjection = true
         } else if !IsExcludedOuterShape(bareSource) &&
             TryProjectRuntimeEquivalentArguments(
-            strippedSource,
-            strippedTarget,
-            out var projectedArgs,
-            out var projectedTargetArgs
-        ) {
+                strippedSource,
+                strippedTarget,
+                out var projectedArgs,
+                out var projectedTargetArgs
+            ) {
             isSupertypeProjection = true
             srcArgs = projectedArgs
             dstArgs = projectedTargetArgs
@@ -427,9 +421,8 @@ internal shared class NullabilityInvarianceDiagnostics {
         ref hasNarrowing bool,
         ref hasOtherDiff bool
     ) {
-        if source.TryGetValueNullableUnderlying(out var srcValue) && target.TryGetValueNullableUnderlying(
-            out var dstValue
-        ) {
+        if source.TryGetValueNullableUnderlying(out var srcValue) &&
+            target.TryGetValueNullableUnderlying(out var dstValue) {
             AccumulateNullabilityDifferences(srcValue, dstValue, ref hasWidening, ref hasNarrowing, ref hasOtherDiff)
             return
         }

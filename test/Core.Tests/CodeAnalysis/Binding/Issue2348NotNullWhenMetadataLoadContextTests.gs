@@ -278,7 +278,7 @@ if tryFetch(asin) {
             let syntaxTree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, syntaxTree)
             let parseDiagnostics = compilation.SyntaxTrees.SelectMany(
-                func (st SyntaxTree) IEnumerable[Diagnostic] {
+                func(st SyntaxTree) IEnumerable[Diagnostic] {
                     return st.Diagnostics
                 }
             )

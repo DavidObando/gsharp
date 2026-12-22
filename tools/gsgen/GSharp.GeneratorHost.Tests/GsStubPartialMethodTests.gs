@@ -43,7 +43,7 @@ partial class P {
         Assert.Equal("global::System.Text.RegularExpressions.Regex", method.ReturnType.ToString())
         let attribute = Assert.Single(
             method.AttributeLists.SelectMany(
-                func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                func(list AttributeListSyntax) IEnumerable[AttributeSyntax] {
                     return list.Attributes
                 }
             )
@@ -110,7 +110,7 @@ partial class Config {
         // stated once, on the definition, so C# does not see a duplicate.
         Assert.Single(
             definition.AttributeLists.SelectMany(
-                func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                func(list AttributeListSyntax) IEnumerable[AttributeSyntax] {
                     return list.Attributes
                 }
             )

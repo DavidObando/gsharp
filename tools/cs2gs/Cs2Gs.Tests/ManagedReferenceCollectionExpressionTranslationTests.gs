@@ -266,9 +266,9 @@ public class Probe {
             context.Diagnostics,
             (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
                 diagnostic.Message!!.Contains(
-                "collection expression managed-reference projection",
-                StringComparison.Ordinal
-            )
+                    "collection expression managed-reference projection",
+                    StringComparison.Ordinal
+                )
         )
     }
 
@@ -427,7 +427,13 @@ public class Probe {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.All(context.Diagnostics, (d TranslationDiagnostic) -> Assert.Equal(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, d.DiagnosticId))
+        Assert.All(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> Assert.Equal(
+                CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId,
+                d.DiagnosticId
+            )
+        )
         Assert.Contains("Read(item!!)", text, StringComparison.Ordinal)
         Assert.Contains("assigned = item!!", text, StringComparison.Ordinal)
         Assert.Contains("return item!!", text, StringComparison.Ordinal)

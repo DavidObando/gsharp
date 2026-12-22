@@ -164,7 +164,7 @@ class Derived : Base, INotifyPropertyChanged {
     }
 
     shared {
-        private func GetMethodImplBodyNames(assemblyPath string, typeName string)[]string {
+        private func GetMethodImplBodyNames(assemblyPath string, typeName string) []string {
             using let stream = File.OpenRead(assemblyPath)
             using let peReader = PEReader(stream)
             let reader = peReader.GetMetadataReader()

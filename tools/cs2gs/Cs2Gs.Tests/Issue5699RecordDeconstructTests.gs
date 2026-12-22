@@ -125,13 +125,13 @@ namespace RecordDeconstruction {
             }
         )
             .Replace(
-            "RECEIVER",
-            if shape.StartsWith("broad", StringComparison.Ordinal) {
-                "object"
-            } else {
-                "Producer.R"
-            }
-        )
+                "RECEIVER",
+                if shape.StartsWith("broad", StringComparison.Ordinal) {
+                    "object"
+                } else {
+                    "Producer.R"
+                }
+            )
         VerifyMigratedProducerAndConsumer(producer, consumer)
     }
 
@@ -157,27 +157,27 @@ namespace RecordDeconstruction {
         public static string Run() => new R().Work(ARGUMENT);
     }
 }`).Replace(
-                "PARAMETER",
-                if parameter {
-                    "Parts deconstruct"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "LOCAL",
-                if parameter {
-                    ""
-                } else {
-                    "Parts deconstruct = Probe.Wrong;"
-                }
-            ).Replace(
-                "ARGUMENT",
-                if parameter {
-                    "Wrong"
-                } else {
-                    ""
-                }
-            ))
+                    "PARAMETER",
+                    if parameter {
+                        "Parts deconstruct"
+                    } else {
+                        ""
+                    }
+                ).Replace(
+                    "LOCAL",
+                    if parameter {
+                        ""
+                    } else {
+                        "Parts deconstruct = Probe.Wrong;"
+                    }
+                ).Replace(
+                    "ARGUMENT",
+                    if parameter {
+                        "Wrong"
+                    } else {
+                        ""
+                    }
+                ))
     }
 
     @Theory
@@ -414,28 +414,28 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "KIND",
-                kind
-            ).Replace(
-                "PARAMETERS",
-                if scalar {
-                    "out delegate*<int, int> fn"
-                } else {
-                    "out delegate*<int, int> fn, out int n"
-                }
-            ).Replace(
-                "BODY",
-                if scalar {
-                    "fn = &Double;"
-                } else {
-                    "fn = &Double; n = 5;"
-                }
-            ).Replace(
-                "CONSUMER",
-                if scalar {
-                    "var pat = r is R(var f) ? f(7) : -1; r.Deconstruct(out var direct); return $\"{pat},{direct(3)}\";"
-                } else {
-                    `var (fn, n) = r;
+                    "KIND",
+                    kind
+                ).Replace(
+                    "PARAMETERS",
+                    if scalar {
+                        "out delegate*<int, int> fn"
+                    } else {
+                        "out delegate*<int, int> fn, out int n"
+                    }
+                ).Replace(
+                    "BODY",
+                    if scalar {
+                        "fn = &Double;"
+                    } else {
+                        "fn = &Double; n = 5;"
+                    }
+                ).Replace(
+                    "CONSUMER",
+                    if scalar {
+                        "var pat = r is R(var f) ? f(7) : -1; r.Deconstruct(out var direct); return $\"{pat},{direct(3)}\";"
+                    } else {
+                        `var (fn, n) = r;
                     delegate*<int, int> a = null;
                     int b = 0;
                     (a, b) = r;
@@ -444,8 +444,8 @@ namespace RecordDeconstruction {
                     var pat = r is R(var pf, var pn) ? pf(pn) : -1;
                     r.Deconstruct(out var df, out var dn);
                     return $"{fn(n)},{a(b)},{total},{pat},{df(dn)}";`
-                }
-            )
+                    }
+                )
         } else {
             (`
 namespace RecordDeconstruction {
@@ -469,28 +469,28 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "KIND",
-                kind
-            ).Replace(
-                "PARAMETERS",
-                if scalar {
-                    "out int* p"
-                } else {
-                    "out int* p, out int n"
-                }
-            ).Replace(
-                "BODY",
-                if scalar {
-                    "fixed (int* ptr = Cells) p = ptr;"
-                } else {
-                    "fixed (int* ptr = Cells) p = ptr; n = 5;"
-                }
-            ).Replace(
-                "CONSUMER",
-                if scalar {
-                    "var pat = r is R(var p) ? *p : -1; r.Deconstruct(out var direct); return $\"{pat},{*direct}\";"
-                } else {
-                    `var (p, n) = r;
+                    "KIND",
+                    kind
+                ).Replace(
+                    "PARAMETERS",
+                    if scalar {
+                        "out int* p"
+                    } else {
+                        "out int* p, out int n"
+                    }
+                ).Replace(
+                    "BODY",
+                    if scalar {
+                        "fixed (int* ptr = Cells) p = ptr;"
+                    } else {
+                        "fixed (int* ptr = Cells) p = ptr; n = 5;"
+                    }
+                ).Replace(
+                    "CONSUMER",
+                    if scalar {
+                        "var pat = r is R(var p) ? *p : -1; r.Deconstruct(out var direct); return $\"{pat},{*direct}\";"
+                    } else {
+                        `var (p, n) = r;
                     var (ep, en, etag) = r;
                     int* a = null;
                     int b = 0;
@@ -502,8 +502,8 @@ namespace RecordDeconstruction {
                     var pat = r is R(var pp, var pn) ? *pp + pn : -1;
                     r.Deconstruct(out var dp, out var dn);
                     return $"{*p},{n},{*ep},{en},{etag},{*a},{b},{t},{total},{pat},{*dp},{dn}";`
-                }
-            )
+                    }
+                )
         }
         Verify(source)
     }
@@ -553,13 +553,13 @@ namespace RecordDeconstruction {
                         }
                     )
                         .Replace(
-                        "EXTENSION",
-                        if outerKind == "extension" {
-                            "public static class Extensions { public static void Deconstruct(this Outer outer, out R? child, out int tag) { child = outer.Child; tag = outer.Tag; } }"
-                        } else {
-                            ""
-                        }
-                    )
+                            "EXTENSION",
+                            if outerKind == "extension" {
+                                "public static class Extensions { public static void Deconstruct(this Outer outer, out R? child, out int tag) { child = outer.Child; tag = outer.Tag; } }"
+                            } else {
+                                ""
+                            }
+                        )
                 }
             ))
     }
@@ -764,8 +764,10 @@ namespace RecordDeconstruction {
             return resultText + $"{R.Stored},{b},{c},{R.Events}";
         }
     }
-}`).Replace("KIND", kind)
-                .Replace(
+}`).Replace(
+                    "KIND",
+                    kind
+                ).Replace(
                 "ASSIGNMENT",
                 if valuePosition {
                     "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
@@ -942,27 +944,27 @@ namespace RecordDeconstruction {
         FIELDS
     }
 }`).Replace(
-            "SHARED_CONTRACT",
-            if overrideBase {
-                "public interface ISharedContract { void Deconstruct(out int x, out int y); }"
-            } else {
-                ""
-            }
-        ).Replace(
-            "PARENT",
-            if overrideBase {
-                "External.Base, ISharedContract"
-            } else {
-                "External.IParts"
-            }
-        ).Replace(
-            "FIELDS",
-            if overrideBase {
-                ""
-            } else {
-                "public int X, Y; public int Count => X + Y; public int Reset() => Count * 2; public int Deconstruct(int scale) => (X + Y) * scale;"
-            }
-        )
+                "SHARED_CONTRACT",
+                if overrideBase {
+                    "public interface ISharedContract { void Deconstruct(out int x, out int y); }"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "PARENT",
+                if overrideBase {
+                    "External.Base, ISharedContract"
+                } else {
+                    "External.IParts"
+                }
+            ).Replace(
+                "FIELDS",
+                if overrideBase {
+                    ""
+                } else {
+                    "public int X, Y; public int Count => X + Y; public int Reset() => Count * 2; public int Deconstruct(int scale) => (X + Y) * scale;"
+                }
+            )
         let part2 = (`
 using External;
 namespace RecordDeconstruction {
@@ -990,30 +992,30 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-            "PARENT",
-            if overrideBase {
-                "External.Base"
-            } else {
-                "External.IParts"
-            }
-        ).Replace(
-            "OVERRIDE",
-            if overrideBase {
-                "override"
-            } else {
-                ""
-            }
-        ).Replace(
-            "BODY",
-            if overrideBase {
-                "base.Deconstruct(out var bx, out var by); x = by * 10; y = bx;"
-            } else {
-                "x = Y * 10; y = X;"
-            }
-        ).Replace(
-            "EXTRA_TYPES",
-            if overrideBase {
-                `public record Derived : R { public override void Deconstruct(out int x, out int y) { x = Y * 100; y = X; } }
+                "PARENT",
+                if overrideBase {
+                    "External.Base"
+                } else {
+                    "External.IParts"
+                }
+            ).Replace(
+                "OVERRIDE",
+                if overrideBase {
+                    "override"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "BODY",
+                if overrideBase {
+                    "base.Deconstruct(out var bx, out var by); x = by * 10; y = bx;"
+                } else {
+                    "x = Y * 10; y = X;"
+                }
+            ).Replace(
+                "EXTRA_TYPES",
+                if overrideBase {
+                    `public record Derived : R { public override void Deconstruct(out int x, out int y) { x = Y * 100; y = X; } }
                 public class UnrelatedContractConsumer : ISharedContract {
                     public void Deconstruct(out int x, out int y) { x = 11; y = 22; }
                     public int RunLocal() {
@@ -1033,8 +1035,8 @@ namespace RecordDeconstruction {
                 public abstract record AbstractDerived : External.AbstractExternal {
                     protected override void Deconstruct(out int x, out int y) { x = 1; y = 2; }
                 }`
-            } else {
-                `public class C : External.IParts {
+                } else {
+                    `public class C : External.IParts {
                     public int X, Y;
                     public int Count => X + Y;
                     public int Reset() => Count;
@@ -1091,15 +1093,15 @@ namespace RecordDeconstruction {
                     public int Count => 9;
                     void External.IDerivedParts.Deconstruct(out int x, out int y) { x = 90; y = 9; }
                 }`
-            }
-        ).Replace(
-            "EXTRA_ASSERT",
-            if overrideBase {
-                "External.Base dContract = new Derived { X = 2, Y = 3 }; var (dx, dy) = dContract; int seed = 6; var prot = new ProtectedRecord(ref seed); ISharedContract sc = new UnrelatedContractConsumer(); var (scx, scy) = sc; var extra = $\"{dx},{dy},{seed},{prot.RunProtected()},{prot.ReadSelf()},{scx},{scy},{new UnrelatedContractConsumer().RunLocal()},{new External.Base { X = 2, Y = 3 }.Equals(r)},{r.Equals(new External.Base { X = 2, Y = 3 })}\";"
-            } else {
-                "External.IParts cContract = new C { X = 2, Y = 3 }; var (cx, cy) = cContract; var baseRec = new BaseRec(7); var inhRec = new InheritedImpl(7); External.IParts inh = inhRec; var (ix, iy) = inh; External.IParts propRec = new ConcretePropRecord(); var (prx, pry) = propRec; External.IParts nestedRec = new Outer.R(); var (nrx, nry) = nestedRec; External.IParts kwRec = new @class(); var (kwx, kwy) = kwRec; External.IParts expRec = new ExplicitRec(); var (erx, ery) = expRec; External.IA da = new DualExplicit(); var (dax, day) = da; External.IB db = new DualExplicit(); var (dbx, dby) = db; External.IDerivedParts dp = new DerivedPartsRec(); var (dpx, dpy) = dp; var extra = $\"{cx},{cy},{ix},{iy},{baseRec.Equals(inhRec)},{inhRec.Equals(baseRec)},{inhRec.Equals(new InheritedImpl(7))},{prx},{pry},{nrx},{nry},{kwx},{kwy},{erx},{ery},{dax},{day},{dbx},{dby},{dpx},{dpy},{dp.Count},{expRec.Deconstruct(2)},{contract.Count},{contract.Reset()},{contract.Deconstruct(3)},{cContract.Deconstruct(4)}\";"
-            }
-        )
+                }
+            ).Replace(
+                "EXTRA_ASSERT",
+                if overrideBase {
+                    "External.Base dContract = new Derived { X = 2, Y = 3 }; var (dx, dy) = dContract; int seed = 6; var prot = new ProtectedRecord(ref seed); ISharedContract sc = new UnrelatedContractConsumer(); var (scx, scy) = sc; var extra = $\"{dx},{dy},{seed},{prot.RunProtected()},{prot.ReadSelf()},{scx},{scy},{new UnrelatedContractConsumer().RunLocal()},{new External.Base { X = 2, Y = 3 }.Equals(r)},{r.Equals(new External.Base { X = 2, Y = 3 })}\";"
+                } else {
+                    "External.IParts cContract = new C { X = 2, Y = 3 }; var (cx, cy) = cContract; var baseRec = new BaseRec(7); var inhRec = new InheritedImpl(7); External.IParts inh = inhRec; var (ix, iy) = inh; External.IParts propRec = new ConcretePropRecord(); var (prx, pry) = propRec; External.IParts nestedRec = new Outer.R(); var (nrx, nry) = nestedRec; External.IParts kwRec = new @class(); var (kwx, kwy) = kwRec; External.IParts expRec = new ExplicitRec(); var (erx, ery) = expRec; External.IA da = new DualExplicit(); var (dax, day) = da; External.IB db = new DualExplicit(); var (dbx, dby) = db; External.IDerivedParts dp = new DerivedPartsRec(); var (dpx, dpy) = dp; var extra = $\"{cx},{cy},{ix},{iy},{baseRec.Equals(inhRec)},{inhRec.Equals(baseRec)},{inhRec.Equals(new InheritedImpl(7))},{prx},{pry},{nrx},{nry},{kwx},{kwy},{erx},{ery},{dax},{day},{dbx},{dby},{dpx},{dpy},{dp.Count},{expRec.Deconstruct(2)},{contract.Count},{contract.Reset()},{contract.Deconstruct(3)},{cContract.Deconstruct(4)}\";"
+                }
+            )
         VerifyWithExternalReference(external, [](string, string){("Part1.cs", part1), ("Part2.cs", part2)})
         if !overrideBase {
             VerifyExternalUnsupported(external, `
@@ -1140,23 +1142,23 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "KIND",
-                kind
-            ).Replace(
-                "CONTEXT",
-                if annotated {
-                    "#nullable enable"
-                } else {
-                    "#nullable disable"
-                }
-            ).Replace(
-                "ATTRIBUTE",
-                if annotated {
-                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                } else {
-                    ""
-                }
-            ), "func deconstructTuple() (string?, int32)")
+                    "KIND",
+                    kind
+                ).Replace(
+                    "CONTEXT",
+                    if annotated {
+                        "#nullable enable"
+                    } else {
+                        "#nullable disable"
+                    }
+                ).Replace(
+                    "ATTRIBUTE",
+                    if annotated {
+                        "[System.Diagnostics.CodeAnalysis.AllowNull]"
+                    } else {
+                        ""
+                    }
+                ), "func deconstructTuple() (string?, int32)")
     }
 
     @Theory
@@ -1186,13 +1188,13 @@ namespace RecordDeconstruction {
                 }
             )
                 .Replace(
-                "ATTRIBUTE",
-                if annotated {
-                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                } else {
-                    ""
-                }
-            ), "func deconstructTuple() (T?, int32)")
+                    "ATTRIBUTE",
+                    if annotated {
+                        "[System.Diagnostics.CodeAnalysis.AllowNull]"
+                    } else {
+                        ""
+                    }
+                ), "func deconstructTuple() (T?, int32)")
     }
 
     @Theory
@@ -2209,7 +2211,7 @@ namespace RecordDeconstruction {
             Verify([](string, string){("Snippet.cs", source)}, emittedSignature)
         }
 
-        private func Verify(sources[](string, string), emittedSignature string? = nil) {
+        private func Verify(sources [](string, string), emittedSignature string? = nil) {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
             using let image = MemoryStream()
@@ -2224,16 +2226,18 @@ namespace RecordDeconstruction {
             let printedSources = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-                    Assert.DoesNotContain(
-                        context.Diagnostics,
-                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                    )
-                    return printed
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let printed = GSharpPrinter.Print(
+                            CSharpToGSharpTranslator().TranslateDocument(document, context)
+                        )
+                        Assert.DoesNotContain(
+                            context.Diagnostics,
+                            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                        )
+                        return printed
+                    }
+                )
                 .ToArray()
             if printedSources.Length > 1 {
                 var index = 0
@@ -2254,7 +2258,7 @@ namespace RecordDeconstruction {
             Assert.Equal(expected + "\n", CompileAndRun(printedSources).Replace("\r\n", "\n"))
         }
 
-        private func VerifyWithExternalReference(externalSource string, sources[](string, string)) {
+        private func VerifyWithExternalReference(externalSource string, sources [](string, string)) {
             let externalName = "External" + Guid.NewGuid().ToString("N")
             let external = CSharpProjectLoader.LoadInMemory(
                 [](string, string){("External.cs", externalSource)},
@@ -2292,17 +2296,19 @@ namespace RecordDeconstruction {
             let printedSources = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-                    Assert.DoesNotContain(
-                        context.Diagnostics,
-                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                    )
-                    Assert.DoesNotContain("func __", printed)
-                    return printed
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let printed = GSharpPrinter.Print(
+                            CSharpToGSharpTranslator().TranslateDocument(document, context)
+                        )
+                        Assert.DoesNotContain(
+                            context.Diagnostics,
+                            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                        )
+                        Assert.DoesNotContain("func __", printed)
+                        return printed
+                    }
+                )
                 .ToArray()
             Assert.Contains("data ", string.Join("\n", printedSources))
             Assert.Equal(
@@ -2561,7 +2567,7 @@ namespace RecordDeconstruction {
         }
 
         private func CompileAndRun(
-            printedSources[]string,
+            printedSources []string,
             externalAssemblyBytes([]byte)? = nil,
             externalFileName string? = nil
         ) string {
@@ -2655,7 +2661,7 @@ namespace RecordDeconstruction {
             }
         }
 
-        private func RunDotnet(arguments[]string)(Exit int32, Output string) {
+        private func RunDotnet(arguments []string)(Exit int32, Output string) {
             let start = ProcessStartInfo("dotnet"){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

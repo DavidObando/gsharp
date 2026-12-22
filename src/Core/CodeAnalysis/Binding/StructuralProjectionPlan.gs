@@ -219,11 +219,8 @@ internal shared class StructuralProjectionPlanner {
             target == nil ||
             source == TypeSymbol.Error ||
             target == TypeSymbol.Error ||
-            NativeSliceTypes.TryGetElement(source, out _, out _) || NativeSliceTypes.TryGetElement(
-            target,
-            out _,
-            out _
-        ) ||
+            NativeSliceTypes.TryGetElement(source, out _, out _) ||
+            NativeSliceTypes.TryGetElement(target, out _, out _) ||
             !IsProjectionObjectType(source) ||
             !IsProjectionObjectType(target) ||
             target is InterfaceSymbol ||
@@ -239,19 +236,16 @@ internal shared class StructuralProjectionPlanner {
         if sourceMembers.Count == 0 {
             if source is StructSymbol sourceStruct &&
                 (
-                sourceStruct.Fields.Any((f FieldSymbol) -> !f.IsStatic && !f.IsConst) || sourceStruct.Properties.Any(
-                    (p PropertySymbol) -> !p.IsStatic && !p.IsIndexer
-                )
-            ) {
+                    sourceStruct.Fields.Any((f FieldSymbol) -> !f.IsStatic && !f.IsConst) ||
+                        sourceStruct.Properties.Any((p PropertySymbol) -> !p.IsStatic && !p.IsIndexer)
+                ) {
                 failure = "Source type '$source' does not provide any public readable instance members."
             }
             return false
         }
         // Imported record aggregates describe metadata, not constructors emitted by this compilation.
-        if target is StructSymbol{IsClass: true} targetStruct && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-            targetStruct,
-            out var targetClr
-        ) &&
+        if target is StructSymbol{IsClass: true} targetStruct &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(targetStruct, out var targetClr) &&
             ImportedTypeSymbol.TryCreateSemanticAggregate(targetClr, nil, out _) {
             return TryCreateClrTargetPlan(
                 source,
@@ -316,7 +310,8 @@ internal shared class StructuralProjectionPlanner {
         let constructorNames = HashSet[string](StringComparer.Ordinal)
         for (parameter, parameterType) in parameters {
             constructorNames.Add(parameter.Name)
-            if explicitNames?.Contains(parameter.Name) != true && !sourceMembers.ContainsKey(parameter.Name) &&
+            if explicitNames?.Contains(parameter.Name) != true &&
+                !sourceMembers.ContainsKey(parameter.Name) &&
                 parameter.HasExplicitDefaultValue {
                 constructorSlots.Add(
                     StructuralProjectionSlot(
@@ -445,11 +440,11 @@ internal shared class StructuralProjectionPlanner {
             for candidate in explicitConstructors {
                 if candidate.Function.Accessibility != Accessibility.Public ||
                     !ParametersCanBeSupplied(
-                    candidate.Parameters,
-                    target.GetConstructorParameterTypesForConstruction(candidate),
-                    sourceMembers,
-                    explicitNames
-                ) {
+                        candidate.Parameters,
+                        target.GetConstructorParameterTypesForConstruction(candidate),
+                        sourceMembers,
+                        explicitNames
+                    ) {
                     continue
                 }
                 if selected != nil {
@@ -526,8 +521,9 @@ internal shared class StructuralProjectionPlanner {
         // The aggregate supplies construction metadata, not the symbolic target identity.
         var dataType = if ImportedTypeSymbol.TryCreateSemanticAggregate(clrType, nil, out var aggregate) &&
             (
-            aggregate.UsesConstructorOwnedDataConstruction || aggregate is {IsClass: true, HasPrimaryConstructor: true}
-        ) {
+                aggregate.UsesConstructorOwnedDataConstruction ||
+                    aggregate is {IsClass: true, HasPrimaryConstructor: true}
+            ) {
             aggregate
         } else {
             default(StructSymbol?)
@@ -605,7 +601,8 @@ internal shared class StructuralProjectionPlanner {
             }
             let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(target, constructor!!, parameterIndex)
             targetNames.Add(parameterName)
-            if explicitNames?.Contains(parameterName) != true && !sourceMembers.ContainsKey(parameterName) &&
+            if explicitNames?.Contains(parameterName) != true &&
+                !sourceMembers.ContainsKey(parameterName) &&
                 parameter.IsOptional {
                 constructorSlots.Add(
                     StructuralProjectionSlot(parameterName, parameterType, source: nil, clrDefaultParameter: parameter)
@@ -738,7 +735,7 @@ internal shared class StructuralProjectionPlanner {
     private func ParametersCanBeSupplied(
         target TypeSymbol,
         constructor ConstructorInfo,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         sourceMembers Dictionary[string, StructuralProjectionSourceMember],
         explicitNames ISet[string]?
     ) bool {
@@ -867,10 +864,8 @@ internal shared class StructuralProjectionPlanner {
             if !targetMembers.TryGetValue(name, out var targetMember) {
                 continue
             }
-            if sourceMember.Type != targetMember.Type && !Conversion.HaveIdenticalTypeArgumentContracts(
-                sourceMember.Type,
-                targetMember.Type
-            ) {
+            if sourceMember.Type != targetMember.Type &&
+                !Conversion.HaveIdenticalTypeArgumentContracts(sourceMember.Type, targetMember.Type) {
                 return true
             }
         }
@@ -962,7 +957,8 @@ internal shared class StructuralProjectionPlanner {
                 }
                 let paramType = param.Type
                 targetNames.Add(param.Name)
-                if explicitNames?.Contains(param.Name) != true && !sourceMembers.ContainsKey(param.Name) &&
+                if explicitNames?.Contains(param.Name) != true &&
+                    !sourceMembers.ContainsKey(param.Name) &&
                     param.IsOptional {
                     let clrDefaultParam ParameterInfo? = if paramIndex < resolvedClrCtorParams.Length {
                         resolvedClrCtorParams[paramIndex]
@@ -1350,7 +1346,8 @@ internal shared class StructuralProjectionPlanner {
             return result
         }
         for property in ClrTypeUtilities.SafeGetProperties(clrType, PublicInstance) {
-            if property.GetIndexParameters().Length == 0 && property.GetGetMethod(nonPublic: false) != nil &&
+            if property.GetIndexParameters().Length == 0 &&
+                property.GetGetMethod(nonPublic: false) != nil &&
                 !result.ContainsKey(property.Name) {
                 result.Add(
                     property.Name,

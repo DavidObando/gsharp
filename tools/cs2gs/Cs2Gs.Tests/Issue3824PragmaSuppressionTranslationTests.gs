@@ -182,13 +182,13 @@ public class MemberLookup
             .Core
             .CodeAnalysis
             .DiagnosticDescriptor(
-            "GSA0007",
-            "Title",
-            "Message",
-            "InternalAnalyzers",
-            GSharp.Core.CodeAnalysis.DiagnosticSeverity.Warning,
-            isEnabledByDefault: true
-        )
+                "GSA0007",
+                "Title",
+                "Message",
+                "InternalAnalyzers",
+                GSharp.Core.CodeAnalysis.DiagnosticSeverity.Warning,
+                isEnabledByDefault: true
+            )
         let doorCallOffset = printed.IndexOf("Door(before)", StringComparison.Ordinal)
         let returnOffset = printed.IndexOf("return before", StringComparison.Ordinal)
         Assert.True(
@@ -198,13 +198,13 @@ public class MemberLookup
                     .CodeAnalysis
                     .Diagnostic
                     .Create(
-                    descriptor,
-                    GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Text
-                        .TextLocation(tree.Text, GSharp.Core.CodeAnalysis.Text.TextSpan(doorCallOffset, 4))
-                )
+                        descriptor,
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Text
+                            .TextLocation(tree.Text, GSharp.Core.CodeAnalysis.Text.TextSpan(doorCallOffset, 4))
+                    )
             )
         )
         Assert.False(
@@ -214,13 +214,13 @@ public class MemberLookup
                     .CodeAnalysis
                     .Diagnostic
                     .Create(
-                    descriptor,
-                    GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Text
-                        .TextLocation(tree.Text, GSharp.Core.CodeAnalysis.Text.TextSpan(returnOffset, 6))
-                )
+                        descriptor,
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Text
+                            .TextLocation(tree.Text, GSharp.Core.CodeAnalysis.Text.TextSpan(returnOffset, 6))
+                    )
             )
         )
     }

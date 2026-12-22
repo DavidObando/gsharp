@@ -56,7 +56,8 @@ class CompilationMeasurements : IDisposable {
             Id = Interlocked.Increment(&owner.nextId)
             ParentId = parent?.Id
             Name = name
-            StartMilliseconds = Stopwatch.GetElapsedTime(CompilationMeasurements.processOrigin, started)
+            StartMilliseconds = Stopwatch
+                .GetElapsedTime(CompilationMeasurements.processOrigin, started)
                 .TotalMilliseconds
             using let process = Process.GetCurrentProcess()
             cpu = process.TotalProcessorTime
@@ -142,10 +143,12 @@ class CompilationMeasurements : IDisposable {
             ["TimestampFrequency"] = Stopwatch.Frequency,
             ["CounterSemantics"] = "process-inclusive; nested and overlapping deltas are not additive",
             ["Properties"] = properties,
-            ["Counters"] = counters.OrderBy((pair KeyValuePair[string, int64]) -> pair.Key).ToDictionary(
-                (pair KeyValuePair[string, int64]) -> pair.Key,
-                (pair KeyValuePair[string, int64]) -> pair.Value
-            ),
+            ["Counters"] = counters
+                .OrderBy((pair KeyValuePair[string, int64]) -> pair.Key)
+                .ToDictionary(
+                    (pair KeyValuePair[string, int64]) -> pair.Key,
+                    (pair KeyValuePair[string, int64]) -> pair.Value
+                ),
             ["Phases"] = phases.OrderBy((phase Phase) -> phase.Id).ToArray()
         }
         File.WriteAllText(path, JsonSerializer.Serialize(report, JsonSerializerOptions(){WriteIndented = true}))
@@ -212,11 +215,11 @@ class CompilationMeasurements : IDisposable {
                 .Value
                 ?.counters
                 .AddOrUpdate[int64](
-                name,
-                (key string, delta int64) -> delta,
-                (key string, value int64, delta int64) -> value + delta,
-                amount
-            )
+                    name,
+                    (key string, delta int64) -> delta,
+                    (key string, value int64, delta int64) -> value + delta,
+                    amount
+                )
         }
 
         /// Records a request option or tool identity without changing diagnostics.

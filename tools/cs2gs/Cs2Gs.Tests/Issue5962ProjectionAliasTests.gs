@@ -98,10 +98,10 @@ public static class P {
             .SemanticModel
             .Compilation
             .CreateArrayTypeSymbol(
-            document.SemanticModel.Compilation.GetSpecialType(SpecialType.System_Object),
-            1,
-            NullableAnnotation.Annotated
-        )
+                document.SemanticModel.Compilation.GetSpecialType(SpecialType.System_Object),
+                1,
+                NullableAnnotation.Annotated
+            )
         let unrelated = Assert.IsAssignableFrom[ILocalSymbol](
             document.SemanticModel.GetDeclaredSymbol(root.DescendantNodes().OfType[VariableDeclaratorSyntax]().First())
         )
@@ -157,14 +157,14 @@ public static class P {
             .SemanticModel
             .Compilation
             .CreateArrayTypeSymbol(
-            document
-                .SemanticModel
-                .Compilation
-                .GetSpecialType(SpecialType.System_Object)
-                .WithNullableAnnotation(NullableAnnotation.Annotated),
-            1,
-            NullableAnnotation.Annotated
-        )
+                document
+                    .SemanticModel
+                    .Compilation
+                    .GetSpecialType(SpecialType.System_Object)
+                    .WithNullableAnnotation(NullableAnnotation.Annotated),
+                1,
+                NullableAnnotation.Annotated
+            )
         state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType[unrelated] = nil
         Assert.Null(Query(visitor, value))
         if boundary == "query" {
@@ -272,12 +272,10 @@ public static class P {
             for var i = 0; i < count; i++ {
                 Assert.Null(Query(visitor, value))
             }
-            let visits = measurements.GetCounter("translation.projection_alias_visits") + measurements.GetCounter(
-                "translation.projection_alias_terminal_build_visits"
-            ) +
-                measurements.GetCounter("translation.projection_alias_live_boundary_visits") + measurements.GetCounter(
-                "translation.projection_alias_boundary_component_visits"
-            )
+            let visits = measurements.GetCounter("translation.projection_alias_visits") +
+                measurements.GetCounter("translation.projection_alias_terminal_build_visits") +
+                measurements.GetCounter("translation.projection_alias_live_boundary_visits") +
+                measurements.GetCounter("translation.projection_alias_boundary_component_visits")
             Console.WriteLine("Direct-query short-alias $count: total-work=$visits")
             if count != 16 {
                 work.Add(visits)
@@ -347,10 +345,12 @@ public static class P {
 
         private func Query(visitor object, value ExpressionSyntax) ITypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
-                visitor.GetType().GetMethod(
-                    "GetManagedReferenceArrayProjectedInitializerType",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                )
+                visitor
+                    .GetType()
+                    .GetMethod(
+                        "GetManagedReferenceArrayProjectedInitializerType",
+                        BindingFlags.Instance | BindingFlags.NonPublic
+                    )
             )
             return query.Invoke(visitor, []object? {value}) as ITypeSymbol
         }
@@ -368,12 +368,12 @@ public static class P {
             let arguments = constructor
                 .GetParameters()
                 .Select(
-                (parameter ParameterInfo) -> if parameter.HasDefaultValue {
-                    parameter.DefaultValue
-                } else {
-                    nil
-                }
-            )
+                    (parameter ParameterInfo) -> if parameter.HasDefaultValue {
+                        parameter.DefaultValue
+                    } else {
+                        nil
+                    }
+                )
                 .ToArray()
             arguments[0] = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             arguments[1] = CSharpTypeMapper()

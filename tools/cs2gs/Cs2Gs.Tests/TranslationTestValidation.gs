@@ -70,10 +70,8 @@ Printed:
             .ToArray()
         Assert.True(
             errors.Length == 0,
-            "Translated G# must bind without errors. Errors:\n" + string.Join(
-                "\n",
-                errors.Select((error Diagnostic) -> error.ToString())
-            ) +
+            "Translated G# must bind without errors. Errors:\n" +
+                string.Join("\n", errors.Select((error Diagnostic) -> error.ToString())) +
                 `
 
 Printed:

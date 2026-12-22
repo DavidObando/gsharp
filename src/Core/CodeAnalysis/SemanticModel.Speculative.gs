@@ -146,10 +146,9 @@ partial class SemanticModel {
                     diagnostics.Add(ClassifiedDiagnostic(d, DiagnosticFinality.Final, string.Empty))
                 }
             }
-            visible = snapshot.GetSemanticModel(insertedTree).LookupSymbols(
-                statementSpan.End + 1,
-                cancellationToken: cancellationToken
-            )
+            visible = snapshot
+                .GetSemanticModel(insertedTree)
+                .LookupSymbols(statementSpan.End + 1, cancellationToken: cancellationToken)
             boundTree = insertedTree
         }
         // A symbol that the statement declares has its declaration in the statement.

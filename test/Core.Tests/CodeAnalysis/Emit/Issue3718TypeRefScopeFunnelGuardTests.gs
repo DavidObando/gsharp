@@ -82,7 +82,7 @@ open class Issue3718TypeRefScopeFunnelGuardTests {
             ] = "#3718 — the funnel itself: projects host types onto the reference closure before scoping the row"
         }
 
-        private let ScannedRoots[]string = []string{
+        private let ScannedRoots []string = []string{
             "src/Core/CodeAnalysis/Binding",
             "src/Core/CodeAnalysis/Lowering",
             "src/Core/CodeAnalysis/Emit",

@@ -41,6 +41,6 @@ internal shared class Invariant {
         @CallerArgumentExpression("value") expression string? = nil
     ) T -> value ??
         throw InvalidOperationException(
-        "Invariant violated: '$expression' was null. Expected non-null because $because."
-    )
+            "Invariant violated: '$expression' was null. Expected non-null because $because."
+        )
 }

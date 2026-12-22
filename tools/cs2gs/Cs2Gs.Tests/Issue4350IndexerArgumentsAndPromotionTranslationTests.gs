@@ -162,10 +162,8 @@ namespace Corpus.Issue4350
         let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
         Assert.Contains(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "out of parameter order",
-                StringComparison.Ordinal
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("out of parameter order", StringComparison.Ordinal)
         )
     }
 

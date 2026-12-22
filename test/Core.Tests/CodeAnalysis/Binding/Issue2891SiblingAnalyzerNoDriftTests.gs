@@ -186,7 +186,7 @@ async func F(values []int32, x E) Task[int32] {
 }`)
         }
 
-        private func Case(name string, expectedIds string, body string)[]object -> []object{
+        private func Case(name string, expectedIds string, body string) []object -> []object{
             name,
             expectedIds,
             "package Issue2891.NoDrift$name${Environment.NewLine}$body"

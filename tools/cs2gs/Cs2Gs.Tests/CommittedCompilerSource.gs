@@ -83,10 +83,7 @@ internal shared class CommittedCompilerSource {
         .GetRelativePath(root, path)
         .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         .Any(
-        (segment string) -> string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            segment,
-            "bin",
-            StringComparison.OrdinalIgnoreCase
+            (segment string) -> string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase)
         )
-    )
 }

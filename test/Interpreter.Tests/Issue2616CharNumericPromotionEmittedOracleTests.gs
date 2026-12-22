@@ -27,7 +27,7 @@ value += 2
 var lifted char? = 'C'
 lifted -= 'A'`
         let result = EmittedOracle.Evaluate(Source)
-        let Value = func (name string) object? {
+        let Value = func(name string) object? {
             return result.ReadGlobal(name)
         }
         Assert.Empty(result.Diagnostics)
@@ -61,7 +61,7 @@ checked {
     }
 }`
         let result = EmittedOracle.Evaluate(Source)
-        let Value = func (name string) object? {
+        let Value = func(name string) object? {
             return result.ReadGlobal(name)
         }
         Assert.Empty(result.Diagnostics)

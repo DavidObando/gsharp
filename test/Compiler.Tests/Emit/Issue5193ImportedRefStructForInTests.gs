@@ -99,10 +99,9 @@ func FieldValue(v Fld[Node, int32]) int32 {
                 Assert.Equal(1, Invoke(program, "CountField"))
                 Assert.Equal(
                     1,
-                    GetMethod(program, "CountGeneric").MakeGenericMethod(typeof(string)).Invoke(
-                        nil,
-                        default([]?object?)
-                    )
+                    GetMethod(program, "CountGeneric")
+                        .MakeGenericMethod(typeof(string))
+                        .Invoke(nil, default([]?object?))
                 )
             }
         )
@@ -135,7 +134,7 @@ func FieldValue(v Fld[Node, int32]) int32 {
         ) ??
             throw InvalidOperationException("Missing method ${type.FullName}.$name")
 
-        private func ReadOpCodes(method MethodInfo)[]OpCode {
+        private func ReadOpCodes(method MethodInfo) []OpCode {
             let il = method.GetMethodBody()!!.GetILAsByteArray()
             return IlInstructionReader.Read(il).Select((i IlInstruction) -> i.OpCode).ToArray()
         }

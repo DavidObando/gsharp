@@ -34,17 +34,14 @@ class Issue2537ConcurrentDictionaryPipelineTests {
                 string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
         let runDirectory = Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId))
-        let assembly = Directory.GetFiles(
-            Path.Combine(runDirectory, "bin"),
-            "Issue2537.dll",
-            SearchOption.AllDirectories
-        )
+        let assembly = Directory
+            .GetFiles(Path.Combine(runDirectory, "bin"), "Issue2537.dll", SearchOption.AllDirectories)
             .Single(
-            (path string) -> !path.Contains(
-                Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal
+                (path string) -> !path.Contains(
+                    Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal
+                )
             )
-        )
         let (exitCode, output) = RunDotnet("\"$assembly\"")
         Assert.Equal(0, exitCode)
         Assert.Equal("0" + Environment.NewLine, output)

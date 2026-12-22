@@ -94,10 +94,10 @@ class ReplScreen : ITabScreen, IDisposable {
             let diag = engine
                 .Cells
                 .SelectMany(
-                func (c GSharp.Repl.Engine.Cell) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
-                    return c.Diagnostics
-                }
-            )
+                    func(c GSharp.Repl.Engine.Cell) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
+                        return c.Diagnostics
+                    }
+                )
                 .Count((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
             return if diag == 0 {
                 "[${Tokens.StatusSuccess.Value.ToMarkup()}]●[/] gsharp [$tertiary]· ready[/]"
@@ -371,11 +371,12 @@ class ReplScreen : ITabScreen, IDisposable {
             }
         } else {
             let lines = editor.RenderLines(cursor)
-            rendered = lines.Select(
-                (l string, i int32) -> cast[IRenderable](
-                    Markup("[${(if i == 0 { brand } else { tertiary })}]${(if i == 0 { "›" } else { "·" })}[/] $l")
+            rendered = lines
+                .Select(
+                    (l string, i int32) -> cast[IRenderable](
+                        Markup("[${(if i == 0 { brand } else { tertiary })}]${(if i == 0 { "›" } else { "·" })}[/] $l")
+                    )
                 )
-            )
                 .ToList()
         }
         // OpenCode/Copilot-CLI style: a filled input surface with a themed accent bar
@@ -600,7 +601,7 @@ class ReplScreen : ITabScreen, IDisposable {
 }
 
 internal shared class Palette {
-    let Verbs[](string, string) = [](string, string){
+    let Verbs [](string, string) = [](string, string){
         ("reset", "clear session state"),
         ("clear", "clear the editor"),
         ("theme", "switch theme: ${string.Join("|", Theme.AvailableNames())}"),

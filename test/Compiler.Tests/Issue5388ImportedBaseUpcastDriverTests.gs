@@ -386,19 +386,19 @@ func Main() {
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
 `.Replace(
-            "@PARENT@",
-            parent
-        ).Replace(
-            "@ARG@",
-            argument
-        ).Replace(
-            "@READ@",
-            if symbolic {
-                "Observe.Source[Item]"
-            } else {
-                "Observe.Int"
-            }
-        )
+                "@PARENT@",
+                parent
+            ).Replace(
+                "@ARG@",
+                argument
+            ).Replace(
+                "@READ@",
+                if symbolic {
+                    "Observe.Source[Item]"
+                } else {
+                    "Observe.Int"
+                }
+            )
         let oracle = `using System;
 using System.Collections.Generic;
 using UpcastControl;
@@ -423,19 +423,19 @@ class Program {
     }
 }
 `.Replace(
-            "@PARENT@",
-            oracleParent
-        ).Replace(
-            "@ARG@",
-            oracleArgument
-        ).Replace(
-            "@READ@",
-            if symbolic {
-                "Observe.Source<Item>"
-            } else {
-                "Observe.Int"
-            }
-        )
+                "@PARENT@",
+                oracleParent
+            ).Replace(
+                "@ARG@",
+                oracleArgument
+            ).Replace(
+                "@READ@",
+                if symbolic {
+                    "Observe.Source<Item>"
+                } else {
+                    "Observe.Int"
+                }
+            )
         Check(
             fixture,
             source,
@@ -501,32 +501,32 @@ func Up(value @FROM@) @TO@ -> value
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
 `.Replace(
-            "@ASYNC@",
-            asyncPrefix
-        ).Replace(
-            "@AWAIT@",
-            awaitPrefix
-        ).Replace(
-            "@VALUESFROM@",
-            if isAsync {
-                "async sequence[Item]"
-            } else {
-                "sequence[Item]"
-            }
-        ).Replace(
-            "@FROM@",
-            from
-        ).Replace(
-            "@TO@",
-            to
-        ).Replace(
-            "@VALUE@",
-            if kind == "array" {
-                "[]Item{Item(3), Item(4)}"
-            } else {
-                "Values()"
-            }
-        )
+                "@ASYNC@",
+                asyncPrefix
+            ).Replace(
+                "@AWAIT@",
+                awaitPrefix
+            ).Replace(
+                "@VALUESFROM@",
+                if isAsync {
+                    "async sequence[Item]"
+                } else {
+                    "sequence[Item]"
+                }
+            ).Replace(
+                "@FROM@",
+                from
+            ).Replace(
+                "@TO@",
+                to
+            ).Replace(
+                "@VALUE@",
+                if kind == "array" {
+                    "[]Item{Item(3), Item(4)}"
+                } else {
+                    "Values()"
+                }
+            )
         let oracle = `using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -561,65 +561,65 @@ class Program {
     }
 }
 `.Replace(
-            "@ASYNC@",
-            asyncPrefix
-        ).Replace(
-            "@AWAIT@",
-            awaitPrefix
-        ).Replace(
-            "@VALUESFROM@",
-            if isAsync {
-                "IAsyncEnumerable<Item>"
-            } else {
-                "IEnumerable<Item>"
-            }
-        ).Replace(
-            "@FROM@",
-            if isAsync {
-                "IAsyncEnumerable<Item>"
-            } else if kind == "array" {
-                "Item[]"
-            } else {
-                "IEnumerable<Item>"
-            }
-        ).Replace(
-            "@TO@",
-            if isAsync {
-                "IAsyncEnumerable<object>"
-            } else if kind == "array" {
-                "IEnumerable<Item>"
-            } else {
-                "IEnumerable<object>"
-            }
-        ).Replace(
-            "@RETURN@",
-            if isAsync {
-                "Task<int>"
-            } else {
-                "int"
-            }
-        ).Replace(
-            "@MAIN@",
-            if isAsync {
-                "Task"
-            } else {
-                "void"
-            }
-        ).Replace(
-            "@WAIT@",
-            if isAsync {
-                "await Task.CompletedTask;"
-            } else {
-                ""
-            }
-        ).Replace(
-            "@VALUE@",
-            if kind == "array" {
-                "new[] { new Item(3), new Item(4) }"
-            } else {
-                "Values()"
-            }
-        )
+                "@ASYNC@",
+                asyncPrefix
+            ).Replace(
+                "@AWAIT@",
+                awaitPrefix
+            ).Replace(
+                "@VALUESFROM@",
+                if isAsync {
+                    "IAsyncEnumerable<Item>"
+                } else {
+                    "IEnumerable<Item>"
+                }
+            ).Replace(
+                "@FROM@",
+                if isAsync {
+                    "IAsyncEnumerable<Item>"
+                } else if kind == "array" {
+                    "Item[]"
+                } else {
+                    "IEnumerable<Item>"
+                }
+            ).Replace(
+                "@TO@",
+                if isAsync {
+                    "IAsyncEnumerable<object>"
+                } else if kind == "array" {
+                    "IEnumerable<Item>"
+                } else {
+                    "IEnumerable<object>"
+                }
+            ).Replace(
+                "@RETURN@",
+                if isAsync {
+                    "Task<int>"
+                } else {
+                    "int"
+                }
+            ).Replace(
+                "@MAIN@",
+                if isAsync {
+                    "Task"
+                } else {
+                    "void"
+                }
+            ).Replace(
+                "@WAIT@",
+                if isAsync {
+                    "await Task.CompletedTask;"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "@VALUE@",
+                if kind == "array" {
+                    "new[] { new Item(3), new Item(4) }"
+                } else {
+                    "Values()"
+                }
+            )
         Check(fixture, source, oracle, "EE7EE74True1")
     }
 
@@ -1336,16 +1336,16 @@ func Main() {
     let value = Derived()
     System.Console.Write(Base[Payload].Read(value))
 ` + (
-            if nullable {
-                `    let present Base[Payload]? = value
+                if nullable {
+                    `    let present Base[Payload]? = value
     System.Console.Write(System.Object.ReferenceEquals(present, value))
     let missing Base[Payload]? = nil
     System.Console.Write(missing == nil)
 `
-            } else {
-                ""
-            }
-        ) + "}\n"
+                } else {
+                    ""
+                }
+            ) + "}\n"
         let oracle = `using UpcastControl;
 struct Payload { public uint Value; }
 class Derived : Base<Payload> {}
@@ -1354,16 +1354,16 @@ class Program {
         var value = new Derived();
         System.Console.Write(Base<Payload>.Read(value));
 ` + (
-            if nullable {
-                `        Base<Payload>? present = value;
+                if nullable {
+                    `        Base<Payload>? present = value;
         System.Console.Write(System.Object.ReferenceEquals(present, value));
         Base<Payload>? missing = null;
         System.Console.Write(missing == null);
 `
-            } else {
-                ""
-            }
-        ) + `    }
+                } else {
+                    ""
+                }
+            ) + `    }
     }
 `
         Check(
@@ -1625,19 +1625,19 @@ func Main() {
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
 `.Replace(
-            "@ALIAS@",
-            alias
-        ).Replace(
-            "@VIEW@",
-            view
-        ).Replace(
-            "@TRANSFER@",
-            if view == "Reader" {
-                "Console.Write(channel.Writer.TryWrite(Payload{Value: 37}))\n    Console.Write(view.TryRead(out var value))"
-            } else {
-                "Console.Write(view.TryWrite(Payload{Value: 37}))\n    Console.Write(channel.Reader.TryRead(out var value))"
-            }
-        )
+                "@ALIAS@",
+                alias
+            ).Replace(
+                "@VIEW@",
+                view
+            ).Replace(
+                "@TRANSFER@",
+                if view == "Reader" {
+                    "Console.Write(channel.Writer.TryWrite(Payload{Value: 37}))\n    Console.Write(view.TryRead(out var value))"
+                } else {
+                    "Console.Write(view.TryWrite(Payload{Value: 37}))\n    Console.Write(channel.Reader.TryRead(out var value))"
+                }
+            )
         let oracle = `using System;
 using System.Threading.Channels;
 using UpcastControl;
@@ -2035,10 +2035,10 @@ namespace MultiControl {
         output.WriteLine("argv: dotnet " + string.Join(" ", arguments))
         output.WriteLine("cwd: " + Environment.CurrentDirectory)
         for name in start.Environment.Keys.OrderBy((name string) -> name, StringComparer.Ordinal) {
-            if name == "PATH" || name == "HOME" || name == "TMPDIR" || name.StartsWith(
-                "DOTNET_",
-                StringComparison.Ordinal
-            ) ||
+            if name == "PATH" ||
+                name == "HOME" ||
+                name == "TMPDIR" ||
+                name.StartsWith("DOTNET_", StringComparison.Ordinal) ||
                 name.StartsWith("GSHARP_", StringComparison.Ordinal) {
                 output.WriteLine("env " + name + "=" + start.Environment[name])
             }
@@ -2055,7 +2055,10 @@ namespace MultiControl {
         read.GetAwaiter().GetResult()
         let stderr = error.GetAwaiter().GetResult()
         output.WriteLine(
-            "exit: " + process.ExitCode.ToString() + "; stdout hex: " + Convert.ToHexString(stdout.ToArray()) +
+            "exit: " +
+                process.ExitCode.ToString() +
+                "; stdout hex: " +
+                Convert.ToHexString(stdout.ToArray()) +
                 "; stderr: " +
                 stderr
         )
@@ -2088,13 +2091,12 @@ namespace MultiControl {
         )
 
         private let RuntimeMetadataReferences Lazy[[]MetadataReference] = Lazy[[]MetadataReference](
-            () -> RuntimeReferences().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            () -> RuntimeReferences()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
         )
 
-        private func RuntimeReferences(runtime string? = nil)[]string {
+        private func RuntimeReferences(runtime string? = nil) []string {
             if runtime == nil {
                 return CachedDefaultRuntimeReferences.Value
             }

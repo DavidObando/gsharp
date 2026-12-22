@@ -26,10 +26,8 @@ class TransformationsPackageTests {
         let lines = CorePublicApiSnapshotTests.RenderPublicApi(typeof(TransformationProgram).Assembly.Location)
         Assert.Contains(
             lines,
-            (line string) -> line.StartsWith("type ", StringComparison.Ordinal) && line.Contains(
-                " GSharp.CodeAnalysis.Transformations.TransformationProgram ",
-                StringComparison.Ordinal
-            )
+            (line string) -> line.StartsWith("type ", StringComparison.Ordinal) &&
+                line.Contains(" GSharp.CodeAnalysis.Transformations.TransformationProgram ", StringComparison.Ordinal)
         )
         GoldenFile.AssertMatches(
             Path.Combine(RepoRoot(), "test", "Core.Tests", "Baselines", SnapshotFileName),
@@ -46,10 +44,8 @@ class TransformationsPackageTests {
         let entries = archive.Entries.Select((e ZipArchiveEntry) -> e.FullName.Replace('\\', '/')).ToHashSet()
         Assert.Single(
             entries,
-            (e string) -> e.StartsWith("lib/", StringComparison.Ordinal) && e.EndsWith(
-                "/GSharp.CodeAnalysis.Transformations.dll",
-                StringComparison.Ordinal
-            )
+            (e string) -> e.StartsWith("lib/", StringComparison.Ordinal) &&
+                e.EndsWith("/GSharp.CodeAnalysis.Transformations.dll", StringComparison.Ordinal)
         )
         Assert.Contains("schema/transformation-program.schema.json", entries)
         Assert.Contains("README.md", entries)

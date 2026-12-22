@@ -105,10 +105,8 @@ Printed:
             return printed
         }
 
-        private func CountOccurrences(value string, substring string) int32 -> value.Split(
-            substring,
-            StringSplitOptions.None
-        )
+        private func CountOccurrences(value string, substring string) int32 -> value
+            .Split(substring, StringSplitOptions.None)
             .Length - 1
     }
 }

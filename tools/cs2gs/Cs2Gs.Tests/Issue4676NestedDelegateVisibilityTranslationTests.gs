@@ -45,12 +45,14 @@ open class Issue4676NestedDelegateVisibilityTranslationTests {
         let delegates = LiftedDelegates()
         Assert.Equal(
             Visibility.Default,
-            delegates.Single((d NamedDelegateDeclaration) -> d.Name.Contains("DeepReachable", StringComparison.Ordinal))
+            delegates
+                .Single((d NamedDelegateDeclaration) -> d.Name.Contains("DeepReachable", StringComparison.Ordinal))
                 .Visibility
         )
         Assert.Equal(
             Visibility.Internal,
-            delegates.Single((d NamedDelegateDeclaration) -> d.Name.Contains("DeepHidden", StringComparison.Ordinal))
+            delegates
+                .Single((d NamedDelegateDeclaration) -> d.Name.Contains("DeepHidden", StringComparison.Ordinal))
                 .Visibility
         )
     }
@@ -159,7 +161,7 @@ namespace Corpus.Issue4676
                 .Where((type Type) -> type.BaseType == typeof(MulticastDelegate))
                 .OrderBy((type Type) -> type.FullName!!, StringComparer.Ordinal)
                 .ToArray()
-            let names[]string = []string{
+            let names []string = []string{
                 "Corpus.Issue4676.Outer_Inner_D",
                 "Corpus.Issue4676.Outer_Inner_Derived",
                 "Corpus.Issue4676.Outer_Inner_DerivedOrFriend",
@@ -265,7 +267,7 @@ namespace Corpus.Issue4676
             return method!!.Invoke(nil, nil)
         }
 
-        private func LiftedDelegates()[]NamedDelegateDeclaration -> Translate()
+        private func LiftedDelegates() []NamedDelegateDeclaration -> Translate()
             .Members
             .OfType[NamedDelegateDeclaration]()
             .ToArray()
@@ -274,10 +276,8 @@ namespace Corpus.Issue4676
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Delegates.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }

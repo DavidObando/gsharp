@@ -276,13 +276,14 @@ namespace Demo.App
             reference MetadataReference?,
             sources ...(Path string, Source string)
         ) CSharpCompilation {
-            let trees = sources.Select(
-                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                    source.Source,
-                    CSharpParseOptions(LanguageVersion.Latest),
-                    path: source.Path
+            let trees = sources
+                .Select(
+                    (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                        source.Source,
+                        CSharpParseOptions(LanguageVersion.Latest),
+                        path: source.Path
+                    )
                 )
-            )
                 .ToArray()
             var references = CSharpProjectLoader.RuntimeReferences().ToList()
             if reference != nil {

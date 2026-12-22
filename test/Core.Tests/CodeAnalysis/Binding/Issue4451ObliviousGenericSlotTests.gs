@@ -56,7 +56,7 @@ Console.WriteLine(Via(Taker()))`)
     func A_Nil_Platform_Argument_To_A_NonNull_Imported_Parameter_Fails_At_The_Call(program string) {
         using let library = CSharpFixture(LibrarySource)
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, program)
             }
         )
@@ -125,7 +125,7 @@ True
 Console.WriteLine(xs.Count)
 Console.WriteLine(Ob.IsNil[string](Ob.Nil()))`))
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, `let xs = Ob.WrapList[string](Ob.Nil())
 Console.WriteLine(xs.Count)
 Console.WriteLine(xs[0].Length)`)

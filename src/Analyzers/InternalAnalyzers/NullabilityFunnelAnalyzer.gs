@@ -205,8 +205,8 @@ class NullabilityFunnelAnalyzer : GSharpDiagnosticAnalyzer {
 
         private func Report(context BoundBodyAnalysisContext, operation BoundExpression, message string) -> context
             .ReportDiagnostic(
-            Diagnostic.Create(DiagnosticDescriptors.NullabilityFunnelBypass, operation.Syntax!!.Location, message)
-        )
+                Diagnostic.Create(DiagnosticDescriptors.NullabilityFunnelBypass, operation.Syntax!!.Location, message)
+            )
 
         private func IsInCore(symbol Symbol?) bool {
             let ns string? = symbol?.ContainingNamespace
@@ -224,9 +224,9 @@ class NullabilityFunnelAnalyzer : GSharpDiagnosticAnalyzer {
                 (type == "MemberLookup" && name == "MapOpenClrTypeToSymbolic") ||
                 (type == "ImportedTypeSymbol" && name == "Get") ||
                 (
-                type == "ClrNullability" &&
-                    (name == "ReadNullableFlags" || name == "ClassifyFlag" || name == "ClassifyPosition")
-            )
+                    type == "ClrNullability" &&
+                        (name == "ReadNullableFlags" || name == "ClassifyFlag" || name == "ClassifyPosition")
+                )
         }
 
         private func IsEscapeHatch(method Symbol) bool {
@@ -266,9 +266,8 @@ class NullabilityFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             return false
         }
 
-        private func IsSystemType(type TypeSymbol?) bool -> type != nil && type.ToDisplayString(
-            DisplayFormat.FullyQualified
-        ) == SystemTypeName
+        private func IsSystemType(type TypeSymbol?) bool -> type != nil &&
+            type.ToDisplayString(DisplayFormat.FullyQualified) == SystemTypeName
 
         /// Whether [`operation`](paramref) is, or is computed from, a
         /// signature accessor within the same method: directly, or through

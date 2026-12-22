@@ -150,12 +150,12 @@ shared class Consumer { func Run() string -> Holder().Read() }`
             let expected = Encoding.UTF8.GetBytes(
                 ":" +
                     (
-                    if enabled {
-                        enabledOutput
-                    } else {
-                        "O"
-                    }
-                )
+                        if enabled {
+                            enabledOutput
+                        } else {
+                            "O"
+                        }
+                    )
             )
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = "import System.Linq.Expressions\n" +
@@ -218,10 +218,9 @@ shared class Consumer {
 Consumer.Run()`
         source = source.Replace("func Keep(", modifier + "func Keep(")
         if asyncCaller {
-            source = source.Replace("func Run()", "async func Run()").Replace(
-                "Consumer.Run()",
-                "Consumer.Run().GetAwaiter().GetResult()"
-            )
+            source = source
+                .Replace("func Run()", "async func Run()")
+                .Replace("Consumer.Run()", "Consumer.Run().GetAwaiter().GetResult()")
         }
         for enabled in[]bool{false, true} {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source))){
@@ -347,7 +346,7 @@ Consumer.Run()`
     }
 
     shared {
-        private func Run(assembly Assembly)[]uint8 -> Encoding.UTF8.GetBytes(
+        private func Run(assembly Assembly) []uint8 -> Encoding.UTF8.GetBytes(
             cast[string](
                 assembly.GetTypes().Single((t Type) -> t.Name == "Consumer").GetMethod("Run")!!.Invoke(nil, nil)
             )
@@ -357,18 +356,18 @@ Consumer.Run()`
             let attributes = assembly
                 .GetTypes()
                 .SelectMany(
-                (t Type) -> t.GetMethods(
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
-                    BindingFlags.Static | BindingFlags.DeclaredOnly
+                    (t Type) -> t.GetMethods(
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+                        BindingFlags.Static | BindingFlags.DeclaredOnly
+                    )
                 )
-            )
                 .Select(
-                (m MethodInfo) -> m
-                    .GetCustomAttributesData()
-                    .Where((a CustomAttributeData) -> a.AttributeType == typeof(ConditionalAttribute))
-                    .ToArray()
-            )
-                .Where((a[]CustomAttributeData) -> a.Length > 0)
+                    (m MethodInfo) -> m
+                        .GetCustomAttributesData()
+                        .Where((a CustomAttributeData) -> a.AttributeType == typeof(ConditionalAttribute))
+                        .ToArray()
+                )
+                .Where((a []CustomAttributeData) -> a.Length > 0)
                 .ToArray()
             Assert.Equal(6, attributes.Length)
             for methodAttributes in attributes {

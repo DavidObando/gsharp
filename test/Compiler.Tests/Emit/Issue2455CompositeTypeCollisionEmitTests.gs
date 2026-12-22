@@ -227,7 +227,7 @@ func Main() {
     exporter.Describe(cm)
 }`
 
-        private func CompileAndRun(sources[]string) string {
+        private func CompileAndRun(sources []string) string {
             let dllPath = CompileToExe(sources, out var tempDir)
             try {
                 let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
@@ -266,7 +266,7 @@ stderr:
             }
         }
 
-        private func CompileToExe(sources[]string, out tempDir string) string {
+        private func CompileToExe(sources []string, out tempDir string) string {
             tempDir = Directory.CreateTempSubdirectory("gs_2455_exe_").FullName
             let dllPath = Path.Combine(tempDir, "test.dll")
             let args = List[string]{"/out:" + dllPath, "/target:exe", "/targetframework:net10.0"}
@@ -279,7 +279,7 @@ stderr:
             return dllPath
         }
 
-        private func CompileLibrary(sources[]string, out tempDir string) string {
+        private func CompileLibrary(sources []string, out tempDir string) string {
             tempDir = Directory.CreateTempSubdirectory("gs_2455_lib_").FullName
             let dllPath = Path.Combine(tempDir, "test.dll")
             let args = List[string]{"/out:" + dllPath, "/target:library", "/targetframework:net10.0"}

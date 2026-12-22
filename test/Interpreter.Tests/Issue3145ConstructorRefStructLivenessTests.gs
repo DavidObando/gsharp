@@ -43,7 +43,7 @@ open class Issue3145ConstructorRefStructLivenessTests {
         GsiScript
     }
 
-    private data class DriverResult(ExitCode int32, DiagnosticIds[]string) : IEquatable[
+    private data class DriverResult(ExitCode int32, DiagnosticIds []string) : IEquatable[
         Issue3145ConstructorRefStructLivenessTests.DriverResult
     ] { }
 
@@ -118,17 +118,17 @@ class Holder {
                         .Driver
                         .CompilerEmission: Issue3145ConstructorRefStructLivenessTests
                         .Capture(
-                        () -> GSharp
-                            .Compiler
-                            .Program
-                            .Main(
-                            []string{
-                                "/out:" + Path.Combine(outputDirectory, "Probe.dll"),
-                                "/target:library",
-                                sourcePath
-                            }
+                            () -> GSharp
+                                .Compiler
+                                .Program
+                                .Main(
+                                    []string{
+                                        "/out:" + Path.Combine(outputDirectory, "Probe.dll"),
+                                        "/target:library",
+                                        sourcePath
+                                    }
+                                )
                         )
-                    )
                     case Issue3145ConstructorRefStructLivenessTests
                         .Driver
                         .GsiScript: Issue3145ConstructorRefStructLivenessTests.Capture(

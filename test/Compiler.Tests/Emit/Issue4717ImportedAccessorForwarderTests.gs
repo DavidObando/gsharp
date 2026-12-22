@@ -61,7 +61,8 @@ class Issue4717ImportedAccessorForwarderTests {
             return
         }
         let assemblies = EmittedFixture.LoadTogether(baseAssembly, leafAssembly)
-        var leaf = assemblies[1].GetType("ExternalDerived.Leaf") ?? assemblies[1].GetType("ExternalDerived.Leaf`1") ??
+        var leaf = assemblies[1].GetType("ExternalDerived.Leaf") ??
+            assemblies[1].GetType("ExternalDerived.Leaf`1") ??
             throw InvalidOperationException("Missing leaf fixture.")
         if leaf.IsGenericTypeDefinition {
             leaf = leaf.MakeGenericType(typeof(string))
@@ -98,9 +99,9 @@ class Issue4717ImportedAccessorForwarderTests {
             .BaseType
             ?.GetMethods(BindingFlags.Instance | BindingFlags.Public)
             .Where(
-            (method MethodInfo) -> method.IsSpecialName &&
-                (method.Name is "get_Value" or "set_Value" or "get_Item" or "set_Item")
-        )
+                (method MethodInfo) -> method.IsSpecialName &&
+                    (method.Name is "get_Value" or "set_Value" or "get_Item" or "set_Item")
+            )
             .ToArray() ??
             throw InvalidOperationException("Missing base fixture.")
         Assert.NotEmpty(baseAccessors)
@@ -132,7 +133,7 @@ class Issue4717ImportedAccessorForwarderTests {
                     }
                 )
             }
-            let indices[]?object? = if shape == "generic-indexer" {
+            let indices []?object? = if shape == "generic-indexer" {
                 []object? {"key"}
             } else {
                 default([]?object?)
@@ -226,7 +227,7 @@ class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: 
         }
         let property = Assert.Single(iface.GetProperties())
         let instance object? = Activator.CreateInstance(leaf)
-        let indices[]?object? = if shape == "overloaded-indexer" {
+        let indices []?object? = if shape == "overloaded-indexer" {
             []object? {3}
         } else {
             default([]?object?)
@@ -379,18 +380,17 @@ import ExternalBase
             assembly string,
             typeName string = "Leaf",
             requireImplementations bool = true
-        )[]string {
+        ) []string {
             using let pe = PEReader(File.OpenRead(assembly))
             let reader = pe.GetMetadataReader()
             let leaf = reader
                 .TypeDefinitions
                 .Select(reader.GetTypeDefinition)
                 .Single(
-                (type TypeDefinition) -> reader.GetString(type.Name) == typeName || reader.GetString(
-                    type.Name
-                ) == typeName +
-                    "`1"
-            )
+                    (type TypeDefinition) -> reader.GetString(type.Name) == typeName ||
+                        reader.GetString(type.Name) == typeName +
+                        "`1"
+                )
             let implementations = leaf.GetMethodImplementations().Select(reader.GetMethodImplementation).ToArray()
             if requireImplementations {
                 Assert.NotEmpty(implementations)

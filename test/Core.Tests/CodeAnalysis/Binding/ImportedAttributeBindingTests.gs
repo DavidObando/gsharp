@@ -286,10 +286,12 @@ func Invalid(value Retired) {}`
             let reports = diagnostics.Where((diagnostic Diagnostic) -> diagnostic.Id == "SHAPE").ToArray()
             Assert.True(
                 reports.Length > 0,
-                use + "\n" + string.Join(
-                    "\n",
-                    diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id + ": " + diagnostic.Message)
-                )
+                use +
+                    "\n" +
+                    string.Join(
+                        "\n",
+                        diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id + ": " + diagnostic.Message)
+                    )
             )
             Assert.All(
                 reports,

@@ -185,12 +185,12 @@ func main() {
     shared {
         private const DiagnosticId string = "GS0366"
 
-        private func LegacyMapDiagnostics(source string)[]Diagnostic {
+        private func LegacyMapDiagnostics(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(source)
             return tree.Diagnostics.Where((d Diagnostic) -> d.Id == DiagnosticId).ToArray()
         }
 
-        private func AllParserDiagnostics(source string)[]Diagnostic {
+        private func AllParserDiagnostics(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(source)
             return tree.Diagnostics.ToArray()
         }

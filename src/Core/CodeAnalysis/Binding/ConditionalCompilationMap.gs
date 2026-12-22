@@ -152,12 +152,12 @@ internal class ConditionalCompilationMap {
             probes++
             if region.Span.Start <= span.Start &&
                 (
-                if span.Length == 0 {
-                    region.Span.End > span.Start || (region.OpenAtEnd && region.Span.End == span.Start)
-                } else {
-                    region.Span.End >= span.End
-                }
-            ) &&
+                    if span.Length == 0 {
+                        region.Span.End > span.Start || (region.OpenAtEnd && region.Span.End == span.Start)
+                    } else {
+                        region.Span.End >= span.End
+                    }
+                ) &&
                 region.Span.Length <= root.Span.Length {
                 result = region
                 break
@@ -245,12 +245,12 @@ internal class ConditionalCompilationMap {
             for annotation in annotations {
                 if active &&
                     (
-                    node is TupleDeconstructionStatementSyntax or
-                        NamedDeconstructionStatementSyntax or
-                        MultiAssignmentStatementSyntax or
-                        PropertyAccessorSyntax or
-                        EventAccessorSyntax
-                ) &&
+                        node is TupleDeconstructionStatementSyntax or
+                            NamedDeconstructionStatementSyntax or
+                            MultiAssignmentStatementSyntax or
+                            PropertyAccessorSyntax or
+                            EventAccessorSyntax
+                    ) &&
                     !IsIntrinsic(annotation) {
                     treeMap.Diagnostics.ReportAnnotationsNotAllowedOnStatement(annotation.Location)
                 }

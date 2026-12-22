@@ -653,9 +653,9 @@ stderr:
         /// silently fails. Fails with a clear prerequisite message when the
         /// ref-pack is absent.
         /// @returns The set of reference assemblies to pass to gsc.
-        private func RefPackReferences() IEnumerable[string] -> ReferenceClosure.RefPackAssemblies().Concat(
-            ReferenceClosure.TrustedPlatformAssembliesStartingWith("xunit.")
-        )
+        private func RefPackReferences() IEnumerable[string] -> ReferenceClosure
+            .RefPackAssemblies()
+            .Concat(ReferenceClosure.TrustedPlatformAssembliesStartingWith("xunit."))
 
         private func TrustedPlatformAssemblies() IEnumerable[string] -> ReferenceClosure.TrustedPlatformAssemblies()
     }

@@ -105,9 +105,9 @@ internal class IndependentMethodBody {
             function.ReturnRefKind == RefKind.None &&
             (Primitive(function.Type) || function.Type == TypeSymbol.Void) &&
             function.EmittedParameters.All(
-            (p ParameterSymbol) ->
-            object.ReferenceEquals(p, function.ThisParameter) || Primitive(p.Type) && p.RefKind == RefKind.None
-        ) &&
+                (p ParameterSymbol) ->
+                object.ReferenceEquals(p, function.ThisParameter) || Primitive(p.Type) && p.RefKind == RefKind.None
+            ) &&
             (function.Type == TypeSymbol.Void || body.Statements.LastOrDefault() is BoundReturnStatement) &&
             IsLocal(body)
 
@@ -148,8 +148,9 @@ internal class IndependentMethodBody {
 
         private func Variable(variable VariableSymbol) bool -> Primitive(variable.Type) &&
             (
-            variable is ParameterSymbol{RefKind: RefKind.None} || variable is LocalVariableSymbol{RefKind: RefKind.None}
-        )
+                variable is ParameterSymbol{RefKind: RefKind.None} ||
+                    variable is LocalVariableSymbol{RefKind: RefKind.None}
+            )
 
         private func Primitive(type TypeSymbol) bool -> type == TypeSymbol.Bool ||
             type == TypeSymbol.Int8 ||

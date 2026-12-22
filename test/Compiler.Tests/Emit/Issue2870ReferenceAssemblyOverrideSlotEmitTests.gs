@@ -44,12 +44,12 @@ open class Issue2870ReferenceAssemblyOverrideSlotEmitTests {
         let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
             .Split(Path.PathSeparator)
             .Where(
-            (path string) -> string.Equals(
-                Path.GetDirectoryName(path),
-                runtimeDirectory,
-                StringComparison.OrdinalIgnoreCase
+                (path string) -> string.Equals(
+                    Path.GetDirectoryName(path),
+                    runtimeDirectory,
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
-        )
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
         Assert.NotEmpty(references)
@@ -97,13 +97,14 @@ let value = Bridge.Make()
 System.Console.WriteLine(value.Value == nil)`
         for useReferences in[]bool{false, true} {
             let consumerReferences = if useReferences && referenceFileName == "System.Console.dll" {
-                references.Where(
-                    (path string) -> !string.Equals(
-                        Path.GetFileName(path),
-                        "System.Console.dll",
-                        StringComparison.OrdinalIgnoreCase
+                references
+                    .Where(
+                        (path string) -> !string.Equals(
+                            Path.GetFileName(path),
+                            "System.Console.dll",
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
             } else {
                 references
@@ -294,7 +295,7 @@ open class Root {
     }
 
     shared {
-        private func VerifyStrictImage(image string, references[]string) {
+        private func VerifyStrictImage(image string, references []string) {
             var report = string.Empty
             IlVerifier.Verify(
                 image,
@@ -310,7 +311,7 @@ open class Root {
             directory string,
             name string,
             source string,
-            references[]string,
+            references []string,
             extra ...string
         )(Code int32, Diagnostics string) {
             let sourcePath = Path.Combine(directory, name + ".gs")
@@ -330,7 +331,8 @@ open class Root {
                 "/out:" + Path.Combine(directory, name + ".dll"),
                 sourcePath
             }
-                .Concat(references.Select((path string) -> "/r:" + path)).Concat(extra) {
+                .Concat(references.Select((path string) -> "/r:" + path))
+                .Concat(extra) {
                 start.ArgumentList.Add(argument)
             }
             using let process = Process.Start(start)!!
@@ -406,7 +408,7 @@ open class Root {
             return (outPath, refPath)
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

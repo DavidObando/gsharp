@@ -516,7 +516,7 @@ open class BoundNodeKindExhaustivenessTests {
 
         /// Maps a C# class name (e.g. `BoundAwaitSequencePoint`) to the
         /// (cref:BoundNodeKind) values it represents.
-        private func MapClassNameToKinds(className string)[]string {
+        private func MapClassNameToKinds(className string) []string {
             // Collect all kinds that map to this class name (handles multi-kind
             // classes like BoundAwaitSequencePoint → AwaitYieldPoint + AwaitResumePoint).
             let results = List[string]()

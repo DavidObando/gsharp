@@ -57,7 +57,7 @@ open class Issue4614ClrStaticVirtualMethodImplEmitTests {
     func StaticVirtualSlot_BindsToTheStaticMember(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// Explicit-clause members never satisfy another interface's slot by name.
@@ -69,7 +69,7 @@ open class Issue4614ClrStaticVirtualMethodImplEmitTests {
     func ExplicitClauseMember_IsNotAnImplicitImplementation(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// A type that declares only an explicit-clause member for another
@@ -116,7 +116,7 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("GreenNeighbours")
-    func AGreenNeighbour_KeepsItsBinding(name string, source string, expectedLines[]string) -> CompileVerifyAndRun(
+    func AGreenNeighbour_KeepsItsBinding(name string, source string, expectedLines []string) -> CompileVerifyAndRun(
         name,
         source,
         expectedLines
@@ -133,7 +133,7 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
     func InheritedStaticMember_FromGSharpBaseClass_BindsThroughBridge(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// Issue #4626: symbolic CLR interface signature matching handles async
@@ -149,7 +149,7 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
     func SymbolicSignatureMatcher_BindsAndExecutes(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// Issue #4626: a non-vector rank-1 array (`T[*]`) in a CLR interface slot
@@ -209,11 +209,13 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                 )
             }
             let instanceSig = BlobBuilder()
-            BlobEncoder(instanceSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (ret ReturnTypeEncoder) -> ret.Type().Int32(),
-                (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
-            )
+            BlobEncoder(instanceSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (ret ReturnTypeEncoder) -> ret.Type().Int32(),
+                    (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
+                )
             metadata.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
@@ -237,11 +239,13 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                 MetadataTokens.ParameterHandle(1)
             )
             let staticSig = BlobBuilder()
-            BlobEncoder(staticSig).MethodSignature(isInstanceMethod: false).Parameters(
-                1,
-                (ret ReturnTypeEncoder) -> ret.Type().Int32(),
-                (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
-            )
+            BlobEncoder(staticSig)
+                .MethodSignature(isInstanceMethod: false)
+                .Parameters(
+                    1,
+                    (ret ReturnTypeEncoder) -> ret.Type().Int32(),
+                    (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
+                )
             metadata.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
@@ -261,11 +265,13 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                 )
             }
             let nestedInstanceSig = BlobBuilder()
-            BlobEncoder(nestedInstanceSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (ret ReturnTypeEncoder) -> ret.Type().Int32(),
-                (pars ParametersEncoder) -> encodeNestedRankOneNonSzArray(pars.AddParameter().Type())
-            )
+            BlobEncoder(nestedInstanceSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (ret ReturnTypeEncoder) -> ret.Type().Int32(),
+                    (pars ParametersEncoder) -> encodeNestedRankOneNonSzArray(pars.AddParameter().Type())
+                )
             metadata.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
@@ -2432,7 +2438,7 @@ Console.WriteLine(nestedFixedEq.Equals(List[[3]int32]{[3]int32{7, 8, 9}}))`), []
                 }}
         }
 
-        private func CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+        private func CompileVerifyAndRun(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4614_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -2459,25 +2465,26 @@ Console.WriteLine(nestedFixedEq.Equals(List[[3]int32]{[3]int32{7, 8, 9}}))`), []
         private func CompileCSharpLibrary(tempDir string) string -> CompileCSharpLibrary(tempDir, "Clib", LibrarySource)
 
         private func CompileCSharpLibrary(tempDir string, assemblyName string, source string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
                 references,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithAllowUnsafe(true)
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithAllowUnsafe(true)
                     .WithNullableContextOptions(NullableContextOptions.Enable)
             )
             let libPath = Path.Combine(tempDir, assemblyName + ".dll")
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

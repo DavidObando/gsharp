@@ -100,9 +100,10 @@ internal class ConversionEmitter {
     /// @param il Destination instruction encoder.
     /// @param type CLR type whose default value should be pushed.
     func EmitDefaultValue(il InstructionEncoder, type Type) {
-        if type.IsSameAs(typeof(int32)) || type.IsSameAs(typeof(bool)) || type.IsSameAs(typeof(uint8)) || type.IsSameAs(
-            typeof(int16)
-        ) ||
+        if type.IsSameAs(typeof(int32)) ||
+            type.IsSameAs(typeof(bool)) ||
+            type.IsSameAs(typeof(uint8)) ||
+            type.IsSameAs(typeof(int16)) ||
             type.IsSameAs(typeof(char)) {
             il.LoadConstantI4(0)
         } else if type.IsSameAs(typeof(int64)) {

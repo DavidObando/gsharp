@@ -238,7 +238,7 @@ class V {
         // Issue1043FixedPinnableEmitTests): `conv.u` on the pinned `T&` is exactly
         // what C# emits and is inherently unverifiable. Listing only these codes
         // keeps unrelated verification regressions failing the test.
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "Unverifiable",
             "UnmanagedPointer",
             "StackUnexpected",
@@ -271,7 +271,7 @@ class V {
             Assert.True(found, "no GetPinnableReference MemberRef found in emitted metadata")
         }
 
-        private func GetMethodIl(pe PEReader, md MetadataReader, methodName string)[]uint8 {
+        private func GetMethodIl(pe PEReader, md MetadataReader, methodName string) []uint8 {
             for mh in md.MethodDefinitions {
                 let mdef = md.GetMethodDefinition(mh)
                 if md.GetString(mdef.Name) != methodName || mdef.RelativeVirtualAddress == 0 {
@@ -283,7 +283,7 @@ class V {
             throw InvalidOperationException("method '$methodName' not found in emitted metadata")
         }
 
-        private func ContainsSequence(haystack[]uint8, needle ...uint8) bool {
+        private func ContainsSequence(haystack []uint8, needle ...uint8) bool {
             for var i = 0; i + needle.Length <= haystack.Length; i++ {
                 var match = true
                 for var j = 0; j < needle.Length; j++ {
@@ -321,7 +321,7 @@ stderr:
 ` + "$compileErr"))
         }
 
-        private func CompileAndRun(source string, ignoredIlVerifyCodes[]string) string {
+        private func CompileAndRun(source string, ignoredIlVerifyCodes []string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue2838_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")

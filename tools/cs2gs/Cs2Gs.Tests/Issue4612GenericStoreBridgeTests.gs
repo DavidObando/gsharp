@@ -56,9 +56,9 @@ open class Issue4612GenericStoreBridgeTests {
                     .Compilation
                     .GetDiagnostics()
                     .Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
-                        DiagnosticSeverity.Warning
-                )
+                        (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                            DiagnosticSeverity.Warning
+                    )
             )
             let tree = native.Compilation.SyntaxTrees.Single((candidate SyntaxTree) -> candidate.FilePath == "Input.cs")
             let model = native.Compilation.GetSemanticModel(tree)
@@ -180,8 +180,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("Observe(captured)", printed)
@@ -216,8 +217,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("IsNull[T, Marker](captured!!,", printed)
@@ -236,9 +238,9 @@ static class P {
     func SiblingTypeParameterConstraints_KeepRequiredGenericInputAssertion() {
         let source = ExplicitNullableCapture.Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
             (value is null).ToString();`).Replace(
-            "IsNull(captured)",
-            "IsNull(captured, new System.Collections.Generic.List<T>())"
-        ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
+                "IsNull(captured)",
+                "IsNull(captured, new System.Collections.Generic.List<T>())"
+            ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
         public static string Run<T>`)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
@@ -249,8 +251,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("IsNull(captured!!,", printed)
@@ -302,12 +305,12 @@ static class P {
     }
     public static void Main() => Run<TYPES>("value");
 }`.Replace(
-            "OUTER",
-            outerArguments
-        ).Replace(
-            "LOCAL",
-            localArguments
-        ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
+                "OUTER",
+                outerArguments
+            ).Replace(
+                "LOCAL",
+                localArguments
+            ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
             outputKind: OutputKind.ConsoleApplication
@@ -317,8 +320,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         LiteralConstructionRuntimeParity.AssertMatches(
             source,
@@ -379,18 +383,17 @@ static class P {
         Assert.NotEmpty(sites)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
         Assert.Equal(4, sites.Count)
-        let dependent = ExplicitNullableCapture.Replace(
-            "static string IsNull<T>(T value) => (value is null).ToString();",
-            "static T Identity<T>(T value) => value;"
-        )
+        let dependent = ExplicitNullableCapture
+            .Replace(
+                "static string IsNull<T>(T value) => (value is null).ToString();",
+                "static T Identity<T>(T value) => value;"
+            )
             .Replace("IsNull(captured)", "(Identity(captured) is null).ToString()")
         let (dependentPrinted, dependentSites) = Translate(dependent)
         Assert.Contains("Identity(captured!!)", dependentPrinted)
         Assert.Contains("result-depends-on-slot=yes", Assert.Single(dependentSites).Message)
-        let fixedByOtherInput = ExplicitNullableCapture.Replace(
-            "IsNull<T>(T value)",
-            "IsNull<T>(T value, System.Collections.Generic.List<T> fixedValues)"
-        )
+        let fixedByOtherInput = ExplicitNullableCapture
+            .Replace("IsNull<T>(T value)", "IsNull<T>(T value, System.Collections.Generic.List<T> fixedValues)")
             .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<T>())")
         let (fixedPrinted, fixedSites) = Translate(fixedByOtherInput)
         Assert.Contains("IsNull(captured!!,", fixedPrinted)
@@ -482,7 +485,7 @@ public static class C
         )
         Assert.All(
             sites,
-            func (site TranslationDiagnostic) {
+            func(site TranslationDiagnostic) {
                 let target = source.Substring(site.Location!!.SourceSpan.Start, site.Location!!.SourceSpan.Length)
                 Assert.Equal(Expected(source, target + ","), Position(site))
                 Assert.Equal(TranslationSeverity.Warning, site.Severity)
@@ -1756,10 +1759,9 @@ public static class C
                     " kind=forgiven,collection-expression-element | target=List<string> | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.Contains("a!!", printed, StringComparison.Ordinal)
@@ -1865,10 +1867,9 @@ public static class C
                 Expected(source, "y!") + " kind=forgiven,array-element | target=string[*,*,*]"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal))
             )
         )
         Assert.Contains("y!!", printed, StringComparison.Ordinal)
@@ -1893,10 +1894,9 @@ public static class C
                 Expected(source, "maybe;\n    }") + " kind=type-parameter-return | target=C.Pick<T>(T?) | slot-type=T"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.Contains("maybe!!", printed, StringComparison.Ordinal)
@@ -1951,10 +1951,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member | target=Rows<string>.Add(int, string, bool) parameter 'value'"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | slot-type", StringComparison.Ordinal))
             )
         )
         for value in[]string{"a", "b", "c", "d"} {
@@ -2050,10 +2049,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member,params-element | target=Bag<string>.Add(int, params string[]) parameter 'values' | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2086,10 +2084,9 @@ public static class C
                     " kind=forgiven,array-element | target=string?[] | slot-type=string?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2118,10 +2115,9 @@ public static class C
                 Expected(source, "z!") + " kind=forgiven,iterator-element | target=C.Cast(string?) | slot-type=object?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2211,10 +2207,9 @@ public static class C
                     " kind=forgiven,collection-expression-element | target=ImmutableArray<string?> | slot-type=string?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2283,10 +2278,9 @@ public static class C
                     " kind=forgiven,constructed-generic-member | target=Dictionary<string, string>.this[string] | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2329,7 +2323,7 @@ public static class C
         } else {
             "var holder = new System.UriBuilder();"
         }
-        let Store = func (target string, value string) string {
+        let Store = func(target string, value string) string {
             return if assignment == "=" {
                 "$target = $value"
             } else {
@@ -2388,10 +2382,9 @@ public static class C
         Assert.Equal(
             expected,
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         let argumentSites = 1
@@ -2496,10 +2489,9 @@ public class Box<T> where T : class
                     " kind=type-parameter-assignment | target=Box<T>.Member(T, T?) parameter 'copy' | slot-type=T"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.All(
@@ -2578,12 +2570,12 @@ public class Box<T> where T : class
                 Expected(source, "expressionValue!") + " kind=forgiven,delegate-result | slot-type=T?"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)
-                ) +
-                    site.Message!!.Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
-                    .Split(" (")[0]
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)) +
+                    site.Message!!
+                        .Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
+                        .Split(" (")[0]
             )
         )
     }
@@ -2631,10 +2623,9 @@ public class Box<T> where T : class
                     " kind=type-parameter-tuple-element | target=Box<T>.Echo<string>((string, string)) parameter 'pair' | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
         Assert.All(
@@ -2671,7 +2662,7 @@ public static class C
     @InlineData(false)
     @InlineData(true)
     func NullableTupleDestinations_ProjectEachDeclaredAndConstructedLeaf(nested bool) {
-        let Tuple = func (name string) string {
+        let Tuple = func(name string) string {
             return if nested {
                 "(($name!, 1), \"\")"
             } else {
@@ -2726,7 +2717,7 @@ public static class C
     }
 }`)
         let (printed, sites) = Translate(source, nullableContext: NullableContextOptions.Enable)
-        let reported[]string = []string{
+        let reported []string = []string{
             "argument",
             "expanded",
             "array",
@@ -2816,10 +2807,9 @@ public static class C
                     " kind=forgiven,delegate-result | target=Func<(string, string)>.Invoke() | slot-type=string"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" (", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" (", StringComparison.Ordinal))
             )
         )
     }
@@ -2845,10 +2835,9 @@ public static class C
                     " kind=forgiven-type-parameter-value | target=C.Consume<T>(T) parameter 'value' | slot-type=T (NotAnnotated) | result-depends-on-slot=no"
             },
             sites.Select(
-                (site TranslationDiagnostic) -> Position(site) + " " + site.Message!!.Substring(
-                    0,
-                    site.Message!!.IndexOf(" | value=", StringComparison.Ordinal)
-                )
+                (site TranslationDiagnostic) -> Position(site) +
+                    " " +
+                    site.Message!!.Substring(0, site.Message!!.IndexOf(" | value=", StringComparison.Ordinal))
             )
         )
     }
@@ -3265,10 +3254,8 @@ namespace Demo
 
         private func AssertStrictIl(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references {
@@ -3278,7 +3265,7 @@ namespace Demo
             AssertProcess(ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot))
         }
 
-        private func RunOutputBytes(assembly string)[]uint8 {
+        private func RunOutputBytes(assembly string) []uint8 {
             let start = System
                 .Diagnostics
                 .ProcessStartInfo("dotnet"){

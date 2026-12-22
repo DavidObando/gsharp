@@ -57,7 +57,7 @@ Console.WriteLine(tup.Item2)
 // async (T) -> R lowers to (T) -> Task[R]. Assign an async lambda to a
 // local typed as `async (...) -> R` — the two spellings produce the same
 // FunctionTypeSymbol so the assignment is direct.
-var cb async (int32) -> int32 = async func (x int32) int32 {
+var cb async (int32) -> int32 = async func(x int32) int32 {
     return x + 100
 }
 Console.WriteLine(cb(7).Result)

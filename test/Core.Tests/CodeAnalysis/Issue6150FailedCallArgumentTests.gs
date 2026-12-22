@@ -314,7 +314,7 @@ open class Issue6150FailedCallArgumentTests {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

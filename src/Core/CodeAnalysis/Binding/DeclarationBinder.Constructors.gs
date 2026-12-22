@@ -76,12 +76,12 @@ internal partial class DeclarationBinder {
             hasPrimaryOnlyDataBase
         if !syntax.HasBaseConstructorArguments &&
             (
-            (!hasImplicitBaseConstructorToResolve) ||
-                (
-                !$scope.ConditionalCompilation.Filter(syntax.Constructors).IsDefaultOrEmpty &&
-                    !structSymbol.HasPrimaryConstructor
-            )
-        ) {
+                (!hasImplicitBaseConstructorToResolve) ||
+                    (
+                        !$scope.ConditionalCompilation.Filter(syntax.Constructors).IsDefaultOrEmpty &&
+                            !structSymbol.HasPrimaryConstructor
+                    )
+            ) {
             return
         }
         // Issue #1085: defer the actual argument binding and base-constructor
@@ -144,9 +144,9 @@ internal partial class DeclarationBinder {
             )
         } else if baseClassSymbol != nil &&
             (
-            baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                (baseClassSymbol.IsData && baseClassSymbol.HasDeclaredPrimaryConstructor)
-        ) {
+                baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
+                    (baseClassSymbol.IsData && baseClassSymbol.HasDeclaredPrimaryConstructor)
+            ) {
             initializer = ResolveGSharpBaseConstructor(
                 (_ int32) -> location,
                 structSymbol.Name,
@@ -175,11 +175,12 @@ internal partial class DeclarationBinder {
         importedBaseType TypeSymbol?,
         primaryCtorParameters ImmutableArray[ParameterSymbol]
     ) {
-        let location = Invariant.Required(
-            syntax.BaseConstructorOpenParenthesisToken,
-            "a base-constructor argument list has an opening parenthesis",
-            expression: "syntax.BaseConstructorOpenParenthesisToken"
-        )
+        let location = Invariant
+            .Required(
+                syntax.BaseConstructorOpenParenthesisToken,
+                "a base-constructor argument list has an opening parenthesis",
+                expression: "syntax.BaseConstructorOpenParenthesisToken"
+            )
             .Location
         if baseClassSymbol == nil && importedBaseType == nil {
             Diagnostics.ReportBaseConstructorArgumentsWithoutBase(location)
@@ -218,8 +219,8 @@ internal partial class DeclarationBinder {
                 }
                 let baseArguments = syntax.BaseConstructorArguments ??
                     throw InvalidOperationException(
-                    "Invariant violated: a base-constructor argument list has an opening parenthesis."
-                )
+                        "Invariant violated: a base-constructor argument list has an opening parenthesis."
+                    )
                 boundArguments = ImmutableArray.CreateBuilder[BoundExpression](baseArguments.Count)
                 for var i = 0; i < baseArguments.Count; i++ {
                     boundArguments.Add(BindConstructorInitializerArgument(baseArguments[i]))
@@ -267,9 +268,9 @@ internal partial class DeclarationBinder {
         } finally {
             setCurrentFunction(savedFunction)
         }
-        binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(
-            clrInit ?? gsharpInit
-        )
+        binderCtx
+            .UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location)
+            .BaseConstructor(clrInit ?? gsharpInit)
         if clrInit != nil {
             structSymbol.SetBaseConstructorInitializer(clrInit)
         } else if gsharpInit != nil {
@@ -301,9 +302,8 @@ internal partial class DeclarationBinder {
             }
         }
         var ctors = visibleConstructors.ToArray()
-        let refCompatibleCtors = visibleConstructors.Where(
-            (ctor ConstructorInfo) -> IsCompatibleClrBaseRefArguments(ctor, boundArguments)
-        )
+        let refCompatibleCtors = visibleConstructors
+            .Where((ctor ConstructorInfo) -> IsCompatibleClrBaseRefArguments(ctor, boundArguments))
             .ToArray()
         if refCompatibleCtors.Length > 0 {
             ctors = refCompatibleCtors
@@ -395,18 +395,18 @@ internal partial class DeclarationBinder {
                                 storage.TryGetValueNullableUnderlying(out var storageUnderlying) &&
                                     !expectedType.IsStatedNullable &&
                                     TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                    storageUnderlying,
-                                    expectedType
-                                )
+                                        storageUnderlying,
+                                        expectedType
+                                    )
                             ) ||
                                 (
-                                expectedType.TryGetValueNullableUnderlying(out var expectedUnderlying) &&
-                                    !storage.IsStatedNullable &&
-                                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                    expectedUnderlying,
-                                    storage
+                                    expectedType.TryGetValueNullableUnderlying(out var expectedUnderlying) &&
+                                        !storage.IsStatedNullable &&
+                                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            expectedUnderlying,
+                                            storage
+                                        )
                                 )
-                            )
                             if pass == 0 && !isValueNullablePair {
                                 continue
                             }
@@ -542,12 +542,12 @@ internal partial class DeclarationBinder {
             // bare: the emitter pushes an array of the erased element shape.
             let elementTypeSymbol = symbolicParamsSlice?.ElementType ??
                 (
-                if elementClrType == nil {
-                    TypeSymbol.Object
-                } else {
-                    ReadParamsElementShape(ctorParams[paramsIndex])
-                }
-            )
+                    if elementClrType == nil {
+                        TypeSymbol.Object
+                    } else {
+                        ReadParamsElementShape(ctorParams[paramsIndex])
+                    }
+                )
             let sliceType = symbolicParamsSlice ?? SliceTypeSymbol.Get(elementTypeSymbol)
             let tailCount = Math.Max(0, boundArguments.Count - paramsIndex)
             let packed = ImmutableArray.CreateBuilder[BoundExpression](tailCount)
@@ -654,13 +654,14 @@ internal partial class DeclarationBinder {
             }
             let clrParamType = ctorParams[i].ParameterType
             if clrParamType.IsByRef {
-                if i >= boundArguments.Count && ConversionClassifier.IsImplicitInClrParameter(ctorParams[i]) &&
+                if i >= boundArguments.Count &&
+                    ConversionClassifier.IsImplicitInClrParameter(ctorParams[i]) &&
                     TryProjectSymbolicBaseInPointeeType(
-                    openBaseCtorParams,
-                    openBaseDefinition,
-                    baseTypeArguments,
-                    i
-                ) is {} optionalPointee {
+                        openBaseCtorParams,
+                        openBaseDefinition,
+                        baseTypeArguments,
+                        i
+                    ) is {} optionalPointee {
                     orderedArgs = orderedArgs.SetItem(
                         i,
                         ConversionClassifier.CreateOptionalDefaultArgument(
@@ -686,12 +687,12 @@ internal partial class DeclarationBinder {
                         i
                     ) ??
                         ConversionClassifier.GetImplicitInClrPointeeType(
-                        ctorParams[i],
-                        i,
-                        method: nil,
-                        receiverType: nil,
-                        symbolicMethodTypeArgs: default(ImmutableArray[TypeSymbol?])
-                    )
+                            ctorParams[i],
+                            i,
+                            method: nil,
+                            receiverType: nil,
+                            symbolicMethodTypeArgs: default(ImmutableArray[TypeSymbol?])
+                        )
                     let inLocation = argLoc
                     convertedArgs.Add(
                         (
@@ -747,25 +748,26 @@ internal partial class DeclarationBinder {
                             i
                         ) ??
                             ConversionClassifier.GetImplicitInClrPointeeType(
-                            ctorParams[i],
-                            i,
-                            method: nil,
-                            receiverType: nil,
-                            symbolicMethodTypeArgs: default(ImmutableArray[TypeSymbol?])
-                        )
+                                ctorParams[i],
+                                i,
+                                method: nil,
+                                receiverType: nil,
+                                symbolicMethodTypeArgs: default(ImmutableArray[TypeSymbol?])
+                            )
                     )
                     let syntheticParameter = ParameterSymbol(
                         ctorParams[i].Name ?? "value",
                         baseByRefPointee,
                         refKind: refKind
                     )
-                    if baseByRefPointee != TypeSymbol.Error && !conversions.CheckByRefArgumentStorage(
-                        argLoc,
-                        syntheticParameter,
-                        baseByRefStorage,
-                        baseByRefPointee,
-                        orderedArgs[i]
-                    ) {
+                    if baseByRefPointee != TypeSymbol.Error &&
+                        !conversions.CheckByRefArgumentStorage(
+                            argLoc,
+                            syntheticParameter,
+                            baseByRefStorage,
+                            baseByRefPointee,
+                            orderedArgs[i]
+                        ) {
                         conversions.ReportByRefStorageMismatch(
                             argLoc,
                             ctorParams[i].Name ?? "value",
@@ -835,11 +837,8 @@ internal partial class DeclarationBinder {
             // carries the exact CLR type of the parameter (SliceTypeSymbol(T)
             // → T[]), skip the rebinding so the emitter sees the original
             // array-creation expression without an extra conversion wrapper.
-            if symbolicTarget == nil && DeclarationBinderHandleQueries.MatchesReflectionType(
-                orderedArg.Type,
-                clrParamType,
-                $scope.References
-            ) {
+            if symbolicTarget == nil &&
+                DeclarationBinderHandleQueries.MatchesReflectionType(orderedArg.Type, clrParamType, $scope.References) {
                 convertedArgs.Add(orderedArg)
             } else if orderedArg.Type == targetType {
                 convertedArgs.Add(orderedArg)
@@ -885,7 +884,7 @@ internal partial class DeclarationBinder {
     }
 
     private func RebindDeferredArgumentsWithCommonClrTargets(
-        constructors[]ConstructorInfo,
+        constructors []ConstructorInfo,
         boundArguments ImmutableArray[BoundExpression].Builder,
         importedBaseType TypeSymbol? = nil
     ) {
@@ -926,9 +925,9 @@ internal partial class DeclarationBinder {
                 }
                 if !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArguments[index], out var syntax) ||
                     !ExpressionBinder.CanTargetDependentBlockArgument(
-                    syntax,
-                    ClrNullability.GetParameterTypeSymbol(parameters[index])
-                ) {
+                        syntax,
+                        ClrNullability.GetParameterTypeSymbol(parameters[index])
+                    ) {
                     deferredTargetsMatch = false
                     break
                 }
@@ -1044,12 +1043,12 @@ internal partial class DeclarationBinder {
                 baseParams,
                 (k int32) -> argSyntax?(k) ??
                     (
-                    if k < boundArguments.Count {
-                        boundArguments[k].Syntax as ExpressionSyntax
-                    } else {
-                        default(ExpressionSyntax?)
-                    }
-                ),
+                        if k < boundArguments.Count {
+                            boundArguments[k].Syntax as ExpressionSyntax
+                        } else {
+                            default(ExpressionSyntax?)
+                        }
+                    ),
                 boundArguments.Count
             )
         } else {
@@ -1073,14 +1072,9 @@ internal partial class DeclarationBinder {
                 if !IsCompatibleExplicitByRefBaseArgument(argument, parameter.RefKind, out _) ||
                     !TryGetAddressedArgumentType(argument, out var addressedType) ||
                     (
-                    addressedType != parameter.Type && !ByRefStorageMatching.AreSameStorageType(
-                        addressedType,
-                        parameter.Type,
-                        out _,
-                        out _,
-                        out _
-                    )
-                ) {
+                        addressedType != parameter.Type &&
+                            !ByRefStorageMatching.AreSameStorageType(addressedType, parameter.Type, out _, out _, out _)
+                    ) {
                     Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
                     return nil
                 }
@@ -1106,7 +1100,8 @@ internal partial class DeclarationBinder {
                 )
                 continue
             }
-            if argument.Type != parameter.Type && !Conversion.Classify(argument.Type, parameter.Type).IsImplicit &&
+            if argument.Type != parameter.Type &&
+                !Conversion.Classify(argument.Type, parameter.Type).IsImplicit &&
                 !ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, parameter.Type) {
                 if argument.Type != TypeSymbol.Error {
                     Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
@@ -1170,14 +1165,9 @@ internal partial class DeclarationBinder {
                     if !IsCompatibleExplicitByRefBaseArgument(boundArguments[i], parameter.RefKind, out _) ||
                         !TryGetAddressedArgumentType(boundArguments[i], out var addressedType) ||
                         (
-                        addressedType != paramType && !ByRefStorageMatching.AreSameStorageType(
-                            addressedType,
-                            paramType,
-                            out _,
-                            out _,
-                            out _
-                        )
-                    ) {
+                            addressedType != paramType &&
+                                !ByRefStorageMatching.AreSameStorageType(addressedType, paramType, out _, out _, out _)
+                        ) {
                         applicable = false
                         break
                     }
@@ -1241,12 +1231,12 @@ internal partial class DeclarationBinder {
                 best.Parameters,
                 (k int32) -> argSyntax?(k) ??
                     (
-                    if k < boundArguments.Count {
-                        boundArguments[k].Syntax as ExpressionSyntax
-                    } else {
-                        default(ExpressionSyntax?)
-                    }
-                ),
+                        if k < boundArguments.Count {
+                            boundArguments[k].Syntax as ExpressionSyntax
+                        } else {
+                            default(ExpressionSyntax?)
+                        }
+                    ),
                 boundArguments.Count
             )
         } else {
@@ -1328,15 +1318,15 @@ internal partial class DeclarationBinder {
         var synthesizedPrimary ConstructorSymbol? = nil
         if structSymbol.HasPrimaryConstructor ||
             (
-            structSymbol.UsesConstructorOwnedDataConstruction &&
-                (
-                structSymbol.HasDeclaredPrimaryConstructor ||
-                    !$scope
-                    .ConditionalCompilation
-                    .Filter(syntax.Constructors)
-                    .Any((constructor ConstructorDeclarationSyntax) -> constructor.Parameters.Count == 0)
-            )
-        ) {
+                structSymbol.UsesConstructorOwnedDataConstruction &&
+                    (
+                        structSymbol.HasDeclaredPrimaryConstructor ||
+                            !$scope
+                                .ConditionalCompilation
+                                .Filter(syntax.Constructors)
+                                .Any((constructor ConstructorDeclarationSyntax) -> constructor.Parameters.Count == 0)
+                    )
+            ) {
             synthesizedPrimary = SynthesizePrimaryConstructor(structSymbol, $package)
         }
         // ADR-0063 §9: bind every declared init(...) constructor. Duplicate
@@ -1364,20 +1354,19 @@ internal partial class DeclarationBinder {
             // resolved BaseInitializer symbol.
             if ctor.IsConvenience && ctorSyntax.HasBaseInitializer {
                 Diagnostics.ReportConvenienceInitMayNotCallBase(
-                    Invariant.Required(
-                        ctorSyntax.BaseKeyword,
-                        "a constructor with a base initializer has a base keyword",
-                        expression: "ctorSyntax.BaseKeyword"
-                    )
+                    Invariant
+                        .Required(
+                            ctorSyntax.BaseKeyword,
+                            "a constructor with a base initializer has a base keyword",
+                            expression: "ctorSyntax.BaseKeyword"
+                        )
                         .Location,
                     structSymbol.Name
                 )
             }
             // Check the owning primary signature before accepting an authored overload.
-            var duplicate = synthesizedPrimary != nil && BoundScope.FunctionSignaturesEqual(
-                synthesizedPrimary.Function,
-                ctor.Function
-            )
+            var duplicate = synthesizedPrimary != nil &&
+                BoundScope.FunctionSignaturesEqual(synthesizedPrimary.Function, ctor.Function)
             for existing in ctorBuilder {
                 if BoundScope.FunctionSignaturesEqual(existing.Function, ctor.Function) {
                     duplicate = true
@@ -1388,10 +1377,8 @@ internal partial class DeclarationBinder {
                 // ADR-0065 §5: distinguish duplication against the synthesized
                 // primary ctor from duplication between two user inits so users
                 // get an actionable message.
-                if synthesizedPrimary != nil && BoundScope.FunctionSignaturesEqual(
-                    synthesizedPrimary.Function,
-                    ctor.Function
-                ) {
+                if synthesizedPrimary != nil &&
+                    BoundScope.FunctionSignaturesEqual(synthesizedPrimary.Function, ctor.Function) {
                     Diagnostics.ReportInitDuplicatesPrimaryCtor(
                         ctorSyntax.InitKeyword.Location,
                         structSymbol.Name,
@@ -1592,13 +1579,13 @@ internal partial class DeclarationBinder {
         // a post-pass that runs after every declared type's constructors exist.
         if ctorSyntax.HasBaseInitializer ||
             (
-            !ctorSyntax.IsConvenience &&
-                (
-                importedBaseType != nil ||
-                    baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
-                    (baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor)
-            )
-        ) {
+                !ctorSyntax.IsConvenience &&
+                    (
+                        importedBaseType != nil ||
+                            baseClassSymbol?.EffectiveExplicitConstructors.IsDefaultOrEmpty == false ||
+                            (baseClassSymbol?.IsData == true && baseClassSymbol.HasDeclaredPrimaryConstructor)
+                    )
+            ) {
             let capturedScope = $scope
             let capturedUnsafeContext = binderCtx.InUnsafeContext
             pendingBaseInitializerBindings.Add(
@@ -1642,11 +1629,12 @@ internal partial class DeclarationBinder {
     ) {
         let hasExplicitBaseInitializer = ctorSyntax.HasBaseInitializer
         let location = if hasExplicitBaseInitializer {
-            Invariant.Required(
-                ctorSyntax.BaseKeyword,
-                "a constructor base initializer has a base keyword",
-                expression: "ctorSyntax.BaseKeyword"
-            )
+            Invariant
+                .Required(
+                    ctorSyntax.BaseKeyword,
+                    "a constructor base initializer has a base keyword",
+                    expression: "ctorSyntax.BaseKeyword"
+                )
                 .Location
         } else {
             ctorSyntax.InitKeyword.Location
@@ -1753,7 +1741,8 @@ internal partial class DeclarationBinder {
                     )
                 }
                 ReportInitializerDiagnostics(init)
-                binderCtx.UseSiteSelections(ctorSyntax.BaseKeyword?.Location ?? ctorSyntax.InitKeyword.Location)
+                binderCtx
+                    .UseSiteSelections(ctorSyntax.BaseKeyword?.Location ?? ctorSyntax.InitKeyword.Location)
                     .BaseConstructor(init)
                 $scope = staticScope
             }
@@ -1785,7 +1774,8 @@ internal partial class DeclarationBinder {
             // `ClrOverloadResolution.IsParamsArrayParameter` reads the marker by
             // name, which is what keeps this working for a base type loaded through
             // a MetadataLoadContext.
-            if parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
+            if parameters.Length > 0 &&
+                ClrOverloadResolution.IsParamsArrayParameter(parameters[^1]) &&
                 argumentCount >= parameters.Length - 1 {
                 return true
             }
@@ -1807,7 +1797,7 @@ internal partial class DeclarationBinder {
         private func TryGetOpenBaseConstructorParameters(
             openBaseDefinition Type?,
             bestCtor ConstructorInfo
-        )[]?ParameterInfo {
+        ) []?ParameterInfo {
             if openBaseDefinition == nil {
                 return nil
             }
@@ -1836,7 +1826,7 @@ internal partial class DeclarationBinder {
         /// @param index The parameter ordinal.
         /// @returns The symbolic parameter type, or `null`.
         private func TryProjectSymbolicBaseParameterType(
-            openBaseCtorParams[]?ParameterInfo,
+            openBaseCtorParams []?ParameterInfo,
             openBaseDefinition Type?,
             baseTypeArguments ImmutableArray[TypeSymbol],
             index int32
@@ -1868,8 +1858,10 @@ internal partial class DeclarationBinder {
                 return nil
             }
             let keepsSymbolicShape = TypeSymbol.ContainsTypeParameter(mapped) ||
-                TypeSymbol.ContainsSameCompilationUserType(mapped) || TypeSymbol.RequiresSymbolicProjection(mapped) ||
-                TypeSymbol.ContainsFixedLengthArray(mapped) || mapped is TupleTypeSymbol
+                TypeSymbol.ContainsSameCompilationUserType(mapped) ||
+                TypeSymbol.RequiresSymbolicProjection(mapped) ||
+                TypeSymbol.ContainsFixedLengthArray(mapped) ||
+                mapped is TupleTypeSymbol
             return if keepsSymbolicShape {
                 mapped
             } else {
@@ -1880,7 +1872,7 @@ internal partial class DeclarationBinder {
         // Issue #4400: the symbolic pointee of a generic base constructor's `in`
         // parameter (`Base<T>(in T)` → `T`), or null when nothing was erased.
         private func TryProjectSymbolicBaseInPointeeType(
-            openBaseCtorParams[]?ParameterInfo,
+            openBaseCtorParams []?ParameterInfo,
             openBaseDefinition Type?,
             baseTypeArguments ImmutableArray[TypeSymbol],
             index int32
@@ -1904,10 +1896,12 @@ internal partial class DeclarationBinder {
                 baseTypeArguments
             )
             let keepsSymbolicShape = TypeSymbol.ContainsTypeParameter(mapped) ||
-                TypeSymbol.ContainsSameCompilationUserType(mapped) || baseTypeArguments.Any(
-                (argument TypeSymbol) -> TypeSymbol.RequiresSymbolicProjection(argument) ||
-                    TypeSymbol.ContainsFixedLengthArray(argument) || argument is TupleTypeSymbol
-            )
+                TypeSymbol.ContainsSameCompilationUserType(mapped) ||
+                baseTypeArguments.Any(
+                    (argument TypeSymbol) -> TypeSymbol.RequiresSymbolicProjection(argument) ||
+                        TypeSymbol.ContainsFixedLengthArray(argument) ||
+                        argument is TupleTypeSymbol
+                )
             return if mapped != TypeSymbol.Error && keepsSymbolicShape {
                 mapped
             } else {
@@ -1932,7 +1926,7 @@ internal partial class DeclarationBinder {
             if argSyntax == nil {
                 return nil
             }
-            var flags[]?bool = nil
+            var flags []?bool = nil
             for var i = 0; i < count; i++ {
                 if argSyntax(i) is InterpolatedStringExpressionSyntax {
                     flags ??= [count]bool
@@ -1960,15 +1954,12 @@ internal partial class DeclarationBinder {
             } else {
                 RefKind.None
             }
-            if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
-                parameterRefKind,
-                explicitRefKind
-            ) {
+            if explicitRefKind != RefKind.None &&
+                !RefCapabilities.IsCompatibleArgumentRefKind(parameterRefKind, explicitRefKind) {
                 return false
             }
-            if !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) && RefCapabilities.IsReadOnlyStorage(
-                argument
-            ) {
+            if !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) &&
+                RefCapabilities.IsReadOnlyStorage(argument) {
                 return false
             }
             return true

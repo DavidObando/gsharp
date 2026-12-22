@@ -50,9 +50,8 @@ open class Issue2181GenericExplicitInterfaceImplEmitTests {
             var foundCallback = false
             for typeHandle in reader.TypeDefinitions {
                 let td = reader.GetTypeDefinition(typeHandle)
-                if reader.GetString(td.Name).StartsWith("Callback", StringComparison.Ordinal) && reader.GetString(
-                    td.Name
-                ) != "Callback2" {
+                if reader.GetString(td.Name).StartsWith("Callback", StringComparison.Ordinal) &&
+                    reader.GetString(td.Name) != "Callback2" {
                     callback = td
                     foundCallback = true
                     break

@@ -24,9 +24,10 @@ import Xunit
 open class Issue3834GenericMethodClosureDiagnosticsTests {
     @Fact
     func RuntimeConstraintFailure_RemainsOrdinaryCandidateRejection() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType(
+                "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
+            )
             .GetMethod("Dependent", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{open_!!},
@@ -38,9 +39,10 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
 
     @Fact
     func RuntimeByRefLikeArgument_RemainsOrdinaryCandidateRejection() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType(
+                "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
+            )
             .GetMethod("Identity", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(Span[int32])})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -59,11 +61,11 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
                 secondAssembly,
                 "GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax"
             )
-            let open_ = firstNode.GetMethods().Single(
-                (method MethodInfo) -> method.Name == "FirstAncestorOrSelf" && method.IsGenericMethodDefinition
-            )
+            let open_ = firstNode
+                .GetMethods()
+                .Single((method MethodInfo) -> method.Name == "FirstAncestorOrSelf" && method.IsGenericMethodDefinition)
             let exception = Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return ClrOverloadResolution.Resolve(
                         []MethodInfo{open_},
                         Array.Empty[Type](),
@@ -82,9 +84,9 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
     func MetadataLoadContextConstraintFailure_RemainsOrdinaryCandidateRejection() {
         using let resolver = CreateMetadataLoadContextResolver()
         Assert.True(resolver.TryResolveType("System.Nullable", out var nullable))
-        let open_ = nullable.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (method MethodInfo) -> method.Name == "Compare" && method.IsGenericMethodDefinition
-        )
+        let open_ = nullable
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single((method MethodInfo) -> method.Name == "Compare" && method.IsGenericMethodDefinition)
         let stringType = resolver.MapClrTypeToReferences(typeof(string))
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{open_},
@@ -98,11 +100,11 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
     func MetadataLoadContextRuntimeInference_ProducesInternalDiagnostic() {
         using let resolver = CreateMetadataLoadContextResolver()
         Assert.True(resolver.TryResolveType("System.Linq.Enumerable", out var enumerable))
-        let open_ = enumerable.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (method MethodInfo) -> method.Name == "Repeat" && method.IsGenericMethodDefinition
-        )
+        let open_ = enumerable
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single((method MethodInfo) -> method.Name == "Repeat" && method.IsGenericMethodDefinition)
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return ClrOverloadResolution.Resolve([]MethodInfo{open_}, []Type{typeof(string), typeof(int32)})
             }
         )
@@ -119,28 +121,30 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             let secondAssembly = Load(secondContext, image)
             let firstFixture = GetRequiredType(
                 firstAssembly,
-                NativeMetadataFixtures.GetType(
-                    "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
-                )
+                NativeMetadataFixtures
+                    .GetType(
+                        "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+ConstraintFixture"
+                    )
                     .FullName
             )
             let secondDerived = GetRequiredType(
                 secondAssembly,
-                NativeMetadataFixtures.GetType(
-                    "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+CrossContextDerived"
-                )
+                NativeMetadataFixtures
+                    .GetType(
+                        "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3834GenericMethodClosureDiagnosticsTests+CrossContextDerived"
+                    )
                     .FullName
             )
             let open_ MethodInfo? = firstFixture.GetMethod("Mixed", BindingFlags.Public | BindingFlags.Static)
             let erased = TypeParameterSymbol("TErased", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
             let recovered = ImmutableArray.Create[TypeSymbol?](erased, TypeSymbol.FromClrType(secondDerived))
             let exception = Assert.Throws[InvalidOperationException](
-                func () object? {
+                func() object? {
                     return ClrOverloadResolution.Resolve(
                         []MethodInfo{open_!!},
                         Array.Empty[Type](),
                         explicitTypeArgs: []Type{typeof(object), secondDerived},
-                        recoverTypeArgSymbols: func (_ MethodInfo, _ bool) ImmutableArray[TypeSymbol?] {
+                        recoverTypeArgSymbols: func(_ MethodInfo, _ bool) ImmutableArray[TypeSymbol?] {
                             return recovered
                         }
                     )
@@ -172,7 +176,7 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             Assert.Contains(methodName, diagnostic.Message, StringComparison.Ordinal)
         }
 
-        private func Load(context AssemblyLoadContext, image[]uint8) Assembly {
+        private func Load(context AssemblyLoadContext, image []uint8) Assembly {
             using let stream = MemoryStream(image, writable: false)
             return context.LoadFromStream(stream)
         }

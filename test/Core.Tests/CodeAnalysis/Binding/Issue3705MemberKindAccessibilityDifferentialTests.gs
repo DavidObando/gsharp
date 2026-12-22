@@ -309,7 +309,7 @@ func Bad(b IndexedBase, out x int64) int32 {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo
+        Diagnostics []Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo
     ) : IEquatable[Issue3705MemberKindAccessibilityDifferentialTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -379,7 +379,7 @@ public class Surface
         /// ALONE — the member kind never appears in the expectation.
         /// @returns The theory rows.
         func Matrix() sequence[[]object] {
-            let accessibilities[]string = []string{
+            let accessibilities []string = []string{
                 "Public",
                 "Internal",
                 "ProtectedInternal",
@@ -387,7 +387,7 @@ public class Surface
                 "Private",
                 "Protected"
             }
-            let kinds[]string = []string{
+            let kinds []string = []string{
                 "MethodCall",
                 "PropertyRead",
                 "PropertyWrite",
@@ -595,11 +595,11 @@ func Run() {
 
         private func Describe(result Issue3705MemberKindAccessibilityDifferentialTests.CompileResult) string -> string
             .Join(
-            Environment.NewLine,
-            result.Diagnostics.Select(
-                (d Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo) -> d.Id + ": " + d.Message
+                Environment.NewLine,
+                result.Diagnostics.Select(
+                    (d Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo) -> d.Id + ": " + d.Message
+                )
             )
-        )
 
         private func CompileGSharp(
             source string,
@@ -619,10 +619,10 @@ func Run() {
                 emit
                     .Diagnostics
                     .Select(
-                    (
-                        d GSharp.Core.CodeAnalysis.Diagnostic
-                    ) -> Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo(d.Id, d.Message)
-                )
+                        (
+                            d GSharp.Core.CodeAnalysis.Diagnostic
+                        ) -> Issue3705MemberKindAccessibilityDifferentialTests.DiagnosticInfo(d.Id, d.Message)
+                    )
                     .ToArray()
             )
         }

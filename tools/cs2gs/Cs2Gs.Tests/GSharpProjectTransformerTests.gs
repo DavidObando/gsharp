@@ -160,9 +160,8 @@ class GSharpProjectTransformerTests {
         )
         Assert.Equal(
             "../Runtime/Runtime.csproj; ../Compiler/Compiler.gsproj",
-            ElementsNamed(transformed, "DependencyProjects").Single(
-                (element XElement) -> element.Attribute(XName?("Include")!!) == nil
-            )
+            ElementsNamed(transformed, "DependencyProjects")
+                .Single((element XElement) -> element.Attribute(XName?("Include")!!) == nil)
                 .Value
         )
         Assert.Equal(
@@ -411,7 +410,7 @@ class GSharpProjectTransformerTests {
         let sourceProject = Path.Combine(scratch.Path, "Malformed.csproj")
         File.WriteAllText(sourceProject, "<Project><PropertyGroup></Project>")
         Assert.Throws[XmlException](
-            func () object? {
+            func() object? {
                 return GSharpProjectTransformer.Transform(
                     sourceProject,
                     scratch.Path,
@@ -444,9 +443,8 @@ class GSharpProjectTransformerTests {
 
     shared {
         private func ElementsNamed(container XContainer, localName string) IEnumerable[XElement] -> container
-            .Descendants().Where(
-            (element XElement) -> element.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase)
-        )
+            .Descendants()
+            .Where((element XElement) -> element.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))
 
         private func SingleElement(container XContainer, localName string) XElement -> Assert.Single(
             ElementsNamed(container, localName)

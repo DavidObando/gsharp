@@ -79,10 +79,8 @@ Printed:
         let appResult = Assert.Single(result.Apps)
         Assert.True(
             appResult.Succeeded,
-            "Expected anonymous delegation and object-typed calls to compile. Stages: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected anonymous delegation and object-typed calls to compile. Stages: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

@@ -71,13 +71,14 @@ public class ThrowingGenerator : IIncrementalGenerator {
         /// instead of a misleading compile error.
         private func CompileGsAgainstTpa(source string, requiredAssemblySimpleName string? = nil) {
             let references = TrustedPlatformAssemblies().ToList()
-            if requiredAssemblySimpleName != nil && !references.Any(
-                (p string) -> string.Equals(
-                    Path.GetFileNameWithoutExtension(p),
-                    requiredAssemblySimpleName,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            ) {
+            if requiredAssemblySimpleName != nil &&
+                !references.Any(
+                    (p string) -> string.Equals(
+                        Path.GetFileNameWithoutExtension(p),
+                        requiredAssemblySimpleName,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                ) {
                 throw XunitException("prerequisite missing: '$requiredAssemblySimpleName' not present in the host TPA")
             }
             let tempDir = Directory.CreateTempSubdirectory("gs_issue3646_").FullName

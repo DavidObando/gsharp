@@ -114,9 +114,8 @@ The following Tests are available:
         Assert.Equal(1, lostResult.Matched)
         Assert.Equal(2, lostResult.TheoryRows)
         Assert.Equal([]string{"Own.Tests.A.Cells"}, lostResult.Missing)
-        let bothFrameworks = survivingOnly.Append(
-            TestCaseOutcome("Own.Tests.A.Cells(cell: Cell { X = 1 })", "Passed", "net9.0")
-        )
+        let bothFrameworks = survivingOnly
+            .Append(TestCaseOutcome("Own.Tests.A.Cells(cell: Cell { X = 1 })", "Passed", "net9.0"))
             .ToArray()
         let fullResult = TestNameParity.Compare(oracle, bothFrameworks)
         Assert.True(fullResult.IsMatch)
@@ -176,7 +175,7 @@ The following Tests are available:
         let dir = NewDirectory()
         CSharpTestOracle.Create(AppId, []string{"Own.Tests.A.Works", string.Empty}).Write(dir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, AppId)
             }
         )
@@ -191,7 +190,7 @@ The following Tests are available:
             }
         }.Write(mismatchDir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(mismatchDir, AppId)
             }
         )
@@ -206,7 +205,7 @@ The following Tests are available:
             }
         }.Write(duplicateFrameworkDir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(duplicateFrameworkDir, AppId)
             }
         )
@@ -319,7 +318,7 @@ The following Tests are available:
     @InlineData("")
     func Oracle_NoHeaderOrNoNames_Throws(output string) {
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.ParseListTestsOutput(output)
             }
         )
@@ -339,7 +338,7 @@ The following Tests are available:
             Path.Combine(dir, CSharpTestOracle.FileNameFor("test/Other.Tests/Other.Tests.csproj"))
         )
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, "test/Other.Tests/Other.Tests.csproj")
             }
         )
@@ -376,7 +375,7 @@ The following Tests are available:
         oracle.TestCount = OracleNames.Length + 1
         oracle.Write(dir)
         Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return CSharpTestOracle.LoadOrNull(dir, AppId)
             }
         )
@@ -454,7 +453,7 @@ The following Tests are available:
     @Fact
     func Baseline_RowsEntry_ExcusesRenderingNotLoss() {
         let baseline = Baseline(Issue4633TestNameParityTests.Entry("rows", "Own.Tests.A.Adds"))
-        let oracle[]string = []string{"Own.Tests.A.Adds(x: 1.5)", "Own.Tests.A.Adds(x: 2.5)"}
+        let oracle []string = []string{"Own.Tests.A.Adds(x: 1.5)", "Own.Tests.A.Adds(x: 2.5)"}
         let rendered = baseline.Evaluate(
             AppId,
             TestNameParity.Compare(oracle, Passed("Own.Tests.A.Adds(x: 1,5)", "Own.Tests.A.Adds(x: 2,5)"))
@@ -472,7 +471,7 @@ The following Tests are available:
     @Fact
     func Baseline_RowsEntry_RequiresMatchingArgumentStructure() {
         let baseline = Baseline(Issue4633TestNameParityTests.Entry("rows", "Own.Tests.A.Adds"))
-        let oracle[]string = []string{"Own.Tests.A.Adds(x: 1.5)"}
+        let oracle []string = []string{"Own.Tests.A.Adds(x: 1.5)"}
         let swapped = baseline.Evaluate(AppId, TestNameParity.Compare(oracle, Passed("Own.Tests.A.Adds(y: 2, z: 3)")))
         Assert.False(swapped.IsMatch)
         Assert.Single(swapped.UnexplainedMissing)
@@ -483,7 +482,7 @@ The following Tests are available:
     /// occurrence. A second identical missing row needs `count`.
     @Fact
     func Baseline_ExactEntry_ExcusesOneOccurrenceUnlessCounted() {
-        let oracle[]string = []string{
+        let oracle []string = []string{
             "Own.Tests.A.Long(s: \"aaa\"···)",
             "Own.Tests.A.Long(s: \"aaa\"···)",
             "Own.Tests.A.Works"
@@ -507,7 +506,7 @@ The following Tests are available:
     @Fact
     func Baseline_WildcardCharactersAreLiteral() {
         let baseline = Baseline(Issue4633TestNameParityTests.Entry("missing", "Own.Tests.A.Ask(q: \"why?\")"))
-        let oracle[]string = []string{"Own.Tests.A.Ask(q: \"why?\")", "Own.Tests.A.Ask(q: \"whyX\")"}
+        let oracle []string = []string{"Own.Tests.A.Ask(q: \"why?\")", "Own.Tests.A.Ask(q: \"whyX\")"}
         let verdict = baseline.Evaluate(AppId, TestNameParity.Compare(oracle, Passed()))
         Assert.Equal([]string{"Own.Tests.A.Ask(q: \"whyX\")"}, verdict.UnexplainedMissing)
     }
@@ -519,7 +518,7 @@ The following Tests are available:
         let entry = Issue4633TestNameParityTests.Entry("renamed-argument", "Own.Tests.A.Narrow")
         entry.Argument = "scope"
         entry.RenamedTo = "scope_"
-        let oracle[]string = []string{
+        let oracle []string = []string{
             "Own.Tests.A.Narrow(shape: \"x\", scope: \"function\")",
             "Own.Tests.A.Narrow(shape: \"y\", scope: \"top\")"
         }
@@ -638,17 +637,16 @@ The following Tests are available:
     /// the oracle directory) still fingerprints the same on every runner.
     @Fact
     func Stage_FailureFingerprint_DoesNotDependOnPaths() {
-        let Fingerprint = func () string {
+        let Fingerprint = func() string {
             let context = Issue4633TestNameParityTests.Context(withOracle: true)
             File.Delete(Path.Combine(context.Options.CSharpTestOracleDirectory!!, CSharpTestOracle.FileNameFor(AppId)))
             WriteTrx(context, OracleNames)
-            return Assert.Single(
-                TestParityStage().EvaluateMirroredTestRun(
-                    context,
-                    ProcessRunResult(0, GreenRunOutput, string.Empty, false)
+            return Assert
+                .Single(
+                    TestParityStage()
+                        .EvaluateMirroredTestRun(context, ProcessRunResult(0, GreenRunOutput, string.Empty, false))
+                        .Artifacts
                 )
-                    .Artifacts
-            )
                 .Fingerprint
         }
         Assert.Equal(Fingerprint(), Fingerprint())
@@ -798,15 +796,14 @@ Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3, Duration:
     shared {
         private const AppId string = "test/Own.Tests/Own.Tests.csproj"
         private const GreenRunOutput string = "Passed!  - Failed:     0, Passed:     4, Skipped:     0, Total:     4, Duration: 1 s - Own.Tests.dll (net10.0)"
-        private let OracleNames[]string = []string{
+        private let OracleNames []string = []string{
             "Own.Tests.A.Works",
             "Own.Tests.A.Adds(x: 1)",
             "Own.Tests.A.Adds(x: 2)",
             "Own.Tests.B.Works"
         }
-        private func Passed(names ...string)[]TestCaseOutcome -> names.Select(
-            (name string) -> TestCaseOutcome(name, "Passed")
-        )
+        private func Passed(names ...string) []TestCaseOutcome -> names
+            .Select((name string) -> TestCaseOutcome(name, "Passed"))
             .ToArray()
 
         private func Entry(kind string, test string) TestNameParityBaselineEntry -> TestNameParityBaselineEntry{

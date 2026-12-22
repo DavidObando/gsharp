@@ -138,12 +138,12 @@ func Main() { System.Console.Write(Derived().Exercise()) }`
         }
         let source = "import EventOverrides\nimport System\n" +
             (
-            if kind == "Symbolic" {
-                "struct Payload { var Value uint32 }\n"
-            } else {
-                ""
-            }
-        ) +
+                if kind == "Symbolic" {
+                    "struct Payload { var Value uint32 }\n"
+                } else {
+                    ""
+                }
+            ) +
             "unsafe class Derived : " +
             baseType +
             ` {
@@ -237,12 +237,12 @@ unsafe class Derived : VirtualBase {
             " { return [2]unmanaged[Cdecl]() -> void{} }\n}\n" +
             "func Main() { System.Console.Write(AsyncBase.Invoke(Derived(), " +
             (
-            if valueTask {
-                "true"
-            } else {
-                "false"
-            }
-        ) +
+                if valueTask {
+                    "true"
+                } else {
+                    "false"
+                }
+            ) +
             ")) }"
         let consumer = Compile(fixture.DirectoryPath, "Consumer", source, fixture.AssemblyPath)
         Assert.True(consumer.Code == 0, consumer.Diagnostics)
@@ -386,12 +386,12 @@ unsafe func Main() {
                 signature +
                 " -> Tuples." +
                 (
-                if hasReturnTuple {
-                    "Order"
-                } else {
-                    "FunctionPointer"
-                }
-            ) +
+                    if hasReturnTuple {
+                        "Order"
+                    } else {
+                        "FunctionPointer"
+                    }
+                ) +
                 "()",
             fixture.AssemblyPath,
             executable: false
@@ -435,12 +435,12 @@ unsafe func Main() {
             "    let field = Tuples.Field.Value\n    let property = Tuples.Property.Value\n" +
             "    let box = Tuples." +
             (
-            if longTuple {
-                "GetLong"
-            } else {
-                "Get"
-            }
-        ) +
+                if longTuple {
+                    "GetLong"
+                } else {
+                    "Get"
+                }
+            ) +
             "()\n    let result = box.Value\n    let pointer unmanaged[Cdecl]() -> void = result.Pointers[0]\n" +
             "    System.Console.Write(field.Tag + property.Tag + result.Tag)\n" +
             "    System.Console.Write(pointer == nil)\n    System.Console.Write(box == nil)\n}"
@@ -555,12 +555,12 @@ func Main() { System.Console.Write(Ordinary.M(1)) }`
         using let fixture = CSharpFixture(ReviewContract, allowUnsafe: true)
         let source = "import Review4\nunsafe func Main() {\n    let tuple = Tuples." +
             (
-            if longTuple {
-                "GetLong"
-            } else {
-                "Get"
-            }
-        ) +
+                if longTuple {
+                    "GetLong"
+                } else {
+                    "Get"
+                }
+            ) +
             "().Value\n" +
             "    let pointer unmanaged[Cdecl](int32) -> void = tuple.Pointers[0]\n" +
             "    System.Console.Write(tuple.Tag)\n    System.Console.Write(pointer == nil)\n}"
@@ -1135,7 +1135,7 @@ unsafe func Main() {
             return (code, stdout.ToString() + stderr.ToString(), outputPath)
         }
 
-        private func Run(assembly string)[]uint8 {
+        private func Run(assembly string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

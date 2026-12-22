@@ -22,7 +22,7 @@ import Xunit
 /// enum recognition, and copy-constructor detection work on handle-backed metadata symbols
 /// whose `ClrType` is `nil`.
 open class Issue5144GeneratorHostHandleBackedTests {
-    private let ForbiddenPatterns[]Regex = []Regex{
+    private let ForbiddenPatterns []Regex = []Regex{
         Regex("\\.ClrType\\b"),
         Regex("\\bFromClrType\\b"),
         Regex("\\bClrTypeUtilities\\b"),
@@ -52,10 +52,8 @@ open class Issue5144GeneratorHostHandleBackedTests {
         }
         Assert.True(
             violations.Count == 0,
-            "tools/gsgen/GSharp.GeneratorHost must not reference ClrType or reflection member APIs:\n" + string.Join(
-                "\n",
-                violations
-            )
+            "tools/gsgen/GSharp.GeneratorHost must not reference ClrType or reflection member APIs:\n" +
+                string.Join("\n", violations)
         )
     }
 
@@ -169,7 +167,7 @@ open class Issue5144GeneratorHostHandleBackedTests {
         return symbol!!
     }
 
-    private func CompileFixtureAssembly(csharpSource string)[]uint8 {
+    private func CompileFixtureAssembly(csharpSource string) []uint8 {
         let compilation = CSharpCompilation.Create(
             "Issue5144Fixture",
             []SyntaxTree{CSharpSyntaxTree.ParseText(csharpSource)},
@@ -185,9 +183,8 @@ open class Issue5144GeneratorHostHandleBackedTests {
     private func LocateRepoRoot() string? {
         var directory string? = AppContext.BaseDirectory
         while !string.IsNullOrEmpty(directory) {
-            if File.Exists(Path.Combine(directory, "Directory.Build.props")) && Directory.Exists(
-                Path.Combine(directory, "tools", "gsgen", "GSharp.GeneratorHost")
-            ) {
+            if File.Exists(Path.Combine(directory, "Directory.Build.props")) &&
+                Directory.Exists(Path.Combine(directory, "tools", "gsgen", "GSharp.GeneratorHost")) {
                 return directory
             }
             directory = Path.GetDirectoryName(directory)

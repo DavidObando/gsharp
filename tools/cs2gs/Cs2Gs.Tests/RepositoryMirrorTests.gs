@@ -152,7 +152,7 @@ class RepositoryMirrorTests {
         File.WriteAllText(Path.Combine(source, "Program.cs"), "class Program {}")
         File.WriteAllText(Path.Combine(source, "Program.gs"), "func main() {}")
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return RepositoryMirror.Prepare(source, destination)
             }
         )
@@ -216,9 +216,8 @@ class RepositoryMirrorTests {
                 "$$(GsharpRepoRoot)/src/Repl/Repl.gsproj",
                 "$$(GsharpRepoRoot)/src/LanguageServer/LanguageServer.gsproj"
             },
-            []string{"GsharpCore", "GsharpCompiler", "GsharpRepl", "GsharpLanguageServer"}.Select(
-                (name string) -> mirrored.Descendants(name).Single().Attribute(XName?("Include")!!)?.Value
-            )
+            []string{"GsharpCore", "GsharpCompiler", "GsharpRepl", "GsharpLanguageServer"}
+                .Select((name string) -> mirrored.Descendants(name).Single().Attribute(XName?("Include")!!)?.Value)
                 .ToArray()
         )
         Assert.Equal(

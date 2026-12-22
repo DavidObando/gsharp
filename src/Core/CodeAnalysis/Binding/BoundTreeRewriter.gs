@@ -1634,7 +1634,7 @@ abstract class BoundTreeRewriter {
                     if newValue == init.Value {
                         init
                     } else {
-                        init with{Value = newValue}
+                        init with { Value = newValue }
                     }
                 )
             }
@@ -1811,10 +1811,9 @@ abstract class BoundTreeRewriter {
         originalReceiver BoundExpression?,
         rewrittenReceiver BoundExpression?
     ) BoundExpression {
-        if originalReceiver == nil || rewrittenReceiver == nil || object.ReferenceEquals(
-            originalReceiver,
-            rewrittenReceiver
-        ) {
+        if originalReceiver == nil ||
+            rewrittenReceiver == nil ||
+            object.ReferenceEquals(originalReceiver, rewrittenReceiver) {
             return RewriteExpression(value)
         }
         let previousTarget = sharedReceiverTarget
@@ -2211,10 +2210,8 @@ abstract class BoundTreeRewriter {
         if node.ReceiverExpression != nil {
             let receiverExpr = RewriteExpression(node.ReceiverExpression)
             let value = RewriteWithSharedReceiver(node.Value, node.ReceiverExpression, receiverExpr)
-            if object.ReferenceEquals(value, node.Value) && object.ReferenceEquals(
-                receiverExpr,
-                node.ReceiverExpression
-            ) {
+            if object.ReferenceEquals(value, node.Value) &&
+                object.ReferenceEquals(receiverExpr, node.ReceiverExpression) {
                 return node
             }
             return BoundFieldAssignmentExpression.WithExpressionReceiver(

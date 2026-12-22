@@ -83,7 +83,7 @@ class Holder {
         Assert.Equal("System.Security.SecurityRuleSet", positional.Type?.ToDisplayString())
         Assert.Equal(uint8(2), positional.Value)
         let named = SingleAttribute(stub, "G").NamedArguments.ToDictionary(
-            func (pair KeyValuePair[string, TypedConstant]) string {
+            func(pair KeyValuePair[string, TypedConstant]) string {
                 return pair.Key
             },
             (pair KeyValuePair[string, TypedConstant]) -> pair.Value

@@ -74,8 +74,11 @@ func Main() {
     let tree = make[int64](int64(9))
     Console.WriteLine(Checks.Ordinary(tree, typeof(Box[int64]), typeof(int64)))
     Console.WriteLine(tree.Compile()().Value)
-}`.Replace("KIND", kind, StringComparison.Ordinal)
-                .Replace("CONSTRUCTION", construction, StringComparison.Ordinal), "ordinary\n" + expected + "\n")
+}`.Replace(
+                    "KIND",
+                    kind,
+                    StringComparison.Ordinal
+                ).Replace("CONSTRUCTION", construction, StringComparison.Ordinal), "ordinary\n" + expected + "\n")
     }
 
     @Fact

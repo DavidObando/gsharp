@@ -95,14 +95,10 @@ open class ConstructInventoryGoldenTests {
                 sectionHeadingCounts[currentSection] = int32.Parse(line.Substring(open_ + 1, close - open_ - 1))
                 continue
             }
-            let isDataRow = line.StartsWith("| ", StringComparison.Ordinal) && !line.StartsWith(
-                "| Kind ",
-                StringComparison.Ordinal
-            ) &&
-                !line.StartsWith("| --- ", StringComparison.Ordinal) && !line.StartsWith(
-                "| Status ",
-                StringComparison.Ordinal
-            )
+            let isDataRow = line.StartsWith("| ", StringComparison.Ordinal) &&
+                !line.StartsWith("| Kind ", StringComparison.Ordinal) &&
+                !line.StartsWith("| --- ", StringComparison.Ordinal) &&
+                !line.StartsWith("| Status ", StringComparison.Ordinal)
             if !isDataRow {
                 continue
             }

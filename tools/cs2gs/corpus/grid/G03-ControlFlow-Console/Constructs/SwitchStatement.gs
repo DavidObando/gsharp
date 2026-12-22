@@ -21,7 +21,7 @@ shared class SwitchStatementFixture {
             }
             Console.WriteLine("SwitchStatement: day $day is $kind")
         }
-        let colors[]string = []string{"red", "green", "plaid"}
+        let colors []string = []string{"red", "green", "plaid"}
         for color in colors {
             switch color {
                 case "red" {

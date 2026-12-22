@@ -568,7 +568,13 @@ public class Probe {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.All(context.Diagnostics, (d TranslationDiagnostic) -> Assert.Equal(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, d.DiagnosticId))
+        Assert.All(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> Assert.Equal(
+                CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId,
+                d.DiagnosticId
+            )
+        )
         Assert.Contains("Read(item!!)", text, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run()",

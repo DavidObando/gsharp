@@ -93,11 +93,10 @@ first + ` + "${(if userElement { "secondItem.Value" } else { "secondItem" })}")
             .GetMethods()
             .Select(metadata.GetMethodDefinition)
             .Where(
-            (method MethodDefinition) -> metadata.GetString(method.Name).EndsWith(
-                "GetEnumerator",
-                StringComparison.Ordinal
+                (method MethodDefinition) -> metadata
+                    .GetString(method.Name)
+                    .EndsWith("GetEnumerator", StringComparison.Ordinal)
             )
-        )
             .ToArray()
         Assert.Equal(3, methods.Length)
         for method in methods {

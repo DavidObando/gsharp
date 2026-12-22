@@ -849,7 +849,7 @@ func Main() {
     }
 
     shared {
-        private func ErrorsOf(source string)[]Diagnostic {
+        private func ErrorsOf(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6282.gs"))
             return Compilation(tree)
                 .GetDiagnostics()
@@ -857,7 +857,7 @@ func Main() {
                 .ToArray()
         }
 
-        private func ErrorsOfWithResolver(source string, resolver ReferenceResolver)[]Diagnostic {
+        private func ErrorsOfWithResolver(source string, resolver ReferenceResolver) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6282_ref.gs"))
             return Compilation(resolver, tree)
                 .GetDiagnostics()
@@ -865,7 +865,7 @@ func Main() {
                 .ToArray()
         }
 
-        private func ErrorsOfTrees(sources ...string)[]Diagnostic {
+        private func ErrorsOfTrees(sources ...string) []Diagnostic {
             let trees = [sources.Length]SyntaxTree
             for var i = 0; i < sources.Length; i++ {
                 trees[i] = SyntaxTree.Parse(SourceText.From(sources[i], "issue6282_${i}.gs"))

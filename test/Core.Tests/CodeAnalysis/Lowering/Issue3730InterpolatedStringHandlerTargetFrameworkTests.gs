@@ -226,10 +226,11 @@ class Formatter {
             query Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query,
             shape DefaultInterpolatedStringHandlerShape
         ) string -> switch query {
-            case Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query.Constructor: "(" + string.Join(
-                ", ",
-                shape.Constructor.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-            ) +
+            case Issue3730InterpolatedStringHandlerTargetFrameworkTests.Query.Constructor: "(" +
+                string.Join(
+                    ", ",
+                    shape.Constructor.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
+                ) +
                 ")"
             case Issue3730InterpolatedStringHandlerTargetFrameworkTests
                 .Query
@@ -299,10 +300,9 @@ class Formatter {
         private func Signature(method MethodInfo?) string -> if method == nil {
             "<none>"
         } else {
-            Name(method.ReturnType) + "(" + string.Join(
-                ", ",
-                method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-            ) +
+            Name(method.ReturnType) +
+                "(" +
+                string.Join(", ", method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))) +
                 ")"
         }
 
@@ -323,7 +323,7 @@ class Formatter {
             )
         }
 
-        private func ReadHandlerReferences(image[]uint8)(
+        private func ReadHandlerReferences(image []uint8)(
             AssemblyRefs IReadOnlyList[string],
             HandlerScopes IReadOnlyList[string]
         ) {
@@ -332,8 +332,8 @@ class Formatter {
             let assemblyRefs = metadata
                 .AssemblyReferences
                 .Select(
-                (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
-            )
+                    (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
+                )
                 .ToList()
             let handlerScopes = List[string]()
             for handle in metadata.TypeReferences {
@@ -355,7 +355,7 @@ class Formatter {
             return (assemblyRefs, handlerScopes)
         }
 
-        private func ReadStringFormatScopes(image[]uint8) IReadOnlyList[string] {
+        private func ReadStringFormatScopes(image []uint8) IReadOnlyList[string] {
             using let peReader = PEReader(ImmutableArray.Create(image))
             let metadata = PEReaderExtensions.GetMetadataReader(peReader)
             let scopes = List[string]()
@@ -381,7 +381,7 @@ class Formatter {
             return scopes
         }
 
-        private func ExecuteDescribe(image[]uint8) string {
+        private func ExecuteDescribe(image []uint8) string {
             let context = AssemblyLoadContext("gs3769-${Guid.NewGuid():N}", isCollectible: true)
             try {
                 using let stream = MemoryStream(image)
@@ -416,10 +416,9 @@ class Formatter {
             if !Directory.Exists(packsRoot) {
                 yield break
             }
-            for versionDirectory in Directory.EnumerateDirectories(packsRoot).OrderBy(
-                (d string) -> d,
-                StringComparer.Ordinal
-            ) {
+            for versionDirectory in Directory
+                .EnumerateDirectories(packsRoot)
+                .OrderBy((d string) -> d, StringComparer.Ordinal) {
                 let refDirectory string? = Directory
                     .EnumerateDirectories(Path.Combine(versionDirectory, "ref"))
                     .OrderBy((d string) -> d, StringComparer.Ordinal)

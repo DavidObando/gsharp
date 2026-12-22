@@ -86,8 +86,9 @@ open partial class Parser {
         // ADR-0122 / issue #1014: an `unsafe { … }` block introduces an unsafe
         // context for its statements. `unsafe` is a contextual keyword — only
         // an `unsafe` immediately followed by `{` is treated as the block form.
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "unsafe" && Peek(1).Kind == SyntaxKind
-            .OpenBraceToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "unsafe" &&
+            Peek(1).Kind == SyntaxKind.OpenBraceToken {
             let unsafeKeyword = NextToken()
             this.unsafeDepth++
             var unsafeBlock BlockStatementSyntax
@@ -121,9 +122,9 @@ open partial class Parser {
         // statement. `fixed` is a contextual keyword — only the precise
         // `fixed IDENT *` shape (the binding name followed by a pointer type)
         // commits here, so existing identifiers named `fixed` are unaffected.
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "fixed" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken &&
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "fixed" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
             Peek(2).Kind == SyntaxKind.StarToken {
             return ParseFixedStatement()
         }
@@ -331,7 +332,7 @@ open partial class Parser {
         // The written `++`/`--` stays a real token of the same width (a `+=` is as wide as `++`), so
         // the span of the expression still covers it. Only the literal `1` is synthesized: it is
         // zero-width at the end of the operator.
-        let OneLiteral = func () LiteralExpressionSyntax {
+        let OneLiteral = func() LiteralExpressionSyntax {
             return LiteralExpressionSyntax(
                 syntaxTree,
                 SyntaxToken.Synthesized(syntaxTree, SyntaxKind.NumberToken, op.Span.End, "1", 1),
@@ -632,9 +633,9 @@ open partial class Parser {
         // keyword and the identifier. Disambiguate: `scoped` is only a modifier when
         // followed by another identifier (the variable name).
         var scopedModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "scoped" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "scoped" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             scopedModifier = NextToken()
         }
         // Issue #491 (ADR-0060 follow-up): optional `ref` contextual modifier on
@@ -644,9 +645,9 @@ open partial class Parser {
         // name). If `ref` IS the variable name (no following identifier), treat
         // it as the identifier itself. Rejected on `const` after binding.
         var refKindModifier SyntaxToken? = nil
-        if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "ref" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken {
+        if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "ref" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             refKindModifier = NextToken()
         }
         let readOnlyRefModifier = ParseOptionalReadOnlyRefModifier(refKindModifier)
@@ -1352,7 +1353,7 @@ open partial class Parser {
     }
 
     shared {
-        private func BuildMultiTargetSnippet(targets SeparatedSyntaxList[ExpressionSyntax])[]string {
+        private func BuildMultiTargetSnippet(targets SeparatedSyntaxList[ExpressionSyntax]) []string {
             let names = [Math.Max(1, targets.Count)]string
             for var i = 0; i < targets.Count; i++ {
                 if targets[i] is NameExpressionSyntax name {

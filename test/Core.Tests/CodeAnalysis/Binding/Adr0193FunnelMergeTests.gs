@@ -338,10 +338,8 @@ func Take() {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             rejected.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "Src?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("Src?", StringComparison.Ordinal)
         )
 
         let constrainedRejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -351,10 +349,8 @@ func PassClass[T class](x T) T {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             constrainedRejected.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "T?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("T?", StringComparison.Ordinal)
         )
 
         let accepted = EmittedOracle.Evaluate([]string{`import System.Collections.Generic
@@ -395,10 +391,8 @@ func TakeNullable() Src? -> SymbolicContracts.PickOrDefault(Src())`}, EmittedOra
             )
             Assert.Contains(
                 rejected.Diagnostics,
-                (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                    "Src?",
-                    StringComparison.Ordinal
-                )
+                (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                    diagnostic.Message.Contains("Src?", StringComparison.Ordinal)
             )
         }
 
@@ -434,10 +428,8 @@ func Take() {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             rejectedBox.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "SymbolicBox[Src]?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("SymbolicBox[Src]?", StringComparison.Ordinal)
         )
 
         let rejectedItem = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -450,10 +442,8 @@ func Take() {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             rejectedItem.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "Src?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("Src?", StringComparison.Ordinal)
         )
 
         let unconstrained = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -533,10 +523,8 @@ func Take() {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             rejectedReturn.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "string?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("string?", StringComparison.Ordinal)
         )
 
         let rejectedOutVar = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -549,10 +537,8 @@ func Take() {
 }`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             rejectedOutVar.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "string?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("string?", StringComparison.Ordinal)
         )
     }
 
@@ -569,10 +555,8 @@ func Make() CtorDelegateBox[Src] -> CtorDelegateBox[Src](s -> {
 })`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             ctorRejected.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "string?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("string?", StringComparison.Ordinal)
         )
 
         let methodRejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -585,10 +569,8 @@ func Make() Src -> SymbolicContracts.RunCallback(Src(), s -> {
 })`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
         Assert.Contains(
             methodRejected.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
-                "string?",
-                StringComparison.Ordinal
-            )
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" &&
+                diagnostic.Message.Contains("string?", StringComparison.Ordinal)
         )
 
         let accepted = EmittedOracle.Evaluate([]string{`import System

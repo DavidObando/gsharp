@@ -196,10 +196,10 @@ bump(ref true ? a : (a + 1))
         let diags = CompileExpectingDiagnostics(Source)
         Assert.Contains(
             diags,
-            (d Diagnostic) -> d.Id == "GS9006" || d.Id == "GS0260" || d.Id == "GS0244" || d.Message.Contains(
-                "Cannot take address",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d Diagnostic) -> d.Id == "GS9006" ||
+                d.Id == "GS0260" ||
+                d.Id == "GS0244" ||
+                d.Message.Contains("Cannot take address", StringComparison.OrdinalIgnoreCase)
         )
     }
 
@@ -301,10 +301,8 @@ Console.WriteLine(doubleIt(in useA ? a : b))
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -345,10 +343,8 @@ Console.WriteLine(doubleIt(in useA ? a : b))
             let result = compilation.Emit(peStream)
             Assert.False(
                 result.Success,
-                "compilation was expected to fail: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Id + ":" + d.Message)
-                )
+                "compilation was expected to fail: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Id + ":" + d.Message))
             )
             return result.Diagnostics
         }

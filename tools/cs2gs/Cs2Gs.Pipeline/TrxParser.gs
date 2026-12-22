@@ -93,9 +93,9 @@ shared class TrxParser {
         ) ??
             fallbackTargetFramework
         let results = List[TestCaseOutcome]()
-        for element in document.Descendants().Where(
-            (e XElement) -> string.Equals(e.Name.LocalName, "UnitTestResult", StringComparison.Ordinal)
-        ) {
+        for element in document
+            .Descendants()
+            .Where((e XElement) -> string.Equals(e.Name.LocalName, "UnitTestResult", StringComparison.Ordinal)) {
             let name string? = string(element.Attribute(XName?("testName")!!))
             let outcome string? = string(element.Attribute(XName?("outcome")!!))
             if string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(outcome) {

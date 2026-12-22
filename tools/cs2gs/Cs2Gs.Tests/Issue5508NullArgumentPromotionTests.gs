@@ -1312,7 +1312,7 @@ public static class Storage { public static string Value = ""; }
         )
         let siblings = []CSharpCompilation{a, b}
         let reported = List[string?]()
-        let Translate = func (compilation CSharpCompilation, path string) string {
+        let Translate = func(compilation CSharpCompilation, path string) string {
             let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
             let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
             return GSharpPrinter.Print(
@@ -1364,7 +1364,7 @@ public static class Storage { public static string Value = ""; }
         )
         let siblings = []CSharpCompilation{a, b}
         let reported = List[string?]()
-        let Translate = func (compilation CSharpCompilation, path string) string {
+        let Translate = func(compilation CSharpCompilation, path string) string {
             let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
             let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
             let text = GSharpPrinter.Print(
@@ -1916,13 +1916,14 @@ public static class Usage {
         reference MetadataReference?,
         sources ...(Path string, Source string)
     ) CSharpCompilation {
-        let trees = sources.Select(
-            (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                source.Source,
-                CSharpParseOptions(LanguageVersion.Latest),
-                path: source.Path
+        let trees = sources
+            .Select(
+                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    source.Source,
+                    CSharpParseOptions(LanguageVersion.Latest),
+                    path: source.Path
+                )
             )
-        )
             .ToArray()
         var references = CSharpProjectLoader.RuntimeReferences().ToList()
         if reference != nil {
@@ -1936,19 +1937,20 @@ public static class Usage {
         )
     }
 
-    private func TranslateEnabled(sources ...(Path string, Source string))[]string -> TranslateEnabled(
+    private func TranslateEnabled(sources ...(Path string, Source string)) []string -> TranslateEnabled(
         roundTripOnlyReason: nil,
         sources
     )
 
-    private func TranslateEnabled(roundTripOnlyReason string?, sources ...(Path string, Source string))[]string {
-        let trees = sources.Select(
-            (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                source.Source,
-                CSharpParseOptions(LanguageVersion.Latest),
-                path: source.Path
+    private func TranslateEnabled(roundTripOnlyReason string?, sources ...(Path string, Source string)) []string {
+        let trees = sources
+            .Select(
+                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    source.Source,
+                    CSharpParseOptions(LanguageVersion.Latest),
+                    path: source.Path
+                )
             )
-        )
             .ToArray()
         let compilation = CSharpCompilation.Create(
             "Snippet",
@@ -1962,9 +1964,8 @@ public static class Usage {
             compilation.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
         )
-        let documents = trees.Select(
-            (tree SyntaxTree) -> LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree))
-        )
+        let documents = trees
+            .Select((tree SyntaxTree) -> LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)))
             .ToArray()
         let printed = List[string]()
         for document in documents {

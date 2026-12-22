@@ -12,6 +12,6 @@ func label(release Release) string {
 }
 
 let draft = Release("G#", nil)
-let shipped = draft with{Tag = "v1.0"}
+let shipped = draft with { Tag = "v1.0" }
 Console.WriteLine(label(draft))
 Console.WriteLine(label(shipped))

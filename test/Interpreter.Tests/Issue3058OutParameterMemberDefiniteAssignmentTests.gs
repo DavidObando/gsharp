@@ -825,7 +825,7 @@ RunPositionProbe()`
             return "$source${Environment.NewLine}$Probe${Environment.NewLine}$invocation"
         }
 
-        private func Compile(source string, driver Issue3058OutParameterMemberDefiniteAssignmentTests.Driver)[]GSharp
+        private func Compile(source string, driver Issue3058OutParameterMemberDefiniteAssignmentTests.Driver) []GSharp
             .Core
             .CodeAnalysis
             .Diagnostic {

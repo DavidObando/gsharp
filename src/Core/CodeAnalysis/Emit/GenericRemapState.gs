@@ -141,7 +141,8 @@ internal class GenericRemapState {
     /// @param smClass The reified generic class whose remap to activate.
     /// @returns A disposable scope that restores the previous remap.
     internal func PushSmRemap(smClass TypeSymbol?) SmRemapScope {
-        if smClass == nil || !this.iteratorStateMachineRemapsByClass.TryGetValue(smClass, out var remap) ||
+        if smClass == nil ||
+            !this.iteratorStateMachineRemapsByClass.TryGetValue(smClass, out var remap) ||
             remap == nil {
             return SmRemapScope(this, nil, restore: false)
         }
@@ -159,7 +160,8 @@ internal class GenericRemapState {
     /// @param function The lambda function being emitted.
     /// @returns A disposable scope that restores the previous remap.
     internal func PushLambdaMethodRemap(function FunctionSymbol?) LambdaMethodRemapScope {
-        if function == nil || !this.lambdaMethodTypeParamRemapsByFunction.TryGetValue(function, out var remap) ||
+        if function == nil ||
+            !this.lambdaMethodTypeParamRemapsByFunction.TryGetValue(function, out var remap) ||
             remap == nil {
             return LambdaMethodRemapScope(this, nil, restore: false)
         }

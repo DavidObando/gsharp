@@ -583,7 +583,8 @@ namespace Inference4321
 }
 `
         let contract = fixture.CompileCSharp(inferenceContract, "Inference4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
 
         const validSource = `import System
@@ -675,7 +676,8 @@ namespace OpSink4321
 }
 `
         let contract = fixture.CompileCSharp(sinkContract, "OpSink4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
         const validSource = `import System
 import System.Collections.Generic
@@ -1365,7 +1367,8 @@ namespace OpenSink4321
 }
 `
         let contract = fixture.CompileCSharp(sinkContract, "OpenSink4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
         const prefix = `import System
 import System.Collections.Generic
@@ -1461,7 +1464,8 @@ func Main() {
 }
 `)
         let contract = fixture.CompileCSharp(contractSource.ToString(), "Deep4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
         const prefix = `import System
 import System.Collections.Generic
@@ -1537,7 +1541,8 @@ namespace Merge4321
 }
 `
         let contract = fixture.CompileCSharp(mergeContract, "Merge4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
         const prefix = `import System
 import System.Collections.Generic
@@ -1653,7 +1658,8 @@ namespace SymbolicHierarchy4321
 }
 `
         let contract = fixture.CompileCSharp(contractSource, "SymbolicHierarchy4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
 
         const validSource = `import System
@@ -1759,7 +1765,8 @@ namespace TupleTRest4321
 }
 `
         let contract = fixture.CompileCSharp(contractSource, "TupleTRest4321")
-        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+        let refArgs = []string{"/r:" + contract}
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
             .ToArray()
 
         const validSource = `import System
@@ -1819,7 +1826,7 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReferences = HostRuntime.Assemblies()
         let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
-        let Wrap = func (inner string, depth int32) string {
+        let Wrap = func(inner string, depth int32) string {
             let sb = StringBuilder()
             for var i = 0; i < depth; i++ {
                 sb.Append("Out[")

@@ -118,23 +118,23 @@ while let value = next {
         let continueIndex = statements
             .Select((statement BoundStatement, index int32) -> (statement, index))
             .Single(
-            (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
-                label.Label.Name.StartsWith("continue", StringComparison.Ordinal)
-        )
+                (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
+                    label.Label.Name.StartsWith("continue", StringComparison.Ordinal)
+            )
             .Item2
         let checkIndex = statements
             .Select((statement BoundStatement, index int32) -> (statement, index))
             .Single(
-            (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
-                label.Label.Name.StartsWith("check", StringComparison.Ordinal)
-        )
+                (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
+                    label.Label.Name.StartsWith("check", StringComparison.Ordinal)
+            )
             .Item2
         let breakIndex = statements
             .Select((statement BoundStatement, index int32) -> (statement, index))
             .Single(
-            (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
-                label.Label.Name.StartsWith("break", StringComparison.Ordinal)
-        )
+                (pair(statement BoundStatement, index int32)) -> pair.Item1 is BoundLabelStatement label &&
+                    label.Label.Name.StartsWith("break", StringComparison.Ordinal)
+            )
             .Item2
         Assert.True(continueIndex >= 0)
         Assert.Equal(continueIndex + 1, checkIndex)

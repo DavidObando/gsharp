@@ -40,9 +40,10 @@ class Issue4801GeneratedValidationSourcesTests : IDisposable {
         let compiler string? = GscInvoker.Resolve(nil, "Release", repoRoot)
         Assert.NotNull(compiler)
         Console.WriteLine(
-            "hydration product: " + typeof(ValidationManifest).Assembly.Location + " SHA256 " + Convert.ToHexString(
-                SHA256.HashData(File.ReadAllBytes(typeof(ValidationManifest).Assembly.Location))
-            )
+            "hydration product: " +
+                typeof(ValidationManifest).Assembly.Location +
+                " SHA256 " +
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(ValidationManifest).Assembly.Location)))
         )
         Write(Path.Combine(producer, "Directory.Build.props"), `<Project>
   <PropertyGroup>

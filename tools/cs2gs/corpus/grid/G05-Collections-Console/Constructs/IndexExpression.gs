@@ -6,7 +6,7 @@ import System
 
 shared class IndexExpressionFixture {
     func Run() {
-        let a[]int32 = []int32{1, 2, 3, 4, 5}
+        let a []int32 = []int32{1, 2, 3, 4, 5}
         Console.WriteLine("IndexExpression: last=${a[^1]} secondLast=${a[^2]}")
         // ADR-0187 / issue #4350: a saved System.Index is a first-class
         // G# value, so `Index third = ^3; a[third]` keeps from-end meaning.

@@ -61,10 +61,9 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let run = GetProgramMethod(consumerAsm, "Run")
             let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
             Assert.NotNull(tableBuilder)
-            let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
-                "GetCapturedExpr",
-                BindingFlags.Public | BindingFlags.Instance
-            )
+            let getCapturedExpr MethodInfo? = tableBuilder!!
+                .GetType()
+                .GetMethod("GetCapturedExpr", BindingFlags.Public | BindingFlags.Instance)
             Assert.NotNull(getCapturedExpr)
             let capturedExpr object? = getCapturedExpr!!.Invoke(tableBuilder, nil)
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](capturedExpr)
@@ -105,10 +104,9 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[StructCols] {
             let run = GetProgramMethod(consumerAsm, "Run")
             let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
             Assert.NotNull(tableBuilder)
-            let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
-                "GetCapturedExpr",
-                BindingFlags.Public | BindingFlags.Instance
-            )
+            let getCapturedExpr MethodInfo? = tableBuilder!!
+                .GetType()
+                .GetMethod("GetCapturedExpr", BindingFlags.Public | BindingFlags.Instance)
             Assert.NotNull(getCapturedExpr)
             let capturedExpr object? = getCapturedExpr!!.Invoke(tableBuilder, nil)
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](capturedExpr)
@@ -149,10 +147,9 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
             let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
-            let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
-                "GetCapturedExpr",
-                BindingFlags.Public | BindingFlags.Instance
-            )
+            let getCapturedExpr MethodInfo? = tableBuilder!!
+                .GetType()
+                .GetMethod("GetCapturedExpr", BindingFlags.Public | BindingFlags.Instance)
             let capturedExpr object? = getCapturedExpr!!.Invoke(tableBuilder, nil)
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](capturedExpr)
             Assert.Equal(colsType, lambda.Parameters[0].Type)
@@ -256,7 +253,8 @@ class MigrationBuilder {
             let loadContext = AssemblyLoadContext(consumerAssemblyName, isCollectible: true)
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName().Name {
+                .GetName()
+                .Name {
                 libraryAsm
             } else {
                 default(Assembly?)

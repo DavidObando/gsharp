@@ -89,7 +89,7 @@ open class IlVerifyRunner {
         var unmanagedConstraintRule IlVerifyUnmanagedConstraintRule? = nil
         var droppedFilterInFinally = false
         var droppedUnmanagedConstraint = false
-        let FilterFalsePositives = func (parsed IEnumerable[IlVerifyError]) IReadOnlyList[IlVerifyError] {
+        let FilterFalsePositives = func(parsed IEnumerable[IlVerifyError]) IReadOnlyList[IlVerifyError] {
             var kept IReadOnlyList[IlVerifyError] = FilterIgnored(parsed).ToList()
             if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)) {
                 filterInFinallyRule ??= IlVerifyFilterInFinallyRule.Load(assemblyPath)
@@ -101,7 +101,8 @@ open class IlVerifyRunner {
             }
             if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)) {
                 unmanagedConstraintRule ??= IlVerifyUnmanagedConstraintRule.Load(assemblyPath, references)
-                let filtered = kept.Where((e IlVerifyError) -> !unmanagedConstraintRule!!.Matches(e.Code, e.RawLine))
+                let filtered = kept
+                    .Where((e IlVerifyError) -> !unmanagedConstraintRule!!.Matches(e.Code, e.RawLine))
                     .ToList()
                 if filtered.Count < kept.Count {
                     droppedUnmanagedConstraint = true
@@ -118,10 +119,8 @@ open class IlVerifyRunner {
         // the remaining assembly receives a complete pass/fail result.
         while exit != 0 && exit != 2 {
             let crashingMember string? = FindLastVerifyingMember(output)
-            if string.IsNullOrEmpty(crashingMember) || excludedMembers.Contains(
-                crashingMember,
-                StringComparer.Ordinal
-            ) {
+            if string.IsNullOrEmpty(crashingMember) ||
+                excludedMembers.Contains(crashingMember, StringComparer.Ordinal) {
                 break
             }
             excludedMembers.Add(crashingMember)
@@ -240,8 +239,8 @@ open class IlVerifyRunner {
             available = probeExit == 0
             if !available && HasLocalToolManifest(this.RepoRoot) {
                 let (restoreExit, _) = this.RunDotnet([]string{"tool", "restore"})
-                available = restoreExit == 0 && this.RunDotnet([]string{"tool", "run", "ilverify", "--version"})
-                    .Exit == 0
+                available = restoreExit == 0 &&
+                    this.RunDotnet([]string{"tool", "run", "ilverify", "--version"}).Exit == 0
             }
             if !available {
                 available = !string.IsNullOrEmpty(this.ResolveGlobalToolExecutable())
@@ -329,11 +328,8 @@ open class IlVerifyRunner {
                 dotnetArgs.AddRange(shadowVerifierArgs)
                 shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
             }
-            shadowOutput = (rawShadowOutput ?? string.Empty).Replace(
-                Path.GetFullPath(shadowAssemblyPath),
-                assemblyPath,
-                StringComparison.Ordinal
-            )
+            shadowOutput = (rawShadowOutput ?? string.Empty)
+                .Replace(Path.GetFullPath(shadowAssemblyPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowAssemblyPath, assemblyPath, StringComparison.Ordinal)
             let parsed = ParseErrors(shadowOutput)
             var kept IReadOnlyList[IlVerifyError] = FilterIgnored(parsed).ToList()
@@ -367,9 +363,8 @@ open class IlVerifyRunner {
                         )
                     }
                 }
-                if allowFilterInFinally && kept.Any(
-                    (e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)
-                ) {
+                if allowFilterInFinally &&
+                    kept.Any((e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)) {
                     let filterRule = IlVerifyFilterInFinallyRule.Load(shadowAssemblyPath)
                     let afterFilter = FilterKnownFalsePositives(filterRule, kept)
                     if afterFilter.Count < kept.Count {
@@ -428,11 +423,8 @@ open class IlVerifyRunner {
                 dotnetArgs.AddRange(shadowVerifierArgs)
                 shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
             }
-            shadowOutput = (rawShadowOutput ?? string.Empty).Replace(
-                Path.GetFullPath(shadowPath),
-                assemblyPath,
-                StringComparison.Ordinal
-            )
+            shadowOutput = (rawShadowOutput ?? string.Empty)
+                .Replace(Path.GetFullPath(shadowPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowPath, assemblyPath, StringComparison.Ordinal)
             let parsed = ParseErrors(shadowOutput)
             let kept = FilterIgnored(parsed).ToList()
@@ -449,7 +441,8 @@ open class IlVerifyRunner {
                         references,
                         excludedUnmanagedModules
                     )
-                    let afterUnmanaged = kept.Where((e IlVerifyError) -> !unmanagedRule.Matches(e.Code, e.RawLine))
+                    let afterUnmanaged = kept
+                        .Where((e IlVerifyError) -> !unmanagedRule.Matches(e.Code, e.RawLine))
                         .ToList()
                     if afterUnmanaged.Count < kept.Count {
                         return this.VerifyShadowUnmanagedConstraint(
@@ -607,11 +600,12 @@ open class IlVerifyRunner {
                 return Array.Empty[IlVerifyError]()
             }
             let ignored = HashSet[string](KnownIlVerifyFalsePositives, StringComparer.OrdinalIgnoreCase)
-            return errors.Where(
-                (e IlVerifyError) -> (e.Code == nil || !ignored.Contains(e.Code)) &&
-                    !IsAvaloniaXamlCompilerFalsePositive(e) &&
-                    !IsAvaloniaXamlDelegateCtorFalsePositive(e)
-            )
+            return errors
+                .Where(
+                    (e IlVerifyError) -> (e.Code == nil || !ignored.Contains(e.Code)) &&
+                        !IsAvaloniaXamlCompilerFalsePositive(e) &&
+                        !IsAvaloniaXamlDelegateCtorFalsePositive(e)
+                )
                 .ToList()
         }
 
@@ -631,9 +625,8 @@ open class IlVerifyRunner {
         internal func FilterKnownFalsePositives(
             filterInFinally IlVerifyFilterInFinallyRule?,
             errors IEnumerable[IlVerifyError]
-        ) IReadOnlyList[IlVerifyError] -> FilterIgnored(errors).Where(
-            (e IlVerifyError) -> !filterInFinally!!.Matches(e.Code, e.RawLine)
-        )
+        ) IReadOnlyList[IlVerifyError] -> FilterIgnored(errors)
+            .Where((e IlVerifyError) -> !filterInFinally!!.Matches(e.Code, e.RawLine))
             .ToList()
 
         private func ReadSummaryErrorCount(output string) int32? {
@@ -690,7 +683,8 @@ open class IlVerifyRunner {
                     string.Join(", ", excludedMembers.Take(i))
                 }
                 sections.Add(
-                    "[IlVerifyRunner] Attempt " + (i + 1).ToString() +
+                    "[IlVerifyRunner] Attempt " +
+                        (i + 1).ToString() +
                         "; excluded: " +
                         excluded +
                         Environment.NewLine +
@@ -701,9 +695,8 @@ open class IlVerifyRunner {
         }
 
         private func IsAvaloniaXamlCompilerFalsePositive(error IlVerifyError) bool {
-            if !string.Equals(error.Code, "StackUnexpected", StringComparison.Ordinal) || string.IsNullOrEmpty(
-                error.Method
-            ) {
+            if !string.Equals(error.Code, "StackUnexpected", StringComparison.Ordinal) ||
+                string.IsNullOrEmpty(error.Method) {
                 return false
             }
             let generatedContextMethod = error.Method.StartsWith(
@@ -730,7 +723,7 @@ open class IlVerifyRunner {
             let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let ordered = List[string]()
             let fullAssembly = Path.GetFullPath(assemblyPath!!)
-            let Add = func (path string) {
+            let Add = func(path string) {
                 if string.IsNullOrEmpty(path) {
                     return
                 }
@@ -748,7 +741,8 @@ open class IlVerifyRunner {
             }
             let outputDirectory string? = Path.GetDirectoryName(fullAssembly)
             if !string.IsNullOrEmpty(outputDirectory) && Directory.Exists(outputDirectory) {
-                for reference in Directory.EnumerateFiles(outputDirectory, "*.dll", SearchOption.TopDirectoryOnly)
+                for reference in Directory
+                    .EnumerateFiles(outputDirectory, "*.dll", SearchOption.TopDirectoryOnly)
                     .OrderBy((path string) -> path, StringComparer.Ordinal) {
                     Add(reference)
                 }
@@ -781,16 +775,10 @@ open class IlVerifyRunner {
             let refs = List[string]()
             for path in Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly) {
                 let name = Path.GetFileName(path)
-                if name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    name,
-                    "mscorlib.dll",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
-                    string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    name,
-                    "Microsoft.CSharp.dll",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
+                if name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "Microsoft.CSharp.dll", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "Microsoft.VisualBasic.Core.dll", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "Microsoft.Win32.Primitives.dll", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) {
@@ -810,9 +798,8 @@ open class IlVerifyRunner {
             } {
                 var dir string? = start
                 while !string.IsNullOrEmpty(dir) {
-                    if File.Exists(Path.Combine(dir, ".config", "dotnet-tools.json")) || File.Exists(
-                        Path.Combine(dir, "dotnet-tools.json")
-                    ) {
+                    if File.Exists(Path.Combine(dir, ".config", "dotnet-tools.json")) ||
+                        File.Exists(Path.Combine(dir, "dotnet-tools.json")) {
                         return dir
                     }
                     dir = Path.GetDirectoryName(dir)
@@ -824,9 +811,8 @@ open class IlVerifyRunner {
         private func HasLocalToolManifest(startDirectory string?) bool {
             var dir string? = startDirectory
             while !string.IsNullOrEmpty(dir) {
-                if File.Exists(Path.Combine(dir, ".config", "dotnet-tools.json")) || File.Exists(
-                    Path.Combine(dir, "dotnet-tools.json")
-                ) {
+                if File.Exists(Path.Combine(dir, ".config", "dotnet-tools.json")) ||
+                    File.Exists(Path.Combine(dir, "dotnet-tools.json")) {
                     return true
                 }
                 dir = Path.GetDirectoryName(dir)
@@ -842,14 +828,12 @@ open class IlVerifyRunner {
                 "Cannot find a tool in the manifest file that has a command named 'ilverify'",
                 StringComparison.OrdinalIgnoreCase
             ) ||
-                output.Contains("Cannot find a manifest file", StringComparison.OrdinalIgnoreCase) || output.Contains(
-                "No manifest file exists",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+                output.Contains("Cannot find a manifest file", StringComparison.OrdinalIgnoreCase) ||
+                output.Contains("No manifest file exists", StringComparison.OrdinalIgnoreCase) ||
                 output.Contains(
-                "Run a \"dotnet tool restore\" to make the \"ilverify\" command available",
-                StringComparison.OrdinalIgnoreCase
-            )
+                    "Run a \"dotnet tool restore\" to make the \"ilverify\" command available",
+                    StringComparison.OrdinalIgnoreCase
+                )
         }
 
         internal func ResolveGlobalToolExecutableOnDisk(

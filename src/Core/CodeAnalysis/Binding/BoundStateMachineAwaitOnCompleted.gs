@@ -29,10 +29,8 @@ class BoundStateMachineAwaitOnCompleted : BoundExpression {
     ) : base(syntax) {
         AwaiterLocal = awaiterLocal ?? throw ArgumentNullException("awaiterLocal")
         AwaiterClrType = awaiterClrType ?? throw ArgumentNullException("awaiterClrType")
-        AwaiterTypeSymbol = awaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-            awaiterClrType,
-            NullabilityFreeReason.TypeStructure
-        )
+        AwaiterTypeSymbol = awaiterTypeSymbol ??
+            TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.TypeStructure)
         UseCritical = useCritical
     }
 

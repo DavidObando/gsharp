@@ -424,13 +424,12 @@ Console.WriteLine(Consumer[string].ReadDeconstructed(RowData(("d1", 1), 5), Inli
     }
 
     shared {
-        private func ReadNames(provider ICustomAttributeProvider)[]string? {
+        private func ReadNames(provider ICustomAttributeProvider) []string? {
             let data CustomAttributeData? = FindAttribute(provider)
             Assert.NotNull(data)
             let arg = Assert.Single(data!!.ConstructorArguments)
-            return (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value)).Select(
-                (v CustomAttributeTypedArgument) -> cast[string?](v.Value)
-            )
+            return (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value))
+                .Select((v CustomAttributeTypedArgument) -> cast[string?](v.Value))
                 .ToArray()
         }
 
@@ -509,7 +508,7 @@ stderr:
             }
         }
 
-        private func RunGsc(args[]string) {
+        private func RunGsc(args []string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

@@ -555,7 +555,10 @@ public class Probe {
         // Issue #6702: each inserted `!!` stored into `Read`'s parameter is reported.
         Assert.All(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> Assert.Equal(CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId, d.DiagnosticId)
+            (d TranslationDiagnostic) -> Assert.Equal(
+                CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId,
+                d.DiagnosticId
+            )
         )
         Assert.Contains("First(source)!!.Borrow()", text, StringComparison.Ordinal)
         Assert.Contains("First[managed[int32]?](source)!!.Borrow()", text, StringComparison.Ordinal)
@@ -998,11 +1001,11 @@ public class Probe {
             .DescendantNodes()
             .OfType[InvocationExpressionSyntax]()
             .Select(
-            (invocation InvocationExpressionSyntax) -> document
-                .SemanticModel
-                .GetSymbolInfo(invocation)
-                .Symbol as IMethodSymbol
-        )
+                (invocation InvocationExpressionSyntax) -> document
+                    .SemanticModel
+                    .GetSymbolInfo(invocation)
+                    .Symbol as IMethodSymbol
+            )
             .Where((method IMethodSymbol) -> method != nil)
             .ToArray()
         let ordinaryMethod = Assert.Single(invokedMethods, (method IMethodSymbol) -> method.Name == "Twice")
@@ -2663,9 +2666,9 @@ public class Probe {
             context.Diagnostics,
             (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
                 d.Message!!.StartsWith(
-                "kind=constructed-generic-member | target=Holder<string>.Field",
-                StringComparison.Ordinal
-            )
+                    "kind=constructed-generic-member | target=Holder<string>.Field",
+                    StringComparison.Ordinal
+                )
         )
         Assert.Contains("!!", text, StringComparison.Ordinal)
     }

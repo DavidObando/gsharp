@@ -176,7 +176,7 @@ open class Issue4089And4090GsDeclaredGenericTypeClauseConstraintTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedConstructions")
-    func ACheckedGsDeclaredTypeClause_StillCompilesVerifiesAndRuns(name string, body string, expectedLines[]string) {
+    func ACheckedGsDeclaredTypeClause_StillCompilesVerifiesAndRuns(name string, body string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4089_ok_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

@@ -77,7 +77,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         File.Delete(Path.Combine(fixture.Source, missing))
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -140,7 +140,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -169,7 +169,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let driverError = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -276,7 +276,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let legacyError = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -393,7 +393,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -410,7 +410,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         let error = await Record.ExceptionAsync(
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -432,7 +432,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -505,7 +505,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             }
             case "nested-project" {
                 manifest.AppId = "src/Interop/Interop.csproj"
-                fixture = fixture with{AppId = manifest.AppId}
+                fixture = fixture with { AppId = manifest.AppId }
             }
         }
         ValidationManifest.Write(
@@ -517,7 +517,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         )
         let probe = SourceEvidenceStage()
         let error = await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -531,10 +531,9 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         let manifest = ValidationManifest.Read(Path.GetDirectoryName(fixture.ManifestPath))!!
         Assert.NotNull(manifest)
         manifest.EmittedFiles.RemoveAll(
-            (file ValidationManifestFile) -> Path.GetRelativePath(fixture.Source, file.CsFilePath!!).Replace(
-                '\\',
-                '/'
-            ) != "test/Shared/Linked.cs"
+            (file ValidationManifestFile) -> Path
+                .GetRelativePath(fixture.Source, file.CsFilePath!!)
+                .Replace('\\', '/') != "test/Shared/Linked.cs"
         )
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let relocated = Path.Combine(this.root, "relocated")
@@ -556,7 +555,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         File.CreateSymbolicLink(source, outside)
         let probe = SourceEvidenceStage()
         await Assert.ThrowsAsync[InvalidOperationException](
-            func () Task {
+            func() Task {
                 return this.Validate(fixture, fixture.Source, probe)
             }
         )
@@ -672,7 +671,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             migrated,
             TriageBuilder("capture", "ts", "gsc", app.Id)
         )
-        let Add = func (gs string, cs string, referenced bool) {
+        let Add = func(gs string, cs string, referenced bool) {
             let gsPath = Path.Combine(migrated, gs)
             Write(gsPath, "package Fixture\n")
             context.EmittedFiles.Add(
@@ -753,7 +752,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         Migrated string,
         Manifests string,
         ManifestPath string,
-        ManifestBytes[]uint8,
+        ManifestBytes []uint8,
         AppId string
     ) : IEquatable[Issue4752PortableValidationSourcesTests.Fixture] { }
 
@@ -791,10 +790,9 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             return compiler
         }
 
-        private func Facts(count int32) string -> "public class Tests {\n" + string.Concat(
-            Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
-`))
-        ) +
+        private func Facts(count int32) string -> "public class Tests {\n" +
+            string.Concat(Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
+`))) +
             "}\n"
 
         private func Write(path string, text string) {

@@ -322,7 +322,8 @@ stderr:
         }
 
         private func GetCrossFixturePath() string {
-            let configurationRoot = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))
+            let configurationRoot = Directory
+                .GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))
                 ?.FullName ??
                 throw InvalidOperationException("Cannot resolve test output root")
             return Path.Combine(configurationRoot, "Issue3119.CrossConstants", "GSharp.Issue3119.Cross.dll")

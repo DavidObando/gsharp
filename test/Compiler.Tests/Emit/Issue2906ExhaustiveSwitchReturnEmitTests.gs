@@ -273,7 +273,7 @@ public var result = F(default(Expr))
 result`)
         }
 
-        private func Case(name string, expected int32, body string)[]object -> []object{
+        private func Case(name string, expected int32, body string) []object -> []object{
             name,
             expected,
             "package Issue2906.Emit$name${Environment.NewLine}$body"

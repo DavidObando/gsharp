@@ -96,10 +96,8 @@ func Main() {
             {
                 using let resolver = ReferenceResolver.WithReferences(references)
                 Assert.True(resolver.TryResolveType("System.Text.StringBuilder", out var type))
-                let context object? = typeof(ReferenceResolver).GetField(
-                    "metadataContext",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                )
+                let context object? = typeof(ReferenceResolver)
+                    .GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?.GetValue(resolver)
                 Assert.NotNull(context)
                 let _ = ImportedTypeSymbol.Get(type)

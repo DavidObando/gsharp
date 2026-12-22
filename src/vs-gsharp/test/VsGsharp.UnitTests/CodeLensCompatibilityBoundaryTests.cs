@@ -49,7 +49,7 @@ public sealed class CodeLensCompatibilityBoundaryTests
             root, "src", "vs-gsharp", "src", "VsGsharp", "GSharpLanguageServerRpc.cs"));
 
         Assert.Contains("@JsonRpcMethod(\"gsharp/referenceCodeLens\"", server);
-        Assert.Contains("CodeLensComputer.ComputeReferenceLenses", server);
+        Assert.Matches(@"CodeLensComputer\s*\.ComputeReferenceLenses", server);
         Assert.Contains("ReferenceCodeLensMethod = \"gsharp/referenceCodeLens\"", client);
         Assert.Contains("GetReferenceCodeLensesAsync", client);
     }

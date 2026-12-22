@@ -69,12 +69,12 @@ class TriageBuilder {
         // distinct, always-actionable class.
         let diagnosticId = diagnostic.DiagnosticId ??
             (
-            if diagnostic.Classification == UnsupportedClassification.ByDesign {
-                "CS2GS-UNSUPPORTED"
-            } else {
-                "CS2GS-GAP"
-            }
-        )
+                if diagnostic.Classification == UnsupportedClassification.ByDesign {
+                    "CS2GS-UNSUPPORTED"
+                } else {
+                    "CS2GS-GAP"
+                }
+            )
         artifact.Diagnostic = TriageDiagnostic{Id: diagnosticId, Message: diagnostic.Message!!, Severity: "error"}
         artifact.SourceLocation = TriageSourceLocation{
             GsFile: nil,
@@ -325,7 +325,7 @@ class TriageBuilder {
             "ILVERIFY-UNAVAILABLE"
         )
         let title = "[cs2gs] prerequisite tool 'dotnet-ilverify' is not installed (${this.CorpusAppId})"
-        let lines[]string = []string{
+        let lines []string = []string{
             "Stage 3 (`ilverify`) could not run for **${this.CorpusAppId}** because the `dotnet-ilverify` " +
                 "tool is not installed in a local tool manifest or on `PATH`.",
             string.Empty,
@@ -749,7 +749,7 @@ class TriageBuilder {
             "has no canonical G# form (${this.CorpusAppId})"
         let csLine = "- C# source: `${artifact.SourceLocation.CsFile}`" +
             LocationSuffix(artifact.SourceLocation.CsLine, artifact.SourceLocation.CsColumn)
-        let lines[]string = []string{
+        let lines []string = []string{
             "While migrating **${this.CorpusAppId}**, the translator could not map a C# construct to canonical G#.",
             string.Empty,
             "- Construct: `${artifact.OffendingCSharpConstruct!!.Kind}`",
@@ -784,7 +784,7 @@ class TriageBuilder {
         } else {
             "- C# source: `${artifact.SourceLocation.CsFile}`"
         }
-        let lines[]string = []string{
+        let lines []string = []string{
             "`cs2gs` itself threw while migrating **${this.CorpusAppId}** — this is a DEFECT IN THE " +
                 "MIGRATION TOOL, not a C# construct without a G# form. Fix the crash at its cause; if " +
                 "the construct really has no G# form, it needs a proper unsupported-construct report " +
@@ -805,7 +805,7 @@ class TriageBuilder {
 
     private func ProjectLoadIssue(artifact TriageArtifact) TriageSuggestedIssue {
         let title = "[cs2gs] project failed to load (${this.CorpusAppId})"
-        let lines[]string = []string{
+        let lines []string = []string{
             "MSBuild could not bind the C# project for **${this.CorpusAppId}** " +
                 "(gsc ${this.GscVersion}) — missing SDK/targets, an unresolved project reference, " +
                 "or an unsupported TFM.",
@@ -828,7 +828,7 @@ class TriageBuilder {
             LocationSuffix(artifact.SourceLocation.GsLine, artifact.SourceLocation.GsColumn)
         let repro = "**Reproduction:** `cs2gs migrate` translates the corpus app, writes the `.gs` shown above, " +
             "then runs `gsc /target:… /out:… ${artifact.SourceLocation.GsFile}` which surfaces this error."
-        let lines[]string = []string{
+        let lines []string = []string{
             "The G# emitted for **${this.CorpusAppId}** fails to compile with `gsc` ${this.GscVersion}.",
             string.Empty,
             "- Diagnostic: `${artifact.Diagnostic!!.Id}` — ${artifact.Diagnostic!!.Message}",
@@ -849,7 +849,7 @@ class TriageBuilder {
             "(${artifact.OffendingCSharpConstruct!!.Kind})"
         let repro = "**Reproduction:** `cs2gs migrate` translates the corpus app, compiles it with `gsc`, " +
             "then runs `dotnet tool run ilverify <assembly> -s System.Private.CoreLib -r <refs>` which surfaces this error."
-        let lines[]string = []string{
+        let lines []string = []string{
             "The assembly emitted for **${this.CorpusAppId}** fails IL verification with " +
                 "`dotnet-ilverify` (gsc ${this.GscVersion}).",
             string.Empty,
@@ -880,7 +880,7 @@ class TriageBuilder {
             "**Reproduction:** `cs2gs migrate` translates the corpus app and its `.Tests` project to a G# xUnit " +
                 "project, runs `dotnet test`, and compares the per-test outcomes to `baseline.tests.json`."
         }
-        let lines[]string = []string{
+        let lines []string = []string{
             "The migrated **${this.CorpusAppId}** does not reproduce the C# parity oracle with `gsc` ${this.GscVersion}.",
             string.Empty,
             "- Failure: `${artifact.Diagnostic!!.Id}`",
@@ -1019,7 +1019,7 @@ class TriageBuilder {
                 return "GSharpConstruct"
             }
             let token = leadingToken.Value
-            let keywords[]string = []string{
+            let keywords []string = []string{
                 "func",
                 "class",
                 "struct",

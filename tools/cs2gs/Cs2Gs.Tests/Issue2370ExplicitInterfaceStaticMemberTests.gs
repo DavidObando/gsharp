@@ -61,10 +61,8 @@ namespace Corpus.Issue2370Static
         Assert.Contains("private func (IFactory) Create() int32 {", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }
@@ -92,10 +90,8 @@ namespace Corpus.Issue2370Static
         Assert.Contains("SizeInBytes", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }
@@ -133,10 +129,8 @@ namespace Corpus.Issue2370Static
         Assert.Contains("Next() int32", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "explicit interface",
-                StringComparison.OrdinalIgnoreCase
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("explicit interface", StringComparison.OrdinalIgnoreCase)
         )
         AssertRoundTripParses(printed)
     }

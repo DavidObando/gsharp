@@ -74,17 +74,15 @@ shared class ResxCodeGenerator {
             return rootNamespace
         }
         let fullResxDir = Path.GetDirectoryName(Path.GetFullPath(resxPath)) ?? string.Empty
-        let fullProjectDir = Path.GetFullPath(projectDirectory).TrimEnd(
-            Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar
-        )
+        let fullProjectDir = Path
+            .GetFullPath(projectDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         if !fullResxDir.StartsWith(fullProjectDir, StringComparison.OrdinalIgnoreCase) {
             return rootNamespace
         }
-        let relative = fullResxDir.Substring(fullProjectDir.Length).TrimStart(
-            Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar
-        )
+        let relative = fullResxDir
+            .Substring(fullProjectDir.Length)
+            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         if relative.Length == 0 {
             return rootNamespace
         }

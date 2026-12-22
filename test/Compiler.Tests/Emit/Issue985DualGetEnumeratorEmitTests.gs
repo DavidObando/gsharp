@@ -66,9 +66,8 @@ open class Issue985DualGetEnumeratorEmitTests {
                     }
                     case HandleKind.TypeReference {
                         let tr = reader.GetTypeReference(TypeReferenceHandle(ii.Interface))
-                        if reader.GetString(tr.Name) == "IEnumerable" && reader.GetString(
-                            tr.Namespace
-                        ) == "System.Collections" {
+                        if reader.GetString(tr.Name) == "IEnumerable" &&
+                            reader.GetString(tr.Namespace) == "System.Collections" {
                             sawNonGenericEnumerable = true
                         }
                     }
@@ -113,9 +112,8 @@ open class Issue985DualGetEnumeratorEmitTests {
                 }
                 if mref.Parent.Kind == HandleKind.TypeReference {
                     let declTr = reader.GetTypeReference(TypeReferenceHandle(mref.Parent))
-                    if reader.GetString(declTr.Name) == "IEnumerable" && reader.GetString(
-                        declTr.Namespace
-                    ) == "System.Collections" {
+                    if reader.GetString(declTr.Name) == "IEnumerable" &&
+                        reader.GetString(declTr.Namespace) == "System.Collections" {
                         sawBridgeMethodImpl = true
                     }
                 }

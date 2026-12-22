@@ -56,12 +56,12 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
     /// `Context.None`).
     private prop Ambient BoundExpression? -> lexicalContext ??
         (
-        if container.AmbientContextParameter is {} ambient {
-            BoundVariableExpression(nil, ambient)
-        } else {
-            default(BoundVariableExpression?)
-        }
-    )
+            if container.AmbientContextParameter is {} ambient {
+                BoundVariableExpression(nil, ambient)
+            } else {
+                default(BoundVariableExpression?)
+            }
+        )
 
     /// ```xmldoc
     /// <inheritdoc />
@@ -146,10 +146,8 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         } finally {
             lexicalContext = outer
         }
-        if object.ReferenceEquals(rewrittenDecl, shieldDecl) && object.ReferenceEquals(
-            rewrittenTryBlock,
-            shieldTry.TryBlock
-        ) &&
+        if object.ReferenceEquals(rewrittenDecl, shieldDecl) &&
+            object.ReferenceEquals(rewrittenTryBlock, shieldTry.TryBlock) &&
             object.ReferenceEquals(rewrittenFinally, shieldTry.FinallyBlock) {
             result = node
             return true
@@ -306,7 +304,8 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         // there is one is only known here, after the fixed point has decided
         // which functions carry a context; in a boundary or a root without a
         // `scope` the arm would silently never be taken.
-        if Ambient == nil && ChannelRuntimeBinder.IsSelectAddCancelled(rewritten) &&
+        if Ambient == nil &&
+            ChannelRuntimeBinder.IsSelectAddCancelled(rewritten) &&
             rewritten.Syntax is SelectCaseSyntax syntax {
             diagnostics.ReportSelectCancelledArmNeedsContext(syntax.Keyword.Location)
         }

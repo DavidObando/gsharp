@@ -160,10 +160,8 @@ class ChannelTypeSymbol : TypeSymbol {
                 if !TryGetChannelShape(annotatedBase, out elementType, out direction, out isConstructed) {
                     return false
                 }
-                if type.TryGetAnnotatedTypeArgument(0, out var annotatedArg) && !object.ReferenceEquals(
-                    annotatedArg,
-                    TypeSymbol.Error
-                ) {
+                if type.TryGetAnnotatedTypeArgument(0, out var annotatedArg) &&
+                    !object.ReferenceEquals(annotatedArg, TypeSymbol.Error) {
                     elementType = annotatedArg
                 }
                 return true

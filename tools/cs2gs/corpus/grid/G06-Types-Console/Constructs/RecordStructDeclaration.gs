@@ -18,22 +18,22 @@ shared class RecordStructDeclarationFixture {
         Console.WriteLine(
             "RecordStructDeclaration: equal=" +
                 (
-                if small == copy {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if small == copy {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
         Console.WriteLine(
             "RecordStructDeclaration: not-equal=" +
                 (
-                if small != wide {
-                    "true"
-                } else {
-                    "false"
-                }
-            )
+                    if small != wide {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                )
         )
     }
 }
