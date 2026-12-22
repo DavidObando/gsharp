@@ -2,6 +2,7 @@ package GSharp.GeneratorHost.Tests
 
 import Cs2Gs.Translator.Loading
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Documentation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
@@ -273,6 +274,8 @@ shared class Program {
     @InlineData("same-signature-delegates", true)
     @InlineData("widened-receiver", false)
     @InlineData("widened-receiver", true)
+    @InlineData("nested-parameter", false)
+    @InlineData("nested-parameter", true)
     func ProjectedWitnesses_ResolveToTheBoundMethod(shape string, handles bool) {
         using let mode = MetadataModel.Override(
             if handles {
@@ -299,6 +302,7 @@ shared class Program {
             case "cast-receiver": "func Run() int32 -> cast[System.Collections.Generic.IEnumerable[int32]](System.Collections.Generic.List[int32]()).Measure()"
             case "same-signature-delegates": "func Run() int32 -> Overloads.Start(cast[Action](() -> { }))"
             case "widened-receiver": "func Run() int32 {\n    let value int32 = 3\n    return value.Mark()\n}"
+            case "nested-parameter": "func Run() int32 -> Overloads.Count(System.Collections.Generic.Dictionary[string, int32]().Keys)"
             default: throw ArgumentOutOfRangeException(nameof(shape))
         }
         let source = "package App\nimport System\nimport System.Text\nimport Fixture\nimport GSharp.GeneratorHost.Tests\n" +
@@ -405,41 +409,16 @@ shared class Program {
             }
             let actual = target.OriginalDefinition.GetDocumentationCommentId()
             Assert.True(
-                DocumentationId(expected) == actual,
-                invocation.ToString() + " resolved to " + actual + ", but G# bound " + DocumentationId(expected)
+                DocumentationIdProvider.GetDocumentationId(expected) == actual,
+                invocation.ToString() +
+                    " resolved to " +
+                    actual +
+                    ", but G# bound " +
+                    DocumentationIdProvider.GetDocumentationId(expected)
             )
             count++
         }
         return count
-    }
-
-    private func DocumentationId(method MethodInfo) string {
-        let parameters = method.GetParameters()
-        let signature = if parameters.Length == 0 {
-            ""
-        } else {
-            "(" + string.Join(
-                ",",
-                parameters.Select((parameter ParameterInfo) -> DocumentationTypeId(parameter.ParameterType))
-            ) +
-                ")"
-        }
-        return "M:" + DocumentationTypeId(method.DeclaringType!!) + "." + method.Name + signature
-    }
-
-    private func DocumentationTypeId(type Type) string {
-        if type.IsByRef {
-            return DocumentationTypeId(type.GetElementType()!!) + "@"
-        }
-        if type.IsArray {
-            return DocumentationTypeId(type.GetElementType()!!) + "[]"
-        }
-        if type.IsGenericType && !type.IsGenericTypeDefinition {
-            let definition = type.GetGenericTypeDefinition().FullName!!.Replace('+', '.')
-            let name = definition.Substring(0, definition.IndexOf('`'))
-            return name + "{" + string.Join(",", type.GetGenericArguments().Select(DocumentationTypeId)) + "}"
-        }
-        return type.FullName!!.Replace('+', '.')
     }
 
     @Theory
@@ -2168,7 +2147,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GsgenStubs\")]\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; public static int Start(System.Action handler) => 1; public static int Start(System.Threading.ThreadStart handler) => 2; public static int Mark(this long value) => 3; } public class Gauge { internal int Size() => 1; } public static class GaugeExtensions { public static int Size(this Gauge gauge) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
+                "#nullable enable\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GsgenStubs\")]\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; public static int Start(System.Action handler) => 1; public static int Start(System.Threading.ThreadStart handler) => 2; public static int Mark(this long value) => 3; public static int Count(System.Collections.Generic.Dictionary<string, int>.KeyCollection keys) => keys.Count; } public class Gauge { internal int Size() => 1; } public static class GaugeExtensions { public static int Size(this Gauge gauge) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",

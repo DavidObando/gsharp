@@ -3,6 +3,7 @@ package GSharp.GeneratorHost
 import DiagnosticSeverity = Microsoft.CodeAnalysis.DiagnosticSeverity
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Documentation
 import GSharp.Core.CodeAnalysis.Symbols
 import GsConversion = GSharp.Core.CodeAnalysis.Binding.Conversion
 import IMethodSymbol = Microsoft.CodeAnalysis.IMethodSymbol
@@ -362,7 +363,7 @@ internal class InvocationProjection : BoundTreeWalker {
             )
             var fallbacks = 0
             for var i = 0; i < sites.Count; i++ {
-                let expected = DocumentationId(sites[i].Call.Function.Method)
+                let expected = DocumentationIdProvider.GetDocumentationId(sites[i].Call.Function.Method)
                 var resolved = false
                 for var form = 0; form < sites[i].Forms.Count; form++ {
                     if form > 0 {
@@ -371,7 +372,7 @@ internal class InvocationProjection : BoundTreeWalker {
                         trees[i] = next
                         fallbacks++
                     }
-                    if expected != nil && ResolvedId(roslyn, trees[i]) == expected {
+                    if ResolvedId(roslyn, trees[i]) == expected {
                         chosen.Add(sites[i].Forms[form])
                         resolved = true
                         break
@@ -405,54 +406,6 @@ internal class InvocationProjection : BoundTreeWalker {
                 return nil
             }
             return (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId()
-        }
-
-        /// The documentation ID of a non-generic method, or nil when its signature has a type
-        /// this spelling does not cover (the call then has no witness).
-        private func DocumentationId(method MethodInfo) string? {
-            let parameters = List[string]()
-            for parameter in method.GetParameters() {
-                if DocumentationTypeId(parameter.ParameterType) is not{} id {
-                    return nil
-                }
-                parameters.Add(id)
-            }
-            if DocumentationTypeId(method.DeclaringType!!) is not{} owner {
-                return nil
-            }
-            let signature = if parameters.Count == 0 {
-                ""
-            } else {
-                "(" + string.Join(",", parameters) + ")"
-            }
-            return "M:" + owner + "." + method.Name + signature
-        }
-
-        private func DocumentationTypeId(type Type) string? {
-            if type.IsByRef {
-                return DocumentationTypeId(type.GetElementType()!!) + "@"
-            }
-            if type.IsArray {
-                if !type.IsSZArray {
-                    return nil
-                }
-                return DocumentationTypeId(type.GetElementType()!!) + "[]"
-            }
-            if type.IsPointer || type.IsGenericParameter || type.IsFunctionPointer {
-                return nil
-            }
-            if type.IsGenericType {
-                let definition = type.GetGenericTypeDefinition().FullName!!.Replace('+', '.')
-                let parts = List[string]()
-                for argument in type.GetGenericArguments() {
-                    if DocumentationTypeId(argument) is not{} id {
-                        return nil
-                    }
-                    parts.Add(id)
-                }
-                return definition.Substring(0, definition.IndexOf('`')) + "{" + string.Join(",", parts) + "}"
-            }
-            return type.FullName?.Replace('+', '.')
         }
 
         /// Renders one witness form for a call, or nil when the call has no C# form. The flags select

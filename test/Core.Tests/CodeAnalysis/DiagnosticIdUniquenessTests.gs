@@ -218,6 +218,7 @@ open class DiagnosticIdUniquenessTests {
             ["GS9208"] = "Error",
             ["GS9209"] = "Error",
             ["GS9210"] = "Error",
+            ["GS9211"] = "Info",
             ["GS9998"] = "Error",
             ["GS9999"] = "Error"
         }
