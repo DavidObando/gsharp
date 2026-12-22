@@ -455,8 +455,8 @@ public class Exports {
         }
     }
 }`, "Storage", executable: false, []string{"/assemblyname:Storage", "/r:" + selected, "/refout:" + apiReference}
-                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
-                .ToArray())
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray())
         let caller = fixture.CompileCSharp(`using System;
 using Storage5413;
 public static class Probe {
@@ -496,8 +496,8 @@ public class Exports {
         public func Closed(value (int32, int32)) System.ValueTuple[int32, int32]? -> value
     }
 }`, "Lifts", executable: false, []string{"/assemblyname:Lifts", "/refout:" + reference}
-                .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
-                .ToArray())
+            .Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray())
         let caller = fixture.CompileCSharp(`using System;
 using TupleLifts5413;
 public static class Probe {
@@ -1957,11 +1957,11 @@ public class Api {
     }
 }
 `, "Api", executable: false, "/assemblyname:Api", "/r:" +
-                if useReference {
-                    reference
-                } else {
-                    contract
-                })
+            if useReference {
+                reference
+            } else {
+                contract
+            })
         let caller = fixture.CompileCSharp(`using CopyContract5405;
 using System;
 public static class Probe {
@@ -2045,14 +2045,14 @@ public class Api {
     }
 }
 `).Replace(
-                "MEMBER",
-                member
-            ), "Api", executable: false, "/assemblyname:Api", "/r:" +
-                if useReference {
-                    reference
-                } else {
-                    contract
-                })
+            "MEMBER",
+            member
+        ), "Api", executable: false, "/assemblyname:Api", "/r:" +
+            if useReference {
+                reference
+            } else {
+                contract
+            })
         let caller = fixture.CompileCSharp((`using CopyMembers5405;
 using CopyMembersApi5405;
 using System;
@@ -2153,9 +2153,9 @@ public static class Probe {
         return "fresh-once|receiver-once|ordered|state";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(Path.ChangeExtension(image, ".ref.dll")),
-                MetadataReference.CreateFromFile(native.AssemblyPath)
-            })
+            MetadataReference.CreateFromFile(Path.ChangeExtension(image, ".ref.dll")),
+            MetadataReference.CreateFromFile(native.AssemblyPath)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{image, native.AssemblyPath})
         let assemblies = EmittedFixture.LoadTogether(
             native.DirectoryPath,
@@ -2282,9 +2282,9 @@ public static class Probe {
         return "virtual|private-base|typed|live|once|ordered";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(Path.ChangeExtension(image, ".ref.dll")),
-                MetadataReference.CreateFromFile(native.AssemblyPath)
-            })
+            MetadataReference.CreateFromFile(Path.ChangeExtension(image, ".ref.dll")),
+            MetadataReference.CreateFromFile(native.AssemblyPath)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{image, native.AssemblyPath})
         let assemblies = EmittedFixture.LoadTogether(
             native.DirectoryPath,

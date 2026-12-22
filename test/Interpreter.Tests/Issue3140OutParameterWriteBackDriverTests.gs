@@ -309,9 +309,9 @@ import System
 } else {
     first = 52
 }`, "var firstTrue = 501\nvar firstFalse = 502", "flag, &first", []CallSpec{
-                    CallSpec("true, &firstTrue", "Console.WriteLine(firstTrue)"),
-                    CallSpec("false, &firstFalse", "Console.WriteLine(firstFalse)")
-                })
+                CallSpec("true, &firstTrue", "Console.WriteLine(firstTrue)"),
+                CallSpec("false, &firstFalse", "Console.WriteLine(firstFalse)")
+            })
             default: throw ArgumentOutOfRangeException("shape", shape, nil)
         }
 

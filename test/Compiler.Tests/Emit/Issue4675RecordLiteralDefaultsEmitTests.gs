@@ -232,10 +232,10 @@ public struct Box<T> {
     public Box(CARRIER Items) { this.Items = Items; }
 }
 `).Replace(
-                        "MARKER",
-                        marker,
-                        StringComparison.Ordinal
-                    ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
+                    "MARKER",
+                    marker,
+                    StringComparison.Ordinal
+                ).Replace("CARRIER", carrier, StringComparison.Ordinal), "StructMarker5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly {
@@ -358,11 +358,11 @@ System.Console.WriteLine(System.Object.ReferenceEquals(Nullable{}.Items, nil))
 System.Console.WriteLine(Scalar{}.Value)
 System.Console.WriteLine(Scalar().Value)
 `, "MarkerlessControls", true, "/r:" +
-                if referenceAssembly {
-                    controlsReference
-                } else {
-                    controlsContract
-                })
+            if referenceAssembly {
+                controlsReference
+            } else {
+                controlsContract
+            })
         VerifyPrimaryShapeIl(controls, []string{controlsContract})
         Assert.Equal("0\n0\nTrue\n0\n9\n", fixture.Run(controls))
     }
@@ -789,15 +789,15 @@ Console.WriteLine(Counter.Count)`
 2
 2
 ` + (
-                    if kind == "data struct" {
-                        `0
+            if kind == "data struct" {
+                `0
 0
 2
 `
-                    } else {
-                        string.Empty
-                    }
-                ), fixture.Run(dll))
+            } else {
+                string.Empty
+            }
+        ), fixture.Run(dll))
     }
 
     @Theory
@@ -1153,11 +1153,11 @@ func Main() {
     let nullableEmpty Empty[string?] = Empty[string?]{}
     Console.WriteLine(nullableEmpty.Echo(nil) == nil)
 }`, "GenericLiteral", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal("input\nTrue\n1\nTrue\n2\n7\n3\n3\n9\nTrue\n", fixture.Run(dll))
     }
@@ -1314,11 +1314,11 @@ Console.WriteLine(overridden.Seen)
 let call = Box[int32](11)
 Console.WriteLine(call.Seen)
 `, "SpreadPrimary", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(
             "source\nget\nconstructor\ntail\ntail-write\n7\n7\n2\nsource\nconstructor\ntail\ntail-write\n9\n9\nconstructor\n11\n",
@@ -1332,11 +1332,11 @@ System.Console.WriteLine(nullable.Seen == nil)
 let point = Project[Point](Source[Point](Point{X: 5}))
 System.Console.WriteLine(point.Seen.X)
 `, "GenericSpreadPrimary", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(generic, additionalReferences: []string{contract})
         Assert.Equal("get\nconstructor\nTrue\nget\nconstructor\n5\n", fixture.Run(generic))
     }
@@ -1604,14 +1604,14 @@ System.Console.WriteLine(nullable.Items == nil)
 let call = BOX[int32](7)
 System.Console.WriteLine(System.Object.ReferenceEquals(call.Items, nil))
 `).Replace(
-                    "BOX",
-                    box,
-                    StringComparison.Ordinal
-                ).Replace(
-                    "SUPPLIED",
-                    supplied,
-                    StringComparison.Ordinal
-                ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
+                "BOX",
+                box,
+                StringComparison.Ordinal
+            ).Replace(
+                "SUPPLIED",
+                supplied,
+                StringComparison.Ordinal
+            ).Replace("COUNT", count, StringComparison.Ordinal), "SpreadControls", true, "/r:" + selected)
         IlVerifier.Verify(controls, additionalReferences: []string{contract})
         Assert.Equal("7\n0\nTrue\nTrue\n", fixture.Run(controls))
         let negativeReference = System.IO.Path.Combine(fixture.Directory, "SpreadRejected.ref.dll")
@@ -1849,18 +1849,18 @@ public class Box<T> {
     public Box(CARRIER Items) { this.Items = Items; }
 }
 `).Replace(
-                        "MARKER",
-                        marker,
-                        StringComparison.Ordinal
-                    ).Replace(
-                        "CARRIER",
-                        if rectangular {
-                            "int[,]"
-                        } else {
-                            "int[]"
-                        },
-                        StringComparison.Ordinal
-                    ), "Unavailable5425", reference)
+                    "MARKER",
+                    marker,
+                    StringComparison.Ordinal
+                ).Replace(
+                    "CARRIER",
+                    if rectangular {
+                        "int[,]"
+                    } else {
+                        "int[]"
+                    },
+                    StringComparison.Ordinal
+                ), "Unavailable5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly {

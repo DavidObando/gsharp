@@ -1157,11 +1157,11 @@ public static int Run() {
     }
 }
 }`)}, []PortableExecutableReference{
-                    MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
-                }, CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release
-                ))
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
+            }, CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Release
+            ))
             let emit = compilation.Emit(dll)
             Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
             if invalidTail {

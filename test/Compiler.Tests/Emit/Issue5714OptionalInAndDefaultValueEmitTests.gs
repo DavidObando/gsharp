@@ -64,32 +64,32 @@ import System
 import Issue5714Imported
 struct Point { var X int32 }
 ` + (
-                            if call == "Derived().Text" {
-                                `class Derived : Holder {
+                    if call == "Derived().Text" {
+                        `class Derived : Holder {
     init() : base() { }
 }
 `
-                            } else if call == `"${DerivedGeneric().Value.X}"` {
-                                `class DerivedGeneric : GenericHolder[Point] {
+                    } else if call == `"${DerivedGeneric().Value.X}"` {
+                        `class DerivedGeneric : GenericHolder[Point] {
     init() : base() { }
 }
 `
-                            } else if call == "DerivedVariadic().Text" {
-                                `class DerivedVariadic : VariadicBase {
+                    } else if call == "DerivedVariadic().Text" {
+                        `class DerivedVariadic : VariadicBase {
     init() : base() { }
 }
 `
-                            } else if call == "WriteOnly()" {
-                                `func WriteOnly() string {
+                    } else if call == "WriteOnly()" {
+                        `func WriteOnly() string {
     let writer = SetterOnly[Point]()
     writer[1] = "set"
     return writer.Text
 }
 `
-                            } else {
-                                ""
-                            }
-                        ) + `
+                    } else {
+                        ""
+                    }
+                ) + `
 class Calls {
     shared {
         func Run() string -> ` + call + `

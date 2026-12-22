@@ -679,9 +679,9 @@ u[b] = 1`, Path.Combine(tempDir, "AmbigSetOnlyIface.dll"), "/target:library", "/
             let ambigMethodLog = Compile(tempDir, `package P
 import InIdxReviewLib
 let _ = MixedInOverloads.M(1, 2)`, Path.Combine(
-                    tempDir,
-                    "AmbigMethod.dll"
-                ), "/target:library", "/reference:" + csLibPath)
+                tempDir,
+                "AmbigMethod.dll"
+            ), "/target:library", "/reference:" + csLibPath)
             Assert.Contains("GS0160", ambigMethodLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
@@ -1398,21 +1398,21 @@ Console.WriteLine(l6.Text)
 let l7 = Log()
 Console.WriteLine(Consume(b: l7.Mark("B", 2), a: in l7.Hold().F))
 Console.WriteLine(l7.Text)`, []string{
-                    "12",
-                    "BA",
-                    "12",
-                    "BA",
-                    "12",
-                    "BA",
-                    "12",
-                    "BA",
-                    "72",
-                    "B",
-                    "52",
-                    "BH",
-                    "52",
-                    "BH"
-                }}
+                "12",
+                "BA",
+                "12",
+                "BA",
+                "12",
+                "BA",
+                "12",
+                "BA",
+                "72",
+                "B",
+                "52",
+                "BH",
+                "52",
+                "BH"
+            }}
         }
 
         /// Gets argument shapes that must still be rejected, with the expected diagnostic.

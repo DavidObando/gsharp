@@ -592,12 +592,12 @@ public static class Obj {
     public static string Run() {
         var row = Read();
         return ` + (
-                if clear {
-                    "(row.Text ?? \"null\")"
-                } else {
-                    "row.Text"
-                }
-            ) + ` + ":" + row.Code;
+            if clear {
+                "(row.Text ?? \"null\")"
+            } else {
+                "row.Text"
+            }
+        ) + ` + ":" + row.Code;
     }
 }`
         let printed = Translate(source)
@@ -2050,12 +2050,12 @@ public static class Obj {
     }
     public static string Run() {
         ref string alias = ref Borrow(` + (
-                if choose {
-                    "true"
-                } else {
-                    "false"
-                }
-            ) + `);
+            if choose {
+                "true"
+            } else {
+                "false"
+            }
+        ) + `);
         return alias ?? "fallback";
     }
 }`
@@ -2300,12 +2300,12 @@ public static class Obj {
         var box = new Box<string` + suffix + `>(` + value + `);
         ref string alias = ref box.Value;
         ` + (
-                if nullable && constrained {
-                    "alias = null;"
-                } else {
-                    ""
-                }
-            ) + `
+            if nullable && constrained {
+                "alias = null;"
+            } else {
+                ""
+            }
+        ) + `
         return alias ?? "fallback";
     }
 }`

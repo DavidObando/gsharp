@@ -31,15 +31,15 @@ System.Console.WriteLine(value.Value)
 System.Console.WriteLine(value.Extra)
 System.Console.WriteLine(ScalarBox(11).Extra)
 `.Replace(
-                "EXPRESSION",
-                expression,
-                StringComparison.Ordinal
-            ), "OptionalProjection", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            "EXPRESSION",
+            expression,
+            StringComparison.Ordinal
+        ), "OptionalProjection", true, "/r:" +
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(ConsoleBytes("7\n9\n9\n"), fixture.RunBytes(dll))
     }
@@ -119,11 +119,11 @@ Print(Input())
 Print(Read.Accept(cast[Box[string]](Input())))
 Print(Box[string]{...Input(), Tail: Tail(), Value: Override()})
 `, "ProjectionRoutes", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         let projected = "source\nget-value\nconstructor\nget-tail\nset-tail\npayload\n0\nTrue\n9\n2\n"
         let overridden = "source\noverride\nconstructor\ntail\nset-tail\noverride\n0\nTrue\n9\n3\n"
@@ -151,11 +151,11 @@ Print(Box[string]{...Input(), Tail: Tail(), Value: Override()})
 struct Source { public var Other int32 }
 let value = ScalarBox{...Source{Other: 7}}
 `, "Rejected", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                }, "/refout:" + referenceOutput, "/debug:portable", "/pdb:" + pdb)
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            }, "/refout:" + referenceOutput, "/debug:portable", "/pdb:" + pdb)
         Assert.Equal(1, code)
         Assert.Contains("Rejected.gs(3,26,3,42): error GS0490:", output, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)

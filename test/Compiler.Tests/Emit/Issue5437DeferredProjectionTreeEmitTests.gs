@@ -44,15 +44,15 @@ for var i = 0; i < 2; i++ {
     Console.WriteLine(value.Tail)
 }
 `.Replace(
-                "EXPRESSION",
-                expression,
-                StringComparison.Ordinal
-            ), "DeferredProjection", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            "EXPRESSION",
+            expression,
+            StringComparison.Ordinal
+        ), "DeferredProjection", true, "/r:" +
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         let invocation = if overrides {
             "invoke\nsource\noverride\nconstructor\ntail\nset-tail\noverride\n0\nTrue\n9\n3\n"
@@ -98,11 +98,11 @@ Read.Print(first())
 Read.Print(second("one"))
 Read.Print(second("two"))
 `, "ProjectionInputs", true, "/r:" +
-                if referenceAssembly {
-                    reference
-                } else {
-                    contract
-                })
+            if referenceAssembly {
+                reference
+            } else {
+                contract
+            })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         let effects = "source\nget-value\nconstructor\nget-tail\nset-tail\n"
         Assert.Equal(

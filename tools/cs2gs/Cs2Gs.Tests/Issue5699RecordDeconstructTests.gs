@@ -157,27 +157,27 @@ namespace RecordDeconstruction {
         public static string Run() => new R().Work(ARGUMENT);
     }
 }`).Replace(
-                    "PARAMETER",
-                    if parameter {
-                        "Parts deconstruct"
-                    } else {
-                        ""
-                    }
-                ).Replace(
-                    "LOCAL",
-                    if parameter {
-                        ""
-                    } else {
-                        "Parts deconstruct = Probe.Wrong;"
-                    }
-                ).Replace(
-                    "ARGUMENT",
-                    if parameter {
-                        "Wrong"
-                    } else {
-                        ""
-                    }
-                ))
+                "PARAMETER",
+                if parameter {
+                    "Parts deconstruct"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "LOCAL",
+                if parameter {
+                    ""
+                } else {
+                    "Parts deconstruct = Probe.Wrong;"
+                }
+            ).Replace(
+                "ARGUMENT",
+                if parameter {
+                    "Wrong"
+                } else {
+                    ""
+                }
+            ))
     }
 
     @Theory
@@ -349,13 +349,13 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "MEMBERS",
-                if helperFirst {
-                    helper + "\n" + deconstruct
-                } else {
-                    deconstruct + "\n" + helper
-                }
-            ))
+            "MEMBERS",
+            if helperFirst {
+                helper + "\n" + deconstruct
+            } else {
+                deconstruct + "\n" + helper
+            }
+        ))
     }
 
     @Theory
@@ -534,34 +534,34 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "OUTER",
-                if outerKind == "record" {
-                    "public record Outer(R? Child, int Tag);"
-                } else {
-                    `public class Outer {
+            "OUTER",
+            if outerKind == "record" {
+                "public record Outer(R? Child, int Tag);"
+            } else {
+                `public class Outer {
                     public R? Child;
                     public int Tag;
                     public Outer(R? child, int tag) { Child = child; Tag = tag; }
                     METHOD
                 }
                 EXTENSION`.Replace(
-                        "METHOD",
-                        if outerKind == "class" {
-                            "public void Deconstruct(out R? child, out int tag) { child = Child; tag = Tag; }"
+                    "METHOD",
+                    if outerKind == "class" {
+                        "public void Deconstruct(out R? child, out int tag) { child = Child; tag = Tag; }"
+                    } else {
+                        ""
+                    }
+                )
+                    .Replace(
+                        "EXTENSION",
+                        if outerKind == "extension" {
+                            "public static class Extensions { public static void Deconstruct(this Outer outer, out R? child, out int tag) { child = outer.Child; tag = outer.Tag; } }"
                         } else {
                             ""
                         }
                     )
-                        .Replace(
-                            "EXTENSION",
-                            if outerKind == "extension" {
-                                "public static class Extensions { public static void Deconstruct(this Outer outer, out R? child, out int tag) { child = outer.Child; tag = outer.Tag; } }"
-                            } else {
-                                ""
-                            }
-                        )
-                }
-            ))
+            }
+        ))
     }
 
     @Fact
@@ -670,13 +670,13 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "PATTERN",
-                if separateClauses {
-                    "R(0, _) or R { Value: 3 }"
-                } else {
-                    "R(0, _) or R(1, _) { Value: 3 }"
-                }
-            ))
+            "PATTERN",
+            if separateClauses {
+                "R(0, _) or R { Value: 3 }"
+            } else {
+                "R(0, _) or R(1, _) { Value: 3 }"
+            }
+        ))
     }
 
     @Fact
@@ -765,16 +765,16 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                    "KIND",
-                    kind
-                ).Replace(
-                    "ASSIGNMENT",
-                    if valuePosition {
-                        "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
-                    } else {
-                        "(R.Stored, (b, c)) = (9, new R()); var resultText = \"\";"
-                    }
-                ))
+                "KIND",
+                kind
+            ).Replace(
+                "ASSIGNMENT",
+                if valuePosition {
+                    "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
+                } else {
+                    "(R.Stored, (b, c)) = (9, new R()); var resultText = \"\";"
+                }
+            ))
     }
 
     @Fact
@@ -1142,23 +1142,23 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                    "KIND",
-                    kind
-                ).Replace(
-                    "CONTEXT",
-                    if annotated {
-                        "#nullable enable"
-                    } else {
-                        "#nullable disable"
-                    }
-                ).Replace(
-                    "ATTRIBUTE",
-                    if annotated {
-                        "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                    } else {
-                        ""
-                    }
-                ), "func deconstructTuple() (string?, int32)")
+                "KIND",
+                kind
+            ).Replace(
+                "CONTEXT",
+                if annotated {
+                    "#nullable enable"
+                } else {
+                    "#nullable disable"
+                }
+            ).Replace(
+                "ATTRIBUTE",
+                if annotated {
+                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
+                } else {
+                    ""
+                }
+            ), "func deconstructTuple() (string?, int32)")
     }
 
     @Theory
@@ -1180,21 +1180,21 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-                "CONTEXT",
+            "CONTEXT",
+            if annotated {
+                "#nullable enable"
+            } else {
+                "#nullable disable"
+            }
+        )
+            .Replace(
+                "ATTRIBUTE",
                 if annotated {
-                    "#nullable enable"
+                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
                 } else {
-                    "#nullable disable"
+                    ""
                 }
-            )
-                .Replace(
-                    "ATTRIBUTE",
-                    if annotated {
-                        "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                    } else {
-                        ""
-                    }
-                ), "func deconstructTuple() (T?, int32)")
+            ), "func deconstructTuple() (T?, int32)")
     }
 
     @Theory

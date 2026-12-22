@@ -282,12 +282,12 @@ public func Run() int32 {
 public interface Reader { func Read() int32; }
 public class Source(Value int32) { public func Read() int32 -> Value }
 let top = adapt[Reader](Source(1))`, "top.gs")), SyntaxTree
-                .Parse(
-                    SourceText.From(
-                        "package AdapterNames\npublic func Build() Reader { return adapt[Reader](Source(2)) }",
-                        "body.gs"
-                    )
-                ), SyntaxTree.Parse(SourceText.From(`package AdapterNames.Consumer
+            .Parse(
+                SourceText.From(
+                    "package AdapterNames\npublic func Build() Reader { return adapt[Reader](Source(2)) }",
+                    "body.gs"
+                )
+            ), SyntaxTree.Parse(SourceText.From(`package AdapterNames.Consumer
 import AdapterNames
 public func BuildOther() Reader { return adapt[Reader](Source(3)) }`, "other.gs"))}
         let compilation = Compilation(trees)

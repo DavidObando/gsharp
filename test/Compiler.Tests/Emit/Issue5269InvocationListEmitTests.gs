@@ -181,16 +181,16 @@ namespace Native {
         }
     }
 }`.Replace(
-                    "CURRENT_MEMBER",
-                    member
-                ).Replace(
-                    "FIELD_UPDATE",
-                    if kind == "field" {
-                        "Current = current;"
-                    } else {
-                        ""
-                    }
-                ))
+                "CURRENT_MEMBER",
+                member
+            ).Replace(
+                "FIELD_UPDATE",
+                if kind == "field" {
+                    "Current = current;"
+                } else {
+                    ""
+                }
+            ))
         AssertOutput(`package ReferenceCurrent
 import System
 import Native
@@ -227,21 +227,21 @@ namespace Native {
         }
     }
 }`.Replace(
-                "CURRENT_MEMBER",
+            "CURRENT_MEMBER",
+            if field {
+                "public B? Current;"
+            } else {
+                "public B? Current => index == 1 ? null : value;"
+            }
+        )
+            .Replace(
+                "FIELD_UPDATE",
                 if field {
-                    "public B? Current;"
+                    "Current = index == 1 ? null : value;"
                 } else {
-                    "public B? Current => index == 1 ? null : value;"
+                    ""
                 }
-            )
-                .Replace(
-                    "FIELD_UPDATE",
-                    if field {
-                        "Current = index == 1 ? null : value;"
-                    } else {
-                        ""
-                    }
-                ))
+            ))
         AssertOutput(`package NullableCurrent
 import System
 import Native

@@ -1117,12 +1117,12 @@ func Wrapper(b Box) int32 -> Calls.Touch(b)
 func Run(ref s string?, b Box) int32 {
     if s == nil { return 0 }
     ` + (
-                if transitive {
-                    "Wrapper(b)"
-                } else {
-                    "Calls.Touch(b)"
-                }
-            ) + `
+            if transitive {
+                "Wrapper(b)"
+            } else {
+                "Calls.Touch(b)"
+            }
+        ) + `
     return s.Length
 }`
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))

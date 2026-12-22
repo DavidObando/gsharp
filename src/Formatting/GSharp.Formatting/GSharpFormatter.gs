@@ -339,12 +339,7 @@ shared class GSharpFormatter {
                                 )
                             } else {
                                 Doc.Group(
-                                    Doc.Concat(
-                                        Doc.Text(current.Text),
-                                        content,
-                                        edge,
-                                        Doc.Text(tokens[close].Text)
-                                    )
+                                    Doc.Concat(Doc.Text(current.Text), content, edge, Doc.Text(tokens[close].Text))
                                 )
                             }
                         )

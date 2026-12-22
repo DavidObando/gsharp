@@ -3952,9 +3952,9 @@ public sealed class Rows : IOverloadedRows, IStringRows {
     public (NullableResultBox Required, int Code) Read(int value) => ("keep", value);
     public (NullableResultBox Required, int Code) Read(string value) => ("keep", 1);
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Concat([]PortableExecutableReference{MetadataReference.CreateFromFile(fixture)})
-                .ToArray(), "Unrelated" + Guid.NewGuid().ToString("N"))
+            .RuntimeReferences()
+            .Concat([]PortableExecutableReference{MetadataReference.CreateFromFile(fixture)})
+            .ToArray(), "Unrelated" + Guid.NewGuid().ToString("N"))
         let current = CSharpProjectLoader.LoadInMemory([](string, string){("Rows.cs", `using System;
 using Issue4719Fixture;
 public sealed class Rows {
@@ -3967,9 +3967,9 @@ public static class Obj {
         Console.WriteLine(row.Required == null && row.Code == 1 && Probe.Calls == 1 ? 15 : -1);
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Concat([]PortableExecutableReference{MetadataReference.CreateFromFile(fixture)})
-                .ToArray(), "Current" + Guid.NewGuid().ToString("N"))
+            .RuntimeReferences()
+            .Concat([]PortableExecutableReference{MetadataReference.CreateFromFile(fixture)})
+            .ToArray(), "Current" + Guid.NewGuid().ToString("N"))
         Assert.True(unrelated.BoundWithoutErrors, string.Join(Environment.NewLine, unrelated.ErrorDiagnostics))
         Assert.True(current.BoundWithoutErrors, string.Join(Environment.NewLine, current.ErrorDiagnostics))
         let siblings = []CSharpCompilation{current.Compilation, unrelated.Compilation}
@@ -4306,7 +4306,7 @@ public static class Obj {
         let source = CSharpProjectLoader.LoadInMemory([](string, string){("Rows.cs", (`#nullable enable
 public sealed class Rows<T> { public T Read() => default!; }
 public sealed class Consumer { public Rows<` + "$argument" + `> Value; }`))}, CSharpProjectLoader.RuntimeReferences(), "Annotations" +
-                Guid.NewGuid().ToString("N"))
+            Guid.NewGuid().ToString("N"))
         Assert.True(source.BoundWithoutErrors, string.Join(Environment.NewLine, source.ErrorDiagnostics))
         Directory.CreateDirectory(this.fixtureDirectory)
         let assembly = Path.Combine(this.fixtureDirectory, source.Compilation.AssemblyName + ".dll")
@@ -4378,7 +4378,7 @@ public sealed class Outer<T> {
     }
 }
 public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, CSharpProjectLoader.RuntimeReferences(), "Nested" +
-                Guid.NewGuid().ToString("N"))
+            Guid.NewGuid().ToString("N"))
         Assert.True(source.BoundWithoutErrors, string.Join(Environment.NewLine, source.ErrorDiagnostics))
         Directory.CreateDirectory(this.fixtureDirectory)
         let assembly = Path.Combine(this.fixtureDirectory, source.Compilation.AssemblyName + ".dll")

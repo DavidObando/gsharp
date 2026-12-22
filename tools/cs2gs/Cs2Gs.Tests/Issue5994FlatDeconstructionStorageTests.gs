@@ -47,8 +47,8 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "D|nil|7|cleared|NRE", (
-                printed string
-            ) -> Assert.Contains("var arr " + storageType + " =", printed, StringComparison.Ordinal))
+            printed string
+        ) -> Assert.Contains("var arr " + storageType + " =", printed, StringComparison.Ordinal))
     }
 
     @Fact
@@ -109,19 +109,19 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "node|node|write|NRE", (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "kept Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "var changed Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "kept Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "var changed Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Theory
@@ -159,19 +159,19 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "R|node|stored|NRE", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "var changed Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "return changed!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "var changed Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "return changed!!.ToString()",
+                printed,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Fact
@@ -195,19 +195,19 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "node7|NRE", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "let item Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "return item!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "let item Node?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "return item!!.ToString()",
+                printed,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Theory
@@ -282,18 +282,18 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "bridge|node|nil", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "var changed Node =",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "var changed Node? =",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, nativeExpected: "stored|NRE")
+            printed string
+        ) -> {
+            Assert.Contains(
+                "var changed Node =",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "var changed Node? =",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, nativeExpected: "stored|NRE")
     }
 }
