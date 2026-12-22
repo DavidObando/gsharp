@@ -1138,7 +1138,7 @@ internal partial class ExpressionBinder {
                         targetType,
                         targetType.Name
                     )
-                    result = conversions.BindConversion(syntax.Arguments[0], targetType, allowExplicit: true)
+                    result = BindExplicitCastOperand(syntax.Arguments[0], targetType)
                     return true
                 }
             }
@@ -2802,10 +2802,9 @@ internal partial class ExpressionBinder {
                 } else {
                     FindClrParameterIndex(parameters, name)
                 }
-                if parameterIndex < 0 ||
-                    parameterIndex >= parameters.Length ||
-                    !parameters[parameterIndex].IsOut ||
-                    parameters[parameterIndex].IsIn {
+                if parameterIndex < 0 || parameterIndex >= parameters.Length || RefCapabilities.GetParameterRefKind(
+                    parameters[parameterIndex]
+                ) != RefKind.Out {
                     continue
                 }
                 let candidateType = ByRefStorageMatching.PreserveNominalClrPointeeType(
@@ -2926,10 +2925,9 @@ internal partial class ExpressionBinder {
                 } else {
                     FindClrParameterIndex(parameters, name)
                 }
-                if parameterIndex < 0 ||
-                    parameterIndex >= parameters.Length ||
-                    !parameters[parameterIndex].IsOut ||
-                    parameters[parameterIndex].IsIn {
+                if parameterIndex < 0 || parameterIndex >= parameters.Length || RefCapabilities.GetParameterRefKind(
+                    parameters[parameterIndex]
+                ) != RefKind.Out {
                     continue
                 }
                 if matchingConstructor != nil {
@@ -4196,16 +4194,7 @@ internal partial class ExpressionBinder {
             }
             let builder = ImmutableArray.CreateBuilder[RefKind](parameters.Length)
             for var i = 0; i < parameters.Length; i++ {
-                let p = parameters[i]
-                if !p.ParameterType.IsByRef {
-                    builder.Add(RefKind.None)
-                } else if p.IsOut && !p.IsIn {
-                    builder.Add(RefKind.Out)
-                } else if p.IsIn && !p.IsOut {
-                    builder.Add(RefKind.In)
-                } else {
-                    builder.Add(RefKind.Ref)
-                }
+                builder.Add(RefCapabilities.GetParameterRefKind(parameters[i]))
             }
             return builder.MoveToImmutable()
         }
@@ -4252,10 +4241,9 @@ internal partial class ExpressionBinder {
             } else {
                 FindClrParameterIndex(parameters, name)
             }
-            return parameterIndex >= 0 &&
-                parameterIndex < parameters.Length &&
-                parameters[parameterIndex].IsOut &&
-                !parameters[parameterIndex].IsIn
+            return parameterIndex >= 0 && parameterIndex < parameters.Length && RefCapabilities.GetParameterRefKind(
+                parameters[parameterIndex]
+            ) == RefKind.Out
         }
 
         private func FindClrParameterIndex(parameters[]ParameterInfo, argumentName string) int32 {

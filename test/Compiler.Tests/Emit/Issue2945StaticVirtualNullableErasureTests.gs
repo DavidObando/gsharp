@@ -251,7 +251,7 @@ True
             let libraryPath = CompileGSharp(supported, directory, "Issue2945Matrix.dll", target: "library")
             let _ = EmittedFixture.Load(libraryPath).GetTypes()
             let consumerPath = CompileCSharpConsumer(consumer, libraryPath, directory)
-            Assert.Equal(expected + Environment.NewLine, RunChild(consumerPath, directory))
+            Assert.Equal(expected + "\n", RunChild(consumerPath, directory))
             IlVerifier.Verify(libraryPath)
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -288,7 +288,7 @@ func Main() {
             )
             let outputPath = CompileGSharp(supported, directory, "Issue2945GSharp.dll", target: "exe")
             let _ = EmittedFixture.Load(outputPath).GetTypes()
-            Assert.Equal("ok${Environment.NewLine}", RunChild(outputPath, directory))
+            Assert.Equal("ok\n", RunChild(outputPath, directory))
             IlVerifier.Verify(
                 outputPath,
                 ignoredErrorCodes: IlVerifier.KnownIssues.StaticVirtualInterface,
@@ -464,7 +464,7 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(stdout)
         }
 
         private func WriteRuntimeConfig(assemblyPath string) {

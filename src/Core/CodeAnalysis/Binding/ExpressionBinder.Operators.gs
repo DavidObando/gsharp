@@ -398,7 +398,7 @@ internal partial class ExpressionBinder {
             // ADR-0060: address-of an `in` parameter would let callers write
             // through the pointer, defeating the read-only contract. Report
             // GS0237 instead of the generic "cannot take address of constant".
-            if readOnlyVariable is ParameterSymbol inParam && inParam.RefKind == RefKind.In {
+            if readOnlyVariable is ParameterSymbol inParam && RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParam.Name)
             } else {
                 Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, readOnlyVariable.Name)
@@ -1748,12 +1748,27 @@ internal partial class ExpressionBinder {
         allowFirstArmFallback
     )
 
+    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+        var operand = syntax
+        while operand is ParenthesizedExpressionSyntax parenthesized {
+            operand = parenthesized.Expression
+        }
+        if operand is BlockExpressionSyntax block {
+            return BindBlockExpressionValue(
+                block,
+                bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(tail, targetType)
+            )
+        }
+        return conversions.BindConversion(syntax, targetType, allowExplicit: true)
+    }
+
     private func BindBlockExpressionParts(
         statements ImmutableArray[StatementSyntax],
         expression ExpressionSyntax,
         canBeVoid bool,
         targetType TypeSymbol? = nil,
-        enclosingBlock SyntaxNode? = nil
+        enclosingBlock SyntaxNode? = nil,
+        bindTail((ExpressionSyntax) -> BoundExpression)? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
         // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
         // must not consume the outer targetless-conditional deferral flag before
@@ -1764,6 +1779,9 @@ internal partial class ExpressionBinder {
             let prevDefer = binderCtx.DeferTargetlessConditional
             this.binderCtx.DeferTargetlessConditional = deferTail
             try {
+                if bindTail != nil {
+                    return bindTail(expression)
+                }
                 if targetType != nil {
                     return BindExpression(expression, targetType)
                 }
@@ -1883,7 +1901,8 @@ internal partial class ExpressionBinder {
         syntax BlockExpressionSyntax,
         canBeVoid bool = false,
         targetType TypeSymbol? = nil,
-        preserveEmptyBlock bool = false
+        preserveEmptyBlock bool = false,
+        bindTail((ExpressionSyntax) -> BoundExpression)? = nil
     ) BoundExpression {
         let deferBlock = targetType == nil && binderCtx.DeferTargetlessConditional
         return bindDeferrableConditional(
@@ -1891,7 +1910,7 @@ internal partial class ExpressionBinder {
             deferBlock,
             () -> BindInBlockExpressionScope(
                 () -> {
-                    return BindBlockExpressionValueCore(syntax, canBeVoid, targetType, preserveEmptyBlock)
+                    return BindBlockExpressionValueCore(syntax, canBeVoid, targetType, preserveEmptyBlock, bindTail)
                 }
             )
         )
@@ -1901,7 +1920,8 @@ internal partial class ExpressionBinder {
         syntax BlockExpressionSyntax,
         canBeVoid bool,
         targetType TypeSymbol?,
-        preserveEmptyBlock bool
+        preserveEmptyBlock bool,
+        bindTail((ExpressionSyntax) -> BoundExpression)?
     ) BoundExpression {
         if syntax.Expression == nil {
             return BindValuelessBlockExpression(syntax, canBeVoid)
@@ -1917,7 +1937,8 @@ internal partial class ExpressionBinder {
             ),
             canBeVoid,
             targetType,
-            enclosingBlock: syntax
+            enclosingBlock: syntax,
+            bindTail
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
             return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
@@ -4923,14 +4944,18 @@ internal partial class ExpressionBinder {
                     var hasRefKindOrReadOnlyMismatch = false
                     if argument.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            paramRefKind,
+                            explicitRefKind
+                        ) {
                             hasRefKindOrReadOnlyMismatch = true
                         }
-                    } else if paramRefKind != RefKind.In &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
                         (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
                         RefCapabilities.IsReadOnlyStorage(argument) {
                         hasRefKindOrReadOnlyMismatch = true
-                    } else if paramRefKind != RefKind.In && ConversionClassifier.IsPlainValueArgument(argument) &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
+                        ConversionClassifier.IsPlainValueArgument(argument) &&
                         !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
                         !InterpolatedStringHandlerInfo.IsHandlerType(
                         clrParameterType.GetElementType() ?? clrParameterType
@@ -4994,16 +5019,21 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
                     let inElementType = clrParameterType.GetElementType()
-                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
+                    let isInUnionTarget = RefCapabilities.IsReadOnlyParameterKind(
+                        RefCapabilities.GetParameterRefKind(parameter)
+                    ) &&
+                        inElementType != nil &&
+                        UnionTypeMetadata.IsUnionType(
                         NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
                     )
-                    let isInBranchyArgument = parameter.IsIn &&
-                        !parameter.IsOut &&
+                    let isInBranchyArgument = RefCapabilities.IsReadOnlyParameterKind(
+                        RefCapabilities.GetParameterRefKind(parameter)
+                    ) &&
                         (
                         IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
                             TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
                     )
-                    if !parameter.IsIn ||
+                    if !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter)) ||
                         (
                         !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
                             clrParameterType
@@ -5965,7 +5995,10 @@ internal partial class ExpressionBinder {
                     return nil
                 }
                 let targetRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(targetInvoke)
-                if sourceRefKinds.Length == targetRefKinds.Length && !sourceRefKinds.SequenceEqual(targetRefKinds) {
+                if sourceRefKinds.Length == targetRefKinds.Length && !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    sourceRefKinds,
+                    targetRefKinds
+                ) {
                     return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                 }
                 return nil

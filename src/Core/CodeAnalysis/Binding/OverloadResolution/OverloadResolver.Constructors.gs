@@ -1321,7 +1321,8 @@ internal partial class OverloadResolver {
                 // Issue #4400: at an `in` parameter the formattable is a value;
                 // pass it by readonly reference.
                 convertedArguments.Add(
-                    if parameter.RefKind == RefKind.In && !(formattable is BoundErrorExpression) {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                        !(formattable is BoundErrorExpression) {
                         conversions.CreateImplicitInReference(formattable, paramType)
                     } else {
                         formattable
@@ -1354,7 +1355,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
-                if argRefKind != parameter.RefKind && !(parameter.RefKind == RefKind.In && argRefKind == RefKind.None) {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argRefKind) &&
+                    !(RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argRefKind == RefKind.None) {
                     Diagnostics.ReportRefKindMismatch(
                         refArgumentLocation,
                         i + 1,
@@ -1423,7 +1425,7 @@ internal partial class OverloadResolver {
             } else {
                 syntax.Identifier.Location
             }
-            let isImplicitIn = parameter.RefKind == RefKind.In &&
+            let isImplicitIn = RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                 !(argument is BoundAddressOfExpression) &&
                 !(argument is BoundConditionalAddressExpression)
             if argument is BoundErrorExpression{Syntax: LambdaExpressionSyntax deferredLambda} &&
@@ -2370,7 +2372,8 @@ internal partial class OverloadResolver {
                 // Issue #4400: a method group at an `in` delegate parameter is
                 // a delegate VALUE; pass it by readonly reference.
                 convertedArgs.Add(
-                    if parameter.RefKind == RefKind.In && !(boundGroup is BoundErrorExpression) {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                        !(boundGroup is BoundErrorExpression) {
                         conversions.CreateImplicitInReference(boundGroup, parameter.Type)
                     } else {
                         boundGroup
@@ -2403,7 +2406,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
-                if argRefKind != parameter.RefKind && !(parameter.RefKind == RefKind.In && argRefKind == RefKind.None) {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argRefKind) &&
+                    !(RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argRefKind == RefKind.None) {
                     Diagnostics.ReportRefKindMismatch(
                         argLocation,
                         i + 1,
@@ -2472,7 +2476,7 @@ internal partial class OverloadResolver {
                 hadErrors = true
                 convertedArgs.Add(argument)
                 continue
-            } else if parameter.RefKind == RefKind.In {
+            } else if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 // Issue #4400: a plain argument at an `in` parameter of the
                 // chained constructor is passed by readonly reference.
                 let implicitIn = conversions.BindImplicitInArgument(argLocation, argument, parameter.Type, parameter)

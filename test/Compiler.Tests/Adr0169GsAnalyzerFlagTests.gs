@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Immutable
 import System.IO
@@ -46,7 +47,8 @@ func Read(value int32) {
 }`.Replace("CALL", call, StringComparison.Ordinal)
         let (exit, output, error) = RunGsc(source, "/gsanalyzer:$ProbeAssemblyPath")
         Assert.True(exit == 0, output + error)
-        let diagnostics = output
+        let diagnostics = ProgramOutput
+            .Text(output)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where((line string) -> line.Contains("warning TESTGSA02:", StringComparison.Ordinal))
             .ToArray()

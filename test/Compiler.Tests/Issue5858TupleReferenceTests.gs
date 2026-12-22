@@ -68,7 +68,7 @@ func Main() {
         expected.Add(0x2a)
         Assert.Equal(expected.ToArray(), code)
         Assert.Equal("keep:changed", assemblies[1].GetType("Consumer")!!.GetMethod("Run")!!.Invoke(nil, nil))
-        Assert.Equal(Encoding.UTF8.GetBytes("keep:right\nkeep:changed\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep:right\nkeep:changed\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -196,7 +196,7 @@ func Main() {
             code
         )
         Assert.Equal("keep", assemblies[1].GetType("Consumer")!!.GetMethod("Run")!!.Invoke(nil, nil))
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -322,7 +322,7 @@ func Main() {
         }
         Assert.Equal(expected.ToArray(), code)
         Assert.Equal("keep", assemblies[1].GetType("Consumer")!!.GetMethod("Run")!!.Invoke(nil, nil))
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -436,7 +436,7 @@ func Main() {
     Console.WriteLine(row.` + member + `)
 }`, "Tuple5858", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\nref\nout\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\nref\nout\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -461,7 +461,7 @@ func Main() {
 func Main() {
 ` + call + "\n}", "TupleReadOnly5858", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal(Encoding.UTF8.GetBytes("x\n"), fixture.RunBytes(dll))
+        Assert.Equal("x\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -504,7 +504,7 @@ func Main() {
         } else {
             IlVerifier.Verify(dll)
         }
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -577,7 +577,7 @@ func Main() {
             },
             borrowed.GetMethodBody()!!.GetILAsByteArray()
         )
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n42\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n42\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Theory
@@ -618,7 +618,7 @@ func Main() {
                 0
             }
         )
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Fact
@@ -647,7 +647,7 @@ func Main() {
     Console.WriteLine(row.Code)
 }`, "TupleArguments5862", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\nout\n42\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\nout\n42\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Fact
@@ -667,7 +667,7 @@ func Main() {
     Console.WriteLine(holder.row.Value)
 }`, "HeapTuple5862", executable: true)
         IlVerifier.Verify(dll)
-        Assert.Equal(Encoding.UTF8.GetBytes("keep\n"), fixture.RunBytes(dll))
+        Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
     @Fact
@@ -863,10 +863,8 @@ func Main() {
 }`, "TupleAssign5897", executable: true)
         IlVerifier.Verify(dll)
         Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                "null1\ncoalesced:5:7:coalesced\nmulti:20\nrebuilt:15:True:1\neight-again:21\nctor-updated:7:holder-coalesced:10:3\narray-coalesced:42:77:-1:-2:3\n25:37:1:1:1:1:1:1:1\nclosed:33\nasync-fallback:9:12:5\n"
-            ),
-            fixture.RunBytes(dll)
+            "null1\ncoalesced:5:7:coalesced\nmulti:20\nrebuilt:15:True:1\neight-again:21\nctor-updated:7:holder-coalesced:10:3\narray-coalesced:42:77:-1:-2:3\n25:37:1:1:1:1:1:1:1\nclosed:33\nasync-fallback:9:12:5\n",
+            ProgramOutput.Text(fixture.RunBytes(dll))
         )
     }
 

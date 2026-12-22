@@ -41,7 +41,7 @@ Incremental binding records call-site dependencies on interceptor targets and re
 When no interceptors exist, it avoids recording those dependencies and locates affected member bodies if an interceptor is later added.
 The mapping order is deterministic for the same source inputs.
 The prerequisites for ASP.NET request-delegate generator output, [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624), have landed.
-NativeAOT acceptance remains open in [#6605](https://github.com/DavidObando/gsharp/issues/6605).
+With [#6605](https://github.com/DavidObando/gsharp/issues/6605), a minimal API built with the generator publishes with NativeAOT without IL2026 or IL3050; `e2etests/gsgen-rdg-aot-e2e.sh` checks it.
 
 ## Alternatives considered
 

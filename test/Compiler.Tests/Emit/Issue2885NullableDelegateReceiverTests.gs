@@ -171,7 +171,7 @@ func Main() {
         box.Readonly(41)
     }
 }`
-        Assert.Equal("41${Environment.NewLine}", CompileAndRun(source, "imported-readonly", ImportedFixture))
+        Assert.Equal("41\n", CompileAndRun(source, "imported-readonly", ImportedFixture))
     }
 
     @Fact
@@ -187,7 +187,7 @@ func Main() {
         box.GetOnly(42)
     }
 }`
-        Assert.Equal("42${Environment.NewLine}", CompileAndRun(source, "imported-get-only", ImportedFixture))
+        Assert.Equal("42\n", CompileAndRun(source, "imported-get-only", ImportedFixture))
     }
 
     @Fact
@@ -203,7 +203,7 @@ func Main() {
         mutable(43)
     }
 }`
-        Assert.Equal("43${Environment.NewLine}", CompileAndRun(source, "imported-if-let", ImportedFixture))
+        Assert.Equal("43\n", CompileAndRun(source, "imported-if-let", ImportedFixture))
     }
 
     @Fact
@@ -217,7 +217,7 @@ func Main() {
     let box = Box(write)
     box.Mutable!!(44)
 }`
-        Assert.Equal("44${Environment.NewLine}", CompileAndRun(source, "imported-assertion", ImportedFixture))
+        Assert.Equal("44\n", CompileAndRun(source, "imported-assertion", ImportedFixture))
     }
 
     @Theory
@@ -327,7 +327,7 @@ func Main() {
     values[0]?(1)
     Get(write)?(2)
 }`
-        Assert.Equal("1${Environment.NewLine}2${Environment.NewLine}", CompileAndRun(source, "nullsafe-invoke-remedy"))
+        Assert.Equal("1\n2\n", CompileAndRun(source, "nullsafe-invoke-remedy"))
     }
 
     @Fact
@@ -387,10 +387,7 @@ func Main() {
     }
     direct!!.Invoke(52)
 }`
-        Assert.Equal(
-            "41${Environment.NewLine}42${Environment.NewLine}43${Environment.NewLine}44${Environment.NewLine}45${Environment.NewLine}46${Environment.NewLine}47${Environment.NewLine}48${Environment.NewLine}49${Environment.NewLine}50${Environment.NewLine}51${Environment.NewLine}52${Environment.NewLine}",
-            CompileAndRun(source, "remedies")
-        )
+        Assert.Equal("41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n", CompileAndRun(source, "remedies"))
     }
 
     @Theory
@@ -400,10 +397,7 @@ func Main() {
     @InlineData("shared-let")
     @InlineData("invalidated-local")
     func IfLetAndNullAssertion_RemediesRunForOriginalReceiverShapes(receiverShape string) {
-        Assert.Equal(
-            "61${Environment.NewLine}62${Environment.NewLine}",
-            CompileAndRun(BuildRemedySource(receiverShape), "remedy-" + receiverShape)
-        )
+        Assert.Equal("61\n62\n", CompileAndRun(BuildRemedySource(receiverShape), "remedy-" + receiverShape))
     }
 
     @Theory
@@ -881,7 +875,7 @@ stderr:
                 let output = outputTask.GetAwaiter().GetResult()
                 let error = errorTask.GetAwaiter().GetResult()
                 Assert.True(process!!.ExitCode == 0, error)
-                return output.ReplaceLineEndings(Environment.NewLine)
+                return ProgramOutput.Text(output)
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)

@@ -16,7 +16,9 @@ import Xunit
 
 /// Issue #6524: every `gsharp` block in the `next` documentation
 /// (`website/docs`) is an example for the in-tree compiler, so it must
-/// compile with it. Setup a block needs (imports, names from elsewhere on the
+/// compile with it. At release time, `DocCheckSettings` points the check at the
+/// new `versioned_docs` snapshot and the released SDK it pins; only
+/// `DocumentationBlock_Compiles` runs then, because the other facts are about `next`. Setup a block needs (imports, names from elsewhere on the
 /// page) is written in the block and hidden with `// hide-start` /
 /// `// hide-end`; REPL transcripts are checked by `DocTranscriptTests`; a block
 /// the check cannot build is marked `nocheck`, and that list is pinned.
@@ -24,7 +26,7 @@ open class DocCodeBlockTests {
     @Theory
     @MemberData("SourceBlocks")
     func DocumentationBlock_Compiles(key string) {
-        let block = Blocks().Single((candidate DocCodeBlock) -> candidate.Key == key)
+        let block = BlocksByKey[key]
         let program = Compile(block, "exe")
         if program.ExitCode == 0 {
             return
@@ -157,6 +159,7 @@ open class DocCodeBlockTests {
         private const MinimumBlockCount int32 = 285
         private let ExemptPages[]string = []string{"ref/diagnostics.md", "tooling/sdk-projects.md"}
         private let ErrorDiagnostic Regex = Regex(": error (GS\\d{4}):")
+        private let BlockCompiler IDocBlockCompiler = DocBlockCompilers.For(DocCheckSettings.Current)
 
         func SourceBlocks() sequence[[]object] {
             for block in Blocks() {
@@ -166,9 +169,21 @@ open class DocCodeBlockTests {
             }
         }
 
-        private func Blocks() IReadOnlyList[DocCodeBlock] -> DocCodeBlocks.DiscoverFrom(
+        // The blocks are read once per run and indexed, so each case finds its block and the
+        // blocks of its page in O(1) instead of rescanning the documentation (O(C) per lookup).
+        private let AllBlocks IReadOnlyList[DocCodeBlock] = DocCodeBlocks.DiscoverFrom(
             Path.GetDirectoryName(typeof(DocCodeBlockTests).Assembly.Location)
         )
+        private let BlocksByKey Dictionary[string, DocCodeBlock] = AllBlocks.ToDictionary(
+            (block DocCodeBlock) -> block.Key,
+            StringComparer.Ordinal
+        )
+        private let BlocksByPage ILookup[string, DocCodeBlock] = AllBlocks.ToLookup(
+            (block DocCodeBlock) -> block.Page,
+            StringComparer.Ordinal
+        )
+
+        private func Blocks() IReadOnlyList[DocCodeBlock] -> AllBlocks
 
         private func ResolvedNet10TargetingPack()(PackRoot string, RefDirectory string) {
             let packRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "net10-refpack"))
@@ -182,58 +197,37 @@ open class DocCodeBlockTests {
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
 
-        private func CheckoutExtensionsDirectory() string {
-            let dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Gsharp.Extensions"))
-            let assemblyPath = Path.Combine(dir, "Gsharp.Extensions.dll")
-            Assert.True(File.Exists(assemblyPath), "Expected checkout-built Gsharp.Extensions.dll at '$assemblyPath'.")
-            return dir
-        }
-
         private func Compile(block DocCodeBlock, target string) DocCompileResult {
             let directory = Directory.CreateTempSubdirectory("gs_doc_block_").FullName
             try {
                 let sourcePath = Path.Combine(directory, "Block.gs")
                 File.WriteAllText(sourcePath, DocCodeBlocks.Wrap(block.Body))
                 let companionPaths = List[string]()
-                for companion in DocCodeBlocks.Companions(block, Blocks()) {
+                for companion in DocCodeBlocks.Companions(block, BlocksByPage[block.Page].ToArray()) {
                     let companionPath = Path.Combine(directory, "Companion${companionPaths.Count}.gs")
                     File.WriteAllText(companionPath, DocCodeBlocks.Wrap(companion.Body))
                     companionPaths.Add(companionPath)
                 }
                 let (packRoot, refDir) = ResolvedNet10TargetingPack()
-                let extensionsDir = CheckoutExtensionsDirectory()
                 let arguments = List[string]{
                     "/out:" + Path.Combine(directory, "Block.dll"),
                     "/target:" + target,
                     "/targetframework:net10.0",
                     "/targetingpack:" + packRoot,
-                    "/sdktoolsdir:" + extensionsDir,
+                    "/sdktoolsdir:" + BlockCompiler.ToolsDirectory,
                     "/nowarn:GS9100"
                 }
                 // Match documented net10.0 SDK builds: supply the staged net10.0 targeting
-                // pack relative to the test assembly and the checkout-built Gsharp.Extensions.dll.
+                // pack relative to the test assembly and the runtime assemblies of the SDK under test.
                 arguments.AddRange(Net10RefPackAssemblies(refDir).Select((path string) -> "/r:" + path))
-                arguments.Add("/r:" + Path.Combine(extensionsDir, "Gsharp.Extensions.dll"))
+                arguments.AddRange(BlockCompiler.RuntimeReferences.Select((path string) -> "/r:" + path))
                 // Analyzer examples reference GSharp.Core, as an analyzer project does.
                 if block.Body.Contains("import GSharp.Core", StringComparison.Ordinal) {
-                    arguments.Add("/r:" + Assembly.Load("GSharp.Core").Location)
+                    arguments.Add("/r:" + BlockCompiler.CoreAssembly)
                 }
                 arguments.AddRange(companionPaths)
                 arguments.Add(sourcePath)
-                using let standardOutput = StringWriter()
-                using let standardError = StringWriter()
-                let previousOutput = Console.Out
-                let previousError = Console.Error
-                Console.SetOut(standardOutput)
-                Console.SetError(standardError)
-                var exitCode int32
-                try {
-                    exitCode = Program.Main(arguments.ToArray())
-                } finally {
-                    Console.SetOut(previousOutput)
-                    Console.SetError(previousError)
-                }
-                let output = standardOutput.ToString() + standardError.ToString()
+                let (exitCode, output) = BlockCompiler.Run(arguments.ToArray())
                 let ids = ErrorDiagnostic.Matches(output).Select((match Match) -> match.Groups[1].Value).ToArray()
                 return DocCompileResult(exitCode, ids, output.Replace(directory, "<block>", StringComparison.Ordinal))
             } finally {

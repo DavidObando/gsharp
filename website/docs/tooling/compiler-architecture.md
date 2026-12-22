@@ -11,20 +11,22 @@ G# has a shared front end and one execution backend: the emit pipeline used by e
 
 ## End-to-end pipeline
 
-```text
-.gs source → Lexer → Parser → Syntax tree → Binder → BoundProgram → Lowerer → Backend
+```mermaid
+flowchart LR
+    source[".gs source"] --> lexer[Lexer] --> parser[Parser] --> tree[Syntax tree]
+    tree --> binder[Binder] --> bound[BoundProgram] --> lowerer[Lowerer] --> backend[Emit backend]
 ```
 
 The front end lives under `src/Core/CodeAnalysis`. The lexer and parser produce syntax trees, the binder resolves names and types into symbols and bound nodes, and lowering rewrites higher-level constructs into forms that the backends can execute or emit.
 
 ## Emit backend
 
-The production compiler path writes managed PE metadata directly with `ReflectionMetadataEmitter` and `System.Reflection.Metadata.Ecma335`.
+The production compiler path writes managed PE metadata directly with `ReflectionMetadataEmitter` and `System.Reflection.Metadata.Ecma335`. When debug information is enabled, the emitter works with `PortablePdbEmitter`, which writes a sidecar or embedded Portable PDB.
 
-```text
-BoundProgram (lowered) → ReflectionMetadataEmitter → PE assembly
-                                      │
-                                      └→ PortablePdbEmitter → sidecar or embedded PDB
+```mermaid
+flowchart LR
+    program["BoundProgram (lowered)"] --> emitter[ReflectionMetadataEmitter] --> assembly[PE assembly]
+    emitter --> pdbEmitter[PortablePdbEmitter] --> pdb[Sidecar or embedded PDB]
 ```
 
 `gsc` owns command-line parsing, response-file expansion, output stream creation, optional reference-assembly output, Portable PDB stream selection, and `.runtimeconfig.json` generation for executable outputs. `Gsharp.NET.Sdk` wraps the same driver from MSBuild by building a response file and invoking `dotnet gsc.dll` during `CoreCompile`.

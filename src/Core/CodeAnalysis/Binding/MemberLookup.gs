@@ -270,7 +270,11 @@ internal class MemberLookup {
             var isApplicable = !hasRequiredOmitted
             if indexArg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    parameterRefKind,
+                    explicitRefKind
+                ) &&
+                    !(explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)) {
                     isApplicable = false
                 }
             }
@@ -286,7 +290,9 @@ internal class MemberLookup {
                 result.Add((property, synthetic, isApplicable))
                 continue
             }
-            if isApplicable && parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+            if isApplicable && parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(
+                parameterRefKind
+            ) {
                 isApplicable = false
             }
             if isApplicable &&
@@ -413,9 +419,13 @@ internal class MemberLookup {
                     let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[paramIndex])
                     if boundArguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None &&
-                            explicitRefKind != parameterRefKind &&
-                            !(explicitRefKind == RefKind.Ref && parameterRefKind == RefKind.In) {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            parameterRefKind,
+                            explicitRefKind
+                        ) &&
+                            !(
+                            explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)
+                        ) {
                             candidateApplicable = false
                             break
                         }
@@ -433,7 +443,7 @@ internal class MemberLookup {
                         parameterTypes.Add(parameterType)
                         continue
                     }
-                    if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                    if parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) {
                         candidateApplicable = false
                         break
                     }
@@ -5109,13 +5119,6 @@ internal class MemberLookup {
         /// @returns `true` when the duck-typed shape matches.
         func TryGetUserPatternEnumerableElementType(type StructSymbol, out elementType TypeSymbol?) bool {
             elementType = nil
-            if TryGetInheritedImportedEnumerable(type, out var importedBase, out var inheritedGetEnumerator) {
-                return inheritedGetEnumerator != nil &&
-                    TryGetClrEnumeratorElementType(
-                    GetClrMethodReturnTypeSymbol(importedBase, inheritedGetEnumerator).StripToBareShape(),
-                    out elementType
-                )
-            }
             if !TypeMemberModel.TryGetMethodIncludingInherited(type, "GetEnumerator", out var getEnumerator) ||
                 getEnumerator.Parameters.Length != 0 ||
                 getEnumerator.Type == nil {
@@ -5139,37 +5142,6 @@ internal class MemberLookup {
             }
             return effectiveEnumeratorType != nil &&
                 TryGetClrEnumeratorElementType(effectiveEnumeratorType, out elementType)
-        }
-
-        /// Issue #6688: finds the imported base whose enumerator a source class inherits.
-        /// @remarks A `GetEnumerator` that any source level declares takes precedence.
-        /// @param type The source class.
-        /// @param importedBase The nearest imported base, substituted for this construction.
-        /// @param getEnumerator The base's `GetEnumerator`, or null when its selection is ambiguous.
-        /// @returns Whether the class iterates through its imported base.
-        func TryGetInheritedImportedEnumerable(
-            type StructSymbol,
-            @NotNullWhen(true) out importedBase TypeSymbol?,
-            out getEnumerator MethodInfo?
-        ) bool {
-            importedBase = nil
-            getEnumerator = nil
-            if TypeMemberModel.TryGetMethodIncludingInherited(type, "GetEnumerator", out _) ||
-                TypeMemberModel.GetNearestImportedBase(type) is not{} candidate ||
-                !MemberLookupHandleQueries.TryGetReflectionType(
-                candidate,
-                references: nil,
-                out var candidateClr,
-                allowSymbolicErasure: true
-            ) {
-                return false
-            }
-            getEnumerator = ResolveGetEnumerator(candidateClr, out var isAmbiguous)
-            if getEnumerator == nil && !isAmbiguous {
-                return false
-            }
-            importedBase = candidate
-            return true
         }
 
         /// Resolves the readable instance `Current` member shared by pattern binding and lowering.
@@ -5814,7 +5786,10 @@ internal class MemberLookup {
                 let clrParamType = clrParams[i].ParameterType
                 let gsParam = callable[i]
                 if clrParamType.IsByRef {
-                    if gsParam.RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        gsParam.RefKind,
+                        RefCapabilities.GetParameterRefKind(clrParams[i])
+                    ) ||
                         !ParameterTypeMatchesSubstituted(
                         gsParam.Type,
                         clrParamType.GetElementType(),
@@ -6116,8 +6091,9 @@ internal class MemberLookup {
                 } else {
                     openParameter.ParameterType
                 }
-                if openParameterType == nil || property.Parameters[i].RefKind != RefCapabilities.GetParameterRefKind(
-                    openParameter
+                if openParameterType == nil || !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    property.Parameters[i].RefKind,
+                    RefCapabilities.GetParameterRefKind(openParameter)
                 ) ||
                     !ParameterTypeMatchesSubstituted(property.Parameters[i].Type, openParameterType, symbolicArgs) {
                     return false
