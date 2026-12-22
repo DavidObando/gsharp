@@ -188,14 +188,12 @@ open class Issue4008TickResolutionTests {
         // keeps the "ready now" behaviour `Issue4001TimerArmingTests` races.
         using let timer = Timers.After(TimeSpan.Zero)
         let clock = Stopwatch.StartNew()
-        while !timer.HasFired && clock.Elapsed < TimeSpan.FromSeconds(10) {
+        while !timer.HasFired && clock.Elapsed < RepeatDeadline {
             Thread.SpinWait(20)
         }
+        // ADR-0238: no elapsed-time ceiling; the Quantize(0) row below proves a
+        // zero interval is armed unchanged.
         Assert.True(timer.HasFired, "after(0) must still fire.")
-        Assert.True(
-            clock.Elapsed < TimeSpan.FromMilliseconds(500),
-            "after(0) took ${clock.Elapsed.TotalMilliseconds:F0} ms; it must stay immediate."
-        )
     }
 
     @Theory
@@ -220,10 +218,10 @@ open class Issue4008TickResolutionTests {
         /// somehow armed a one-shot-plus-a-few could not sneak through.
         private const RepeatFloor int32 = 20
 
-        /// Deadline for reaching (cref:RepeatFloor). The fixed build takes
-        /// ~25 ms; 10 s is the same order of headroom
-        /// `Issue4001TimerArmingTests` gives its arming sample.
-        private let RepeatDeadline TimeSpan = TimeSpan.FromSeconds(10)
+        /// Hang guard for reaching (cref:RepeatFloor). The fixed build takes
+        /// ~25 ms; the guard is minutes long so a loaded CI runner cannot fail it
+        /// (ADR-0238).
+        private let RepeatDeadline TimeSpan = TimeSpan.FromMinutes(5)
 
         /// The measurement window for the rate rows.
         private let RateWindow TimeSpan = TimeSpan.FromMilliseconds(500)

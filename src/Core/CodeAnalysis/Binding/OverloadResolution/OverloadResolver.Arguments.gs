@@ -73,22 +73,17 @@ internal partial class OverloadResolver {
         }
         let paramsIndex = parameters.Length - 1
         let paramArrayType = parameters[paramsIndex].ParameterType
-        let elementClrType Type? = paramArrayType.GetElementType()
+        let elementClrType Type? = ClrOverloadResolution.GetParamsElementClrType(paramArrayType)
         let PeelParamsSliceElement = func(paramType TypeSymbol?) TypeSymbol? {
             if paramType == nil {
                 return nil
             }
-            let current = paramType.UnwrapAnyNullability()
-            if current is SliceTypeSymbol slice {
-                return slice.ElementType
+            let element = VariadicCarriers.GetElementType(paramType)
+            return if element != TypeSymbol.Error {
+                element
+            } else {
+                nil
             }
-            if current.HasNullabilityAnnotation {
-                let elements = current.GetElementPositions()
-                if elements.Length == 1 {
-                    return elements[0]
-                }
-            }
-            return nil
         }
         var overrideParamType TypeSymbol? = nil
         parameterTypeOverrides?.TryGetValue(paramsIndex, out overrideParamType)
@@ -128,7 +123,7 @@ internal partial class OverloadResolver {
             let openParameters = openMethod.GetParameters()
             if paramsIndex >= 0 &&
                 paramsIndex < openParameters.Length &&
-                openParameters[paramsIndex].ParameterType.IsArray {
+                ClrOverloadResolution.GetParamsElementClrType(openParameters[paramsIndex].ParameterType) != nil {
                 let effectiveMethodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
                     paramsMethod,
                     symbolicMethodTypeArgs
@@ -152,6 +147,31 @@ internal partial class OverloadResolver {
             }
         }
         let sliceType = SliceTypeSymbol.Get(elementTypeSymbol)
+        let carrierType = overrideParamType ??
+            (
+                if method != nil {
+                    MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                        receiverType,
+                        method,
+                        paramsIndex,
+                        symbolicMethodTypeArgs
+                    )
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[paramsIndex])
+                }
+            ) ??
+            ClrNullability.GetParameterTypeSymbol(parameters[paramsIndex])
+        let WrapCarrier = func(array BoundExpression) BoundExpression {
+            return VariadicCarriers.WrapImportedParams(
+                conversions,
+                Diagnostics,
+                callSyntax,
+                paramArrayType,
+                carrierType,
+                elementTypeSymbol,
+                array
+            )
+        }
         // Issue #506 follow-up: when a parameter mapping is supplied (named
         // arguments combined with `params` expansion) the input arguments are
         // in source order and may bind to any non-params parameter; the source
@@ -182,10 +202,8 @@ internal partial class OverloadResolver {
                     )
                 )
             }
-            ordered[paramsIndex] = BoundArrayCreationExpression(
-                callSyntax,
-                sliceType,
-                paramsElementBuilder.ToImmutable()
+            ordered[paramsIndex] = WrapCarrier(
+                BoundArrayCreationExpression(callSyntax, sliceType, paramsElementBuilder.ToImmutable())
             )
             for var i = 0; i < parameters.Length; i++ {
                 if ordered[i] == nil {
@@ -239,7 +257,7 @@ internal partial class OverloadResolver {
                 )
             )
         }
-        result.Add(arrayExpr)
+        result.Add(WrapCarrier(arrayExpr))
         return result.MoveToImmutable()
     }
 
@@ -276,34 +294,7 @@ internal partial class OverloadResolver {
         if ClrOverloadResolution.IsMethodGroupArgument(arg) {
             return conversions.BindConversion(location, arg, elementTypeSymbol)
         }
-        if arg.Type == nil || arg.Type == TypeSymbol.Error {
-            return arg
-        }
-        if arg.Type == elementTypeSymbol {
-            return arg
-        }
-        let conversion = Conversion.Classify(arg.Type, elementTypeSymbol)
-        if conversions.TryRejectClrPlatformContainerArgument(
-            arg,
-            parameter,
-            elementTypeSymbol,
-            location,
-            out var rejectedArgument,
-            conversion
-        ) {
-            return rejectedArgument
-        }
-        if conversion.IsExplicit &&
-            conversions.TryApplyUserDefinedImplicitArgumentConversion(arg, elementTypeSymbol, out var implicitArg) {
-            return implicitArg
-        }
-        if conversion.Exists {
-            return conversions.BindConversion(location, arg, elementTypeSymbol, allowExplicit: true)
-        }
-        if conversions.TryApplyUserDefinedImplicitArgumentConversion(arg, elementTypeSymbol, out var udc) {
-            return udc
-        }
-        return conversions.BindConversion(location, arg, elementTypeSymbol)
+        return conversions.BindParamsElementConversion(location, arg, parameter, elementTypeSymbol)
     }
 
     /// Issue #1281: C# §10.2.11 implicit constant expression conversion at a call
@@ -1118,7 +1109,8 @@ internal partial class OverloadResolver {
                 return parameterOrderedArguments
             }
             let paramsIndex = parameterOrderedArguments.Length - 1
-            if parameterOrderedArguments[paramsIndex] is not BoundArrayCreationExpression paramsArray {
+            let paramsArray = FindPackedParamsArray(parameterOrderedArguments[paramsIndex])
+            if paramsArray == nil {
                 return parameterOrderedArguments
             }
             if sourceToParameterMapping.IsDefaultOrEmpty {
@@ -1217,10 +1209,13 @@ internal partial class OverloadResolver {
             if evaluations.Count == 0 {
                 return parameterOrderedArguments
             }
-            replacements[paramsIndex] = BoundArrayCreationExpression(
-                paramsArray.Syntax,
-                paramsArray.ContainerType,
-                paramsElements.ToImmutable()
+            replacements[paramsIndex] = ReplacePackedParamsArray(
+                parameterOrderedArguments[paramsIndex],
+                BoundArrayCreationExpression(
+                    paramsArray.Syntax,
+                    paramsArray.ContainerType,
+                    paramsElements.ToImmutable()
+                )
             )
             const carrier = 0
             var orderedCarrier BoundExpression = BoundBlockExpression(
@@ -1236,6 +1231,53 @@ internal partial class OverloadResolver {
             }
             replacements[carrier] = orderedCarrier
             return ImmutableArray.Create(replacements)
+        }
+
+        private func FindPackedParamsArray(expression BoundExpression) BoundArrayCreationExpression? {
+            if expression is BoundArrayCreationExpression array {
+                return array
+            }
+            if expression is BoundConversionExpression conversion {
+                return FindPackedParamsArray(conversion.Expression)
+            }
+            if expression is BoundClrConstructorCallExpression constructor && constructor.Arguments.Length == 1 {
+                return FindPackedParamsArray(constructor.Arguments[0])
+            }
+            if expression is BoundImportedCallExpression call && call.Arguments.Length == 1 {
+                return FindPackedParamsArray(call.Arguments[0])
+            }
+            return nil
+        }
+
+        private func ReplacePackedParamsArray(expression BoundExpression, replacement BoundExpression) BoundExpression {
+            if expression is BoundArrayCreationExpression {
+                return replacement
+            }
+            if expression is BoundConversionExpression conversion {
+                let result = BoundConversionExpression(
+                    conversion.Syntax,
+                    conversion.Type,
+                    ReplacePackedParamsArray(conversion.Expression, replacement),
+                    conversion.IsChecked
+                )
+                result.IsPatternInputConversion = conversion.IsPatternInputConversion
+                return result
+            }
+            if expression is BoundClrConstructorCallExpression constructor && constructor.Arguments.Length == 1 {
+                return constructor.WithArguments(
+                    ImmutableArray.Create(ReplacePackedParamsArray(constructor.Arguments[0], replacement))
+                )
+            }
+            if expression is BoundImportedCallExpression call && call.Arguments.Length == 1 {
+                return call.WithMaterialized(
+                    call.Function,
+                    ImmutableArray.Create(ReplacePackedParamsArray(call.Arguments[0], replacement)),
+                    call.TypeArgumentSymbols,
+                    call.StaticContainerType,
+                    call.RawType
+                )
+            }
+            return expression
         }
 
         private func HasHandlerSourceForwarding(arguments ImmutableArray[BoundExpression]) bool {
@@ -1254,6 +1296,15 @@ internal partial class OverloadResolver {
                         return true
                     }
                 }
+            }
+            if argument is BoundConversionExpression conversion {
+                return HasHandlerSourceForwarding(conversion.Expression)
+            }
+            if argument is BoundClrConstructorCallExpression constructor && constructor.Arguments.Length == 1 {
+                return HasHandlerSourceForwarding(constructor.Arguments[0])
+            }
+            if argument is BoundImportedCallExpression call && call.Arguments.Length == 1 {
+                return HasHandlerSourceForwarding(call.Arguments[0])
             }
             if argument is BoundArrayCreationExpression array {
                 for element in array.Elements {

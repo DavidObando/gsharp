@@ -4038,11 +4038,26 @@ public static class Obj {
                 )
             )
             .ToArray()
-        let elapsed = Stopwatch.StartNew()
-        for symbol in symbols {
-            Assert.True(query(project.Compilation, symbol, path, siblings))
-            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(10), "Cached local queries took ${elapsed.Elapsed}.")
-        }
+        // ADR-0238: bound the per-query closure walk by event counts, not elapsed time.
+        let counters = CompilerEventRecorder.Measure(
+            "issue4719-local-closure-queries",
+            () -> {
+                for symbol in symbols {
+                    Assert.True(query(project.Compilation, symbol, path, siblings))
+                }
+            }
+        )
+        let visits = counters.GetValueOrDefault("translation.tuple_element_query_visits")
+        Assert.True(
+            visits > 0 && visits <= int64(count) * 4,
+            "Cached local queries made $visits closure visits for $count queries."
+        )
+        // Without other siblings, no query may walk the contract closure of the interface and its implementations.
+        let contractVisits = counters.GetValueOrDefault("translation.tuple_contract_closure_visits")
+        Assert.True(
+            contractVisits <= int64(count) * 4,
+            "Local queries made $contractVisits contract-closure visits for $count queries."
+        )
     }
 
     @Theory

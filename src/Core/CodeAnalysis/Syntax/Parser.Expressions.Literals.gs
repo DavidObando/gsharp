@@ -1555,6 +1555,7 @@ open partial class Parser {
                 } else {
                     fragment.Text.Length
                 }
+                probeParser.FlushPeeks()
             }
             SplitTail(fragment.Text, expressionLength, out var exprText, out var alignmentText, out var formatText)
             // ADR-0055 §C: anchor diagnostics on the hole itself (using the
@@ -1599,6 +1600,7 @@ open partial class Parser {
                 innerParser.ParseExpression()
             }
             innerParser.MatchToken(SyntaxKind.EndOfFileToken)
+            innerParser.FlushPeeks()
             Diagnostics.AddRange(innerParser.Diagnostics)
             if innerExpression == nil {
                 // Fall back to a synthetic missing-name node anchored on the

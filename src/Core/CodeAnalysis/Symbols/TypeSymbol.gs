@@ -11,6 +11,7 @@ import System.Diagnostics.CodeAnalysis
 import System.Linq
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Emit
 
 /// Represents a type symbol in the language.
@@ -749,6 +750,7 @@ open partial class TypeSymbol : Symbol {
             if type == nil {
                 return false
             }
+            CompilerEventSource.Log.Count("types.unresolved-generic-visits")
             let bare = type.StripReferenceNullability(deep: false)
             if bare == nil || bare is TypeParameterSymbol {
                 return false
@@ -802,6 +804,7 @@ open partial class TypeSymbol : Symbol {
             if clrType == nil {
                 return false
             }
+            CompilerEventSource.Log.Count("types.clr-generic-parameter-visits")
             if clrType.IsGenericParameter || clrType.IsGenericTypeDefinition {
                 return true
             }
