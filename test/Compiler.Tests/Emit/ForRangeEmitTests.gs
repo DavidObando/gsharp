@@ -6,8 +6,14 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
 import System.Linq
@@ -233,6 +239,24 @@ for text in Own(List[int32]{ 1 }) {
                 Environment.NewLine,
             output
         )
+    }
+
+    @Fact
+    func ConstructedSourceClassOverImportedCollection_PatternElementIsSubstituted() {
+        let source = `package P
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+internal class Items[T](l List[T]) : ReadOnlyCollection[T](l) {}
+`
+        using let references = ReferenceResolver.WithRuntimeReferences(nil)
+        let compilation = Compilation(references, SyntaxTree.Parse(source)){IsLibrary = true}
+        let bound = compilation.BoundProgram
+        Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
+        let items = Assert.Single(bound.Structs, (type StructSymbol) -> type.Name == "Items")
+        let constructed = StructSymbol.Construct(items, ImmutableArray.Create(TypeSymbol.Int32))
+        Assert.True(MemberLookup.TryGetUserPatternEnumerableElementType(constructed, out var element))
+        Assert.Same(TypeSymbol.Int32, element)
     }
 
     private struct ImmutableExceptionRegionList {
