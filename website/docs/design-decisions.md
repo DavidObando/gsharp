@@ -285,6 +285,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0233](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0233-cs2gs-effective-type-funnel.md) | Accepted | `cs2gs` effective-type funnel and `GSA0010` enforcement | Establishes a single canonical `EffectiveTypeResolver` funnel in `Cs2Gs.Translator` enforced by analyzer `GSA0010`. |
 | [0234](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0234-attribute-driven-use-site-analysis.md) | Accepted | Attribute-driven use-site analysis | Reports experimental and obsolete API use and gates trim, AOT, and single-file diagnostics through the SDK. |
 | [0237](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0237-generator-invocation-interception.md) | Accepted | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
+| [0238](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0238-compiler-event-source-for-test-measurements.md) | Accepted | Compiler event source for test measurements | Tests assert compiler event counts and growth, never elapsed time. |
 | [0239](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0239-roslyn-analyzer-compatibility.md) | Accepted | Selective compatibility with Roslyn analyzer rules | Adopts tested G#-native ports of selected rules, not general Roslyn analyzer execution. |
 
 ## Build and source identity

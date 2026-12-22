@@ -12,6 +12,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -202,16 +203,16 @@ open class Issue5144EmitHandleBackedTests {
             userDag = importCtx.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](userDag, userDag))
         }
 
-        let sw = Stopwatch.StartNew()
-        let nonUserResult = ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(nonUserDag)
-        let userResult = ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(userDag)
-        sw.Stop()
+        // ADR-0238: an exponential walk of the 2^30-leaf DAG never finishes; the guard stops it.
+        CompilerEventRecorder.RunWithinHangGuard(
+            "30-level shared Pair[P, P] DAG walk",
+            () -> {
+                let nonUserResult = ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(nonUserDag)
+                let userResult = ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(userDag)
 
-        Assert.False(nonUserResult)
-        Assert.True(userResult)
-        Assert.True(
-            sw.ElapsedMilliseconds < 1000,
-            "30-level shared Pair[P, P] DAG walk took ${sw.ElapsedMilliseconds}ms (expected linear time < 1000ms)."
+                Assert.False(nonUserResult)
+                Assert.True(userResult)
+            }
         )
     }
 

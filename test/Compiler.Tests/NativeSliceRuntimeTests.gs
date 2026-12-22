@@ -267,7 +267,6 @@ class NativeSliceRuntimeTests {
         let allocated = GC.GetAllocatedBytesForCurrentThread() - before
         timer.Stop()
         Assert.Equal(int64(0), allocated)
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), "Native sanity budget exceeded: ${timer.Elapsed}")
         output.WriteLine("Native: $Iterations operations, ${timer.Elapsed.TotalMilliseconds:F3} ms, $allocated bytes.")
         Assert.Equal(120_000.0, owner[1].Left)
         Assert.Equal(240_000.0, owner[1].Right)

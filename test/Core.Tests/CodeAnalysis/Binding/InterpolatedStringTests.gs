@@ -531,52 +531,23 @@ func Main() {
     }
 
     @Fact
-    func Many_Interpolation_Holes_Parse_Near_Linear_Time() {
+    func Many_Interpolation_Holes_Parse_In_Linear_Work() {
         // Issue #1605: each hole used to re-lex/re-parse a padded copy of the
         // whole file prefix seen so far (O(fileSize) per hole => O(n^2)
-        // total). Doubling the hole count should now roughly double the
-        // parse time, not quadruple it.
-        let BuildSource = func(holeCount int32) string {
-            let sb = StringBuilder()
-            for var i = 0; i < holeCount; i++ {
-                sb.Append("let v").Append(i).Append(" = \"prefix $${").Append(i).Append("} suffix\"\n")
-            }
-            return sb.ToString()
-        }
-        let TimeParse = func(source string) int64 {
-            // Warm up JIT once before timing.
-            SyntaxTree.Parse(SourceText.From(source))
-            // Take the best (minimum) of several runs. Minimum is the least
-            // noisy statistic for wall-clock microbenchmarks: it excludes GC
-            // pauses and scheduler preemption spikes that otherwise make a
-            // single-shot ratio flaky on shared CI hardware.
-            var best = int64.MaxValue
-            for var i = 0; i < 7; i++ {
-                let sw = Stopwatch.StartNew()
-                SyntaxTree.Parse(SourceText.From(source))
-                sw.Stop()
-                if sw.ElapsedTicks < best {
-                    best = sw.ElapsedTicks
+        // total). ADR-0238: the work is measured in compiler events, not
+        // elapsed time, so doubling the hole count must roughly double it.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue1605",
+            (holeCount int32) -> {
+                let sb = StringBuilder()
+                for var i = 0; i < holeCount; i++ {
+                    sb.Append("let v").Append(i).Append(" = \"prefix $${").Append(i).Append("} suffix\"\n")
                 }
-            }
-            // Floor the denominator so an anomalously fast small sample can't
-            // blow up the ratio.
-            return Math.Max(best, 1)
-        }
-        // Use a large-enough `small` baseline that fixed per-run overhead and
-        // scheduler/cache noise are a small fraction of the measurement — a
-        // tiny baseline (e.g. 500 holes) is dominated by noise on shared CI
-        // hardware and makes the ratio spuriously large (see issue #2088).
-        let small = TimeParse(BuildSource(2000))
-        let large = TimeParse(BuildSource(16000)) // 8x the holes/text
-        // Quadratic behavior would show ~64x growth; near-linear should stay
-        // well under that. Bound is generous (50x for 8x input) to tolerate
-        // wall-clock noise on oversubscribed CI runners while still catching a
-        // regression back to O(n^2).
-        Assert.True(
-            large < small * int64(50),
-            "expected near-linear scaling, got small=$small large=$large ratio=${float64(large) / float64(small)}"
+                SyntaxTree.Parse(SourceText.From(sb.ToString()))
+            },
+            2000
         )
+        Assert.True(violations.Count == 0, "Superlinear interpolation work:\n" + string.Join("\n", violations))
     }
 
     shared {

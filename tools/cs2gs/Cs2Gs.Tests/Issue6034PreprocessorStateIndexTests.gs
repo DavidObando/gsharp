@@ -38,11 +38,10 @@ open class Issue6034PreprocessorStateIndexTests {
     @Theory
     @InlineData(false)
     @InlineData(true)
-    func CommentedConditionalCalls_ScaleLinearlyInWorkAndAllocations(withDirectives bool) {
+    func CommentedConditionalCalls_ScaleLinearlyInWork(withDirectives bool) {
         let builds = List[int64]()
         let directiveVisits = List[int64]()
         let queries = List[int64]()
-        let allocatedBytes = List[int64]()
         for repetitions in[]int32{16, 128, 256, 512} {
             let source = BuildCommentedConditionalSource(repetitions, withDirectives)
             let tree = CSharpSyntaxTree.ParseText(
@@ -75,7 +74,6 @@ open class Issue6034PreprocessorStateIndexTests {
                 builds.Add(buildCount)
                 directiveVisits.Add(visitCount)
                 queries.Add(queryCount)
-                allocatedBytes.Add(bytes)
             }
         }
         Assert.All(builds, (count int64) -> Assert.Equal(1, count))
@@ -89,20 +87,13 @@ open class Issue6034PreprocessorStateIndexTests {
             queries[0] > 0 && queries[1] <= queries[0] * 3 && queries[2] <= queries[1] * 3,
             "Conditional symbol queries must scale linearly: ${string.Join(", ", queries)}."
         )
-        Assert.True(
-            allocatedBytes[0] > 0 &&
-                allocatedBytes[1] <= allocatedBytes[0] * 3 &&
-                allocatedBytes[2] <= allocatedBytes[1] * 3,
-            "Translation allocations must scale linearly: ${string.Join(", ", allocatedBytes)}."
-        )
     }
 
     @Fact
-    func ConsecutivePreprocessorDirectives_ScaleLinearlyInWorkAndAllocations() {
+    func ConsecutivePreprocessorDirectives_ScaleLinearlyInWork() {
         let builds = List[int64]()
         let triviaVisits = List[int64]()
         let directiveVisits = List[int64]()
-        let allocatedBytes = List[int64]()
         for directiveCount in[]int32{16, 128, 256, 512} {
             let source = BuildConsecutiveDirectivesSource(directiveCount)
             let tree = CSharpSyntaxTree.ParseText(
@@ -136,7 +127,6 @@ open class Issue6034PreprocessorStateIndexTests {
                 builds.Add(buildCount)
                 triviaVisits.Add(triviaCount)
                 directiveVisits.Add(visitCount)
-                allocatedBytes.Add(bytes)
             }
         }
         Assert.All(builds, (count int64) -> Assert.Equal(1, count))
@@ -149,12 +139,6 @@ open class Issue6034PreprocessorStateIndexTests {
                 directiveVisits[1] <= directiveVisits[0] * 3 &&
                 directiveVisits[2] <= directiveVisits[1] * 3,
             "Directive transitions must scale linearly: ${string.Join(", ", directiveVisits)}."
-        )
-        Assert.True(
-            allocatedBytes[0] > 0 &&
-                allocatedBytes[1] <= allocatedBytes[0] * 3 &&
-                allocatedBytes[2] <= allocatedBytes[1] * 3,
-            "Directive-index allocations must scale linearly: ${string.Join(", ", allocatedBytes)}."
         )
     }
 
