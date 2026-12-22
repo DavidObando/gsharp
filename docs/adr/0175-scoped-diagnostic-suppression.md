@@ -147,8 +147,9 @@ attach.
   identifier, consistently with `/nowarn` and `/gsdiag:`.
 - **Malformed identifier: diagnosed, not ignored** — new **GS9305**
   (Error). An argument must be a constant string shaped like a diagnostic
-  identifier (ASCII letters then digits: `GS0157`, `GSA0005`,
-  `PROBE001`). An empty argument list is likewise GS9305. A suppression
+  identifier (an ASCII identifier of letters, digits and underscores
+  that does not start with a digit: `GS0157`, `GSA0005`, `PROBE001`,
+  `FEATURE_PREVIEW`). An empty argument list is likewise GS9305. A suppression
   that silently does nothing is precisely the failure mode this ADR
   exists to close, so the shape is checked at bind time.
 
@@ -257,6 +258,54 @@ suppression.
   covers a whole declaration translates to `@SuppressDiagnostic("GS0612")`,
   through the same `AttachPragmaSuppressions` rule as `GSA` identifiers. No
   other `CS` identifier maps: gsc's other nullability checks are errors.
+
+## Amendment (issue #6648): identifier-form IDs
+
+The original identifier rule (ASCII letters, then digits) rejected IDs that
+C# accepts in `#pragma warning disable` and in attributes, such as the
+`[Experimental("FEATURE_PREVIEW")]` ID. gsc reports such an attribute's
+diagnostic under that ID, so the old rule left no way to suppress it.
+
+- **New rule.** An argument is well formed when it is a non-empty ASCII
+  identifier: letters, digits and underscores, not starting with a digit.
+  Every ID that the old rule accepted still matches. A digit-first string,
+  punctuation, whitespace and an empty string still report GS9305.
+- **cs2gs.** A C# pragma that names an identifier-form ID used by an
+  attribute in its region translates to `@SuppressDiagnostic` with that ID,
+  through the same rules as the other attribute-defined IDs.
+
+## Amendment (issues #6665 and #6641): emitted use sites
+
+cs2gs used to place `@SuppressDiagnostic` and report coverage according to
+C# source spans. Lowering moves code, so a C# span and its emitted location
+can differ. The translator now uses the emitted location of each use that
+Roslyn suppressed:
+
+- **Moved initializers.** A get-only auto-property initializer moves into
+  each instance constructor. A suppressed initializer is emitted in each
+  constructor inside a block that carries the suppression. A constructor
+  annotation is removed for an ID when an unsuppressed initializer that
+  moves into that constructor has a diagnostic with that ID.
+- **Backing fields and accessors.** A region that covers a property also
+  covers the members that the translator emits for it, such as its backing
+  field.
+- **Custom IDs.** An `[Obsolete(DiagnosticId = ...)]` or `[Experimental]` ID
+  is carried verbatim, also when it has the same spelling as a C# code such
+  as `CS0618` or `CS8600`. The nullability codes map to `GS0612` only at
+  declaration scope. Elsewhere they match attribute uses only.
+- **Implicit base-constructor calls.** Roslyn reports a suppressed implicit
+  base-constructor use at the start of the class declaration. The narrowest
+  emitted member that contains the call is the parameterless constructor.
+  The suppression goes on that constructor. cs2gs makes the constructor
+  explicit when the class has none. The constructor is `protected` in an
+  abstract class. The type is annotated only when the region covers the
+  whole declaration, because a type annotation would otherwise also hide
+  unsuppressed uses in its other members.
+- **Coverage.** `CS2GS-PRAGMA-DROPPED` uses the same mapping. A use counts
+  only when the translation unit emits it: an owned declaration or a
+  top-level statement of the package being translated, or a merged part of
+  a partial type. Uses in other packages and in unrelated types of a merged
+  part's file are reported by the translation that emits them.
 
 ## Alternatives considered
 

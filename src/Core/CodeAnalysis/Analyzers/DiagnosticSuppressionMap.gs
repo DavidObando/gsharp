@@ -206,23 +206,19 @@ class DiagnosticSuppressionMap {
         }
 
         /// Gets a value indicating whether [`text`](paramref) has the shape of
-        /// a diagnostic ID: at least one ASCII letter followed by at least one
-        /// digit (`GS0157`, `GSA0005`, `PROBE001`).
+        /// a diagnostic ID: an ASCII identifier of letters, digits and
+        /// underscores that does not start with a digit (`GS0157`, `GSA0005`,
+        /// `PROBE001`, `FEATURE_PREVIEW`). Issue #6648: the identifier form
+        /// admits custom attribute-defined IDs such as an
+        /// `[Experimental("FEATURE_PREVIEW")]` ID.
         /// @param text The candidate ID.
         /// @returns `true` when the shape matches.
         func IsWellFormedId(text string?) bool {
-            if string.IsNullOrEmpty(text) {
+            if string.IsNullOrEmpty(text) || char.IsAsciiDigit(text[0]) {
                 return false
             }
-            var i = 0
-            while i < text.Length && char.IsAsciiLetter(text[i]) {
-                i++
-            }
-            if i == 0 || i == text.Length {
-                return false
-            }
-            for var j = i; j < text.Length; j++ {
-                if !char.IsAsciiDigit(text[j]) {
+            for c in text {
+                if !char.IsAsciiLetterOrDigit(c) && c != '_' {
                     return false
                 }
             }

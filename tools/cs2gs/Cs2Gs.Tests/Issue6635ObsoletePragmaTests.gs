@@ -353,29 +353,45 @@ public class C
         }
     }
 
-    @Fact
-    func UnsupportedCustomId_ReportsDroppedPragmaWithoutInvalidAnnotation() {
-        const source = `
+    // Issue #6648: an identifier-form attribute ID carries through as written.
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func IdentifierFormCustomId_IsCarriedToTheCoveredUseOnly(suppressed bool) {
+        let before = if suppressed {
+            "#pragma warning disable FEATURE_PREVIEW\n"
+        } else {
+            ""
+        }
+        let after = if suppressed {
+            "#pragma warning restore FEATURE_PREVIEW\n"
+        } else {
+            ""
+        }
+        let source = `
 using System.Diagnostics.CodeAnalysis;
 [Experimental("FEATURE_PREVIEW")] public class Preview { public static int Get() => 1; }
 public class C
 {
-#pragma warning disable FEATURE_PREVIEW
-    public static int Use() => Preview.Get();
-#pragma warning restore FEATURE_PREVIEW
-}
+` + before + `    public static int Use() => Preview.Get();
+` + after + `}
 `
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
-        Assert.DoesNotContain("@SuppressDiagnostic(\"FEATURE_PREVIEW\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED"
+        )
+        Assert.Equal(suppressed, printed.Contains("@SuppressDiagnostic(\"FEATURE_PREVIEW\")", StringComparison.Ordinal))
         let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
         using let stream = MemoryStream()
         let result = compilation.Emit(stream)
+        let output = printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS9305")
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "FEATURE_PREVIEW")
+        Assert.True(suppressed == result.Success, output)
+        Assert.Equal(!suppressed, result.Diagnostics.Any((d Diagnostic) -> d.Id == "FEATURE_PREVIEW"))
     }
 
     @Fact
@@ -682,30 +698,30 @@ public class Visible : Base {}
         Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
     }
 
-    @Fact
-    func PartiallyCoveredType_DoesNotHideOtherObsoleteUses() {
+    @Theory
+    @InlineData("public")
+    @InlineData("public abstract")
+    func PartiallyCoveredType_DoesNotHideOtherObsoleteUses(modifiers string) {
         let source = `
 using System;
 public class Base { [Obsolete("base")] public Base() {} }
 #pragma warning disable CS0618
-public class Derived : Base
+` + modifiers + ` class Derived : Base
 #pragma warning restore CS0618
 {
     [Obsolete("other")] private static int Old() => 1;
     public static int Use() => Old();
 }
 `
-        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
-        Assert.Single(project.Compilation.GetDiagnostics(), (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "CS0618")
-        let document = Assert.Single(project.Documents)
-        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
-        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
-        using let stream = MemoryStream()
-        let result = compilation.Emit(stream)
-        Assert.True(result.Success, printed)
-        Assert.Equal(2, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204"))
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains("@SuppressDiagnostic(\"GS0204\")", output, StringComparison.Ordinal)
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
+        let remaining = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Contains("'Old'", remaining.Message, StringComparison.Ordinal)
     }
 
     @Fact
@@ -924,5 +940,191 @@ public class C
         let result = compilation.Emit(stream)
         Assert.True(result.Success, printed)
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+
+    @Fact
+    func MovedPropertyInitializer_IsNotSuppressedByTheConstructorPragma() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("warn")] private static int Warn() => 1;
+    [Obsolete("fatal", true)] private static int Fatal() => 2;
+    public int P { get; } = Fatal();
+#pragma warning disable CS0618
+    public C() { Warn(); }
+#pragma warning restore CS0618
+}
+`
+        let (output, _, diagnostics) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        let fatal = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.True(fatal.IsError, output)
+        Assert.Contains("'Fatal'", fatal.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func SuppressedPropertyInitializer_IsSuppressedInEveryConstructor() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Old() => 1;
+#pragma warning disable CS0618
+    public int P { get; } = Old();
+#pragma warning restore CS0618
+    public C() { }
+    public C(int x) { }
+    public int Q() => Old();
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
+        Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+
+    @Fact
+    func SuppressedFieldBackedAccessor_IsCoveredOnTheProperty() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Old() => 1;
+#pragma warning disable CS0618
+    public int P { get => field + Old(); set; }
+#pragma warning restore CS0618
+    public int Q() => Old();
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
+        Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+
+    @Fact
+    func CustomObsoleteIdEqualToCSharpCode_IsCarriedVerbatim() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("warning", DiagnosticId = "CS0618")] private static int Warn() => 1;
+    public static int Use() =>
+#pragma warning disable CS0618
+        Warn()
+#pragma warning restore CS0618
+        + 1;
+}
+`
+        let (output, _, diagnostics) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("@SuppressDiagnostic(\"CS0618\"", output, StringComparison.Ordinal)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    @Fact
+    func NullableShapedExperimentalId_IsCarriedAtStatementScope() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+[Experimental("CS8600")] public class Preview { public static int Get() => 1; }
+public class C {
+    public static int Use() {
+#pragma warning disable CS8600
+        var x = Preview.Get();
+#pragma warning restore CS8600
+        return Preview.Get() + x;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "CS8600")
+        Assert.Contains("@SuppressDiagnostic(\"CS8600\") let x", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PragmaRegionAcrossPackages_IsNotReportedAsDropped() {
+        let source = `
+using System;
+namespace A {
+  public class Old1 { [Obsolete("x")] public static int M() => 1; }
+#pragma warning disable CS0618
+  public class U1 { public static int Use() => Old1.M(); }
+}
+namespace B {
+  public class U2 { public static int Use() => A.Old1.M(); }
+}
+#pragma warning restore CS0618
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{"A", "B"}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
+    }
+
+    @Fact
+    func PragmaRegionInSecondaryMergedPart_IsNotReportedAsDropped() {
+        let first = `public partial class P { public static int Two() => 2; }`
+        let second = `
+using System;
+public class Old1 { [Obsolete("x")] public static int M() => 1; }
+#pragma warning disable CS0618
+public partial class P { public static int Use() => Old1.M(); }
+public class Other { public static int Use() => Old1.M(); }
+#pragma warning restore CS0618
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
+    }
+
+    private func TranslateAndEmit(sources[](string, string), packages[]string)(
+        string,
+        string,
+        System.Collections.Generic.List[Diagnostic]
+    ) {
+        let project = CSharpProjectLoader.LoadInMemory(sources)
+        let printed = System.Collections.Generic.List[string]()
+        let translation = System.Collections.Generic.List[string]()
+        let filters = System.Collections.Generic.List[string?]()
+        if packages.Length == 0 {
+            filters.Add(nil)
+        }
+        for filter in packages {
+            filters.Add(filter)
+        }
+        for filter in filters {
+            let translator = if filter == nil {
+                CSharpToGSharpTranslator(preservePartialParts: false)
+            } else {
+                CSharpToGSharpTranslator(packageFilter: filter, includeGlobalNamespace: filter == packages[0])
+            }
+            for document in project.Documents {
+                let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                printed.Add(GSharpPrinter.Print(translator.TranslateDocument(document, context)))
+                translation.AddRange(context.Diagnostics.Select((d TranslationDiagnostic) -> d.DiagnosticId ?? ""))
+            }
+        }
+        let compilation = GCompilation(printed.Select((p string) -> SyntaxTree.Parse(SourceText.From(p))).ToArray()){
+            IsLibrary = true
+        }
+        using let stream = MemoryStream()
+        let diagnostics = compilation.Emit(stream).Diagnostics.ToList()
+        let output = string.Join("\n", printed) + "\n" + string.Join(
+            "\n",
+            diagnostics.Select((d Diagnostic) -> d.ToString())
+        )
+        return (output, string.Join(" ", translation), diagnostics)
     }
 }

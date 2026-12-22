@@ -757,9 +757,9 @@ partial class CSharpToGSharpTranslator {
         /// class/struct that keeps an explicit constructor (not a lifted primary
         /// constructor, not a record).
         private func CollectGetOnlyAutoPropertyInitializers(members IReadOnlyList[MemberDeclarationSyntax]) List[
-            (Name string?, Value GExpression?)
+            GStatement
         ] {
-            let result = List[(Name string?, Value GExpression?)]()
+            let result = List[GStatement]()
             for prop in members.OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
                 if prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
                     prop.Initializer == nil ||
@@ -784,16 +784,24 @@ partial class CSharpToGSharpTranslator {
                 // member of a nullability-OBLIVIOUS assembly is imported by gsc
                 // as `T?` (#1354) — bridge with `!!` like the field-initializer
                 // paths do.
-                result.Add(
-                    (
-                        this.EmittedName(symbol, prop.Identifier.ValueText),
-                        this.ForgiveNullableReferenceValue(
-                            prop.Initializer!!.Value,
-                            this.TranslateNullSeamExpression(prop.Initializer!!.Value),
-                            this.context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch),
-                            symbol
-                        )
+                let assignment = AssignmentStatement(
+                    IdentifierExpression(this.EmittedName(symbol, prop.Identifier.ValueText)),
+                    this.ForgiveNullableReferenceValue(
+                        prop.Initializer!!.Value,
+                        this.TranslateNullSeamExpression(prop.Initializer!!.Value),
+                        this.context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                        symbol
                     )
+                )
+                // Issue #6665: the initializer's suppressions go with it into the
+                // constructors, not onto the property it no longer belongs to.
+                let suppressions = this.MoveIntoConstructors(prop.Initializer!!.Value, symbol?.ContainingType)
+                result.Add(
+                    if suppressions.Count == 0 {
+                        cast[GStatement](assignment)
+                    } else {
+                        BlockStatement(List[GStatement]{assignment}){SuppressedDiagnostics = suppressions}
+                    }
                 )
             }
             return result
@@ -1289,7 +1297,7 @@ partial class CSharpToGSharpTranslator {
                 (kind == TypeDeclarationKind.Class || kind == TypeDeclarationKind.Struct) {
                 this.CollectGetOnlyAutoPropertyInitializers(mergedMembers)
             } else {
-                List[(Name string?, Value GExpression?)]()
+                List[GStatement]()
             }
             // Issue #1729 (mode 4): staticFieldInitializers is one shared dictionary
             // reused across the whole recursive VisitAggregate walk. Snapshot the
@@ -1381,7 +1389,10 @@ partial class CSharpToGSharpTranslator {
                             AttachPragmaSuppressions(translated, member)
                         }
                         attachedMemberComments = true
-                    } else if member is FieldDeclarationSyntax && translated is FieldDeclaration {
+                    } else if translated != nil && translated is not TypeDeclaration {
+                        // Issue #6665: every member that a declaration lowers to
+                        // (split fields, a `field` backing field beside its
+                        // property) emits part of the covered code.
                         AttachPragmaSuppressions(translated, member)
                     }
                     AttachExpressionBodySuppressions(translated, member, memberSuppressions)
@@ -1495,12 +1506,7 @@ partial class CSharpToGSharpTranslator {
             if propertyCtorInits.Count > 0 &&
                 kind == TypeDeclarationKind.Class &&
                 !HasDesignatedInstanceConstructor(mergedMembers) {
-                var initStatements List[GStatement]? = propertyCtorInits.Select(
-                    (p(Name string, Value GExpression)) -> cast[GStatement](
-                        AssignmentStatement(IdentifierExpression(p.Name), p.Value)
-                    )
-                )
-                    .ToList()
+                var initStatements List[GStatement]? = List[GStatement](propertyCtorInits)
                 // Issue #3770: when the type ALSO carries a C# 12 primary
                 // constructor, a *parameterless* `init()` is unreachable — every
                 // construction goes through the primary constructor, so the
@@ -1877,6 +1883,12 @@ partial class CSharpToGSharpTranslator {
                 otherParts != nil && otherParts.Any(
                     (p TypeDeclarationSyntax) -> p.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword)
                 )
+            )
+            this.AttachImplicitBaseConstructorSuppressions(
+                node,
+                symbol,
+                members,
+                typeScopeAttached: otherParts == nil || otherParts.Count == 0
             )
             let attributes = this.MapAttributes(mergedAttributeLists)
             let translated = TypeDeclaration(

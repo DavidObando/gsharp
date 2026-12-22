@@ -403,7 +403,7 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateConstructor(
             node Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax,
-            propertyCtorInits IReadOnlyList[(Name string?, Value GExpression?)]?
+            propertyCtorInits IReadOnlyList[GStatement]?
         ) GMember? {
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             if node.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
@@ -456,12 +456,7 @@ partial class CSharpToGSharpTranslator {
                 // the original constructor body runs, matching C# member-initializer
                 // ordering. Delegating (`: this(...)`) constructors are skipped — the
                 // designated target already runs the initializers.
-                let statements = propertyCtorInits.Select(
-                    (p(Name string, Value GExpression)) -> cast[GStatement](
-                        AssignmentStatement(IdentifierExpression(p.Name), p.Value)
-                    )
-                )
-                    .ToList()
+                let statements = List[GStatement](propertyCtorInits)
                 statements.AddRange(body.Statements)
                 body = BlockStatement(statements)
             }
