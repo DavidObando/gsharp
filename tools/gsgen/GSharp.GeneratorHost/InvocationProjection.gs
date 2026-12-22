@@ -406,6 +406,16 @@ internal class InvocationProjection : BoundTreeWalker {
             return (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId()
         }
 
+        /// The C# text of one witness argument, typed by a cast to `type`. A string literal keeps
+        /// its literal form, so generators that read constant values see the value G# was given;
+        /// other arguments use the helper parameter `name`.
+        private func ArgumentText(argument BoundExpression, type string, name string) string {
+            if argument is BoundLiteralExpression literal && literal.Value is string value {
+                return "(" + type + ")" + SymbolDisplay.FormatLiteral(value, true)
+            }
+            return "(" + type + ")" + name
+        }
+
         /// Renders one witness form for a call, or nil when the call has no C# form. The flags select
         /// the more explicit fallbacks: a delegate cast around each lambda argument, and a reduced
         /// receiver converted to the extension's declared parameter type.
@@ -551,19 +561,18 @@ internal class InvocationProjection : BoundTreeWalker {
                     // The receiver keeps its own static type so reduced lookup sees the
                     // members G# saw (a cast could expose an explicit interface member).
                     let written = Written(argument, call.Syntax)
-                    if convertReceiver ||
+                    let receiverType = if convertReceiver ||
                         written.Type is FunctionTypeSymbol ||
                         TypeSymbol.ContainsTypeParameter(written.Type) ||
                         !IsWitnessTypeAccessible(written.Type) {
-                        parameters[parameters.Count - 1] = speller.Spell(argument.Type) + " " + name
+                        speller.Spell(argument.Type)
                     } else {
-                        parameters[parameters.Count - 1] = speller.Spell(written.Type) + " " + name
+                        speller.Spell(written.Type)
                     }
-                    arguments.Add(name)
-                } else if argument is BoundLiteralExpression literal && literal.Value is string value {
-                    arguments.Add("(" + parameterType + ")" + SymbolDisplay.FormatLiteral(value, true))
+                    parameters[parameters.Count - 1] = receiverType + " " + name
+                    arguments.Add(ArgumentText(argument, receiverType, name))
                 } else {
-                    arguments.Add("(" + parameterType + ")" + name)
+                    arguments.Add(ArgumentText(argument, parameterType, name))
                 }
             }
             if !supported || speller.Fallbacks.Count != 0 {

@@ -245,6 +245,59 @@ shared class Program {
         }
     }
 
+    /// A generator that reads the constant value of a reduced-call receiver, like a regex
+    /// generator reading `"pattern".Compile()`, must see the string literal G# was given.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReducedExtensionCallWithLiteralReceiver_KeepsConstantForGenerators(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path}
+        )
+        let user = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+shared class Program {
+    public func Run() int32 -> "pattern".Compile()
+}`, "Input.gs"))
+        using let input = GsCompilation(references, user){IsLibrary = true}
+        let result = GeneratorHostRunner.Run(
+            input,
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture.Path)).ToList(),
+            []IIncrementalGenerator{ConstantReceiverGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        Assert.NotEmpty(result.GeneratedGsFiles)
+        let generated = result.GeneratedGsFiles.Select(
+            (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
+                SourceText.From(file.GSharpSource, file.HintName)
+            )
+        )
+        using let combined = GsCompilation(references, []GsSyntaxTree{user}.Concat(generated).ToArray()){
+            IsLibrary = true
+        }
+        using let image = MemoryStream()
+        let emitted = combined.Emit(image)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        VerifyIl(image.ToArray())
+        let context = AssemblyLoadContext("constant-receiver-test", isCollectible: true)
+        try {
+            image.Position = 0
+            let assembly = context.LoadFromStream(image)
+            Assert.Equal(7, assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
     /// Every projected witness must resolve, in Roslyn, to the method that G# bound; otherwise
     /// a semantic generator intercepts a different method (or none) than the one G# calls.
     @Theory
@@ -2145,7 +2198,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GsgenStubs\")]\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; public static int Start(System.Action handler) => 1; public static int Start(System.Threading.ThreadStart handler) => 2; public static int Mark(this long value) => 3; public static int Count(System.Collections.Generic.Dictionary<string, int>.KeyCollection keys) => keys.Count; } public class Gauge { internal int Size() => 1; } public static class GaugeExtensions { public static int Size(this Gauge gauge) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
+                "#nullable enable\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GsgenStubs\")]\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; public static int Start(System.Action handler) => 1; public static int Start(System.Threading.ThreadStart handler) => 2; public static int Mark(this long value) => 3; public static int Compile(this string pattern) => -1; public static int Count(System.Collections.Generic.Dictionary<string, int>.KeyCollection keys) => keys.Count; } public class Gauge { internal int Size() => 1; } public static class GaugeExtensions { public static int Size(this Gauge gauge) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",
@@ -2207,6 +2260,40 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
                                     ")] public static int Configure(this System.Text.StringBuilder target, " +
                                     signature +
                                     ") => 42; } }"
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    /// Intercepts `receiver.Compile()` only when the receiver has a constant string value, and
+    /// returns that constant's length.
+    private class ConstantReceiverGenerator : IIncrementalGenerator {
+        func Initialize(context IncrementalGeneratorInitializationContext) {
+            context.RegisterSourceOutput(
+                context.CompilationProvider,
+                (output SourceProductionContext, compilation Microsoft.CodeAnalysis.Compilation) -> {
+                    for tree in compilation.SyntaxTrees {
+                        let model = compilation.GetSemanticModel(tree)
+                        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                            if invocation.Expression is not MemberAccessExpressionSyntax access ||
+                                access.Name.Identifier.ValueText != "Compile" {
+                                continue
+                            }
+                            let constant = model.GetConstantValue(access.Expression)
+                            if !constant.HasValue || constant.Value is not string pattern {
+                                continue
+                            }
+                            let location = model.GetInterceptableLocation(invocation)!!
+                            output.AddSource(
+                                "Compile.g.cs",
+                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
+                                    SymbolDisplay.FormatLiteral(location.Data, true) +
+                                    ")] public static int Compile(this string pattern) => " +
+                                    pattern.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                                    "; } }"
                             )
                         }
                     }
