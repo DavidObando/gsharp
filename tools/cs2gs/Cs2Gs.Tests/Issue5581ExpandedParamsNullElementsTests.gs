@@ -315,8 +315,18 @@ public static class P {
             }, "1|0")
     }
 
-    @Fact
-    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf(coalesce bool) {
+        // Issue #6725: under `??` the converted carrier is still a conversion boundary, because
+        // the conversion runs before the coalesce.
+        let value = "outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>()"
+        let returned = if coalesce {
+            "($value) ?? new List<string>()"
+        } else {
+            value
+        }
         WithTranslation(`
 #nullable enable
 using System;
@@ -327,7 +337,7 @@ public sealed class Carrier {
 public static class P {
     static List<string> Create(bool outer, bool inner) {
         if (!outer && inner) return new List<string> { null! };
-        return outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+        return ` + returned + `;
     }
     public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
 }
@@ -340,7 +350,47 @@ public static class P {
                     "List[string?]",
                     printed
                 )
+                // The pinned contract keeps C#'s authored `null!` element as an explicit
+                // GS0155 (no inserted `!!`); the converted carrier itself must compile.
+                Assert.NotEqual(0, compiled.ExitCode)
+                Assert.Equal(
+                    1,
+                    Regex.Matches(compiled.Output, ": error ").Count
+                )
+                Assert.Contains(
+                    "error GS0155: Cannot convert type 'nil' to 'string'",
+                    compiled.Output
+                )
             })
+    }
+
+    /// Issue #6725: a typed default on the left of `??` still records its widened lowering
+    /// contract, so both operands take the widened element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Create() => default(List<string>) ?? new List<string> { null! };
+    public static void Main() => Console.Write(Create().Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "default(List[string])",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+            }, "1")
     }
 
     @Fact

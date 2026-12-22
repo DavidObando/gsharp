@@ -6160,9 +6160,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                 AddNullArgumentRead(reads, key, (false, default(string?)))
                 continue
             }
-            for (value, boundary) in NullArgumentBranchLeaves(argumentValue, model) {
+            for (value, boundary, eliminated) in NullArgumentBranchLeaves(argumentValue, model) {
                 if boundary {
                     AddNullArgumentRead(reads, key, (false, default(string?)))
+                    continue
+                }
+                if eliminated {
                     continue
                 }
                 let sourceSymbol = NullArgumentCollectionElementDeclaration(model.GetSymbolInfo(value).Symbol)
@@ -7607,12 +7610,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `?:` arms, switch-expression arms, `??` operands, parentheses and suppressions,
     // and yields each leaf. `Boundary` marks a leaf whose path from the value crosses a
     // user-defined conversion: such a leaf is never an accepted null or handoff.
-    // Issue #6725: a null or default leaf on the left of a `??` is eliminated, because the
-    // coalesce replaces it before the value flows anywhere; it is not yielded.
+    // Issue #6725: `Eliminated` marks a null or default leaf on the left of a `??`: the
+    // coalesce replaces it before the value flows anywhere. Only the params-read
+    // classification skips such a leaf; every other consumer sees it, so a boundary still
+    // pins and a typed default still records its lowering contract.
     private func NullArgumentBranchLeaves(value ExpressionSyntax, model SemanticModel) List[
-        (Leaf ExpressionSyntax, Boundary bool)
+        (Leaf ExpressionSyntax, Boundary bool, Eliminated bool)
     ] {
-        let branches = List[(Leaf ExpressionSyntax, Boundary bool)]()
+        let branches = List[(Leaf ExpressionSyntax, Boundary bool, Eliminated bool)]()
         let pending = Stack[(Value ExpressionSyntax, Boundary bool, Eliminated bool)]()
         pending.Push((value, false, false))
         while pending.Count > 0 {
@@ -7641,9 +7646,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     pending.Push((coalesce.Left, boundary, true))
                 }
                 default {
-                    if !eliminated || !ArgumentWritesNullValue(model, expression) {
-                        branches.Add((expression, boundary))
-                    }
+                    branches.Add((expression, boundary, eliminated && ArgumentWritesNullValue(model, expression)))
                 }
             }
         }
@@ -7782,8 +7785,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         graphs List[NullArgumentGraph]
     ) bool {
         let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
-        for branch in NullArgumentBranchLeaves(value, model) {
-            pending.Push(branch)
+        for (leaf, boundary, _) in NullArgumentBranchLeaves(value, model) {
+            pending.Push((leaf, boundary))
         }
         while pending.Count > 0 {
             let (expression, boundary) = pending.Pop()
@@ -7812,8 +7815,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                         if argumentType is IArrayTypeSymbol or
                             INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
-                            for branch in NullArgumentBranchLeaves(argument.Expression, model) {
-                                pending.Push(branch)
+                            for (leaf, boundary, _) in NullArgumentBranchLeaves(argument.Expression, model) {
+                                pending.Push((leaf, boundary))
                             }
                         }
                     }
@@ -8633,7 +8636,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         let AddContainerAliases = func(target ISymbol?, value ExpressionSyntax, model SemanticModel) {
-            for (branch, boundary) in NullArgumentBranchLeaves(value, model) {
+            for (branch, boundary, _) in NullArgumentBranchLeaves(value, model) {
                 if boundary {
                     continue
                 }
