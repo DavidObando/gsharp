@@ -392,6 +392,26 @@ func f() string -> Contracts.ShapeSpan("seed", x -> x, []Base{Base()})
     }
 
     @Fact
+    func ExpandedDefaultAndNilElementsTakeTheElementType() {
+        AssertRuntime(`import System
+import Probe
+class Ints : DefaultsBase { init() : base(1, 7, 2) { } }
+class Refs : RefDefaultsBase { init() : base(nil, "x", nil) { } }
+Console.WriteLine(Contracts.Defaults(default, default))
+Console.WriteLine(Contracts.DefaultsArr(default, default))
+Console.WriteLine(Contracts.DefaultsList(default, default))
+Console.WriteLine(Contracts.RefDefaults(default, default))
+Console.WriteLine(Contracts.RefDefaultsArr(default, default))
+Console.WriteLine(Contracts.RefDefaultsList(default, default))
+Console.WriteLine(Contracts.RefDefaults(nil, "a", nil))
+Console.WriteLine(Contracts.RefDefaultsArr(nil, "a", nil))
+Console.WriteLine(Contracts.RefDefaultsList(nil, "a", nil))
+Console.WriteLine(Ints().Value)
+Console.WriteLine(Refs().Value)
+`, "span:0,0\narr:0,0\nlist:0,0\nspan:null,null\narr:null,null\nlist:null,null\nspan:null,a,null\narr:null,a,null\nlist:null,a,null\n1,7,2\nnull,x,null\n")
+    }
+
+    @Fact
     func ExpandedElementsRejectImplicitDowncastLikeArrayLiteral() {
         // Roslyn reports CS1503 for every call: B has no implicit conversion to D.
         let calls = []string{
@@ -1116,6 +1136,8 @@ namespace Probe {
  public class Indexed { public int Last; public int this[params List<int> xs] { get => xs.Count == 0 ? 0 : xs[0] + xs[1]; set => Last = xs[0] + xs[1] + value; } }
  public class FormatBase { public string Value; public FormatBase(params ReadOnlySpan<FormattableString> xs) { Value = xs[0].ToString(); } }
  public class GenericBase<T> { public string Value; public GenericBase(params List<T> xs) { Value = typeof(T).Name; } }
+ public class DefaultsBase { public string Value; public DefaultsBase(params ReadOnlySpan<int> xs) { Value = string.Join(",", xs.ToArray()); } }
+ public class RefDefaultsBase { public string Value; public RefDefaultsBase(params List<string?> xs) { Value = Contracts.Show(xs); } }
  public class RequiredBase { public RequiredBase(params List<string> xs) { } }
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
@@ -1200,6 +1222,13 @@ namespace Probe {
   public static string Pick(params ReadOnlySpan<int> xs) => "read";
   public static int Generic<T>(params ReadOnlySpan<T> xs) => xs.Length;
   public static int ElementArr<T>(params T[] xs) => xs.Length;
+  public static string Show(IEnumerable<string?> xs) => string.Join(",", System.Linq.Enumerable.Select(xs, x => x ?? "null"));
+  public static string Defaults(params ReadOnlySpan<int> xs) => "span:" + string.Join(",", xs.ToArray());
+  public static string DefaultsArr(params int[] xs) => "arr:" + string.Join(",", xs);
+  public static string DefaultsList(params List<int> xs) => "list:" + string.Join(",", xs);
+  public static string RefDefaults(params ReadOnlySpan<string?> xs) => "span:" + Show(xs.ToArray());
+  public static string RefDefaultsArr(params string?[] xs) => "arr:" + Show(xs);
+  public static string RefDefaultsList(params List<string?> xs) => "list:" + Show(xs);
   public static int ElementList<T>(params List<T> xs) => xs.Count;
   public static int ElementSeq<T>(params IEnumerable<T> xs) => System.Linq.Enumerable.Count(xs);
   public static int Nullable(params ReadOnlySpan<string?> xs) => xs.Length;

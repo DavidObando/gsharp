@@ -5577,8 +5577,13 @@ internal class ConversionClassifier {
         parameter ParameterInfo,
         elementType TypeSymbol
     ) BoundExpression {
-        if element.Type == nil || element.Type == TypeSymbol.Error || element.Type == elementType {
+        if element is BoundErrorExpression || element.Type == elementType {
             return element
+        }
+        if element.Type == nil || element.Type == TypeSymbol.Error {
+            // A target-typed placeholder (bare `default`) takes the element type
+            // through the same conversion an ordinary argument uses.
+            return BindConversion(location, element, elementType)
         }
         let conversion = Conversion.Classify(element.Type, elementType)
         if TryRejectClrPlatformContainerArgument(
