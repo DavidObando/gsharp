@@ -447,14 +447,14 @@ internal shared class IncrementalForkPlanner {
             declared.AddRange(type.PrivateMethods)
             declared.AddRange(type.StaticPrivateMethods)
         }
-        let targetKeys = InvocationInterceptorLowerer.TargetKeys(declared)
+        let targetKeys = InvocationInterceptorLowerer.TargetIndex(declared)
         if targetKeys.Count == 0 {
             return false
         }
         for pair in treePairs {
             for tree in[]SyntaxTree{pair.OldTree, pair.NewTree} {
                 for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
-                    if InvocationInterception.Key(call) is {} key && targetKeys.Contains(key) {
+                    if InvocationInterception.Key(call) is {} key && targetKeys.ContainsKey(key) {
                         return true
                     }
                 }
@@ -1080,7 +1080,7 @@ internal shared class IncrementalForkPlanner {
                 editedInterceptorFunctions.Add(function)
             }
         }
-        let changedInterceptorKeys = InvocationInterceptorLowerer.TargetKeys(editedInterceptorFunctions)
+        let changedInterceptorKeys = InvocationInterceptorLowerer.TargetIndex(editedInterceptorFunctions)
         if changedInterceptorKeys.Count > 0 {
             // Declaration initializer lambdas can depend transitively on an intercepted
             // call without contributing their effects to the member-body snapshot.
@@ -1122,7 +1122,7 @@ internal shared class IncrementalForkPlanner {
             if sites != nil {
                 for entry in sites {
                     for site in entry.Value {
-                        if changedInterceptorKeys.Contains(site.Key) ||
+                        if changedInterceptorKeys.ContainsKey(site.Key) ||
                             (site.Target != nil && removedFunctionSymbols.Contains(site.Target)) {
                             coveredKeys.Add(site.Key)
                             if !removedFunctionSymbols.Contains(entry.Key) {
@@ -1137,7 +1137,7 @@ internal shared class IncrementalForkPlanner {
             for tree in baseCompilation.SyntaxTrees {
                 for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
                     if InvocationInterception.Key(call) is {} key &&
-                        changedInterceptorKeys.Contains(key) &&
+                        changedInterceptorKeys.ContainsKey(key) &&
                         !coveredKeys.Contains(key) {
                         if sites == nil {
                             for entry in baseProgram.Functions {

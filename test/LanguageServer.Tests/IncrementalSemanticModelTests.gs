@@ -138,14 +138,14 @@ open class IncrementalSemanticModelTests {
             events.Counter("bodies.bound") <= functions,
             "bound ${events.Counter("bodies.bound")} bodies for $functions functions"
         )
-        // #6678: the binder read the use-site attributes of a CLR method, field or property again at
+        // #6678, #6703: the binder read the use-site attributes of a CLR type or member again at
         // every use. The cache now reads them once per binding cache, whatever the number of uses.
         let reads = events.UseSiteReads
         output.WriteLine("Use-site attribute reads: ${reads.Values.Sum()} over ${reads.Count} members")
         Assert.NotEmpty(reads)
         let repeated = reads
             .Where(
-                (pair KeyValuePair[string, int64]) -> !IsTypeReadKey(pair.Key) && pair.Value > MaxUseSiteReadsPerMember
+                (pair KeyValuePair[string, int64]) -> pair.Value > MaxUseSiteReadsPerMember
             )
             .Select((pair KeyValuePair[string, int64]) -> "${pair.Key} x${pair.Value}")
             .ToList()
@@ -187,10 +187,6 @@ open class IncrementalSemanticModelTests {
         let violations = CompilerEventRecorder.SuperlinearCounters(small, large)
         Assert.True(violations.Count == 0, "Superlinear work:\n" + string.Join("\n", violations))
     }
-
-    // A read key is "purpose|module|token|declaring type|member"; a type definition token starts with 02.
-    // ponytail: type reads go through the uncached symbol path and still repeat per use (#6703).
-    private func IsTypeReadKey(key string) bool -> key.Split('|')[2].StartsWith("02", StringComparison.Ordinal)
 
     private func MeasureMultiHoleString(holeCount int32) IReadOnlyDictionary[string, int64] {
         let holes = string.Concat(Enumerable.Repeat("$${\"$$item\"} $$item-", holeCount))

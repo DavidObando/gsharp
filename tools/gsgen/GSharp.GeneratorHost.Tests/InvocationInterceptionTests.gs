@@ -647,8 +647,22 @@ class InterceptsLocationAttribute : Attribute {
             GsSyntaxTree.Parse(SourceText.From(declaration, "Attribute.gs")),
             GsSyntaxTree.Parse(SourceText.From(interceptor, "Interceptor.gs"))
         ){IsLibrary = true}
+        // #6696: the diagnostics query reports GS0650 without emitting, and Emit reports the same ones once.
+        let queried = compilation
+            .GetDiagnostics()
+            .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
+            .Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+            .ToArray()
         using let image = MemoryStream()
         let result = compilation.Emit(image)
+        Assert.Equal(
+            queried,
+            result
+                .Diagnostics
+                .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
+                .Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                .ToArray()
+        )
         if kind == "scope-same" || kind == "nullable-safe" {
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             VerifyIl(image.ToArray())

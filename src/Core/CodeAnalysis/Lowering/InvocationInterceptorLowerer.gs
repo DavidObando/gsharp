@@ -2,6 +2,7 @@ package GSharp.Core.CodeAnalysis.Lowering
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -195,53 +196,42 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             .Distinct()
             .ToImmutableArray()
 
-        internal func TargetKeys(functions IEnumerable[FunctionSymbol]) HashSet[string] {
-            let keys = HashSet[string](StringComparer.Ordinal)
+        /// #6675: maps each interceptor location to its one interceptor, read once per binding pass.
+        /// A location that more than one attribute names maps to no interceptor.
+        internal func TargetIndex(functions IEnumerable[FunctionSymbol]) Dictionary[string, InterceptorMapping] {
+            let index = Dictionary[string, InterceptorMapping](StringComparer.Ordinal)
             for function in CandidateFunctions(functions) {
                 for attribute in function.Attributes {
+                    CompilerEventSource.Log.Count("interceptor.attributes-indexed")
                     let args = attribute.PositionalArguments
                     if IsInterceptorAttribute(attribute) &&
                         args.Length == 2 &&
                         args[0].Value is int32 version &&
                         version == 1 &&
                         args[1].Value is string key {
-                        keys.Add(key)
+                        index[key] = if index.ContainsKey(key) {
+                            InterceptorMapping(nil, nil)
+                        } else {
+                            InterceptorMapping(function, attribute)
+                        }
                     }
                 }
             }
-            return keys
+            return index
         }
 
         internal func SelectedTarget(
             call BoundCallOperationExpression,
-            functions IEnumerable[FunctionSymbol]
+            index IReadOnlyDictionary[string, InterceptorMapping]?
         ) FunctionSymbol? {
-            if InvocationInterception.Key(call.Syntax) is not{} key {
+            if index == nil ||
+                InvocationInterception.Key(call.Syntax) is not{} key ||
+                !index.TryGetValue(key, out var mapping) ||
+                mapping.Function is not{} target ||
+                mapping.Attribute is not{} selectedAttribute {
                 return nil
             }
-            var target FunctionSymbol?
-            var selectedAttribute BoundAttribute?
-            for function in functions.Distinct() {
-                for attribute in function.Attributes {
-                    let args = attribute.PositionalArguments
-                    if !IsInterceptorAttribute(attribute) ||
-                        args.Length != 2 ||
-                        args[0].Value is not int32 version ||
-                        version != 1 ||
-                        args[1].Value is not string location ||
-                        location != key {
-                        continue
-                    }
-                    if target != nil {
-                        return nil
-                    }
-                    target = function
-                    selectedAttribute = attribute
-                }
-            }
-            if target == nil || selectedAttribute == nil {
-                return nil
-            }
+            CompilerEventSource.Log.Count("interceptor.targets-validated")
             let rewriter = InvocationInterceptorLowerer()
             rewriter.targets.Add(key, target)
             rewriter.attributes.Add(key, selectedAttribute)

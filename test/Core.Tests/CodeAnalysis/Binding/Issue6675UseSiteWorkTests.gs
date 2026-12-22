@@ -1,0 +1,84 @@
+// <copyright file="Issue6675UseSiteWorkTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
+import System
+import System.Linq
+import System.Text
+import Xunit
+
+/// ADR-0238: the use-site checks are measured in compiler events, not elapsed time.
+open class Issue6675UseSiteWorkTests {
+    /// Issue #6675: each intercepted call finds its interceptor in an index built once per binding pass,
+    /// instead of comparing every interceptor attribute.
+    @Fact
+    func InterceptorLookup_ReadsEachInterceptorAttributeOnce() {
+        let small = CompilerEventRecorder.Measure("interceptor-index", () -> BindIntercepted(24))
+        let large = CompilerEventRecorder.Measure("interceptor-index", () -> BindIntercepted(48))
+        Assert.True(large.ContainsKey("interceptor.attributes-indexed"))
+        let violations = CompilerEventRecorder.SuperlinearCounters(small, large)
+        Assert.True(violations.Count == 0, "Superlinear interceptor work:\n" + string.Join("\n", violations))
+    }
+
+    /// Issue #6685: a use of an unannotated source symbol does not scan the declaration contexts,
+    /// and an annotated use still reports.
+    @Fact
+    func SourceUseSites_ScanDeclarationContextsOnlyForAnnotatedTargets() {
+        let small = CompilerEventRecorder.Measure("source-use-sites", () -> BindSourceCalls(48))
+        let large = CompilerEventRecorder.Measure("source-use-sites", () -> BindSourceCalls(96))
+        Assert.True(large.ContainsKey("use-site.context-entries"))
+        let violations = CompilerEventRecorder.SuperlinearCounters(small, large)
+        Assert.True(violations.Count == 0, "Superlinear use-site work:\n" + string.Join("\n", violations))
+    }
+
+    private func BindIntercepted(count int32) {
+        let user = StringBuilder("package App\nshared class Origin { public func Original(value int32) int32 -> value }\n")
+        for var i = 0; i < count; i++ {
+            user.Append("func Run$i() int32 -> Origin.Original($i)\n")
+        }
+        let userTree = SyntaxTree.Parse(SourceText.From(user.ToString(), "Input.gs"))
+        let interceptor = StringBuilder("package Generated\nshared class Interceptor {\n")
+        var index = 0
+        for call in userTree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
+            interceptor.Append(
+                "@System.Runtime.CompilerServices.InterceptsLocation(1, \"${InvocationInterception.Key(call)}\")\n"
+            )
+            interceptor.Append("public func Replace$index(value int32) int32 -> value + 1\n")
+            index++
+        }
+        Assert.Equal(count, index)
+        interceptor.Append("}\n")
+        let attribute = `package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute {
+    init(version int32, data string) {}
+}`
+        let compilation = Compilation(
+            userTree,
+            SyntaxTree.Parse(SourceText.From(attribute, "Attribute.gs")),
+            SyntaxTree.Parse(SourceText.From(interceptor.ToString(), "Interceptor.gs"))
+        ){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToList()
+        Assert.True(errors.Count == 0, string.Join("\n", errors))
+    }
+
+    private func BindSourceCalls(count int32) {
+        let source = StringBuilder("package App\nimport System\n@Obsolete(\"old\")\nfunc F0() int32 -> 0\n")
+        for var i = 1; i <= count; i++ {
+            source.Append("func F$i() int32 -> F${i - 1}()\n")
+        }
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source.ToString(), "Calls.gs"))){
+            IsLibrary = true
+        }
+        let obsolete = Assert.Single(compilation.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Equal(5, obsolete.Location.StartLine)
+    }
+}

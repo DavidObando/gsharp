@@ -637,7 +637,7 @@ class BoundGlobalScope {
 
     // Default denotes a fork that must rediscover interceptor symbols from its updated declarations.
     internal var InterceptorFunctions ImmutableArray[FunctionSymbol]
-    internal var InterceptorLocationKeys HashSet[string]?
+    internal var InterceptorIndex Dictionary[string, InterceptorMapping]?
 
     internal var TopLevelCallEffects CallEffectDependencySnapshot?
 
