@@ -2566,18 +2566,18 @@ partial class CSharpToGSharpTranslator {
                         ?.GetSyntax() is MethodDeclarationSyntax declaration {
                     var mappedReturn GTypeReference?
                     {
-                            using let modelScope = this.context.UseSemanticModelForSymbol(
-                                declaration.SyntaxTree,
-                                invokedMethod
-                            )
-                            if modelScope == nil {
-                                return nil
-                            }
-                            mappedReturn = this.typeMapper.RunForInspection(
-                                this.context,
-                                () -> this.MapReturnType(invokedMethod, declaration, preserveEnvelope: true)
-                            )
+                        using let modelScope = this.context.UseSemanticModelForSymbol(
+                            declaration.SyntaxTree,
+                            invokedMethod
+                        )
+                        if modelScope == nil {
+                            return nil
                         }
+                        mappedReturn = this.typeMapper.RunForInspection(
+                            this.context,
+                            () -> this.MapReturnType(invokedMethod, declaration, preserveEnvelope: true)
+                        )
+                    }
                     if mappedReturn is ArrayTypeReference && mappedReturn.ElementType.IsNullable == true {
                         let projectedReturn = NullabilityImportAdapter.WithAnnotationFrom(
                             NullabilityImportAdapter.CreateArrayTypeSymbolWithNullableElement(
