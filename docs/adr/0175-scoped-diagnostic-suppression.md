@@ -300,8 +300,27 @@ Roslyn suppressed:
   explicit when the class has none. The constructor is `protected` in an
   abstract class. The type is annotated only when the region covers the
   whole declaration, because a type annotation would otherwise also hide
-  unsuppressed uses in its other members.
-- **Coverage.** `CS2GS-PRAGMA-DROPPED` uses the same mapping. A use counts
+  unsuppressed uses in its other members. For a partial class, only the
+  first declaring part (the part where Roslyn reports the use) gets the
+  constructor. cs2gs never synthesizes the constructor in more than one part.
+- **One inventory.** The translator makes one list of uses for each syntax
+  tree. Each entry has its exact use site, the C# ID, the emitted G# ID,
+  and whether the C# source disabled it. The entries come from the Roslyn
+  diagnostics and from the attributes on the target symbol that G# reads:
+  the member itself, the getter or setter that the access selects, the
+  implicit base constructor, and the clone method of a `with` expression.
+  Roslyn does not report all of these. The obsolete codes `CS0612` and
+  `CS0618` both become `GS0204`, except a custom `DiagnosticId`. An
+  obsolete error is never disabled.
+- **Widening safety.** When no narrower annotation target exists, cs2gs
+  can put the annotation on the enclosing member. It does this only if no
+  other use in the member's emitted scope has the same emitted ID and is
+  not disabled. The emitted scope includes the initializers that move into
+  a constructor. Otherwise cs2gs keeps the diagnostic visible and reports
+  `CS2GS-PRAGMA-DROPPED`. One result of this rule: a `CS0618` region no
+  longer hides an unsuppressed `CS0612` use in the same member through the
+  shared `GS0204` ID.
+- **Coverage.** `CS2GS-PRAGMA-DROPPED` reads the same inventory. A use counts
   only when the translation unit emits it: an owned declaration or a
   top-level statement of the package being translated, or a merged part of
   a partial type. Uses in other packages and in unrelated types of a merged

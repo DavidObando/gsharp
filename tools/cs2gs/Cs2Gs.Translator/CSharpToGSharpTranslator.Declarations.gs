@@ -1891,7 +1891,8 @@ partial class CSharpToGSharpTranslator {
                 node,
                 symbol,
                 members,
-                typeScopeAttached: otherParts == nil || otherParts.Count == 0
+                typeScopeAttached: otherParts == nil || otherParts.Count == 0,
+                mergedParts: otherParts != nil
             )
             let attributes = this.MapAttributes(mergedAttributeLists)
             let translated = TypeDeclaration(

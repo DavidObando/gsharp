@@ -570,7 +570,7 @@ public class C {
     }
 
     @Fact
-    func MixedObsoleteKinds_ReportsMemberCoarsening() {
+    func MixedObsoleteKinds_ReportsDroppedRatherThanHidingTheOtherKind() {
         let source = `
 using System;
 public class C
@@ -590,8 +590,10 @@ public class C
         using let stream = MemoryStream()
         let result = compilation.Emit(stream)
         Assert.True(result.Success, printed)
-        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
-        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        // Issue #6665: GS0204 would also hide the unsuppressed CS0612 use.
+        Assert.True(result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204") == 2, printed)
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
     }
 
     @Fact
@@ -667,8 +669,8 @@ public class C
             result.Success,
             printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
         )
-        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
-        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        Assert.True(result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204") == 2, printed)
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
         let assembly = System.Reflection.Assembly.Load(stream.ToArray())
         let type_ = Assert.Single(assembly.GetTypes(), (t Type) -> t.Name == "C")
         Assert.Equal(51, Convert.ToInt32(type_.GetMethod("Run")!!.Invoke(nil, nil)))
@@ -829,6 +831,22 @@ public class Test {
     }
 
     private func AssertImplicitImportedMember(source string, id string) {
+        let (output, _, csharpDiagnostics, diagnostics) = TranslateWithImplicitContracts(source)
+        if id == "FEATURE103" {
+            Assert.DoesNotContain(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
+        } else {
+            Assert.Single(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
+        }
+        Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError || d.Id == id), output)
+        Assert.Single(diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
+    private func TranslateWithImplicitContracts(source string)(
+        string,
+        string,
+        []Microsoft.CodeAnalysis.Diagnostic,
+        System.Collections.Generic.List[Diagnostic]
+    ) {
         let fixture = CSharpProjectLoader.LoadInMemory([](string, source string){("Fixture.cs", `
 using System;
 using System.Diagnostics.CodeAnalysis;
@@ -875,22 +893,20 @@ public record CloneTarget {
                 [](string, source string){("Program.cs", source)},
                 references
             )
-            let csharpDiagnostics = project.Compilation.GetDiagnostics()
-            if id == "FEATURE103" {
-                Assert.DoesNotContain(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
-            } else {
-                Assert.Single(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
-            }
+            let csharpDiagnostics = project.Compilation.GetDiagnostics().ToArray()
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             using let resolver = GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver.WithReferences([]string{path})
             let compilation = GCompilation(resolver, SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
             using let stream = MemoryStream()
-            let result = compilation.Emit(stream)
-            let output = printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
-            Assert.True(result.Diagnostics.All((d Diagnostic) -> !d.IsError || d.Id == id), output)
-            Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == id)
+            let diagnostics = compilation.Emit(stream).Diagnostics.ToList()
+            let output = printed + "\n" + string.Join("\n", diagnostics.Select((d Diagnostic) -> d.ToString()))
+            let translation = string.Join(
+                " ",
+                context.Diagnostics.Select((d TranslationDiagnostic) -> d.DiagnosticId ?? "")
+            )
+            return (output, translation, csharpDiagnostics, diagnostics)
         } finally {
             Directory.Delete(folder, recursive: true)
         }
@@ -1089,7 +1105,154 @@ public class Other { public static int Use() => Old1.M(); }
         Assert.True(diagnostics.All((d Diagnostic) -> !d.IsError), output)
     }
 
+    // Issue #6641: in the default per-part mode, only the part where the call
+    // is bound synthesizes the constructor that carries its suppression.
+    @Fact
+    func ImplicitBaseConstructor_PartialPartsSynthesizeOneConstructor() {
+        let first = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public partial class Derived : Base
+#pragma warning restore CS0618
+{
+    public int A() => 1;
+}
+`
+        let second = `public partial class Derived { public int B() => 2; }`
+        let (output, translation, diagnostics) = TranslateAndEmitParts(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{},
+            true
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: Roslyn does not report an experimental record clone, but
+    // gsc does, so the second clone keeps the member from being widened.
+    @Fact
+    func UnsuppressedRecordClone_PreventsMemberWidening() {
+        let (output, translation, _, diagnostics) = TranslateWithImplicitContracts(`
+using Contracts;
+public class Test {
+    public static int Both(CloneTarget value) =>
+#pragma warning disable FEATURE103
+        (value with { Value = 1 }).Value
+#pragma warning restore FEATURE103
+        + (value with { Value = 2 }).Value;
+}
+`)
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count((d Diagnostic) -> d.Id == "FEATURE103") == 2, output)
+    }
+
+    // Issue #6665: the initializer moved into the constructor is part of the
+    // scope that a widened constructor suppression would cover.
+    @Fact
+    func MovedFatalInitializer_PreventsConstructorWidening() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("warn")] private static int Warn() => 1;
+    [Obsolete("fatal", true)] private static int Fatal() => 2;
+    public int P { get; } = Fatal();
+    public int Q;
+    public C() {
+        Q =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains(
+            diagnostics,
+            (d Diagnostic) -> d.Id == "GS0204" && d.IsError && d.Message.Contains("'Fatal'", StringComparison.Ordinal)
+        )
+        Assert.True(diagnostics.Count((d Diagnostic) -> d.Id == "GS0204") == 2, output)
+    }
+
+    // Issue #6641: the implicit base call takes the ID that the base
+    // constructor's own attribute gives it.
+    @Fact
+    func ImplicitBaseConstructor_CustomObsoleteIdIsCarried() {
+        let source = `
+using System;
+public class Base { [Obsolete("base", DiagnosticId = "CS0618")] public Base() {} }
+#pragma warning disable CS0618
+public class Hidden : Base
+#pragma warning restore CS0618
+{
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains("@SuppressDiagnostic(\"CS0618\")", output, StringComparison.Ordinal)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: a property use calls the accessor whose attributes it reads.
+    @Fact
+    func AnnotatedGetter_IsTrackedByThePragma() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static int P { [RequiresUnreferencedCode("p")] get => 1; }
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static int Use() {
+#pragma warning disable IL2026
+        var x = Marked(); return P
+#pragma warning restore IL2026
+        + x;
+    }
+}
+`
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("CS2GS-PRAGMA-WIDENED", translation)
+        let header = output.Substring(0, output.IndexOf("func Use", StringComparison.Ordinal))
+        Assert.EndsWith("@SuppressDiagnostic(\"IL2026\")", header.Substring(0, header.LastIndexOf('\n')).TrimEnd())
+    }
+
+    // Issue #6665: each use in a nested call keeps its own emitted ID.
+    @Fact
+    func NestedObsoleteCalls_KeepBothSuppressionIds() {
+        let source = `
+using System;
+public class C {
+    [Obsolete("warning", DiagnosticId = "CS0618")] private static int Warn(int x) => x;
+    [Obsolete("message")] private static int Old() => 1;
+    public static int Use() =>
+#pragma warning disable CS0618
+        Warn(Old())
+#pragma warning restore CS0618
+        + 1;
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
     private func TranslateAndEmit(sources [](string, string), packages []string)(
+        string,
+        string,
+        System.Collections.Generic.List[Diagnostic]
+    ) -> TranslateAndEmitParts(sources, packages, false)
+
+    private func TranslateAndEmitParts(sources [](string, string), packages []string, preservePartialParts bool)(
         string,
         string,
         System.Collections.Generic.List[Diagnostic]
@@ -1106,7 +1269,7 @@ public class Other { public static int Use() => Old1.M(); }
         }
         for filter in filters {
             let translator = if filter == nil {
-                CSharpToGSharpTranslator(preservePartialParts: false)
+                CSharpToGSharpTranslator(preservePartialParts: preservePartialParts)
             } else {
                 CSharpToGSharpTranslator(packageFilter: filter, includeGlobalNamespace: filter == packages[0])
             }
