@@ -3653,7 +3653,12 @@ partial class CSharpToGSharpTranslator {
                 if CanWrapSuppressedStatementRun(ordered, index, end, runStatements) {
                     statements.Add(BlockStatement(runStatements){SuppressedDiagnostics = gsaIds})
                     for var k = index; k <= end; k++ {
-                        this.RecordConsumedGsaPragmas(ordered[k].SyntaxTree, runDirectives[k - index], ordered[k].Span, gsaIds)
+                        this.RecordConsumedGsaPragmas(
+                            ordered[k].SyntaxTree,
+                            runDirectives[k - index],
+                            ordered[k].Span,
+                            gsaIds
+                        )
                     }
                 } else {
                     for var k = index; k <= end; k++ {

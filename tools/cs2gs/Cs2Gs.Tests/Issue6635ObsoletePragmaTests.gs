@@ -593,7 +593,10 @@ public class C
         // Issue #6665: GS0204 would also hide the unsuppressed CS0612 use.
         Assert.True(result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204") == 2, printed)
         Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
-        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED"
+        )
     }
 
     @Fact

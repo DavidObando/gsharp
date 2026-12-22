@@ -234,7 +234,11 @@ partial class CSharpToGSharpTranslator {
                 if use.Disabled &&
                     IsSupportedSuppressionId(use.EmittedId) &&
                     !ids.Contains(use.EmittedId) &&
-                    !(typeScopeAttached && tree == node.SyntaxTree && this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId)) {
+                    !(
+                        typeScopeAttached &&
+                            tree == node.SyntaxTree &&
+                            this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId)
+                    ) {
                     ids.Add(use.EmittedId)
                 }
             }
@@ -260,13 +264,17 @@ partial class CSharpToGSharpTranslator {
                 // for its property initializers; a second one would clash.
                 if !mergedParts &&
                     symbol.DeclaringSyntaxReferences.Any(
-                        (reference SyntaxReference) -> !(reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span) &&
+                        (reference SyntaxReference) -> !(
+                            reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span
+                        ) &&
                             reference.GetSyntax() is TypeDeclarationSyntax other &&
                             other
                                 .Members
                                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
                                 .Any(
-                                    (p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> p.Initializer != nil &&
+                                    (
+                                        p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                                    ) -> p.Initializer != nil &&
                                         !p.Modifiers.Any(SyntaxKind.StaticKeyword)
                                 )
                     ) {
@@ -868,9 +876,11 @@ partial class CSharpToGSharpTranslator {
                     this.AddImplicitBaseUses(tree, model, type, uses)
                     continue
                 }
-                if !(node is ExpressionSyntax ||
-                    node is ConstructorInitializerSyntax ||
-                    node is PrimaryConstructorBaseTypeSyntax) ||
+                if !(
+                    node is ExpressionSyntax ||
+                        node is ConstructorInitializerSyntax ||
+                        node is PrimaryConstructorBaseTypeSyntax
+                ) ||
                     node is InvocationExpressionSyntax ||
                     IsResolvedByParent(node) {
                     continue
@@ -919,7 +929,17 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     diagnostic.Id
                 }
-                uses.Add(PragmaUse(start, TextSpan(start, 0), diagnostic.Id, emittedId, diagnostic.IsSuppressed, false, false))
+                uses.Add(
+                    PragmaUse(
+                        start,
+                        TextSpan(start, 0),
+                        diagnostic.Id,
+                        emittedId,
+                        diagnostic.IsSuppressed,
+                        false,
+                        false
+                    )
+                )
             }
             this.pragmaUses[key] = uses
             return uses
@@ -1007,7 +1027,9 @@ partial class CSharpToGSharpTranslator {
         /// instance constructor that does not delegate to `this(...)`, the
         /// initializers moved into it.
         private func EmittedScope(source SyntaxNode) List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)] {
-            let emittedScope = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(source.SyntaxTree, source.Span)}
+            let emittedScope = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{
+                (source.SyntaxTree, source.Span)
+            }
             if source is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax constructor &&
                 !constructor.Modifiers.Any(SyntaxKind.StaticKeyword) &&
                 constructor.Initializer?.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword) != true {
@@ -1022,7 +1044,10 @@ partial class CSharpToGSharpTranslator {
             return emittedScope
         }
 
-        private func AddMovedSpans(owner ISymbol?, target List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]) {
+        private func AddMovedSpans(
+            owner ISymbol?,
+            target List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]
+        ) {
             for moved in this.movedPragmaSpans {
                 if owner != nil && SymbolEqualityComparer.Default.Equals(moved.Owner, owner) {
                     target.Add((moved.Tree, moved.Span))
