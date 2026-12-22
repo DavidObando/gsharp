@@ -32,7 +32,7 @@ internal shared class TriageCommand {
     /// Runs the verb.
     /// @param args The verb arguments; the first is the subcommand.
     /// @returns 0 on success/clean, 1 when NEW or REGRESSED fingerprints exist, 2 on tool error.
-    func Run(args[]string) int32 {
+    func Run(args []string) int32 {
         if args.Length == 0 {
             Console.Error.WriteLine("cs2gs triage: expected a subcommand (list | file-issues | sync).")
             return 2
@@ -58,7 +58,7 @@ internal shared class TriageCommand {
     /// The `list` subcommand: classify a run against the ledger.
     /// @param args The subcommand arguments.
     /// @returns 0 when clean, 1 when NEW or REGRESSED exist, 2 on error.
-    private func RunList(args[]string) int32 {
+    private func RunList(args []string) int32 {
         var runDir string? = nil
         var gapsPath string? = nil
         for var i = 0; i < args.Length; i++ {
@@ -110,7 +110,7 @@ internal shared class TriageCommand {
     /// issues (clustered by root cause) and append ledger rows.
     /// @param args The subcommand arguments.
     /// @returns 0 on success (including nothing to file), 2 on error.
-    private func RunFileIssues(args[]string) int32 {
+    private func RunFileIssues(args []string) int32 {
         var runDir string? = nil
         var gapsPath string? = nil
         var milestone string? = nil
@@ -160,31 +160,31 @@ internal shared class TriageCommand {
         let clusters = classification
             .New
             .GroupBy(
-            (a TriageArtifact) -> (
-                a.Diagnostic?.Id ?? string.Empty,
-                a.OffendingCSharpConstruct?.Kind ?? string.Empty,
-                a.Stage
+                (a TriageArtifact) -> (
+                    a.Diagnostic?.Id ?? string.Empty,
+                    a.OffendingCSharpConstruct?.Kind ?? string.Empty,
+                    a.Stage
+                )
             )
-        )
             .Select((g IGrouping[(string, string, Stage string), TriageArtifact]) -> g.ToList())
             .OrderBy((c List[TriageArtifact]) -> c[0].Fingerprint, StringComparer.Ordinal)
             .ToList()
         Console.WriteLine(
             "cs2gs triage: ${classification.New.Count} new fingerprints in ${clusters.Count} clusters" +
                 (
-                if clusters.Count > limit {
-                    " (capped at $limit this invocation)"
-                } else {
-                    string.Empty
-                }
-            ) +
+                    if clusters.Count > limit {
+                        " (capped at $limit this invocation)"
+                    } else {
+                        string.Empty
+                    }
+                ) +
                 (
-                if file {
-                    "."
-                } else {
-                    " — DRY RUN (pass --file to create issues)."
-                }
-            )
+                    if file {
+                        "."
+                    } else {
+                        " — DRY RUN (pass --file to create issues)."
+                    }
+                )
         )
         for cluster in clusters.Take(limit) {
             let primary = cluster[0]
@@ -263,7 +263,7 @@ internal shared class TriageCommand {
     /// The `sync` subcommand: reconcile ledger statuses with GitHub.
     /// @param args The subcommand arguments.
     /// @returns 0 on success, 2 on error.
-    private func RunSync(args[]string) int32 {
+    private func RunSync(args []string) int32 {
         var gapsPath string? = nil
         var noTestReason string? = nil
         var write = false
@@ -314,19 +314,19 @@ internal shared class TriageCommand {
             Console.WriteLine(
                 "  #${entry.Issue} closed → ${entry.Fingerprint} resolved" +
                     (
-                    if hasTest {
-                        " (regression test present)"
-                    } else {
-                        " (no test: $noTestReason)"
-                    }
-                ) +
+                        if hasTest {
+                            " (regression test present)"
+                        } else {
+                            " (no test: $noTestReason)"
+                        }
+                    ) +
                     (
-                    if write {
-                        string.Empty
-                    } else {
-                        " [dry-run]"
-                    }
-                )
+                        if write {
+                            string.Empty
+                        } else {
+                            " [dry-run]"
+                        }
+                    )
             )
             if write {
                 entry.Status = GapLedgerEntry.StatusResolved

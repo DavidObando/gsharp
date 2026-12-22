@@ -25,7 +25,7 @@ class SourceText {
     }
 
     private let text string
-    private let rawBytesRetained[]?uint8
+    private let rawBytesRetained []?uint8
     private let rawByteChecksum ImmutableArray[uint8]
     private let rawByteKind RawByteStorageKind
     private let encodingIsValid Lazy[bool]
@@ -35,7 +35,7 @@ class SourceText {
         fileName string,
         rawByteKind RawByteStorageKind,
         rawByteChecksum ImmutableArray[uint8],
-        rawBytesRetained[]?uint8,
+        rawBytesRetained []?uint8,
         isEncodingValid bool
     ) {
         this.text = text
@@ -53,7 +53,7 @@ class SourceText {
     /// checksum over these raw bytes (including any byte-order mark), so the PDB
     /// document hash must be derived from them — not from a re-encoded copy of
     /// the decoded text — for on-disk source resolution to succeed.
-    prop RawBytes[]?uint8 {
+    prop RawBytes []?uint8 {
         get {
             if rawByteKind == RawByteStorageKind.None {
                 return nil
@@ -76,7 +76,7 @@ class SourceText {
         return ImmutableCollectionsMarshal.AsImmutableArray(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
     }
 
-    internal func GetSourceBytes()[]uint8 -> RawBytes ?? Encoding.UTF8.GetBytes(text)
+    internal func GetSourceBytes() []uint8 -> RawBytes ?? Encoding.UTF8.GetBytes(text)
 
     /// Gets the set of lines contained by this document.
     prop Lines ImmutableArray[TextLine] {
@@ -178,11 +178,11 @@ class SourceText {
     func ToString(span TextSpan) string -> ToString(span.Start, span.Length)
 
     shared {
-        private let Utf8BomPreamble[]uint8 = []uint8{0xEF, 0xBB, 0xBF}
-        private let Utf16LeBomPreamble[]uint8 = []uint8{0xFF, 0xFE}
-        private let Utf16BeBomPreamble[]uint8 = []uint8{0xFE, 0xFF}
-        private let Utf32LeBomPreamble[]uint8 = []uint8{0xFF, 0xFE, 0x00, 0x00}
-        private let Utf32BeBomPreamble[]uint8 = []uint8{0x00, 0x00, 0xFE, 0xFF}
+        private let Utf8BomPreamble []uint8 = []uint8{0xEF, 0xBB, 0xBF}
+        private let Utf16LeBomPreamble []uint8 = []uint8{0xFF, 0xFE}
+        private let Utf16BeBomPreamble []uint8 = []uint8{0xFE, 0xFF}
+        private let Utf32LeBomPreamble []uint8 = []uint8{0xFF, 0xFE, 0x00, 0x00}
+        private let Utf32BeBomPreamble []uint8 = []uint8{0x00, 0x00, 0xFE, 0xFF}
         private let StrictUtf8 Encoding = UTF8Encoding(false, true)
         private let StrictUtf16Le Encoding = UnicodeEncoding(false, false, true)
         private let StrictUtf16Be Encoding = UnicodeEncoding(true, false, true)
@@ -231,7 +231,7 @@ class SourceText {
         /// the document originates from a file so the PDB source checksum matches the
         /// bytes a debugger hashes.
         /// @returns A hydrated source text instance.
-        func From(text string, fileName string = "", rawBytes[]?uint8 = nil) SourceText {
+        func From(text string, fileName string = "", rawBytes []?uint8 = nil) SourceText {
             if rawBytes == nil {
                 return SourceText(
                     text,
@@ -270,7 +270,7 @@ class SourceText {
             }
         }
 
-        private func DetectBomKind(bytes[]uint8) RawByteStorageKind {
+        private func DetectBomKind(bytes []uint8) RawByteStorageKind {
             if bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0 && bytes[3] == 0 {
                 return RawByteStorageKind.Utf32LeBom
             }
@@ -289,7 +289,7 @@ class SourceText {
             return RawByteStorageKind.Utf8NoBom
         }
 
-        private func GetPreamble(kind RawByteStorageKind)[]uint8 -> switch kind {
+        private func GetPreamble(kind RawByteStorageKind) []uint8 -> switch kind {
             case RawByteStorageKind.Utf8Bom: Utf8BomPreamble
             case RawByteStorageKind.Utf16LeBom: Utf16LeBomPreamble
             case RawByteStorageKind.Utf16BeBom: Utf16BeBomPreamble
@@ -306,7 +306,7 @@ class SourceText {
             default: StrictUtf8
         }
 
-        private func DecodeStrict(bytes[]uint8, kind RawByteStorageKind) string {
+        private func DecodeStrict(bytes []uint8, kind RawByteStorageKind) string {
             let preambleLength = GetPreamble(kind).Length
             return GetEncoding(kind).GetString(bytes, preambleLength, bytes.Length - preambleLength)
         }
@@ -320,7 +320,7 @@ class SourceText {
             }
         }
 
-        private func ReconstructBytes(text string, kind RawByteStorageKind)[]uint8 {
+        private func ReconstructBytes(text string, kind RawByteStorageKind) []uint8 {
             let preamble = GetPreamble(kind)
             let encoding = GetEncoding(kind)
             let payloadLength = encoding.GetByteCount(text)

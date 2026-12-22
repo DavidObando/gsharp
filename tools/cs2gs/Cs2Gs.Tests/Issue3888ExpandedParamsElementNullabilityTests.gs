@@ -245,10 +245,8 @@ Printed:
             )
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             Assert.Equal(NullableContextOptions.Disable, project.Compilation.Options.NullableContextOptions)
             return project

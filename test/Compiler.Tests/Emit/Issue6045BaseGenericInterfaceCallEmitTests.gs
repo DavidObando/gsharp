@@ -142,7 +142,7 @@ class C : IDefault[int32] {
             Assert.True(echoMethod != nil, "expected C::Echo")
             let method = reader.GetMethodDefinition(echoMethod!!)
             let body = peReader.GetMethodBody(method.RelativeVirtualAddress)
-            let ilBytes[]?uint8 = body.GetILBytes()
+            let ilBytes []?uint8 = body.GetILBytes()
             Assert.NotNull(ilBytes)
             let instructions = IlInstructionReader.Read(ilBytes)
             let sawCall = instructions.Any((instruction IlInstruction) -> instruction.OpCode == OpCodes.Call)

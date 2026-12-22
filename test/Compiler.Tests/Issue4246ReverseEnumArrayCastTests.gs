@@ -48,7 +48,7 @@ open class Issue4246ReverseEnumArrayCastTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func ReverseEnumArrayCast_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ReverseEnumArrayCast_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4246_reverse_cast_").FullName
         try {
             let srcPath = Path.Combine(tempDir, "Program.gs")

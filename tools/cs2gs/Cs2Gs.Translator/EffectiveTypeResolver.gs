@@ -619,9 +619,9 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper, IProjectedCallable
     private func CanCommitDeclarationResult(symbol ISymbol) bool ->
     this.CanCommitMemoizedResult() &&
         !(
-        symbol is ILocalSymbol local &&
-            this.host.State.ManagedReferenceArrayProjectedLocalTypeInProgress.Contains(local)
-    )
+            symbol is ILocalSymbol local &&
+                this.host.State.ManagedReferenceArrayProjectedLocalTypeInProgress.Contains(local)
+        )
 
     private struct CachedEffectiveType {
         init(epoch int64, result EffectiveType) {

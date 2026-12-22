@@ -41,7 +41,7 @@ open class Issue3775NilEventHandlerTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func NilEventHandler_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NilEventHandler_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3775_").FullName
         try {
             let srcPath = Path.Combine(tempDir, "Program.gs")

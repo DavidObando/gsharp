@@ -146,7 +146,7 @@ namespace Oahu.Aux
 }`
 
         private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
+            func() IReadOnlyList[string] {
                 return TrustedPlatformAssemblies().ToArray()
             }
         )

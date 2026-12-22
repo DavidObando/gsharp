@@ -49,7 +49,8 @@ open class TestParityLibraryLiveTests {
         let run = runner.Run(project, workDir)
         Assert.True(
             run.Status == GsharpTestRunStatus.Ran,
-            "Expected a live dotnet test run with a TRX. Status=" + run.Status.ToString() +
+            "Expected a live dotnet test run with a TRX. Status=" +
+                run.Status.ToString() +
                 "; output tail:\n" +
                 run.Output
         )
@@ -77,10 +78,8 @@ open class TestParityLibraryLiveTests {
         let result = TestParityComparison.Compare(oracle, run.Results)
         Assert.True(
             result.IsMatch,
-            "Live G# run did not match the oracle. Diffs: " + string.Join(
-                "; ",
-                Enumerable.Select(result.Differences, (d TestParityDiff) -> d.Describe())
-            )
+            "Live G# run did not match the oracle. Diffs: " +
+                string.Join("; ", Enumerable.Select(result.Differences, (d TestParityDiff) -> d.Describe()))
         )
     }
 
@@ -137,9 +136,8 @@ open class TestParityLibraryLiveTests {
         private func FindRepoRoot() string? {
             var dir DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory)
             while dir != nil {
-                if File.Exists(Path.Combine(dir.FullName, "nuget.config")) && RepositoryRootMarker.IsRoot(
-                    dir.FullName
-                ) {
+                if File.Exists(Path.Combine(dir.FullName, "nuget.config")) &&
+                    RepositoryRootMarker.IsRoot(dir.FullName) {
                     return dir.FullName
                 }
                 dir = dir.Parent

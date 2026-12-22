@@ -17,7 +17,7 @@ class Issue5041CoreLeaseTests {
         let Released List[int32] = List[int32]()
         var AfterRequest Action?
 
-        protected override func Invoke(method MethodInfo?, args[]?object?) object? {
+        protected override func Invoke(method MethodInfo?, args []?object?) object? {
             if method?.Name == "RequestCores" {
                 let requested = cast[int32](args!![0])
                 Requested.Add(requested)

@@ -172,14 +172,12 @@ func MakeMap() Dictionary[Deep[int32].Mid[string].Tone, string] {
         let blue object? = GetMethod(program, "Blue").Invoke(nil, nil)
         Assert.Equal(9, Convert.ToInt32(echo.Invoke(nil, []object? {blue})))
         Assert.Equal(6, Convert.ToInt32(GetMethod(program, "Source").Invoke(nil, nil)))
-        let sourceInterface = allTypes.Single((t Type) -> t.Name == "IToneSource`2").MakeGenericType(
-            typeof(int32),
-            typeof(string)
-        )
-        let sourceClass = allTypes.Single((t Type) -> t.Name == "ToneSource`2").MakeGenericType(
-            typeof(int32),
-            typeof(string)
-        )
+        let sourceInterface = allTypes
+            .Single((t Type) -> t.Name == "IToneSource`2")
+            .MakeGenericType(typeof(int32), typeof(string))
+        let sourceClass = allTypes
+            .Single((t Type) -> t.Name == "ToneSource`2")
+            .MakeGenericType(typeof(int32), typeof(string))
         Assert.Equal(deepEnum, GetMethod(sourceInterface, "Get").ReturnType)
         Assert.Equal(deepEnum, GetMethod(sourceClass, "Get").ReturnType)
         let mapMethod = GetMethod(program, "MakeMap")
@@ -412,7 +410,7 @@ func Run() int32 { return int32(Read(TextImplicit{})) }`
             return Assert.IsType[int32](GetMethod(mid, "R").Invoke(Activator.CreateInstance(mid), nil))
         }
 
-        private func CompileAndLoad(source string, ignoredErrorCodes[]?string = nil) Assembly {
+        private func CompileAndLoad(source string, ignoredErrorCodes []?string = nil) Assembly {
             let tempDir = Path.Combine(AppContext.BaseDirectory, "Issue2898Emit", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(tempDir)
             try {

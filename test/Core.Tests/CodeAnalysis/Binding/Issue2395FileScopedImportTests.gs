@@ -188,7 +188,7 @@ class UsesResult {
         scope_.TryImport(ImportSymbol("System.Text", "System.Text", leftImport))
         scope_.TryImport(ImportSymbol("System.IO", "System.IO", rightImport))
         using let ready = CountdownEvent(2)
-        let VisibleImports = async func (tree SyntaxTree) ImmutableArray[string] {
+        let VisibleImports = async func(tree SyntaxTree) ImmutableArray[string] {
             let previous SyntaxTree? = scope_.SetCurrentReferencingSyntaxTree(tree)
             try {
                 ready.Signal()
@@ -204,7 +204,7 @@ class UsesResult {
     }
 
     shared {
-        private func Order(first bool, importing string, unrelated string)[](FileName string, Source string) {
+        private func Order(first bool, importing string, unrelated string) [](FileName string, Source string) {
             return if first {
                 [](string, string){("importing.gs", importing), ("unrelated.gs", unrelated)}
             } else {
@@ -213,11 +213,12 @@ class UsesResult {
         }
 
         private func Errors(sources IEnumerable[(FileName string, Source string)]) IEnumerable[Diagnostic] {
-            let trees = sources.Select(
-                (source(FileName string, Source string)) -> SyntaxTree.Parse(
-                    SourceText.From(source.Source, source.FileName)
+            let trees = sources
+                .Select(
+                    (source(FileName string, Source string)) -> SyntaxTree.Parse(
+                        SourceText.From(source.Source, source.FileName)
+                    )
                 )
-            )
                 .ToArray()
             let compilation = Compilation(trees){IsLibrary = true}
             return compilation

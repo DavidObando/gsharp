@@ -33,7 +33,7 @@ class Issue3420VarPatternBindingTests {
 }`)
         Assert.Empty(program.Diagnostics)
         let patterns = FindVarPatterns(program).ToDictionary(
-            func (pattern BoundDiscardPattern) string {
+            func(pattern BoundDiscardPattern) string {
                 return pattern.Variable!!.Name
             }
         )

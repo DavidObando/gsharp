@@ -300,7 +300,7 @@ open class Issue5144SignatureDecoderTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

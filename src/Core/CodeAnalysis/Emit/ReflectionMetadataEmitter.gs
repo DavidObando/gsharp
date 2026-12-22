@@ -649,12 +649,12 @@ internal class ReflectionMetadataEmitter {
             let combined = ImmutableArray.CreateBuilder[TypeParameterSymbol](
                 enclosing.Length +
                     (
-                    if own.IsDefaultOrEmpty {
-                        0
-                    } else {
-                        own.Length
-                    }
-                )
+                        if own.IsDefaultOrEmpty {
+                            0
+                        } else {
+                            own.Length
+                        }
+                    )
             )
             combined.AddRange(enclosing)
             if !own.IsDefaultOrEmpty {
@@ -700,12 +700,12 @@ internal class ReflectionMetadataEmitter {
             let combined = ImmutableArray.CreateBuilder[TypeParameterSymbol](
                 enclosing.Length +
                     (
-                    if own.IsDefaultOrEmpty {
-                        0
-                    } else {
-                        own.Length
-                    }
-                )
+                        if own.IsDefaultOrEmpty {
+                            0
+                        } else {
+                            own.Length
+                        }
+                    )
             )
             combined.AddRange(enclosing)
             if !own.IsDefaultOrEmpty {
@@ -731,7 +731,7 @@ internal class ReflectionMetadataEmitter {
     // translate every enclosing-type-parameter reference in a capture field /
     // Invoke signature into the synthesized class's own VAR(idx) slot.
     private func RegisterSynthesizedClosureReifiedGenerics() {
-        let Register = func (s StructSymbol) {
+        let Register = func(s StructSymbol) {
             let origTPs = s.ReifiedFromTypeParameters
             if origTPs.IsDefaultOrEmpty {
                 return
@@ -783,7 +783,7 @@ internal class ReflectionMetadataEmitter {
         for var gi = gpRowStart; gi < pendingRows.Count; gi++ {
             let gpRow = pendingRows[gi]
             if gpRow.InterfaceConstraintType is {} constraintType && gpRow.PreResolvedConstraintHandle == nil {
-                pendingRows[gi] = gpRow with{
+                pendingRows[gi] = gpRow with {
                     PreResolvedConstraintHandle = this.memberRefs.GetElementTypeToken(constraintType)
                 }
             }
@@ -1295,12 +1295,12 @@ internal class ReflectionMetadataEmitter {
         let hostPackageGuess PackageSymbol? = this.emitCtx.Program.EntryPoint?.Package ??
             this.emitCtx.Program.EntryPointPackage ??
             (
-            if this.emitCtx.Program.Packages.IsDefaultOrEmpty {
-                default(PackageSymbol?)
-            } else {
-                this.emitCtx.Program.Packages[0]
-            }
-        )
+                if this.emitCtx.Program.Packages.IsDefaultOrEmpty {
+                    default(PackageSymbol?)
+                } else {
+                    this.emitCtx.Program.Packages[0]
+                }
+            )
         // A program with no package at all has no syntax tree either -- the
         // binder puts every tree in one, defaulting to "Default" -- so it
         // declares no literal, go statement or iterator for the synthesis
@@ -1388,9 +1388,8 @@ internal class ReflectionMetadataEmitter {
                     promotedAnyThisPass = true
                 }
             }
-            if hostPackageGuess != nil && this.closures.ReconcileClosureTypeParameters(
-                this.userTokens.GetPromotedOrClosureExtras
-            ) {
+            if hostPackageGuess != nil &&
+                this.closures.ReconcileClosureTypeParameters(this.userTokens.GetPromotedOrClosureExtras) {
                 promotedAnyThisPass = true
             }
         } while promotedAnyThisPass
@@ -1553,7 +1552,7 @@ internal class ReflectionMetadataEmitter {
         // and class-in-struct, which no fixed kind partition can order).
         // Lexically hosted closures also participate in this order; other
         // closure/state-machine types have their nesting handled separately.
-        let IsUserNested = func (t TypeSymbol) bool {
+        let IsUserNested = func(t TypeSymbol) bool {
             return switch t {
                 case ss is StructSymbol: ss.ContainingType != nil
                 case es is EnumSymbol: es.ContainingType != nil
@@ -1561,7 +1560,7 @@ internal class ReflectionMetadataEmitter {
                 default: false
             }
         }
-        let ContainingOf = func (t TypeSymbol) TypeSymbol? {
+        let ContainingOf = func(t TypeSymbol) TypeSymbol? {
             return switch t {
                 case ss is StructSymbol: ss.ContainingType
                 case es is EnumSymbol: es.ContainingType
@@ -1579,7 +1578,7 @@ internal class ReflectionMetadataEmitter {
         // any sibling interface it implements (mirrors the global "interfaces
         // first" convention used for top-level types).
         let nestedChildrenByParent = Dictionary[TypeSymbol, List[TypeSymbol]]()
-        let RegisterNestedChild = func (child TypeSymbol) {
+        let RegisterNestedChild = func(child TypeSymbol) {
             let parent TypeSymbol? = ContainingOf(child)
             if parent == nil {
                 return
@@ -1603,7 +1602,7 @@ internal class ReflectionMetadataEmitter {
             RegisterNestedChild(e)
         }
         let nestedOrdered = List[TypeSymbol]()
-        let VisitNested = func (parent TypeSymbol) {
+        let VisitNested = func(parent TypeSymbol) {
             if !nestedChildrenByParent.TryGetValue(parent, out var children) {
                 return
             }
@@ -1663,7 +1662,7 @@ internal class ReflectionMetadataEmitter {
         // Where M = total non-SM fields. <Program> owns 0 fields so its
         // fieldList equals the first SM type's fieldList.
         var nextFieldRow = 1
-        let PlanField = func (field FieldSymbol) {
+        let PlanField = func(field FieldSymbol) {
             this.cache.DeclaredFieldDefs[field] = MetadataTokens.FieldDefinitionHandle(nextFieldRow)
             nextFieldRow++
         }
@@ -1683,7 +1682,7 @@ internal class ReflectionMetadataEmitter {
         // struct). Shared by the top-level field pass and the nested-type pass
         // so a nested aggregate's FieldDef range is assigned in the same order
         // its TypeDef row is emitted, preserving the monotone fieldList column.
-        let PlanAggregateFields = func (s StructSymbol) {
+        let PlanAggregateFields = func(s StructSymbol) {
             structFirstFieldRow[s] = nextFieldRow
             for field in s.Fields {
                 PlanField(field)
@@ -1691,7 +1690,9 @@ internal class ReflectionMetadataEmitter {
             // ADR-0051 Phase 6: backing fields for auto-properties.
             // Match emitted-field deduplication, including storage declared on earlier base types.
             for p in s.Properties {
-                if p.IsAutoProperty && p.BackingField != nil && p.OwnsBackingField(s) &&
+                if p.IsAutoProperty &&
+                    p.BackingField != nil &&
+                    p.OwnsBackingField(s) &&
                     !this.cache.DeclaredFieldDefs.ContainsKey(p.BackingField!!) {
                     PlanField(p.BackingField!!)
                 }
@@ -1733,7 +1734,7 @@ internal class ReflectionMetadataEmitter {
         // (value__) plus one literal field per member.
         let enums = enumsAll
         let enumFirstFieldRow = Dictionary[EnumSymbol, int32]()
-        let PlanEnumFields = func (e EnumSymbol) {
+        let PlanEnumFields = func(e EnumSymbol) {
             enumFirstFieldRow[e] = nextFieldRow
             nextFieldRow += 1 + e.Members.Length
         }
@@ -1834,7 +1835,7 @@ internal class ReflectionMetadataEmitter {
         }
         let interfaceFirstMethodRow = Dictionary[InterfaceSymbol, int32]()
         let interfaceCctorRows = Dictionary[InterfaceSymbol, int32]()
-        let PlanInterfaceMethods = func (i InterfaceSymbol) {
+        let PlanInterfaceMethods = func(i InterfaceSymbol) {
             interfaceFirstMethodRow[i] = methodRow
             for m in i.Methods {
                 this.cache.MethodHandles[m] = MetadataTokens.MethodDefinitionHandle(methodRow)
@@ -1923,9 +1924,8 @@ internal class ReflectionMetadataEmitter {
             // declares static-field initializers. It is the LAST method in the
             // interface's MethodList run (emitted after property/event accessors
             // in EmitInterfaceMethodBodies), so reserve it here last.
-            if !i.StaticFieldInitializers.IsEmpty || ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(
-                i.ConstFields
-            ) {
+            if !i.StaticFieldInitializers.IsEmpty ||
+                ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(i.ConstFields) {
                 interfaceCctorRows[i] = methodRow
                 methodRow++
             }
@@ -1959,15 +1959,14 @@ internal class ReflectionMetadataEmitter {
         // Clone MethodImpl rows may skip non-data intermediaries, but instance
         // constructors must call the direct base. Give every user class in a
         // data-class ancestry chain a planned copy constructor.
-        for dataClass in topClasses.Concat(
-            nestedOrdered.OfType[StructSymbol]().Where((type StructSymbol) -> type.IsClass)
-        )
+        for dataClass in topClasses
+            .Concat(nestedOrdered.OfType[StructSymbol]().Where((type StructSymbol) -> type.IsClass))
             .Where((type StructSymbol) -> type.IsData) {
             for current in dataClass.GetHierarchy() {
                 dataCopyConstructorClasses.Add(current.Definition ?? current)
             }
         }
-        let PlanStaticMethods = func (owner StructSymbol) {
+        let PlanStaticMethods = func(owner StructSymbol) {
             if owner.StaticMethods.IsDefaultOrEmpty {
                 return
             }
@@ -1981,7 +1980,7 @@ internal class ReflectionMetadataEmitter {
                 this.entryPointStubHandle = MetadataTokens.MethodDefinitionHandle(methodRow++)
             }
         }
-        let PlanClassMethods = func (c StructSymbol) {
+        let PlanClassMethods = func(c StructSymbol) {
             classCtorRows[c] = methodRow
             methodRow++
             let dataPrimaryOnly = c.IsData &&
@@ -2050,24 +2049,24 @@ internal class ReflectionMetadataEmitter {
                 this.cache.MethodHandles[c.DataClassCloneMethod] = this.cache.DataClassCloneHandles[c]
                 var synthesizedRows = 10 +
                     (
-                    if c.DataEqualsBase != nil {
-                        1
-                    } else {
-                        0
-                    }
-                ) - (
-                    if DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
-                        1
-                    } else {
-                        0
-                    }
-                ) - (
-                    if DataStructSynthesizer.HasUserToStringOverride(c) {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if c.DataEqualsBase != nil {
+                            1
+                        } else {
+                            0
+                        }
+                    ) - (
+                        if DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
+                            1
+                        } else {
+                            0
+                        }
+                    ) - (
+                        if DataStructSynthesizer.HasUserToStringOverride(c) {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 if !DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
                     this.cache.MethodHandles[c.DataDeconstruct] = MetadataTokens.MethodDefinitionHandle(
                         methodRow + synthesizedRows - 1
@@ -2158,9 +2157,8 @@ internal class ReflectionMetadataEmitter {
             // Issue #262: plan .cctor row for classes with static field initializers.
             // ADR-0140 / issue #2131: also plan it when the class declares a
             // `shared { init { … } }` static-initializer block.
-            if !c.StaticFieldInitializers.IsEmpty || ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(
-                c.ConstFields
-            ) ||
+            if !c.StaticFieldInitializers.IsEmpty ||
+                ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(c.ConstFields) ||
                 c.HasStaticInitializerBlock {
                 this.cache.CctorHandles[c] = MetadataTokens.MethodDefinitionHandle(methodRow)
                 methodRow++
@@ -2171,7 +2169,7 @@ internal class ReflectionMetadataEmitter {
         }
         // Plan method rows for non-SM structs.
         let structFirstMethodRows = Dictionary[StructSymbol, int32]()
-        let PlanStructMethods = func (s StructSymbol) {
+        let PlanStructMethods = func(s StructSymbol) {
             // Issue #3219: a value struct with a non-public declared field
             // initializer gets a synthesized parameterless .ctor (planned as
             // the struct's LAST row, below, so the explicit-ctor /
@@ -2322,9 +2320,8 @@ internal class ReflectionMetadataEmitter {
             // Issue #262: plan .cctor row for structs with static field initializers.
             // ADR-0140 / issue #2131: also plan it when the struct declares a
             // `shared { init { … } }` static-initializer block.
-            if !s.StaticFieldInitializers.IsEmpty || ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(
-                s.ConstFields
-            ) ||
+            if !s.StaticFieldInitializers.IsEmpty ||
+                ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(s.ConstFields) ||
                 s.HasStaticInitializerBlock {
                 this.cache.CctorHandles[s] = MetadataTokens.MethodDefinitionHandle(methodRow)
                 methodRow++
@@ -2393,9 +2390,8 @@ internal class ReflectionMetadataEmitter {
             }
         }
         // Determine ownership after all top-level and nested aggregate methods are planned.
-        let entryPointIsAggregateOwned = this.emitCtx.Program.EntryPoint != nil && aggregateMethodHandles.ContainsKey(
-            this.emitCtx.Program.EntryPoint
-        )
+        let entryPointIsAggregateOwned = this.emitCtx.Program.EntryPoint != nil &&
+            aggregateMethodHandles.ContainsKey(this.emitCtx.Program.EntryPoint)
         let firstPackageCtorRow = methodRow
         return MethodRowPlan(
             delegates,
@@ -2422,7 +2418,7 @@ internal class ReflectionMetadataEmitter {
         // (class OR struct) TypeDef. Value types (structs) declare interface
         // implementation exactly like classes, so the rows are emitted from a
         // shared helper rather than only on the class path.
-        let EmitInterfaceImplRows = func (c StructSymbol) {
+        let EmitInterfaceImplRows = func(c StructSymbol) {
             if !c.Interfaces.IsDefaultOrEmpty {
                 for iface in c.Interfaces {
                     // ADR-0087 R5 / issue #765: when the implemented user
@@ -2435,9 +2431,9 @@ internal class ReflectionMetadataEmitter {
                             .emitCtx
                             .Metadata
                             .AddInterfaceImplementation(
-                            this.cache.StructTypeDefs[c],
-                            this.userTokens.GetUserInterfaceTypeSpec(iface)
-                        )
+                                this.cache.StructTypeDefs[c],
+                                this.userTokens.GetUserInterfaceTypeSpec(iface)
+                            )
                         this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, iface)
                     } else if this.cache.InterfaceTypeDefs.TryGetValue(iface.Definition ?? iface, out var ifaceHandle) {
                         this.emitCtx.Metadata.AddInterfaceImplementation(this.cache.StructTypeDefs[c], ifaceHandle)
@@ -2460,42 +2456,42 @@ internal class ReflectionMetadataEmitter {
                         .emitCtx
                         .Metadata
                         .AddInterfaceImplementation(
-                        this.cache.StructTypeDefs[c],
-                        this.memberRefs.GetElementTypeToken(symbolicIface)
-                    )
+                            this.cache.StructTypeDefs[c],
+                            this.memberRefs.GetElementTypeToken(symbolicIface)
+                        )
                     this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, annotationType)
                 } else if concreteIface != nil {
                     let implHandle = this
                         .emitCtx
                         .Metadata
                         .AddInterfaceImplementation(
-                        this.cache.StructTypeDefs[c],
-                        this.memberRefs.GetTypeHandleForMember(concreteIface)
-                    )
+                            this.cache.StructTypeDefs[c],
+                            this.memberRefs.GetTypeHandleForMember(concreteIface)
+                        )
                     this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, annotationType)
                 }
             }
-            let EmitClrInterfaceRow = func (clrIface Type, annotationType TypeSymbol?) {
+            let EmitClrInterfaceRow = func(clrIface Type, annotationType TypeSymbol?) {
                 if clrClosure.TryAddConcrete(clrIface, annotationType) {
                     let implHandle = this
                         .emitCtx
                         .Metadata
                         .AddInterfaceImplementation(
-                        this.cache.StructTypeDefs[c],
-                        this.memberRefs.GetTypeHandleForMember(clrIface)
-                    )
+                            this.cache.StructTypeDefs[c],
+                            this.memberRefs.GetTypeHandleForMember(clrIface)
+                        )
                     this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, annotationType)
                 }
             }
-            let EmitSymbolicInterfaceRow = func (symbolicIface TypeSymbol) {
+            let EmitSymbolicInterfaceRow = func(symbolicIface TypeSymbol) {
                 if clrClosure.TryAddSymbolic(symbolicIface) {
                     let implHandle = this
                         .emitCtx
                         .Metadata
                         .AddInterfaceImplementation(
-                        this.cache.StructTypeDefs[c],
-                        this.memberRefs.GetElementTypeToken(symbolicIface)
-                    )
+                            this.cache.StructTypeDefs[c],
+                            this.memberRefs.GetElementTypeToken(symbolicIface)
+                        )
                     this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, symbolicIface)
                 }
             }
@@ -2553,15 +2549,15 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: default(TypeAttributes),
-            namespace: default(StringHandle),
-            name: this.emitCtx.Metadata.GetOrAddString("<Module>"),
-            baseType: default(EntityHandle),
-            fieldList: MetadataTokens.FieldDefinitionHandle(moduleFirstFieldRow),
-            methodList: MetadataTokens.MethodDefinitionHandle(1)
-        )
+                attributes: default(TypeAttributes),
+                namespace: default(StringHandle),
+                name: this.emitCtx.Metadata.GetOrAddString("<Module>"),
+                baseType: default(EntityHandle),
+                fieldList: MetadataTokens.FieldDefinitionHandle(moduleFirstFieldRow),
+                methodList: MetadataTokens.MethodDefinitionHandle(1)
+            )
         this.EmitModuleInitializer()
-        let PreRegisterClassCtorHandles = func (c StructSymbol) {
+        let PreRegisterClassCtorHandles = func(c StructSymbol) {
             if !classCtorRows.TryGetValue(c, out var firstCtorRow) {
                 return
             }
@@ -2613,7 +2609,7 @@ internal class ReflectionMetadataEmitter {
         // metadata is byte-for-byte unchanged for programs that already
         // compiled.
         var reservedTypeDefRow = this.emitCtx.Metadata.GetRowCount(TableIndex.TypeDef) + 1
-        let ReserveTypeDefHandle = func (type TypeSymbol) {
+        let ReserveTypeDefHandle = func(type TypeSymbol) {
             let handle = MetadataTokens.TypeDefinitionHandle(reservedTypeDefRow++)
             switch type {
                 case ifaceSym is InterfaceSymbol {
@@ -2661,7 +2657,7 @@ internal class ReflectionMetadataEmitter {
         // before any base reference is resolved. Emitting here — before the
         // class/struct TypeDefs — keeps the InterfaceImpl Class column
         // ascending (interface TypeDef RIDs precede class/struct RIDs).
-        let EmitInterfaceBaseImplRows = func (iface InterfaceSymbol) {
+        let EmitInterfaceBaseImplRows = func(iface InterfaceSymbol) {
             if !this.cache.InterfaceTypeDefs.TryGetValue(iface, out var ifaceTypeDef) {
                 return
             }
@@ -2672,9 +2668,9 @@ internal class ReflectionMetadataEmitter {
                             .emitCtx
                             .Metadata
                             .AddInterfaceImplementation(
-                            ifaceTypeDef,
-                            this.userTokens.GetUserInterfaceTypeSpec(baseIface)
-                        )
+                                ifaceTypeDef,
+                                this.userTokens.GetUserInterfaceTypeSpec(baseIface)
+                            )
                         this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, baseIface)
                     } else if this
                         .cache
@@ -2736,10 +2732,8 @@ internal class ReflectionMetadataEmitter {
         // invoke their primary constructor. Pre-register their reserved rows
         // before class/interface bodies can construct a later-declared type.
         for s in nonSmStructs {
-            if !s.ExplicitConstructors.IsDefaultOrEmpty && structFirstMethodRows.TryGetValue(
-                s,
-                out var explicitCtorRow
-            ) {
+            if !s.ExplicitConstructors.IsDefaultOrEmpty &&
+                structFirstMethodRows.TryGetValue(s, out var explicitCtorRow) {
                 for constructor in s.ExplicitConstructors {
                     if constructor.IsSynthesizedFromPrimaryConstructor {
                         continue
@@ -2799,7 +2793,7 @@ internal class ReflectionMetadataEmitter {
         // InterfaceImpl rows. Shared by the top-level class pass and the nested
         // block so nested classes are real CLR nested types with identical
         // interface-implementation metadata.
-        let EmitClassTypeDefRow = func (c StructSymbol) {
+        let EmitClassTypeDefRow = func(c StructSymbol) {
             // Issue #1477: a synthesized closure / capture-box class reified
             // generic over enclosing type parameters needs its remap active so
             // its capture-field signatures encode the class's own VAR(idx)
@@ -2817,7 +2811,7 @@ internal class ReflectionMetadataEmitter {
         // the NEXT available method row — the first method row of the next
         // top-level struct that HAS methods, or the start of the nested-type
         // method block (firstNestedMethodRow) when none follows.
-        let TopStructMethodListRow = func (s StructSymbol) int32 {
+        let TopStructMethodListRow = func(s StructSymbol) int32 {
             if structFirstMethodRows.TryGetValue(s, out var firstStructMethodRow) {
                 return firstStructMethodRow
             }
@@ -3041,12 +3035,12 @@ internal class ReflectionMetadataEmitter {
         // loop itself) shares one entry-point-first order.
         let programEntryPackage PackageSymbol? = entryPointPackage ??
             (
-            if packages.IsDefaultOrEmpty {
-                default(PackageSymbol?)
-            } else {
-                packages[0]
-            }
-        )
+                if packages.IsDefaultOrEmpty {
+                    default(PackageSymbol?)
+                } else {
+                    packages[0]
+                }
+            )
         if programEntryPackage != nil && packages.Length > 0 && packages[0] != programEntryPackage {
             let reorderedPackages = ImmutableArray.CreateBuilder[PackageSymbol](packages.Length)
             reorderedPackages.Add(programEntryPackage)
@@ -3167,12 +3161,12 @@ internal class ReflectionMetadataEmitter {
         // less than every subsequent <Program>'s fieldList (= past globals).
         let globalsHostPkg PackageSymbol? = entryPointPackage ??
             (
-            if packages.IsDefaultOrEmpty {
-                default(PackageSymbol?)
-            } else {
-                packages[0]
-            }
-        )
+                if packages.IsDefaultOrEmpty {
+                    default(PackageSymbol?)
+                } else {
+                    packages[0]
+                }
+            )
         if globals.Length > 0 && globalsHostPkg != nil && packages.Contains(globalsHostPkg) {
             // Globals whose type is a constructed generic (e.g. Box[int]) need
             // the alias map populated so EncodeTypeSymbol can resolve the
@@ -3185,17 +3179,17 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddTypeDefinition(
-                attributes: TypeAttributes.Class | ProgramHostAccessibility(
-                    globalsHostPkg,
-                    this.emitCtx.Program.EntryPoint != nil,
-                    packageMethods
-                ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
-                namespace: this.emitCtx.Metadata.GetOrAddString(globalsHostPkg.Name),
-                name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
-                baseType: this.wellKnown.ObjectTypeRef,
-                fieldList: MetadataTokens.FieldDefinitionHandle(programFirstFieldRow),
-                methodList: MetadataTokens.MethodDefinitionHandle(packageCtorRows[globalsHostPkg])
-            )
+                    attributes: TypeAttributes.Class | ProgramHostAccessibility(
+                        globalsHostPkg,
+                        this.emitCtx.Program.EntryPoint != nil,
+                        packageMethods
+                    ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
+                    namespace: this.emitCtx.Metadata.GetOrAddString(globalsHostPkg.Name),
+                    name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
+                    baseType: this.wellKnown.ObjectTypeRef,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(programFirstFieldRow),
+                    methodList: MetadataTokens.MethodDefinitionHandle(packageCtorRows[globalsHostPkg])
+                )
             programTypeDefHandles[globalsHostPkg] = programHandle
             this.customAttrEncoder.EmitNullableContextAttributeOnType(programHandle, NullableFlagsBuilder.NotAnnotated)
         }
@@ -3211,17 +3205,17 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddTypeDefinition(
-                attributes: TypeAttributes.Class | ProgramHostAccessibility(
-                    pkg,
-                    this.emitCtx.Program.EntryPoint != nil,
-                    packageMethods
-                ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
-                namespace: this.emitCtx.Metadata.GetOrAddString(pkg.Name),
-                name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
-                baseType: this.wellKnown.ObjectTypeRef,
-                fieldList: MetadataTokens.FieldDefinitionHandle(fieldListRow),
-                methodList: MetadataTokens.MethodDefinitionHandle(packageCtorRows[pkg])
-            )
+                    attributes: TypeAttributes.Class | ProgramHostAccessibility(
+                        pkg,
+                        this.emitCtx.Program.EntryPoint != nil,
+                        packageMethods
+                    ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
+                    namespace: this.emitCtx.Metadata.GetOrAddString(pkg.Name),
+                    name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
+                    baseType: this.wellKnown.ObjectTypeRef,
+                    fieldList: MetadataTokens.FieldDefinitionHandle(fieldListRow),
+                    methodList: MetadataTokens.MethodDefinitionHandle(packageCtorRows[pkg])
+                )
             programTypeDefHandles[pkg] = programHandle
             this.customAttrEncoder.EmitNullableContextAttributeOnType(programHandle, NullableFlagsBuilder.NotAnnotated)
         }
@@ -3359,9 +3353,8 @@ internal class ReflectionMetadataEmitter {
         // ADR-0089 / issue #1030: emit the interface .cctor running static
         // field initializers. Emitted LAST (after property/event accessors)
         // to match the row reserved in PlanInterfaceMethods.
-        if !i.StaticFieldInitializers.IsEmpty || ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(
-            i.ConstFields
-        ) {
+        if !i.StaticFieldInitializers.IsEmpty ||
+            ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(i.ConstFields) {
             this.ctorBodies.EmitInterfaceStaticConstructor(i)
         }
     }
@@ -3384,7 +3377,7 @@ internal class ReflectionMetadataEmitter {
         let entryPointPackage = packageMethods.EntryPointPackage
         // === PHASE B: Emit MethodDefs in row order ===
         // B2. Non-SM class ctors + instance methods.
-        let EmitStaticMethodBodies = func (owner StructSymbol) {
+        let EmitStaticMethodBodies = func(owner StructSymbol) {
             if owner.StaticMethods.IsDefaultOrEmpty {
                 return
             }
@@ -3409,7 +3402,7 @@ internal class ReflectionMetadataEmitter {
                 )
             }
         }
-        let EmitClassMethodBodies = func (c StructSymbol) {
+        let EmitClassMethodBodies = func(c StructSymbol) {
             if c.ExplicitConstructor != nil {
                 // Issue #306 / ADR-0063 §9: a class with explicit `init(...)`
                 // constructors emits one `.ctor` per declared overload. The first
@@ -3570,7 +3563,7 @@ internal class ReflectionMetadataEmitter {
             }
         }
         // 4b. Non-SM struct methods.
-        let EmitStructMethodBodies = func (s StructSymbol) {
+        let EmitStructMethodBodies = func(s StructSymbol) {
             if !s.ExplicitConstructors.IsDefaultOrEmpty {
                 for explicitCtor in s.ExplicitConstructors {
                     if explicitCtor.IsSynthesizedFromPrimaryConstructor {
@@ -3714,9 +3707,9 @@ internal class ReflectionMetadataEmitter {
             .Program
             .Globals
             .Where(
-            (global GlobalVariableSymbol) -> global.IsConst &&
-                ConstantFieldMetadataEmitter.RequiresRuntimeInitialization(global.ConstantValue)
-        )
+                (global GlobalVariableSymbol) -> global.IsConst &&
+                    ConstantFieldMetadataEmitter.RequiresRuntimeInitialization(global.ConstantValue)
+            )
             .ToImmutableArray()
         for pkg in packages {
             if pkg == entryPointPackage && !runtimePackageConstants.IsDefaultOrEmpty {
@@ -3817,7 +3810,7 @@ internal class ReflectionMetadataEmitter {
         // (ECMA-335 §II.22.32) because of the kind-partitioned emission order;
         // see BindNestedTypeDeclarations and the emission-order notes above.
         // Direct generic-local hosts can also be nested in an interface.
-        let AddUserNestedTypeRow = func (nested TypeSymbol, nestedHandle TypeDefinitionHandle) {
+        let AddUserNestedTypeRow = func(nested TypeSymbol, nestedHandle TypeDefinitionHandle) {
             let containing TypeSymbol? = switch nested {
                 case ss is StructSymbol: ss.ContainingType
                 case es is EnumSymbol: es.ContainingType
@@ -3857,12 +3850,12 @@ internal class ReflectionMetadataEmitter {
         // issue #502), and all others inside the per-package <Program>.
         let hostPkg PackageSymbol? = entryPointPackage ??
             (
-            if packages.IsDefaultOrEmpty {
-                default(PackageSymbol?)
-            } else {
-                packages[0]
-            }
-        )
+                if packages.IsDefaultOrEmpty {
+                    default(PackageSymbol?)
+                } else {
+                    packages[0]
+                }
+            )
         let defaultProgramHandle = if hostPkg != nil && programTypeDefHandles.TryGetValue(hostPkg, out var h) {
             h
         } else {
@@ -3939,10 +3932,10 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: typeHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// ADR-0174 P3-8: stamps the kickoff of an async / suspending state machine
@@ -3967,9 +3960,9 @@ internal class ReflectionMetadataEmitter {
         }
         if kickoff == nil ||
             (
-            !this.cache.FunctionHandles.TryGetValue(kickoff, out var kickoffHandle) &&
-                !this.cache.MethodHandles.TryGetValue(kickoff, out kickoffHandle)
-        ) ||
+                !this.cache.FunctionHandles.TryGetValue(kickoff, out var kickoffHandle) &&
+                    !this.cache.MethodHandles.TryGetValue(kickoff, out kickoffHandle)
+            ) ||
             kickoffHandle.IsNil {
             return
         }
@@ -3984,10 +3977,10 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddCustomAttribute(
-                parent: kickoffHandle,
-                constructor: ctorRef,
-                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-            )
+                    parent: kickoffHandle,
+                    constructor: ctorRef,
+                    value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+                )
         }
         let stepThroughRef = this.wellKnown.GetDebuggerStepThroughAttributeCtorRef()
         if !stepThroughRef.IsNil {
@@ -3998,10 +3991,10 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddCustomAttribute(
-                parent: kickoffHandle,
-                constructor: stepThroughRef,
-                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-            )
+                    parent: kickoffHandle,
+                    constructor: stepThroughRef,
+                    value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+                )
         }
     }
 
@@ -4033,13 +4026,13 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
-            bodyOffset: bodyOffset,
-            parameterList: this.customAttrEncoder.NextParameterHandle()
-        )
+                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
+                bodyOffset: bodyOffset,
+                parameterList: this.customAttrEncoder.NextParameterHandle()
+            )
     }
 
     private func EmitDelegateInternHelper() {
@@ -5921,11 +5914,13 @@ internal class ReflectionMetadataEmitter {
             paramList
         )
         let internSig = BlobBuilder()
-        BlobEncoder(internSig).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> this.signatures.EncodeClrType(r.Type(), delegateType),
-            (ps ParametersEncoder) -> this.signatures.EncodeClrType(ps.AddParameter().Type(), delegateType)
-        )
+        BlobEncoder(internSig)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> this.signatures.EncodeClrType(r.Type(), delegateType),
+                (ps ParametersEncoder) -> this.signatures.EncodeClrType(ps.AddParameter().Type(), delegateType)
+            )
         let emittedIntern = metadata.AddMethodDefinition(
             MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig,
             MethodImplAttributes.IL | MethodImplAttributes.Managed,
@@ -6006,24 +6001,24 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddModule(
-            generation: 0,
-            moduleName: this.emitCtx.Metadata.GetOrAddString(assemblyName + ".dll"),
-            mvid: mvidFixup.Handle,
-            encId: default(GuidHandle),
-            encBaseId: default(GuidHandle)
-        )
+                generation: 0,
+                moduleName: this.emitCtx.Metadata.GetOrAddString(assemblyName + ".dll"),
+                mvid: mvidFixup.Handle,
+                encId: default(GuidHandle),
+                encBaseId: default(GuidHandle)
+            )
         this.assemblyAttrs.EmitUserModuleAttributes(moduleHandle)
         let assemblyHandle = this
             .emitCtx
             .Metadata
             .AddAssembly(
-            this.emitCtx.Metadata.GetOrAddString(assemblyName),
-            this.assemblyAttrs.ParseAssemblyVersion(),
-            default(StringHandle),
-            default(BlobHandle),
-            AssemblyFlags(0),
-            AssemblyHashAlgorithm.Sha1
-        )
+                this.emitCtx.Metadata.GetOrAddString(assemblyName),
+                this.assemblyAttrs.ParseAssemblyVersion(),
+                default(StringHandle),
+                default(BlobHandle),
+                AssemblyFlags(0),
+                AssemblyHashAlgorithm.Sha1
+            )
         if this.emitCtx.MetadataOnly {
             this.assemblyAttrs.EmitReferenceAssemblyAttribute(assemblyHandle)
         }
@@ -6043,7 +6038,7 @@ internal class ReflectionMetadataEmitter {
         // does not touch any stream here; we own sidecar / embedded routing.
         var pdbBlob BlobBuilder? = nil
         var pdbContentId = default(BlobContentId)
-        var pdbChecksum[]?uint8 = nil
+        var pdbChecksum []?uint8 = nil
         // Hold the emitter rather than a `pdbEnabled` bool: the serialize call
         // below needs it, and the bool cannot carry that it is present.
         let pdb PortablePdbEmitter? = this.emitCtx.Pdb
@@ -6205,15 +6200,15 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddManifestResource(
-                if resource.IsPublic {
-                    ManifestResourceAttributes.Public
-                } else {
-                    ManifestResourceAttributes.Private
-                },
-                this.emitCtx.Metadata.GetOrAddString(resource.Name),
-                implementation: default(EntityHandle),
-                offset
-            )
+                    if resource.IsPublic {
+                        ManifestResourceAttributes.Public
+                    } else {
+                        ManifestResourceAttributes.Private
+                    },
+                    this.emitCtx.Metadata.GetOrAddString(resource.Name),
+                    implementation: default(EntityHandle),
+                    offset
+                )
         }
         return blob
     }
@@ -6337,13 +6332,13 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                attributes: MethodAttributes.Assembly | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-                bodyOffset: bodyOffset,
-                parameterList: this.customAttrEncoder.NextParameterHandle()
-            )
+                    attributes: MethodAttributes.Assembly | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                    bodyOffset: bodyOffset,
+                    parameterList: this.customAttrEncoder.NextParameterHandle()
+                )
             if emitted != entry.Handle {
                 throw InvalidOperationException(
                     "Struct '${structSym.Name}' let-field constructor row ${MetadataTokens.GetRowNumber(emitted)} did not match planned row ${MetadataTokens.GetRowNumber(entry.Handle)}."
@@ -6390,9 +6385,8 @@ internal class ReflectionMetadataEmitter {
                     if usesOwning && init.IsDeclarationInitializer {
                         continue
                     }
-                    let defField = structType.GetDefinitionField(field) ?? def.Fields.FirstOrDefault(
-                        (f FieldSymbol) -> f.Name == field.Name
-                    ) ??
+                    let defField = structType.GetDefinitionField(field) ??
+                        def.Fields.FirstOrDefault((f FieldSymbol) -> f.Name == field.Name) ??
                         field
                     this.structFields.Add(defField)
                 }
@@ -6562,26 +6556,26 @@ internal class ReflectionMetadataEmitter {
                 .outer
                 .methodBodyPlanner
                 .CollectLocalsAndLabels(
-                body,
-                function,
-                this.locals,
-                this.localTypes,
-                this.labels,
-                this.structLiteralSlots,
-                this.defaultExpressionSlots,
-                this.mapIndexSlots,
-                this.patternSwitchSlots,
-                this.typePatternScratchSlots,
-                this.switchExpressionSlots,
-                this.channelOpSlots,
-                this.receiverSpillSlots,
-                this.indexAssignmentValueSlots,
-                this.liftedBinarySlots,
-                this.nullableCoalesceSpillSlots,
-                this.Il,
-                this.stackAllocResultSlots,
-                this.scratch?.GetPlanner()
-            )
+                    body,
+                    function,
+                    this.locals,
+                    this.localTypes,
+                    this.labels,
+                    this.structLiteralSlots,
+                    this.defaultExpressionSlots,
+                    this.mapIndexSlots,
+                    this.patternSwitchSlots,
+                    this.typePatternScratchSlots,
+                    this.switchExpressionSlots,
+                    this.channelOpSlots,
+                    this.receiverSpillSlots,
+                    this.indexAssignmentValueSlots,
+                    this.liftedBinarySlots,
+                    this.nullableCoalesceSpillSlots,
+                    this.Il,
+                    this.stackAllocResultSlots,
+                    this.scratch?.GetPlanner()
+                )
         }
 
         /// Plans scratch local slots for duck-typed awaits inside a Runtime Async body (ADR-0232 D4, #6340).
@@ -6630,10 +6624,8 @@ internal class ReflectionMetadataEmitter {
                     awaitableSlot = this.localTypes.Count
                     this.localTypes.Add(bare)
                 }
-                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    shape.AwaiterType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
+                    TypeSymbol.FromClrTypeWithoutNullability(shape.AwaiterType, NullabilityFreeReason.EmitShape)
                 let awaiterSlot = this.localTypes.Count
                 this.localTypes.Add(awaiterTypeSymbol)
                 slots[awaitExpr] = (awaitableSlot, awaiterSlot)
@@ -6767,7 +6759,7 @@ internal class ReflectionMetadataEmitter {
                 includeProtectedTryRegions bool = false
             ) bool {
                 var foundType TypeSymbol? = nil
-                let Find = func (current BoundStatement, insideProtected bool) bool {
+                let Find = func(current BoundStatement, insideProtected bool) bool {
                     switch current {
                         case returnStatement is BoundReturnStatement when insideProtected {
                             foundType ??= returnStatement.Expression?.Type
@@ -6847,8 +6839,9 @@ internal class ReflectionMetadataEmitter {
 
     /// Gets nullable flags for a Runtime Async method's physical return type.
     internal func GetAsyncReturnNullableFlags(plan RuntimeAsyncMethodPlan) ImmutableArray[uint8] {
-        if plan.UsesValueTask && plan.Function.Type != TypeSymbol.Void && NullableFlagsBuilder.Build(plan.Function.Type)
-            .IsEmpty {
+        if plan.UsesValueTask &&
+            plan.Function.Type != TypeSymbol.Void &&
+            NullableFlagsBuilder.Build(plan.Function.Type).IsEmpty {
             return ImmutableArray[uint8].Empty
         }
         return NullableFlagsBuilder.Build(plan.PhysicalReturnType)
@@ -6863,8 +6856,8 @@ internal class ReflectionMetadataEmitter {
             builderInfo.TaskProperty?.PropertyType is not Type taskClrType {
             return nil
         }
-        let taskType TypeSymbol = if taskClrType.IsConstructedGenericType && taskClrType.GetGenericArguments()
-            .Length == 1 &&
+        let taskType TypeSymbol = if taskClrType.IsConstructedGenericType &&
+            taskClrType.GetGenericArguments().Length == 1 &&
             stateMachine.ResultTypeSymbol is {} resultType {
             ImportedTypeSymbol.GetConstructed(
                 taskClrType,
@@ -6918,10 +6911,10 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     // PR-E-20: widened private → internal so the extracted FunctionEmitter can
@@ -6944,10 +6937,10 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     private func NeedsRvalueReceiverSpill(
@@ -6976,9 +6969,9 @@ internal class ReflectionMetadataEmitter {
         ) &&
             !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrappedReceiver, isReadOnlyCall) &&
             this.IsAddressableReceiverStorage(
-            unwrappedReceiver,
-            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
-        ) {
+                unwrappedReceiver,
+                (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+            ) {
             return false
         }
         if receiver is BoundDereferenceExpression {
@@ -6986,23 +6979,20 @@ internal class ReflectionMetadataEmitter {
         }
         if receiverCore is not TypeParameterSymbol &&
             IsValueTypeSymbol(receiverCore) &&
-            SideEffectSpiller.GetReceiverStorageView(receiver) is {} storage && !object.ReferenceEquals(
-            storage,
-            receiver
-        ) &&
+            SideEffectSpiller.GetReceiverStorageView(receiver) is {} storage &&
+            !object.ReferenceEquals(storage, receiver) &&
             Binder.IsReferenceTypeForConstraint(storage.Type.StripToBareShape()) {
             return false
         }
-        if receiver is BoundTupleElementAccessExpression && this.IsAddressableReceiverStorage(
-            receiver,
-            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
-        ) {
+        if receiver is BoundTupleElementAccessExpression &&
+            this.IsAddressableReceiverStorage(
+                receiver,
+                (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+            ) {
             return false
         }
-        if receiver is BoundVariableExpression bve && !BinderContext.NarrowedReadChangesRuntimeType(
-            bve.Variable.Type,
-            bve.NarrowedType
-        ) &&
+        if receiver is BoundVariableExpression bve &&
+            !BinderContext.NarrowedReadChangesRuntimeType(bve.Variable.Type, bve.NarrowedType) &&
             this.CanLoadVariableAddressForReceiverSpill(bve.Variable, function, locals) {
             return false
         }
@@ -7010,27 +7000,25 @@ internal class ReflectionMetadataEmitter {
         // substituted the FieldSymbol. MethodBodyEmitter resolves the token
         // against the open definition; StructFieldDefs identity is not an
         // addressability test.
-        if receiver is BoundFieldAccessExpression fa && this.IsAddressableFieldAccessForReceiverSpill(
-            fa,
-            function,
-            locals
-        ) {
+        if receiver is BoundFieldAccessExpression fa &&
+            this.IsAddressableFieldAccessForReceiverSpill(fa, function, locals) {
             return false
         }
         // The constrained emitter still needs a spill for CLR type-parameter fields.
         if receiver.Type is not TypeParameterSymbol &&
             receiver is BoundClrPropertyAccessExpression clrField &&
             this.IsAddressableReceiverStorage(
-            clrField,
-            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
-        ) {
+                clrField,
+                (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+            ) {
             return false
         }
         // Field addresses need spills only when the receiver has no legal address.
-        return !isReadOnlyCall || !this.IsAddressableReceiverStorage(
-            receiver,
-            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
-        )
+        return !isReadOnlyCall ||
+            !this.IsAddressableReceiverStorage(
+                receiver,
+                (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+            )
     }
 
     private func CanLoadVariableAddressForReceiverSpill(
@@ -7040,16 +7028,15 @@ internal class ReflectionMetadataEmitter {
     ) bool {
         if variable is ParameterSymbol ps &&
             (
-            ps.IsReceiverParameter ||
-                (
-                function != nil &&
+                ps.IsReceiverParameter ||
                     (
-                    object.ReferenceEquals(function.ThisParameter, ps) || function.Parameters.Any(
-                        (p ParameterSymbol) -> object.ReferenceEquals(p, ps)
+                        function != nil &&
+                            (
+                                object.ReferenceEquals(function.ThisParameter, ps) ||
+                                    function.Parameters.Any((p ParameterSymbol) -> object.ReferenceEquals(p, ps))
+                            )
                     )
-                )
-            )
-        ) {
+            ) {
             return true
         }
         if locals.ContainsKey(variable) {
@@ -7083,9 +7070,9 @@ internal class ReflectionMetadataEmitter {
         locals IReadOnlyDictionary[VariableSymbol, int32]
     ) bool -> this
         .IsAddressableReceiverStorage(
-        fa,
-        (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
-    )
+            fa,
+            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+        )
 
     // Receiver emission and spill planning must reject illegal static-readonly addresses through every value-storage chain.
     internal func IsAddressableReceiverStorage(
@@ -7098,10 +7085,8 @@ internal class ReflectionMetadataEmitter {
             out _,
             out _,
             out _
-        ): !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrapped) && this.IsAddressableReceiverStorage(
-            unwrapped,
-            canLoadVariableAddress
-        )
+        ): !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrapped) &&
+            this.IsAddressableReceiverStorage(unwrapped, canLoadVariableAddress)
         case variable is BoundVariableExpression: (
             !BinderContext.NarrowedReadChangesRuntimeType(variable.Variable.Type, variable.NarrowedType) ||
                 (variable.Type is not TypeParameterSymbol && IsValueTypeSymbol(variable.Type))
@@ -7112,10 +7097,8 @@ internal class ReflectionMetadataEmitter {
             field.NarrowedType
         ) &&
             if field.Receiver is {} owner {
-            Binder.IsReferenceTypeForConstraint(owner.Type) || this.IsAddressableReceiverStorage(
-                owner,
-                canLoadVariableAddress
-            )
+            Binder.IsReferenceTypeForConstraint(owner.Type) ||
+                this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
         } else {
             this.IsStaticFieldAddressLegalHere(field.Field, field.StructType)
         }
@@ -7126,15 +7109,13 @@ internal class ReflectionMetadataEmitter {
             !field.IsLiteral &&
             !(field.IsStatic && field.IsInitOnly) &&
             (
-            field.IsStatic ||
-                owner != nil &&
-                (
-                Binder.IsReferenceTypeForConstraint(owner.Type) || this.IsAddressableReceiverStorage(
-                    owner,
-                    canLoadVariableAddress
-                )
+                field.IsStatic ||
+                    owner != nil &&
+                    (
+                        Binder.IsReferenceTypeForConstraint(owner.Type) ||
+                            this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
+                    )
             )
-        )
         case tuple is BoundTupleElementAccessExpression: this.IsAddressableReceiverStorage(
             tuple.Receiver,
             canLoadVariableAddress
@@ -7443,19 +7424,20 @@ internal class ReflectionMetadataEmitter {
             if hasEntryPoint {
                 return TypeAttributes.Public
             }
-            let IsReachableFromOtherAssemblies = func (accessibility Accessibility) bool {
+            let IsReachableFromOtherAssemblies = func(accessibility Accessibility) bool {
                 return accessibility == Accessibility.Public || accessibility == Accessibility.Protected
             }
             // Only AUTHORED top-level functions count. The package's bucket also holds the
             // zero-capture function literals and hoisted local functions the emitter hosts on
             // `<Program>`, whose symbols default to public accessibility but which no other
             // assembly can name.
-            if packageMethods.FunctionsByPackage.TryGetValue(pkg, out var functions) && functions.Any(
-                (function FunctionSymbol) -> !function.IsFunctionLiteral &&
-                    !function.IsLocalFunction &&
-                    function.LocalDeclaration == nil &&
-                    IsReachableFromOtherAssemblies(function.Accessibility)
-            ) {
+            if packageMethods.FunctionsByPackage.TryGetValue(pkg, out var functions) &&
+                functions.Any(
+                    (function FunctionSymbol) -> !function.IsFunctionLiteral &&
+                        !function.IsLocalFunction &&
+                        function.LocalDeclaration == nil &&
+                        IsReachableFromOtherAssemblies(function.Accessibility)
+                ) {
                 return TypeAttributes.Public
             }
             return TypeAttributes.NotPublic
@@ -7468,20 +7450,20 @@ internal class ReflectionMetadataEmitter {
             function.Type == TypeSymbol.Void &&
             (function.Accessibility is Accessibility.Public or Accessibility.Internal) &&
             function.Attributes.Any(
-            (attribute BoundAttribute) -> {
-                let attrType = attribute.AttributeType?.UnwrapAnyNullability()
-                let fullName = if MetadataTypeSymbolQueries.TryGetFullName(attrType, out var resolvedName) {
-                    resolvedName
-                } else {
-                    MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(attrType)?.FullName
+                (attribute BoundAttribute) -> {
+                    let attrType = attribute.AttributeType?.UnwrapAnyNullability()
+                    let fullName = if MetadataTypeSymbolQueries.TryGetFullName(attrType, out var resolvedName) {
+                        resolvedName
+                    } else {
+                        MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(attrType)?.FullName
+                    }
+                    return string.Equals(fullName, ModuleInitializerAttributeName, StringComparison.Ordinal)
                 }
-                return string.Equals(fullName, ModuleInitializerAttributeName, StringComparison.Ordinal)
-            }
-        )
+            )
 
         /// Computes the SHA-256 hash of [`content`](paramref).
         /// `PortablePdbBuilder.Serialize` runs its ID provider while the 20-byte `#Pdb` ID is zeroed (#4926).
-        private func ComputeContentHash(content IEnumerable[Blob])[]uint8 {
+        private func ComputeContentHash(content IEnumerable[Blob]) []uint8 {
             using let sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
             for blob in content {
                 sha.AppendData(blob.GetBytes())
@@ -7534,7 +7516,8 @@ internal class ReflectionMetadataEmitter {
                 return true
             }
             if TypeMemberModel.TryGetProperty(type, name, out var property, out var declaringType) &&
-                object.ReferenceEquals(declaringType, type) && property.BackingField != nil {
+                object.ReferenceEquals(declaringType, type) &&
+                property.BackingField != nil {
                 field = property.BackingField
                 return true
             }
@@ -7542,19 +7525,15 @@ internal class ReflectionMetadataEmitter {
             if type.IsData &&
                 property != nil &&
                 (
-                !object.ReferenceEquals(declaringType, type) ||
-                    (property.IsAutoProperty == false && property.HasGetter == true && property.IsStatic == false)
-            ) {
+                    !object.ReferenceEquals(declaringType, type) ||
+                        (property.IsAutoProperty == false && property.HasGetter == true && property.IsStatic == false)
+                ) {
                 return false
             }
             if type.IsData && type.IsClass {
                 for parameter in type.PrimaryConstructorParameters {
-                    if parameter.Name == name && TypeMemberModel.TryGetInheritedDataPositionalProperty(
-                        type,
-                        parameter,
-                        out _,
-                        out _
-                    ) {
+                    if parameter.Name == name &&
+                        TypeMemberModel.TryGetInheritedDataPositionalProperty(type, parameter, out _, out _) {
                         return false
                     }
                 }
@@ -7764,9 +7743,8 @@ internal class ReflectionMetadataEmitter {
                         matches = false
                         break
                     }
-                    if methodType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
-                        method.Parameters[i].Type
-                    ) &&
+                    if methodType == nil &&
+                        MetadataSymbolEmitter.IsHandleBackedImportedType(method.Parameters[i].Type) &&
                         !MetadataMatchesReflectionType(method.Parameters[i].Type, candidateType) {
                         matches = false
                         break
@@ -7799,10 +7777,10 @@ internal class ReflectionMetadataEmitter {
             } else if symUnwrapped is ConstructedMetadataTypeSymbol nullableCmd &&
                 nullableCmd.TypeArguments.Length == 1 &&
                 nullableCmd
-                .Definition
-                .Module
-                .Set
-                .IsWellKnown(nullableCmd.Definition.Module, nullableCmd.Definition.Handle, SpecialType.Nullable) {
+                    .Definition
+                    .Module
+                    .Set
+                    .IsWellKnown(nullableCmd.Definition.Module, nullableCmd.Definition.Handle, SpecialType.Nullable) {
                 symNullableUnderlying = nullableCmd.TypeArguments[0]
             }
             if clrNullableUnderlying != nil || symNullableUnderlying != nil {
@@ -7821,10 +7799,8 @@ internal class ReflectionMetadataEmitter {
             }
             if ownerSet != nil {
                 let special = MetadataTypeSubstitution.TryGetSpecialType(ownerSet, core)
-                if special != SpecialType.None && MetadataSymbolEmitter.TryGetSpecialTypeFullName(
-                    special,
-                    out var expectedSpecialFullName
-                ) {
+                if special != SpecialType.None &&
+                    MetadataSymbolEmitter.TryGetSpecialTypeFullName(special, out var expectedSpecialFullName) {
                     return !clrType.IsArray &&
                         !clrType.IsPointer &&
                         !clrType.IsByRef &&
@@ -7859,7 +7835,8 @@ internal class ReflectionMetadataEmitter {
                 return true
             }
             if core is MetadataArrayTypeSymbol mdArr {
-                return clrType.IsArray && clrType.GetArrayRank() == 1 &&
+                return clrType.IsArray &&
+                    clrType.GetArrayRank() == 1 &&
                     clrType.IsSZArray == mdArr.IsVector &&
                     MetadataMatchesReflectionType(mdArr.ElementType, clrType.GetElementType())
             }
@@ -7874,7 +7851,9 @@ internal class ReflectionMetadataEmitter {
                     MetadataMatchesReflectionType(fixedArr.ElementType, clrType.GetElementType())
             }
             if core is RectangularArrayTypeSymbol rect {
-                return clrType.IsArray && !clrType.IsSZArray && clrType.GetArrayRank() == rect.Rank &&
+                return clrType.IsArray &&
+                    !clrType.IsSZArray &&
+                    clrType.GetArrayRank() == rect.Rank &&
                     MetadataMatchesReflectionType(rect.ElementType, clrType.GetElementType())
             }
             if core is PointerTypeSymbol ptr {
@@ -7935,16 +7914,10 @@ internal class ReflectionMetadataEmitter {
             // 7cec85d7bea7798e (CoreLib), b03f5f7f11d50a3a (System.Runtime / System.Collections),
             // cc7b13ffcd2ddd51 (System.* contracts), b77a5c561934e089 (ECMA/netfx).
             let hex = Convert.ToHexString(token)
-            return string.Equals(hex, "7CEC85D7BEA7798E", StringComparison.Ordinal) || string.Equals(
-                hex,
-                "B03F5F7F11D50A3A",
-                StringComparison.Ordinal
-            ) ||
-                string.Equals(hex, "CC7B13FFCD2DDD51", StringComparison.Ordinal) || string.Equals(
-                hex,
-                "B77A5C561934E089",
-                StringComparison.Ordinal
-            )
+            return string.Equals(hex, "7CEC85D7BEA7798E", StringComparison.Ordinal) ||
+                string.Equals(hex, "B03F5F7F11D50A3A", StringComparison.Ordinal) ||
+                string.Equals(hex, "CC7B13FFCD2DDD51", StringComparison.Ordinal) ||
+                string.Equals(hex, "B77A5C561934E089", StringComparison.Ordinal)
         }
 
         private func IsCoreLibraryAssemblyName(name string?) bool -> string.Equals(
@@ -7952,11 +7925,8 @@ internal class ReflectionMetadataEmitter {
             "System.Private.CoreLib",
             StringComparison.OrdinalIgnoreCase
         ) ||
-            string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            name,
-            "mscorlib",
-            StringComparison.OrdinalIgnoreCase
-        ) ||
+            string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
 
         private func IsTranslatedAnonymousType(name string?) bool {
@@ -8058,7 +8028,8 @@ internal class ReflectionMetadataEmitter {
             !type.IsStatedNullable &&
             type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             !MetadataTypeSymbolQueries.IsConstructedValueTypeNullable(type) &&
-            !MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(type) && IsValueTypeSymbol(type)
+            !MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(type) &&
+            IsValueTypeSymbol(type)
 
         internal func ImportedInstanceReceiverRequiresBoxing(receiverType TypeSymbol, method MethodInfo) bool {
             var receiverType = receiverType

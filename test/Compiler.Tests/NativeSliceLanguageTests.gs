@@ -489,7 +489,8 @@ True
                     "/targetframework:net10.0",
                     sourceFile
                 }
-                    .Concat(extra).ToArray()
+                    .Concat(extra)
+                    .ToArray()
                 return (Program.Main(args), output.ToString())
             } finally {
                 Console.SetOut(stdout)
@@ -527,9 +528,9 @@ True
                 baseReferences
             } else {
                 baseReferences.Concat(
-                    extra.Distinct(StringComparer.Ordinal).Select(
-                        (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-                    )
+                    extra
+                        .Distinct(StringComparer.Ordinal)
+                        .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 )
             }
             let compilation = CSharpCompilation.Create(
@@ -586,7 +587,7 @@ True
             return stdout.ReplaceLineEndings("\n")
         }
 
-        func RunBytes(assembly string)[]uint8 {
+        func RunBytes(assembly string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -955,7 +956,7 @@ index
             for name in names {
                 let method = Assert.Single(
                     assembly.GetTypes().SelectMany(
-                        func (type Type) IEnumerable[MethodInfo] {
+                        func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                         }
                     ),

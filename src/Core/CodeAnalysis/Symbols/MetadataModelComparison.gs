@@ -152,11 +152,12 @@ internal shared class MetadataModelComparison {
             var asmIndex = 0
             for var m = 0; m < set.SearchedCount; m++ {
                 let targetName = set.Modules[m].Identity.Name
-                while asmIndex < resolver.Assemblies.Length && !string.Equals(
-                    resolver.Assemblies[asmIndex].GetName().Name,
-                    targetName,
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                while asmIndex < resolver.Assemblies.Length &&
+                    !string.Equals(
+                        resolver.Assemblies[asmIndex].GetName().Name,
+                        targetName,
+                        StringComparison.OrdinalIgnoreCase
+                    ) {
                     asmIndex++
                 }
                 if asmIndex < expected.Count {
@@ -174,11 +175,11 @@ internal shared class MetadataModelComparison {
                 continue
             }
             // ADR-0209 §7d D3: RuntimeAssembly.GetTypes order is unspecified for host-backed resolvers.
-            if resolver.IsHostBacked && expectedNames.Count == actual.Count && expectedNames.OrderBy(
-                (n string) -> n,
-                StringComparer.Ordinal
-            )
-                .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
+            if resolver.IsHostBacked &&
+                expectedNames.Count == actual.Count &&
+                expectedNames
+                    .OrderBy((n string) -> n, StringComparer.Ordinal)
+                    .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
                 continue
             }
             var at = 0
@@ -356,9 +357,9 @@ internal shared class MetadataModelComparison {
                         let actualAttributes = DescribeTypeAttributes(symbol)
                         if expectedAttributes != actualAttributes &&
                             !MetadataMemberComparison.SameAttributesWhereOracleCannotRead(
-                            expectedAttributes,
-                            actualAttributes
-                        ) {
+                                expectedAttributes,
+                                actualAttributes
+                            ) {
                             result.Add(
                                 ModelDisagreement(
                                     "Q16.type-attributes",
@@ -545,7 +546,9 @@ internal shared class MetadataModelComparison {
         let parameters = string.Join(
             ",",
             symbol.GenericParameters.Select(
-                (p MetadataGenericParameter) -> p.Name + ":" + p.Ordinal.ToString() +
+                (p MetadataGenericParameter) -> p.Name +
+                    ":" +
+                    p.Ordinal.ToString() +
                     ":" +
                     (cast[int32](p.Attributes)).ToString()
             )
@@ -566,14 +569,16 @@ internal shared class MetadataModelComparison {
         if !symbol.IsBaseChainComplete {
             return own + "|base-missing|" + ConstraintsOf(symbol)
         }
-        return own + "|" + string.Join(
-            "|",
-            kinds.IsValueType,
-            kinds.IsEnum,
-            kinds.IsDelegate,
-            MetadataTypeKeys.Of(symbol.BaseType),
-            ConstraintsOf(symbol)
-        )
+        return own +
+            "|" +
+            string.Join(
+                "|",
+                kinds.IsValueType,
+                kinds.IsEnum,
+                kinds.IsDelegate,
+                MetadataTypeKeys.Of(symbol.BaseType),
+                ConstraintsOf(symbol)
+            )
     }
 
     // Q13: the constraint rows of each generic parameter. A parameter whose constraint names a type that the context
@@ -599,7 +604,7 @@ internal shared class MetadataModelComparison {
 
     private func ConstraintsOf(type Type) string -> ConstraintsOf(type.GetGenericArguments())
 
-    internal func ConstraintsOf(arguments[]Type) string {
+    internal func ConstraintsOf(arguments []Type) string {
         let parts = List[string]()
         for argument in arguments {
             try {

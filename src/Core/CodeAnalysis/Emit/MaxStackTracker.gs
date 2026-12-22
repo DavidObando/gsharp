@@ -77,8 +77,8 @@ internal shared class MaxStackTracker {
 
     // Flat copies of `Table`: index 0..255 is a one-byte opcode, 256..511 is
     // the second byte of a 0xFE-prefixed opcode. Built once, read-only after.
-    private let FlatOperand[]int32 = BuildFlatOperand(Table)
-    private let FlatPush[]int32 = BuildFlatPush(Table)
+    private let FlatOperand []int32 = BuildFlatOperand(Table)
+    private let FlatPush []int32 = BuildFlatPush(Table)
 
     /// Computes a valid `.maxstack` upper bound for the body currently
     /// accumulated in [`il`](paramref).
@@ -194,7 +194,7 @@ internal shared class MaxStackTracker {
     /// stream [`code`](paramref).
     /// @param code The serialized IL instruction stream.
     /// @returns The maximum evaluation-stack depth to declare.
-    func ComputeMaxStack(code[]?uint8) int32 {
+    func ComputeMaxStack(code []?uint8) int32 {
         if code == nil || code.Length == 0 {
             return 0
         }
@@ -242,7 +242,7 @@ internal shared class MaxStackTracker {
         256 + (int32(key) & 0xFF)
     }
 
-    private func BuildFlatOperand(table Dictionary[int16, OpCodeInfo])[]int32 {
+    private func BuildFlatOperand(table Dictionary[int16, OpCodeInfo]) []int32 {
         let flat = GC.AllocateArray[int32](512)
         for var i = 0; i < flat.Length; i++ {
             flat[i] = UnknownOperand
@@ -258,7 +258,7 @@ internal shared class MaxStackTracker {
         return flat
     }
 
-    private func BuildFlatPush(table Dictionary[int16, OpCodeInfo])[]int32 {
+    private func BuildFlatPush(table Dictionary[int16, OpCodeInfo]) []int32 {
         let flat = GC.AllocateArray[int32](512)
         for pair in table {
             flat[FlatIndex(pair.Key)] = pair.Value.Push

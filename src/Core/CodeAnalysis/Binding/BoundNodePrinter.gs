@@ -707,11 +707,12 @@ shared class BoundNodePrinter {
         switch node.Field {
             case field is BoundFieldAccessExpression {
                 writer.WriteIdentifier(
-                    Invariant.Required(
-                        field.StructType,
-                        "persistent fields have a declaring type",
-                        expression: "field.StructType"
-                    )
+                    Invariant
+                        .Required(
+                            field.StructType,
+                            "persistent fields have a declaring type",
+                            expression: "field.StructType"
+                        )
                         .Name
                 )
                 writer.WritePunctuation(SyntaxKind.DotToken)
@@ -719,12 +720,14 @@ shared class BoundNodePrinter {
             }
             case BoundClrPropertyAccessExpression{Member: FieldInfo field} access {
                 writer.WriteIdentifier(
-                    access.StaticContainerType?.Name ?? Invariant.Required(
-                        field.DeclaringType,
-                        "instance fields have a declaring type",
-                        expression: "field.DeclaringType"
-                    )
-                        .ToString()
+                    access.StaticContainerType?.Name ??
+                        Invariant
+                            .Required(
+                                field.DeclaringType,
+                                "instance fields have a declaring type",
+                                expression: "field.DeclaringType"
+                            )
+                            .ToString()
                 )
                 writer.WritePunctuation(SyntaxKind.DotToken)
                 writer.WriteIdentifier(field.Name)
@@ -1020,15 +1023,15 @@ shared class BoundNodePrinter {
         writer.WriteIdentifier(
             node.Method?.Name ??
                 (
-                (
-                    if node.IsSetterAccessor {
-                        "set_"
-                    } else {
-                        "get_"
-                    }
-                ) +
-                    node.Property?.Name
-            )
+                    (
+                        if node.IsSetterAccessor {
+                            "set_"
+                        } else {
+                            "get_"
+                        }
+                    ) +
+                        node.Property?.Name
+                )
         )
         writer.WritePunctuation(SyntaxKind.OpenParenthesisToken)
         for var i = 0; i < node.Arguments.Length; i++ {
@@ -1144,11 +1147,12 @@ shared class BoundNodePrinter {
             writer.WritePunctuation(SyntaxKind.DotToken)
         } else {
             writer.WriteIdentifier(
-                Invariant.Required(
-                    node.StructType,
-                    "a static property assignment has a declaring type",
-                    expression: "node.StructType"
-                )
+                Invariant
+                    .Required(
+                        node.StructType,
+                        "a static property assignment has a declaring type",
+                        expression: "node.StructType"
+                    )
                     .Name
             )
             writer.WritePunctuation(SyntaxKind.DotToken)

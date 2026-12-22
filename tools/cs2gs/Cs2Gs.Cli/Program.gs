@@ -54,7 +54,7 @@ internal shared class Program {
     /// report) succeeded, 1 when the run itself found failures/gaps, and 2
     /// when the tool errored — including when the report could not be
     /// generated at all, which must never be masked as a clean exit 0.
-    internal async func Main(args[]string) int32 {
+    internal async func Main(args []string) int32 {
         if args.Length == 0 {
             PrintUsage()
             return 1
@@ -220,7 +220,7 @@ internal shared class Program {
         Console.WriteLine("$passed/${result.Apps.Count} apps green; run $verdict.")
     }
 
-    private async func RunMigrateAsync(args[]string) int32 {
+    private async func RunMigrateAsync(args []string) int32 {
         let parsed = ParseMigrateArgs(args, out var helpRequested)
         if parsed == nil {
             return if helpRequested {
@@ -278,9 +278,10 @@ internal shared class Program {
                     let passthrough = options.PassthroughAppIdPrefixes.Any(
                         (prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal)
                     )
-                    let excluded = passthrough || options.ExcludeAppIdPrefixes.Any(
-                        (prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal)
-                    )
+                    let excluded = passthrough ||
+                        options.ExcludeAppIdPrefixes.Any(
+                            (prefix string) -> app.Id.StartsWith(prefix, StringComparison.Ordinal)
+                        )
                     if excluded {
                         // Issue #3580: the orphan-mirror step must know which
                         // projects left the run via --exclude — the sources
@@ -368,10 +369,10 @@ internal shared class Program {
             let executedStages = result
                 .Apps
                 .SelectMany(
-                func (a AppResult) IEnumerable[StageResult] {
-                    return a.Stages
-                }
-            )
+                    func(a AppResult) IEnumerable[StageResult] {
+                        return a.Stages
+                    }
+                )
                 .Where((s StageResult) -> !string.Equals(s.Status, "skipped", StringComparison.Ordinal))
                 .Select((s StageResult) -> s.Stage)
                 .ToHashSet(StringComparer.Ordinal)
@@ -397,15 +398,15 @@ internal shared class Program {
             let unacknowledged = result
                 .Apps
                 .Where(
-                (a AppResult) -> (
-                    if options.PartialRun {
-                        a.Succeeded && a.Stages.Any((s StageResult) -> s.Status == "skipped")
-                    } else {
-                        a.Unverified
-                    }
-                ) &&
-                    !ledger.UnverifiedApps!!.Contains(a.AppId)
-            )
+                    (a AppResult) -> (
+                        if options.PartialRun {
+                            a.Succeeded && a.Stages.Any((s StageResult) -> s.Status == "skipped")
+                        } else {
+                            a.Unverified
+                        }
+                    ) &&
+                        !ledger.UnverifiedApps!!.Contains(a.AppId)
+                )
                 .Select((a AppResult) -> a.AppId)
                 .ToList()
             for appId in unacknowledged {
@@ -465,7 +466,7 @@ internal shared class Program {
         }
     }
 
-    private func RunReport(args[]string) int32 {
+    private func RunReport(args []string) int32 {
         var runDir string? = nil
         var outPath string? = nil
         try {
@@ -542,11 +543,11 @@ internal shared class Program {
     /// @param outPath The raw `--out` value.
     /// @returns The resolved target directory and optional per-writer file names.
     private func ResolveOutTarget(outPath string?)(TargetDir string?, HtmlFileName string?, JsonFileName string?) {
-        let trailingSeparator = outPath!!.EndsWith(Path.DirectorySeparatorChar) || outPath!!.EndsWith(
-            Path.AltDirectorySeparatorChar
-        )
+        let trailingSeparator = outPath!!.EndsWith(Path.DirectorySeparatorChar) ||
+            outPath!!.EndsWith(Path.AltDirectorySeparatorChar)
         let fullPath = Path.GetFullPath(outPath!!)
-        let isDirectory = trailingSeparator || Directory.Exists(fullPath) ||
+        let isDirectory = trailingSeparator ||
+            Directory.Exists(fullPath) ||
             (!File.Exists(fullPath) && !IsRecognizedReportExtension(fullPath))
         if isDirectory {
             return (fullPath, nil, nil)
@@ -563,11 +564,8 @@ internal shared class Program {
 
     private func IsRecognizedReportExtension(path string) bool {
         let extension = Path.GetExtension(path)
-        return string.Equals(extension, ".html", StringComparison.OrdinalIgnoreCase) || string.Equals(
-            extension,
-            ".htm",
-            StringComparison.OrdinalIgnoreCase
-        ) ||
+        return string.Equals(extension, ".html", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".htm", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)
     }
 
@@ -576,7 +574,7 @@ internal shared class Program {
         return Path.Combine(root, runId)
     }
 
-    private func ParseMigrateArgs(args[]string, out helpRequested bool) MigrateArguments? {
+    private func ParseMigrateArgs(args []string, out helpRequested bool) MigrateArguments? {
         helpRequested = false
         var corpus string? = nil
         var baselinePath string? = nil
@@ -748,7 +746,7 @@ internal shared class Program {
     /// (cref:ArgumentException) thrown by a case body (e.g. a future
     /// validating option setter), which must still escape to (cref:Main)'s
     /// generic catch (exit code 2).
-    private func NextValue(args[]string, ref index int32, flag string) string {
+    private func NextValue(args []string, ref index int32, flag string) string {
         if index + 1 >= args.Length {
             throw MissingOptionValueException("option '$flag' requires a value.")
         }

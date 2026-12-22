@@ -32,11 +32,14 @@ open class Issue3394InlineOutTupleBindingTests {
             typeof(ImmutableArray[_]),
             ImmutableArray.Create[TypeSymbol](item)
         )
-        let any = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (method MethodInfo) -> method.Name == "Any" && method.IsGenericMethodDefinition && method.GetParameters()
-                .Length == 2 &&
-                method.GetParameters()[1].ParameterType.IsGenericType
-        )
+        let any = typeof(Enumerable)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(
+                (method MethodInfo) -> method.Name == "Any" &&
+                    method.IsGenericMethodDefinition &&
+                    method.GetParameters().Length == 2 &&
+                    method.GetParameters()[1].ParameterType.IsGenericType
+            )
         let closed = any.MakeGenericMethod(typeof(object))
         let inferred = MemberLookup.BuildSymbolicMethodTypeArgs(
             closed,
@@ -59,10 +62,11 @@ open class Issue3394InlineOutTupleBindingTests {
         let select_ = typeof(Enumerable)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(
-            (method MethodInfo) -> method.Name == "Select" && method.IsGenericMethodDefinition && method.GetParameters()
-                .Length == 2 &&
-                method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
-        )
+                (method MethodInfo) -> method.Name == "Select" &&
+                    method.IsGenericMethodDefinition &&
+                    method.GetParameters().Length == 2 &&
+                    method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
+            )
             .MakeGenericMethod(typeof(object), typeof(Dictionary[string, string]))
         let parameterType = Assert.IsType[ImportedTypeSymbol](
             ConversionClassifier.TrySubstituteParameterTypeFromMethodTypeArgs(
@@ -91,11 +95,14 @@ open class Issue3394InlineOutTupleBindingTests {
             ImmutableArray.Create[TypeSymbol](item, TypeSymbol.Int32)
         )
         let selector = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](entry), TypeSymbol.Int32)
-        let orderBy = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (method MethodInfo) -> method.Name == "OrderBy" &&
-                method.IsGenericMethodDefinition &&
-                method.GetParameters().Length == 2 && method.GetGenericArguments().Length == 2
-        )
+        let orderBy = typeof(Enumerable)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(
+                (method MethodInfo) -> method.Name == "OrderBy" &&
+                    method.IsGenericMethodDefinition &&
+                    method.GetParameters().Length == 2 &&
+                    method.GetGenericArguments().Length == 2
+            )
         let inferred = MemberLookup.BuildSymbolicMethodTypeArgs(
             orderBy.MakeGenericMethod(typeof(object), typeof(int32)),
             default(ImmutableArray[TypeSymbol]),
@@ -119,9 +126,8 @@ open class Issue3394InlineOutTupleBindingTests {
             typeof(System.Collections.Generic.List[_]),
             ImmutableArray.Create[TypeSymbol](sourceTypeParameter)
         )
-        let invariant = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests"
-        )
+        let invariant = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests")
             .GetMethod("InvariantPair", BindingFlags.NonPublic | BindingFlags.Static)!!
         Assert.True(
             MemberLookup.IsSymbolicInferenceConflict(
@@ -133,9 +139,8 @@ open class Issue3394InlineOutTupleBindingTests {
                 )
             )
         )
-        let invariantParams = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests"
-        )
+        let invariantParams = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests")
             .GetMethod("InvariantParams", BindingFlags.NonPublic | BindingFlags.Static)!!
         Assert.True(
             MemberLookup.IsSymbolicInferenceConflict(
@@ -148,9 +153,8 @@ open class Issue3394InlineOutTupleBindingTests {
                 )
             )
         )
-        let byRef = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests"
-        )
+        let byRef = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests")
             .GetMethod("ByRefPair", BindingFlags.NonPublic | BindingFlags.Static)!!
         Assert.True(
             MemberLookup.IsSymbolicInferenceConflict(
@@ -162,9 +166,8 @@ open class Issue3394InlineOutTupleBindingTests {
                 )
             )
         )
-        let direct = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests"
-        )
+        let direct = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests")
             .GetMethod("DirectPair", BindingFlags.NonPublic | BindingFlags.Static)!!
         Assert.Same(
             sourceTypeParameter,
@@ -175,9 +178,8 @@ open class Issue3394InlineOutTupleBindingTests {
                 )
             )
         )
-        let upper = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests"
-        )
+        let upper = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests")
             .GetMethod("UpperPair", BindingFlags.NonPublic | BindingFlags.Static)!!
         let baseAction = TypeSymbol.FromClrType(
             typeof(System.Action[_]).MakeGenericType(
@@ -226,11 +228,12 @@ open class Issue3394InlineOutTupleBindingTests {
         let candidate = typeof(Enumerable)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(
-            (method MethodInfo) -> method.Name == "SelectMany" &&
-                method.IsGenericMethodDefinition &&
-                method.GetGenericArguments().Length == 2 && method.GetParameters().Length == 2 &&
-                method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
-        )
+                (method MethodInfo) -> method.Name == "SelectMany" &&
+                    method.IsGenericMethodDefinition &&
+                    method.GetGenericArguments().Length == 2 &&
+                    method.GetParameters().Length == 2 &&
+                    method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
+            )
             .MakeGenericMethod(typeof(object), typeof(object))
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{candidate},
@@ -384,9 +387,8 @@ Outer.make()`)
 
     @Fact
     func ImportedOptionalNullParameter_IsReferenceNullable() {
-        let parameter = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests+OptionalNullFixture"
-        )
+        let parameter = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.Issue3394InlineOutTupleBindingTests+OptionalNullFixture")
             .GetMethod("Accept")!!.GetParameters()[0]
         Assert.IsType[NullableTypeSymbol](ClrNullability.GetParameterTypeSymbol(parameter))
     }

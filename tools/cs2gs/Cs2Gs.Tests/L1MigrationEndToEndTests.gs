@@ -108,10 +108,8 @@ Translated G#:
             let project = await CSharpProjectLoader.LoadProjectAsync(projectPath)
             Assert.True(
                 project.BoundWithoutErrors,
-                "L1-Console should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "L1-Console should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = project.Documents.Single(
                 (d LoadedDocument) -> d.FilePath.EndsWith("Program.cs", StringComparison.Ordinal)

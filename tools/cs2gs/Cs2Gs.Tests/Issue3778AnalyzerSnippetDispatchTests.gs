@@ -240,8 +240,8 @@ public sealed class Tests
         let sites = result
             .Diagnostics
             .Where(
-            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToArray()
         Assert.Equal(4, sites.Length)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(sites[0].Message, site.Message))
@@ -316,11 +316,11 @@ public sealed class Tests
             let sites = log
                 .Split('\n')
                 .Where(
-                (line string) -> line.StartsWith(
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId + " (non-fatal): ",
-                    StringComparison.Ordinal
+                    (line string) -> line.StartsWith(
+                        CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId + " (non-fatal): ",
+                        StringComparison.Ordinal
+                    )
                 )
-            )
                 .ToArray()
             Assert.True(sites.Length == 4, log)
             Assert.Equal(4, sites.Distinct(StringComparer.Ordinal).Count())

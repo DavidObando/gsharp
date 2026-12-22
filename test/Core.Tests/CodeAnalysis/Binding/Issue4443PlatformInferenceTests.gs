@@ -127,7 +127,7 @@ Console.WriteLine(A1("p") + Imported())`)
 
 Console.WriteLine(Build())`
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, program)
             }
         )
@@ -237,7 +237,7 @@ Console.WriteLine(Exchange("x", "y"))`
     Console.WriteLine(n.Length)
 }`
         let thrown = Assert.Throws[NullReferenceException](
-            func () object? {
+            func() object? {
                 return Run(library, program)
             }
         )

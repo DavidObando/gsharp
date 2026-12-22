@@ -6,7 +6,7 @@ package GSharp.Interpreter.Tests.Issue3004
 
 /// CLR ref-return shapes used to guard managed-byref auto-dereference.
 class ManagedByRefAutoDereferenceFixture {
-    private let values[]int32 = []int32{40, 41, 42}
+    private let values []int32 = []int32{40, 41, 42}
 
     /// Gets the first value by reference.
     prop Property ref int32 -> values[0]

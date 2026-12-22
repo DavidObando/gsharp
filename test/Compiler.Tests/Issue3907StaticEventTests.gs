@@ -254,7 +254,7 @@ done`, text)
     }
 
     shared {
-        private func CompileVerifyAndRun(source string)[]string {
+        private func CompileVerifyAndRun(source string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3907_staticevent_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "Program.gs")

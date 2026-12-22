@@ -179,12 +179,8 @@ internal partial class StatementBinder {
         // ADR-0174 D3: `for v in ch` drains a channel until it is closed. Decided
         // before the enumerator probe: a channel handle has no GetEnumerator,
         // and a foreign `Channel<T>` must take the same receive path as `chan[T]`.
-        if collection.Type != TypeSymbol.Error && ChannelTypeSymbol.TryGetChannelShape(
-            collection.Type,
-            out _,
-            out _,
-            out _
-        ) {
+        if collection.Type != TypeSymbol.Error &&
+            ChannelTypeSymbol.TryGetChannelShape(collection.Type, out _, out _, out _) {
             return BindForInChannelStatement(syntax, collection, labelName, originatingSyntax, bindLoopPrelude)
         }
         // A class that declares no enumerator of its own but derives from an imported collection, such as
@@ -239,10 +235,8 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case var annotated when annotated.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                annotated,
-                out var annotatedClr
-            ) {
+            case var annotated when annotated.HasNullabilityAnnotation &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
                 if annotatedClr.IsArray && annotatedClr.GetArrayRank() == 1 {
                     iterationKind = if annotatedClr.IsSZArray {
                         ForRangeKind.Indexed
@@ -257,22 +251,25 @@ internal partial class StatementBinder {
                     )
                     valueType = ExpressionBinder.GetIndexElementType(annotated) ??
                         (
-                        if annotated.TryGetAnnotatedTypeArgumentForClrType(arrayElemClr, out var annotatedElem) {
-                            annotatedElem
-                        } else {
-                            TypeSymbol.FromClrTypeWithoutNullability(arrayElemClr, NullabilityFreeReason.TypeStructure)
-                        }
-                    )
+                            if annotated.TryGetAnnotatedTypeArgumentForClrType(arrayElemClr, out var annotatedElem) {
+                                annotatedElem
+                            } else {
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    arrayElemClr,
+                                    NullabilityFreeReason.TypeStructure
+                                )
+                            }
+                        )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol projected &&
                     MemberLookup.TryGetClrDictionaryTypes(
-                    Invariant.Required(
-                        projected.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(projected, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "projected.OpenDefinition"
-                    ),
-                    out var aDKey,
-                    out var aDVal
-                ) {
+                        Invariant.Required(
+                            projected.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(projected, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "projected.OpenDefinition"
+                        ),
+                        out var aDKey,
+                        out var aDVal
+                    ) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                         Invariant.Required(aDKey, "a dictionary has a key type", expression: "aDKey"),
@@ -286,13 +283,13 @@ internal partial class StatementBinder {
                     )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol enumerable &&
                     MemberLookup.TryGetClrEnumerableElementType(
-                    Invariant.Required(
-                        enumerable.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(enumerable, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "enumerable.OpenDefinition"
-                    ),
-                    out var aElemType
-                ) {
+                        Invariant.Required(
+                            enumerable.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(enumerable, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "enumerable.OpenDefinition"
+                        ),
+                        out var aElemType
+                    ) {
                     iterationKind = ForRangeKind.Enumerable
                     keyType = TypeSymbol.Int32
                     valueType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
@@ -302,13 +299,13 @@ internal partial class StatementBinder {
                     )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol pattern &&
                     MemberLookup.TryGetClrPatternEnumerableCurrentMember(
-                    Invariant.Required(
-                        pattern.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(pattern, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "pattern.OpenDefinition"
-                    ),
-                    out var aPatternCurrent
-                ) {
+                        Invariant.Required(
+                            pattern.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(pattern, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "pattern.OpenDefinition"
+                        ),
+                        out var aPatternCurrent
+                    ) {
                     iterationKind = ForRangeKind.PatternEnumerator
                     keyType = TypeSymbol.Int32
                     valueType = MemberLookup.DereferenceByRefElement(
@@ -395,14 +392,15 @@ internal partial class StatementBinder {
                         ForRangeKind.PatternEnumerator
                     }
                     keyType = TypeSymbol.Int32
-                    valueType = ExpressionBinder.GetIndexElementType(imp) ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        Invariant.Required(
-                            impClr.GetElementType(),
-                            "a single-dimensional CLR array has an element type",
-                            expression: "impClr.GetElementType()"
-                        ),
-                        NullabilityFreeReason.TypeStructure
-                    )
+                    valueType = ExpressionBinder.GetIndexElementType(imp) ??
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            Invariant.Required(
+                                impClr.GetElementType(),
+                                "a single-dimensional CLR array has an element type",
+                                expression: "impClr.GetElementType()"
+                            ),
+                            NullabilityFreeReason.TypeStructure
+                        )
                 } else if MemberLookup.TryGetClrDictionaryTypes(impClr, out var dKey, out var dVal) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = TypeSymbol.FromClrTypeWithoutNullability(dKey, NullabilityFreeReason.TypeStructure)
@@ -840,7 +838,7 @@ internal partial class StatementBinder {
             out breakLabel,
             out continueLabel,
             loopSyntax: loopSyntax,
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 // The header executes on every iteration, so it is bound inside the loop's
                 // label scope under the lower bound of the loop (ADR-0213 section 6, I6).
                 $scope = BoundScope(headerParentScope)
@@ -963,7 +961,7 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             loopSyntax: UnwrapLoopSyntax(originatingSyntax),
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 $scope = BoundScope(enclosingScope)
                 let loopScope = $scope
                 let loopFrame = binderCtx.PushNarrowingFrame(Dictionary[AccessPath, TypeSymbol]())
@@ -1177,7 +1175,7 @@ internal partial class StatementBinder {
         )
         $scope.TryDeclareVariable(tempVar)
         let tempDecl = BoundVariableDeclaration(syntax, tempVar, target)
-        let TempAsObject = func () BoundExpression {
+        let TempAsObject = func() BoundExpression {
             let read = BoundVariableExpression(syntax, tempVar)
             return if read.Type == TypeSymbol.Object {
                 cast[BoundExpression](read)
@@ -1247,7 +1245,7 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             loopSyntax: UnwrapLoopSyntax(originatingSyntax),
-            bindIteration: func () BoundStatement {
+            bindIteration: func() BoundStatement {
                 $scope = BoundScope(headerParentScope)
                 try {
                     let boundBody = Invariant.Required(
@@ -1417,10 +1415,10 @@ internal partial class StatementBinder {
         /// @returns The constructed `KeyValuePair[K, V]` symbol.
         private func BuildKeyValuePairType(keyType TypeSymbol, valueType TypeSymbol) TypeSymbol -> ImportedTypeSymbol
             .GetConstructed(
-            typeof(KeyValuePair[object, object]),
-            typeof(System.Collections.Generic.KeyValuePair[_, _]),
-            ImmutableArray.Create(keyType, valueType)
-        )
+                typeof(KeyValuePair[object, object]),
+                typeof(System.Collections.Generic.KeyValuePair[_, _]),
+                ImmutableArray.Create(keyType, valueType)
+            )
 
         /// Issue #1885: true when [`type`](paramref) is a reference type and
         /// therefore a legal `lock` target. Unwraps a nullable annotation to
@@ -1469,9 +1467,9 @@ internal partial class StatementBinder {
     /// implementation, which only its interface reaches. O(h + m²) time, h the hierarchy depth
     /// and m the `GetEnumerator` overloads that the merge of the hierarchy compares.
     private func DeclaresParameterlessGetEnumerator(declared StructSymbol) bool {
-        return declared.GetMethodsIncludingInherited("GetEnumerator").Any(
-            (method FunctionSymbol) -> !method.HasExplicitInterfaceClause && method.Parameters.Length == 0
-        )
+        return declared
+            .GetMethodsIncludingInherited("GetEnumerator")
+            .Any((method FunctionSymbol) -> !method.HasExplicitInterfaceClause && method.Parameters.Length == 0)
     }
 
     /// IsIterable reports whether an imported type has an enumerator: an `IEnumerable[T]` (which a dictionary also

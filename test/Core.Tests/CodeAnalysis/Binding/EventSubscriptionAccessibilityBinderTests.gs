@@ -235,7 +235,7 @@ class Other {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]EventSubscriptionAccessibilityBinderTests.DiagnosticInfo
+        Diagnostics []EventSubscriptionAccessibilityBinderTests.DiagnosticInfo
     ) : IEquatable[EventSubscriptionAccessibilityBinderTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -344,10 +344,10 @@ namespace EventAccess.Library
                         .Diagnostics
                         .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
                         .Select(
-                        (
-                            d GSharp.Core.CodeAnalysis.Diagnostic
-                        ) -> EventSubscriptionAccessibilityBinderTests.DiagnosticInfo(d.Id, d.Message)
-                    )
+                            (
+                                d GSharp.Core.CodeAnalysis.Diagnostic
+                            ) -> EventSubscriptionAccessibilityBinderTests.DiagnosticInfo(d.Id, d.Message)
+                        )
                         .ToArray()
                 )
             } finally {
@@ -370,9 +370,9 @@ namespace EventAccess.Library
             let module = assembly.DefineDynamicModule(name)
             let type = module.DefineType("EventAccess.Split.Source", TypeAttributes.Public | TypeAttributes.Class)
             type.DefineDefaultConstructor(MethodAttributes.Public)
-            let DefineEvent = func (eventName string, addAccess MethodAttributes, removeAccess MethodAttributes) {
+            let DefineEvent = func(eventName string, addAccess MethodAttributes, removeAccess MethodAttributes) {
                 let ev = type.DefineEvent(eventName, EventAttributes.None, typeof(EventHandler))
-                let Accessor = func (accessorName string, access MethodAttributes) MethodBuilder {
+                let Accessor = func(accessorName string, access MethodAttributes) MethodBuilder {
                     let method = type.DefineMethod(
                         accessorName,
                         access | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
@@ -398,9 +398,8 @@ namespace EventAccess.Library
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

@@ -121,7 +121,7 @@ func Read(seed string?) char? {
             Assert.Equal(diagnostic, actual.Groups[4].Value)
         }
 
-        private func Run(image string)[]uint8 {
+        private func Run(image string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

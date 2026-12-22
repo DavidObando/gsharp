@@ -99,7 +99,7 @@ run()`
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",

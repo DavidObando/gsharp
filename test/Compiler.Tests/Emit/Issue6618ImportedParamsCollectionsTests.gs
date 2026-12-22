@@ -924,9 +924,8 @@ func f() int32 -> Contracts.Required(nil)
 
         func UseInaccessibleBuilder(friend bool = false) {
             let typesPath = Path.Combine(root, "HiddenTypes.dll")
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let options = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             let types = CSharpCompilation.Create(
@@ -951,7 +950,8 @@ func f() int32 -> Contracts.Required(nil)
             } else {
                 ""
             }
-            let hiddenSource = HiddenTypesSource.Replace("namespace Probe", friendAttribute + "namespace Probe")
+            let hiddenSource = HiddenTypesSource
+                .Replace("namespace Probe", friendAttribute + "namespace Probe")
                 .Replace("public static class HiddenContainer", "internal static class HiddenContainer")
             let hiddenTypes = CSharpCompilation.Create(
                 "HiddenTypes",
@@ -1005,7 +1005,7 @@ func f() int32 -> Contracts.Required(nil)
             return (exit, stdout.ToString() + stderr.ToString())
         }
 
-        func Run()[]uint8 {
+        func Run() []uint8 {
             File.WriteAllText(Path.ChangeExtension(OutputPath, "runtimeconfig.json"), `{
   "runtimeOptions": { "tfm": "net10.0", "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" } }
 }`)

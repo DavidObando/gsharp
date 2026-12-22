@@ -136,7 +136,7 @@ func Use(bag Bag) {
         }
 
         // The names in the expression of `value`, in source order.
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax {
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax {
             let start = tree.Text.ToString().IndexOf("let value", StringComparison.Ordinal)
             return tree
                 .Root

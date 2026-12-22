@@ -62,13 +62,14 @@ class TestParityAllowList {
         let allowed = List[string]()
         let unallowed = List[string]()
         let fired = HashSet[string](StringComparer.Ordinal)
-        let scoped_ = this.entries!!.Where(
-            (entry TestParityAllowListEntry) -> string.Equals(
-                (entry.App ?? string.Empty).Trim(),
-                (appId ?? string.Empty).Trim(),
-                StringComparison.OrdinalIgnoreCase
+        let scoped_ = this.entries!!
+            .Where(
+                (entry TestParityAllowListEntry) -> string.Equals(
+                    (entry.App ?? string.Empty).Trim(),
+                    (appId ?? string.Empty).Trim(),
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
-        )
             .ToList()
         for reported in failedTests ?? Array.Empty[string]() {
             let normalized = NormalizeTestName(reported)
@@ -89,13 +90,14 @@ class TestParityAllowList {
     /// Gets the entries scoped to one app id.
     /// @param appId The corpus app id.
     /// @returns The entries for that app.
-    func EntriesFor(appId string) IReadOnlyList[TestParityAllowListEntry] -> this.entries!!.Where(
-        (entry TestParityAllowListEntry) -> string.Equals(
-            (entry.App ?? string.Empty).Trim(),
-            (appId ?? string.Empty).Trim(),
-            StringComparison.OrdinalIgnoreCase
+    func EntriesFor(appId string) IReadOnlyList[TestParityAllowListEntry] -> this.entries!!
+        .Where(
+            (entry TestParityAllowListEntry) -> string.Equals(
+                (entry.App ?? string.Empty).Trim(),
+                (appId ?? string.Empty).Trim(),
+                StringComparison.OrdinalIgnoreCase
+            )
         )
-    )
         .ToList()
 
     shared {
@@ -349,10 +351,8 @@ class TestParityAllowList {
             if test.Length == 0 {
                 return false
             }
-            return string.Equals(normalizedReported, test, StringComparison.Ordinal) || normalizedReported.EndsWith(
-                "." + test,
-                StringComparison.Ordinal
-            )
+            return string.Equals(normalizedReported, test, StringComparison.Ordinal) ||
+                normalizedReported.EndsWith("." + test, StringComparison.Ordinal)
         }
     }
 }
@@ -387,12 +387,12 @@ class TestParityAllowListEntry {
         " (" +
         this.App +
         (
-        if string.IsNullOrEmpty(this.Issue) {
-            ")"
-        } else {
-            ", " + this.Issue + ")"
-        }
-    )
+            if string.IsNullOrEmpty(this.Issue) {
+                ")"
+            } else {
+                ", " + this.Issue + ")"
+            }
+        )
 }
 
 /// The document shape of `selfmig-test-allowlist.json`.

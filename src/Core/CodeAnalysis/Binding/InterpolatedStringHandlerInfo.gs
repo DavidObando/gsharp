@@ -170,7 +170,7 @@ class InterpolatedStringHandlerInfo {
         internal func CanBindHandler(
             handlerClrType Type?,
             parameter ParameterInfo,
-            parameters[]?ParameterInfo,
+            parameters []?ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             parameterMapping ImmutableArray[int32],
@@ -271,7 +271,7 @@ class InterpolatedStringHandlerInfo {
         func TryCreate(
             handlerClrType Type,
             parameter ParameterInfo,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             out failure string?
@@ -290,7 +290,7 @@ class InterpolatedStringHandlerInfo {
         internal func TryCreate(
             handlerClrType Type,
             parameter ParameterInfo,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             parameterMapping ImmutableArray[int32],
@@ -417,12 +417,12 @@ class InterpolatedStringHandlerInfo {
                 }
             ) +
                 (
-                if wantFormat {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if wantFormat {
+                        1
+                    } else {
+                        0
+                    }
+                )
             let contextType = FindCoreContextType(handlerType)
             let intType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(int32), contextType)
             let stringType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(string), contextType)
@@ -636,7 +636,8 @@ class InterpolatedStringHandlerInfo {
                 target.IsByRef ||
                 source.IsFunctionPointer ||
                 target.IsFunctionPointer ||
-                ClrTypeUtilities.SafeIsValueType(source) || ClrTypeUtilities.SafeIsValueType(target) {
+                ClrTypeUtilities.SafeIsValueType(source) ||
+                ClrTypeUtilities.SafeIsValueType(target) {
                 return false
             }
             if string.Equals(target.FullName, "System.Object", StringComparison.Ordinal) {
@@ -645,10 +646,12 @@ class InterpolatedStringHandlerInfo {
             if source.IsArray && target.IsArray {
                 return source.GetArrayRank() == target.GetArrayRank() &&
                     (source.IsSZArray == target.IsSZArray || (source.IsSZArray && target.GetArrayRank() == 1)) &&
-                    source.GetElementType() is {} srcElem && target.GetElementType() is {} dstElem &&
+                    source.GetElementType() is {} srcElem &&
+                    target.GetElementType() is {} dstElem &&
                     IsClrReferenceVarianceConvertible(dstElem, srcElem)
             }
-            if ClrTypeUtilities.IsDelegateType(source) && ClrTypeUtilities.IsDelegateType(target) &&
+            if ClrTypeUtilities.IsDelegateType(source) &&
+                ClrTypeUtilities.IsDelegateType(target) &&
                 IsSameOpenGenericVarianceConvertible(target, source) {
                 return true
             }
@@ -701,13 +704,11 @@ class InterpolatedStringHandlerInfo {
                 if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(openCandidate) {
                     return false
                 }
-                return target.IsSameAs(typeof(object)) || target.IsSameAs(typeof(Delegate)) || target.IsSameAs(
-                    typeof(MulticastDelegate)
-                ) ||
-                    target.GetMethodSafe("Invoke") != nil || MemberLookup.TryGetExpressionTreeDelegateType(
-                    target,
-                    out _
-                )
+                return target.IsSameAs(typeof(object)) ||
+                    target.IsSameAs(typeof(Delegate)) ||
+                    target.IsSameAs(typeof(MulticastDelegate)) ||
+                    target.GetMethodSafe("Invoke") != nil ||
+                    MemberLookup.TryGetExpressionTreeDelegateType(target, out _)
             }
             if MemberLookup.TryGetExpressionTreeDelegateType(openCandidate, out var openExprDel) && openExprDel != nil {
                 if MemberLookup.TryGetExpressionTreeDelegateType(target, out var targetExprDel) &&
@@ -824,12 +825,10 @@ class InterpolatedStringHandlerInfo {
                         } else {
                             nil
                         }
-                        if deferredArgClr == nil || ClrOverloadResolution.ClassifyImplicit(
-                            paramType,
-                            deferredArgClr
-                        ) == ClrOverloadResolution
-                            .ImplicitConversionKind
-                            .None {
+                        if deferredArgClr == nil ||
+                            ClrOverloadResolution.ClassifyImplicit(paramType, deferredArgClr) == ClrOverloadResolution
+                                .ImplicitConversionKind
+                                .None {
                             if !allowOpenDeferredLambdaPlaceholder ||
                                 effectiveCandidate == nil ||
                                 !effectiveCandidate.ContainsGenericParameters ||
@@ -863,22 +862,22 @@ class InterpolatedStringHandlerInfo {
                             .ImplicitConversionKind
                             .None &&
                             !(
-                            !argType.ContainsGenericParameters &&
-                                !paramType.ContainsGenericParameters &&
-                                ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(
-                                paramType
-                            ) &&
-                                IsSameOpenGenericVarianceConvertible(paramType, argType)
-                        ) {
+                                !argType.ContainsGenericParameters &&
+                                    !paramType.ContainsGenericParameters &&
+                                    ClrTypeUtilities.IsDelegateType(argType) &&
+                                    ClrTypeUtilities.IsDelegateType(paramType) &&
+                                    IsSameOpenGenericVarianceConvertible(paramType, argType)
+                            ) {
                             ok = false
                             break
                         }
-                    } else if argSymbol != nil && MemberLookupHandleQueries.ContainsHandleBackedSymbol(argSymbol) &&
+                    } else if argSymbol != nil &&
+                        MemberLookupHandleQueries.ContainsHandleBackedSymbol(argSymbol) &&
                         !BindingAuxHandleQueries.IsHandleBackedForwardedArgumentCompatible(
-                        argSymbol,
-                        parameter,
-                        parameterRefKind
-                    ) {
+                            argSymbol,
+                            parameter,
+                            parameterRefKind
+                        ) {
                         ok = false
                         break
                     }
@@ -890,7 +889,8 @@ class InterpolatedStringHandlerInfo {
                 var ctorOutBool bool
                 if remaining == 0 {
                     ctorOutBool = false
-                } else if remaining == 1 && RefCapabilities.GetParameterRefKind(ps[ps.Length - 1]) == RefKind.Out &&
+                } else if remaining == 1 &&
+                    RefCapabilities.GetParameterRefKind(ps[ps.Length - 1]) == RefKind.Out &&
                     IsBoolean(ps[ps.Length - 1].ParameterType) {
                     ctorOutBool = true
                 } else {

@@ -135,7 +135,7 @@ open class Issue3997NullableMapAndSequenceAtNonNullableParameterTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func TheRemediesAndTheUntouchedArms_CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+    func TheRemediesAndTheUntouchedArms_CompileVerifyAndRun(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3997_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

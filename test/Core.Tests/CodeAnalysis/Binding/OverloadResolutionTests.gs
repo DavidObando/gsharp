@@ -25,11 +25,13 @@ open class OverloadResolutionTests {
     @Fact
     func Constraints_UseClosedDeclaringTypeArguments() {
         let owner = typeof(ImmutableArray[uint8]).GetNestedType("Builder")!!.MakeGenericType(typeof(uint8))
-        let method = owner.GetMethods().First(
-            (candidate MethodInfo) -> candidate.Name == "AddRange" &&
-                candidate.IsGenericMethodDefinition &&
-                candidate.GetParameters()[0].ParameterType.IsArray
-        )
+        let method = owner
+            .GetMethods()
+            .First(
+                (candidate MethodInfo) -> candidate.Name == "AddRange" &&
+                    candidate.IsGenericMethodDefinition &&
+                    candidate.GetParameters()[0].ParameterType.IsArray
+            )
         Assert.True(ClrOverloadResolution.SatisfiesGenericConstraints(method, []Type{typeof(uint8)}))
         Assert.False(ClrOverloadResolution.SatisfiesGenericConstraints(method, []Type{typeof(ImmutableArray[uint8])}))
     }
@@ -95,13 +97,11 @@ open class OverloadResolutionTests {
         // From an int argument, neither float→decimal nor decimal→float is
         // implicit, and neither type appears in the signed-vs-unsigned table,
         // so the two widenings tie and the resolver reports ambiguity.
-        let first MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let first MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_Float", BindingFlags.Public | BindingFlags.Static)
-        let second MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let second MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_Decimal", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{first!!, second!!}, []Type{typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Ambiguous, result.Outcome)
@@ -115,9 +115,8 @@ open class OverloadResolutionTests {
         // declaring type, name, generic arity, and parameter types, so they
         // must collapse to a single representative rather than being reported
         // as a spurious ambiguity.
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_Int", BindingFlags.Public | BindingFlags.Static)
         Assert.NotNull(method)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{method!!, method!!}, []Type{typeof(int32)})
@@ -150,9 +149,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_Identity_BindsTFromArgument() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Identity", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(open_!!, []Type{typeof(string)}, out var typeArgs)
         Assert.True(ok)
@@ -161,9 +159,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_PairWithConsistentBounds_Succeeds() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -176,9 +173,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_PairWithConflictingBounds_Fails() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -191,9 +187,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_TwoParam_BindsBothIndependently() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_TwoParam", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -206,9 +201,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_Array_UnwrapsElementType() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Array", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(open_!!, []Type{typeof([]int32)}, out var typeArgs)
         Assert.True(ok)
@@ -217,9 +211,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_Enumerable_FromList_WalksInterface() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Enumerable", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(open_!!, []Type{typeof(List[int32])}, out var typeArgs)
         Assert.True(ok)
@@ -230,9 +223,8 @@ open class OverloadResolutionTests {
     func InferTypeArguments_Enumerable_FromArray_WalksInterface() {
         // #611: an array `int[]` implements IEnumerable<int>; the inference
         // should walk interfaces and find T = int.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Enumerable", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(open_!!, []Type{typeof([]int32)}, out var typeArgs)
         Assert.True(ok)
@@ -242,9 +234,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Enumerable_FromStringArray_WalksInterface() {
         // #611: string[] → IEnumerable<string> inference.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Enumerable", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(open_!!, []Type{typeof([]string)}, out var typeArgs)
         Assert.True(ok)
@@ -253,9 +244,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func InferTypeArguments_Dictionary_BindsBothKeyAndValue() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_DictionaryFromValues", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -275,9 +265,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Pair_NonNullableAndNullableEnum_PromotesToNullable() {
         // Issue #661: G_Pair<T>(T, T) with (Quality, Quality?) must infer T = Quality?
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -291,9 +280,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Pair_NullableEnumAndNonNullable_PromotesToNullable() {
         // Issue #661: symmetric — G_Pair<T>(T, T) with (Quality?, Quality) must infer T = Quality?
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -307,9 +295,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Pair_BothNullableEnum_InfersNullable() {
         // Both operands nullable — should infer T = Quality? trivially.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -323,9 +310,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Pair_BothNonNullableEnum_InfersNonNullable() {
         // Both non-nullable — should infer T = Quality.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -339,9 +325,8 @@ open class OverloadResolutionTests {
     @Fact
     func InferTypeArguments_Pair_NonNullableAndNullableInt_PromotesToNullable() {
         // Regression guard: the int case must still work.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let ok = ClrOverloadResolution.TryInferTypeArguments(
             open_!!,
@@ -381,9 +366,9 @@ open class OverloadResolutionTests {
         // Enumerable.Repeat<TResult>(TResult element, int count) is open
         // generic. Passing (int, int) should infer TResult = int and return
         // the closed MethodInfo with the correct return type.
-        let open_ = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (m MethodInfo) -> m.Name == "Repeat" && m.IsGenericMethodDefinition
-        )
+        let open_ = typeof(Enumerable)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single((m MethodInfo) -> m.Name == "Repeat" && m.IsGenericMethodDefinition)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_}, []Type{typeof(int32), typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
         Assert.False(result.Best!!.IsGenericMethodDefinition)
@@ -395,9 +380,8 @@ open class OverloadResolutionTests {
     func Resolve_DropsOpenGenericWhenInferenceFails() {
         // G_Pair<T>(T, T) called with (int, string) cannot infer T — the
         // candidate must be dropped silently (NoneApplicable, not Ambiguous).
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Pair", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(int32), typeof(string)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -409,9 +393,8 @@ open class OverloadResolutionTests {
         // JsonSerializerOptions? options = null). Passing a single (string)
         // argument must infer TValue = string and close the method even though
         // the declared arity is 2 with a trailing optional parameter.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_SerializeLike", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(string)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
@@ -425,12 +408,11 @@ open class OverloadResolutionTests {
         // When the candidate was loaded under a different context, they must be
         // projected before MakeGenericMethod. Verify the projection callback is
         // invoked for the inferred argument and that its result is honored.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Identity", BindingFlags.Public | BindingFlags.Static)
         let seen = List[Type]()
-        let Project = func (t Type) Type {
+        let Project = func(t Type) Type {
             seen.Add(t)
             return t
         }
@@ -450,9 +432,8 @@ open class OverloadResolutionTests {
         // Issue #327: O_OneOptional(int, CancellationToken = default) is
         // applicable when called with a single int argument; the optional
         // trailing parameter is omitted. Mirrors HttpResponse.WriteAsync(text).
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_OneOptional", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{method!!}, []Type{typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
@@ -463,9 +444,8 @@ open class OverloadResolutionTests {
     func Resolve_OmitsTrailingOptionalParameter_StillAppliesWithAllArgs() {
         // The same candidate is still applicable when the optional argument is
         // supplied explicitly.
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_OneOptional", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{method!!},
@@ -478,9 +458,8 @@ open class OverloadResolutionTests {
     func Resolve_RejectsCandidateWithNonOptionalMissingParameter() {
         // O_Required(int, int) has no optional parameters; calling with a single
         // argument leaves a non-optional parameter unfilled and is not applicable.
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_Required", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{method!!}, []Type{typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -492,13 +471,11 @@ open class OverloadResolutionTests {
         // O_TwoOptional(int, CancellationToken = default, CancellationToken =
         // default) both apply to a single int argument. The overload requiring
         // fewer omitted optionals wins (C# §7.5.3.2).
-        let oneOpt MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let oneOpt MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_OneOptional", BindingFlags.Public | BindingFlags.Static)
-        let twoOpt MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let twoOpt MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("O_TwoOptional", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{oneOpt!!, twoOpt!!}, []Type{typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
@@ -511,9 +488,9 @@ open class OverloadResolutionTests {
         // Func<TSource,TKey>, IEqualityComparer<TKey> = null) is open generic
         // with a trailing optional. Inference must succeed from the first two
         // arguments while the optional comparer is omitted.
-        let open_ = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (m MethodInfo) -> m.Name == "CountBy" && m.IsGenericMethodDefinition
-        )
+        let open_ = typeof(Enumerable)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single((m MethodInfo) -> m.Name == "CountBy" && m.IsGenericMethodDefinition)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{open_},
             []Type{typeof(IEnumerable[int32]), typeof((int32) -> int32)}
@@ -531,13 +508,11 @@ open class OverloadResolutionTests {
         // pick the Func<Task<TResult>> overload so the whole task binds to
         // Task<TResult>, matching C#'s preference for the task-returning
         // delegate overload for an async lambda.
-        let funcTResult MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let funcTResult MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("Run_FuncTResult", BindingFlags.Public | BindingFlags.Static)
-        let funcTaskTResult MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let funcTaskTResult MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("Run_FuncTaskTResult", BindingFlags.Public | BindingFlags.Static)
         let argType = typeof(async () -> object)
         // Candidate order must not matter — both orderings resolve to the
@@ -564,13 +539,11 @@ open class OverloadResolutionTests {
         // Func<object>) must NOT be pulled onto the Func<Task<TResult>>
         // overload — only the Func<TResult> overload applies, so the new
         // betterness rule must leave this case untouched.
-        let funcTResult MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let funcTResult MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("Run_FuncTResult", BindingFlags.Public | BindingFlags.Static)
-        let funcTaskTResult MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let funcTaskTResult MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("Run_FuncTaskTResult", BindingFlags.Public | BindingFlags.Static)
         let argType = typeof(() -> object)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{funcTResult!!, funcTaskTResult!!}, []Type{argType})
@@ -583,13 +556,11 @@ open class OverloadResolutionTests {
         // ADR-0055 Tier 4 (#369): an interpolated-string argument keeps its
         // natural `string` type for applicability, so the `string` overload (an
         // identity conversion) beats the `FormattableString` overload.
-        let stringOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let stringOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_String", BindingFlags.Public | BindingFlags.Static)
-        let formattableOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let formattableOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_FormattableString", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{stringOverload!!, formattableOverload!!},
@@ -604,9 +575,8 @@ open class OverloadResolutionTests {
     func Resolve_InterpolatedStringIsApplicableToFormattableOnlyOverload() {
         // With only a FormattableString overload, the flagged interpolated-string
         // argument is applicable thanks to the Tier 4 relaxation.
-        let formattableOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let formattableOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_FormattableString", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{formattableOverload!!},
@@ -622,9 +592,8 @@ open class OverloadResolutionTests {
         // Regression guard: without the interpolated-string flag a plain `string`
         // argument must NOT convert to FormattableString, so the overload is not
         // applicable. This keeps ordinary string arguments unaffected.
-        let formattableOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let formattableOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_FormattableString", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{formattableOverload!!}, []Type{typeof(string)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -634,13 +603,11 @@ open class OverloadResolutionTests {
     func Resolve_InterpolatedStringPrefersFormattableStringOverIFormattable() {
         // FormattableString implements IFormattable, so it is the more specific
         // (better) target when both overloads apply to an interpolated string.
-        let formattableOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let formattableOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_FormattableString", BindingFlags.Public | BindingFlags.Static)
-        let iformattableOverload MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let iformattableOverload MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_IFormattable", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{iformattableOverload!!, formattableOverload!!},
@@ -666,13 +633,11 @@ open class OverloadResolutionTests {
         // vs Assert.Equal<T>(T, T) (generic). Both apply to (string, string) with
         // identity conversions, but per C# §7.5.3.2 the non-generic overload is
         // preferred. Without this tie-break, users had to write `Equal[string]`.
-        let nonGeneric MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let nonGeneric MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Equal_StringString", BindingFlags.Public | BindingFlags.Static)
-        let generic MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let generic MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Equal_TT", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{generic!!, nonGeneric!!},
@@ -716,13 +681,11 @@ open class OverloadResolutionTests {
         // explicit type-argument path picks the generic Equal<T>(T, T) and
         // closes it with T=string. Verifies the explicit-arg path isn't
         // broken by the new non-generic-preference tie-breaker.
-        let generic MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let generic MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Equal_TT", BindingFlags.Public | BindingFlags.Static)
-        let nonGeneric MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let nonGeneric MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Equal_StringString", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{generic!!, nonGeneric!!},
@@ -776,13 +739,11 @@ open class OverloadResolutionTests {
         // types, both reachable from the argument by reference conversion),
         // the resolver returns Ambiguous with the competing candidates so the
         // caller can format them into the GS0160 diagnostic.
-        let first MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let first MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IA", BindingFlags.Public | BindingFlags.Static)
-        let second MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let second MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IB", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve(
             []MethodInfo{first!!, second!!},
@@ -803,9 +764,8 @@ open class OverloadResolutionTests {
     func FormatMethodSignature_FormatsGenericMethod_WithBracketedTypeArgs() {
         // Issue #505: the diagnostic helper must surface a readable signature
         // including the closed generic type arguments.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Identity", BindingFlags.Public | BindingFlags.Static)
         let closed = open_!!.MakeGenericMethod(typeof(string))
         let formatted = ClrOverloadResolution.FormatMethodSignature(closed)
@@ -814,9 +774,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func FormatMethodSignature_FormatsNonGenericMethod_PlainParens() {
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("F_Int", BindingFlags.Public | BindingFlags.Static)
         let formatted = ClrOverloadResolution.FormatMethodSignature(method!!)
         Assert.Equal("F_Int(Int32)", formatted)
@@ -826,9 +785,8 @@ open class OverloadResolutionTests {
     func FormatMethodSignature_FormatsGenericTypeArguments_InParameters() {
         // Generic parameter types like IEnumerable<T> should be rendered with
         // bracketed arguments rather than mangled (`IEnumerable`1`) names.
-        let method MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-        )
+        let method MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
             .GetMethod("G_Enumerable", BindingFlags.Public | BindingFlags.Static)
         let closed = method!!.MakeGenericMethod(typeof(int32))
         let formatted = ClrOverloadResolution.FormatMethodSignature(closed)
@@ -842,9 +800,8 @@ open class OverloadResolutionTests {
         // int argument must NOT bind. The MetadataLoadContext-style path won't
         // throw from MakeGenericMethod, so the explicit constraint check has
         // to drop the candidate.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture")
             .GetMethod("OnlyClass", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(int32)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -852,9 +809,8 @@ open class OverloadResolutionTests {
 
     @Fact
     func Resolve_DropsCandidate_WhenStructConstraintViolatedByReferenceType() {
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture")
             .GetMethod("OnlyStruct", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(string)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -864,9 +820,8 @@ open class OverloadResolutionTests {
     func Resolve_DropsCandidate_WhenStructConstraintViolatedByNullableValueType() {
         // `where T : struct` rejects Nullable<T> — int? is not a "non-nullable
         // value type" per ECMA-335.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture")
             .GetMethod("OnlyStruct", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(int32?)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -876,9 +831,8 @@ open class OverloadResolutionTests {
     func Resolve_DropsCandidate_WhenNewConstraintViolated() {
         // ConstraintFixture.OnlyNew<T>() where T : new() — string has no
         // public parameterless ctor.
-        let open_ MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture"
-        )
+        let open_ MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ConstraintFixture")
             .GetMethod("OnlyNew", BindingFlags.Public | BindingFlags.Static)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{open_!!}, []Type{typeof(string)})
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
@@ -967,13 +921,11 @@ open class OverloadResolutionTests {
         // classes cannot be disambiguated by the new constraint-specificity
         // tie-break; the existing ambiguity diagnostic fires.
         let all = []MethodInfo{
-            NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+AmbiguousSameShapeA"
-            )
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+AmbiguousSameShapeA")
                 .GetMethod("Take", BindingFlags.Public | BindingFlags.Static)!!,
-            NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+AmbiguousSameShapeB"
-            )
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+AmbiguousSameShapeB")
                 .GetMethod("Take", BindingFlags.Public | BindingFlags.Static)!!
         }
         let result = ClrOverloadResolution.Resolve(all, []Type{typeof(string)})
@@ -993,16 +945,14 @@ open class OverloadResolutionTests {
         // still shared static state, some iterations would race and resolve
         // to the wrong candidate (or throw NullReferenceException from a
         // hook nulled out mid-flight by another thread).
-        let takeIA MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let takeIA MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IA", BindingFlags.Public | BindingFlags.Static)
-        let takeIB MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let takeIB MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IB", BindingFlags.Public | BindingFlags.Static)
         let candidates = []MethodInfo{takeIA!!, takeIB!!}
-        let RunFor = func (wantInterface Type, expectedName string, iterations int32, errors List[Exception]) {
+        let RunFor = func(wantInterface Type, expectedName string, iterations int32, errors List[Exception]) {
             for var i = 0; i < iterations; i++ {
                 try {
                     let result = ClrOverloadResolution.Resolve(
@@ -1061,13 +1011,11 @@ open class OverloadResolutionTests {
         // must not corrupt the outer call's own hook. With hooks threaded as
         // parameters instead of mutable statics, the outer closure is captured
         // by value and is unaffected by whatever the nested call does.
-        let takeIA MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let takeIA MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IA", BindingFlags.Public | BindingFlags.Static)
-        let takeIB MethodInfo? = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike"
-        )
+        let takeIB MethodInfo? = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike")
             .GetMethod("Take_IB", BindingFlags.Public | BindingFlags.Static)
         let candidates = []MethodInfo{takeIA!!, takeIB!!}
         var nestedCallCount = 0
@@ -1109,14 +1057,12 @@ open class OverloadResolutionTests {
     }
 
     shared {
-        private func Resolve(a string, b string, argTypes[]Type) MethodInfo? {
-            let first MethodInfo? = NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-            )
+        private func Resolve(a string, b string, argTypes []Type) MethodInfo? {
+            let first MethodInfo? = NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
                 .GetMethod(a, BindingFlags.Public | BindingFlags.Static)
-            let second MethodInfo? = NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture"
-            )
+            let second MethodInfo? = NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+Fixture")
                 .GetMethod(b, BindingFlags.Public | BindingFlags.Static)
             Assert.NotNull(first)
             Assert.NotNull(second)
@@ -1126,17 +1072,14 @@ open class OverloadResolutionTests {
         }
 
         private func ThreeWayCandidates() sequence[MethodInfo] {
-            yield NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayClass"
-            )
+            yield NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayClass")
                 .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
-            yield NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayStruct"
-            )
+            yield NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayStruct")
                 .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
-            yield NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayNone"
-            )
+            yield NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayNone")
                 .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
         }
     }

@@ -159,9 +159,8 @@ public partial class Bar
         private func TranslateFiles(preservePartialParts bool, files ...(FileName string, Source string)) IReadOnlyList[
             string
         ] {
-            return TranslateFilesNamed(preservePartialParts, files).Select(
-                (p(FileName string, Printed string)) -> p.Printed
-            )
+            return TranslateFilesNamed(preservePartialParts, files)
+                .Select((p(FileName string, Printed string)) -> p.Printed)
                 .ToList()
         }
 

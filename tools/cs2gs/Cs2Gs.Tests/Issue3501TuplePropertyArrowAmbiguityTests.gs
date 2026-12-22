@@ -141,10 +141,8 @@ namespace N
             let project = CSharpProjectLoader.LoadInMemory([](string, csharp string){("Source.cs", csharp)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

@@ -156,7 +156,7 @@ Console.WriteLine(r)
     }
 
     shared {
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .ReplaceLineEndings(Environment.NewLine)
             .TrimEnd(Environment.NewLine.ToCharArray())
             .Split(Environment.NewLine)
@@ -168,10 +168,8 @@ Console.WriteLine(r)
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)

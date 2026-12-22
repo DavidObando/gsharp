@@ -104,7 +104,10 @@ func semanticWitnesses() {
     detached = detached.Append(8)
     *element = 11
     Console.WriteLine(
-        "semantic managed-detach " + oldStorage[0].ToString() + " " + detached[0].ToString() +
+        "semantic managed-detach " +
+            oldStorage[0].ToString() +
+            " " +
+            detached[0].ToString() +
             " " +
             detached[1].ToString()
     )
@@ -147,7 +150,10 @@ func semanticWitnesses() {
     let secondCopy = adapt[Counter](independentSource)
     firstCopy.Increment()
     Console.WriteLine(
-        "semantic adapt-independent " + firstCopy.Read().ToString() + " " + secondCopy.Read().ToString() +
+        "semantic adapt-independent " +
+            firstCopy.Read().ToString() +
+            " " +
+            secondCopy.Read().ToString() +
             " " +
             independentSource.Value.ToString()
     )
@@ -159,7 +165,10 @@ func semanticWitnesses() {
     selected = managed(secondPointee)
     capturedPointer.Increment()
     Console.WriteLine(
-        "semantic pointer-capture " + capturedPointer.Read().ToString() + " " + firstPointee.Value.ToString() +
+        "semantic pointer-capture " +
+            capturedPointer.Read().ToString() +
+            " " +
+            firstPointee.Value.ToString() +
             " " +
             secondPointee.Value.ToString()
     )
@@ -177,7 +186,10 @@ func semanticWitnesses() {
     values = values[1 .. 2]
     *selectedElement = 82
     Console.WriteLine(
-        "semantic slice-selection " + selector.Calls.ToString() + " " + (*selectedElement).ToString() +
+        "semantic slice-selection " +
+            selector.Calls.ToString() +
+            " " +
+            (*selectedElement).ToString() +
             " " +
             values[0].ToString()
     )

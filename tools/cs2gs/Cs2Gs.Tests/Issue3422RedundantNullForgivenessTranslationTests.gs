@@ -173,7 +173,7 @@ public static class C
             "Snippet should bind with no C# errors: " + string.Join(Environment.NewLine, project.ErrorDiagnostics)
         )
         let translator = CSharpToGSharpTranslator()
-        let TranslateDocument = func (fileName string) string {
+        let TranslateDocument = func(fileName string) string {
             let document = project.Documents.Single(
                 (candidate LoadedDocument) -> Path.GetFileName(candidate.FilePath) == fileName
             )
@@ -1404,11 +1404,9 @@ Printed:
 
         private func CountOccurrences(haystack string, needle string) int32 {
             var count = 0
-            for var index = haystack.IndexOf(needle, StringComparison.Ordinal); index >= 0; index = haystack.IndexOf(
-                needle,
-                index + needle.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = haystack.IndexOf(needle, StringComparison.Ordinal);
+                index >= 0;
+                index = haystack.IndexOf(needle, index + needle.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

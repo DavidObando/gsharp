@@ -181,9 +181,9 @@ public shared class Probe {
             []Microsoft
                 .CodeAnalysis
                 .SyntaxTree{CSharpSyntaxTree.ParseText("namespace System.Reactive { public class Dummy {} }")},
-            ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            ),
+            ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         )
         {

@@ -178,7 +178,7 @@ func StringToInt(value int32 = "invalid") {}`
             }
         }
 
-        private func AssertReflectionDefaults(parameters[]ParameterInfo) {
+        private func AssertReflectionDefaults(parameters []ParameterInfo) {
             let expected = []object{
                 uint8.MaxValue,
                 int8.MinValue,

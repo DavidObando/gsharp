@@ -117,7 +117,7 @@ class RepositorySolutionGeneratorTests : IDisposable {
         File.WriteAllText(Path.Combine(sourceRoot, "Product.sln"), string.Empty)
         File.WriteAllText(Path.Combine(sourceRoot, "Product.slnx"), "<Solution />")
         let exception = Assert.Throws[InvalidOperationException](
-            func () object? {
+            func() object? {
                 return RepositorySolutionGenerator.Generate(sourceRoot, destinationRoot, Dictionary[string, string]())
             }
         )

@@ -379,7 +379,7 @@ public class GoodDerived : Base
                 .ToArray()
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Output string) {
+        private func RunCompiler(args []string)(ExitCode int32, Output string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let prevOut = Console.Out

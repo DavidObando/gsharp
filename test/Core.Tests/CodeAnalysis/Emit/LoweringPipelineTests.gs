@@ -173,7 +173,7 @@ doIt()
     }
 
     shared {
-        private func GetMethodNames(peStream Stream)[]string {
+        private func GetMethodNames(peStream Stream) []string {
             using let peReader = PEReader(peStream)
             let metadata = peReader.GetMetadataReader()
             return metadata

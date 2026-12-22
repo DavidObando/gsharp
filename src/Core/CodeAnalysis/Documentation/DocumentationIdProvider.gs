@@ -367,7 +367,7 @@ shared class DocumentationIdProvider {
         builder.Append(EncodeName(method.Name))
     }
 
-    private func AppendParameterList(builder StringBuilder, parameters[]ParameterInfo) {
+    private func AppendParameterList(builder StringBuilder, parameters []ParameterInfo) {
         if parameters.Length == 0 {
             return
         }

@@ -233,10 +233,8 @@ public static class B
         let app = Assert.Single(result.Apps)
         Assert.True(
             app.Succeeded,
-            "Cross-package anonymous shapes must compile without GS0144. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Cross-package anonymous shapes must compile without GS0144. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
     }
 
@@ -262,10 +260,8 @@ Console.WriteLine(Endpoint.Run())
             .ToArray()
         let assembly = Path.Combine(workDir, "Issue2598.dll")
         let (compileExit, compileOutput) = RunDotnet(
-            "\"$compiler\" /target:exe /out:\"$assembly\" " + string.Join(
-                " ",
-                paths.Select((path string) -> "\"$path\"")
-            )
+            "\"$compiler\" /target:exe /out:\"$assembly\" " +
+                string.Join(" ", paths.Select((path string) -> "\"$path\""))
         )
         Assert.True(compileExit == 0, "Translated fixture must compile without GS0144:\n" + compileOutput)
         let (runExit, output) = RunDotnet("\"$assembly\"")
@@ -308,7 +304,7 @@ using Demo.Hosting;
 
 Console.WriteLine(Endpoint.Run());`
 
-        private func Translate(sources ...(FileName string, Source string))[]string {
+        private func Translate(sources ...(FileName string, Source string)) []string {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,
@@ -318,11 +314,11 @@ Console.WriteLine(Endpoint.Run());`
             return project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    return GSharpPrinter.Print(translator.TranslateDocument(document, context))
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        return GSharpPrinter.Print(translator.TranslateDocument(document, context))
+                    }
+                )
                 .ToArray()
         }
 

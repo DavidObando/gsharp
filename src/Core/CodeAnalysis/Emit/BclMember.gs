@@ -29,11 +29,12 @@ internal shared class BclMember {
     /// @param propertyName The property whose getter is wanted.
     /// @returns The getter.
     func Getter(carrier Type, propertyName string) MethodInfo -> Invariant.Required(
-        Invariant.Required(
-            carrier.GetProperty(propertyName),
-            "${carrier.Name} declares the $propertyName property",
-            expression: "carrier.GetProperty(propertyName)"
-        )
+        Invariant
+            .Required(
+                carrier.GetProperty(propertyName),
+                "${carrier.Name} declares the $propertyName property",
+                expression: "carrier.GetProperty(propertyName)"
+            )
             .GetGetMethod(),
         "${carrier.Name}.$propertyName declares a public getter",
         expression: `Invariant.Required(

@@ -131,10 +131,8 @@ func bogus(cb unmanaged[NotARealConvention] () -> void) void;
         let scope_ = BindSource(source)
         Assert.Contains(
             scope_.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0354" && d.Message.Contains(
-                "CallConvNotARealConvention",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Id == "GS0354" &&
+                d.Message.Contains("CallConvNotARealConvention", StringComparison.Ordinal)
         )
     }
 

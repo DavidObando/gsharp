@@ -198,9 +198,11 @@ internal shared class CaptureBoxingRewriter {
         /// <inheritdoc />
         /// ```
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
-            if node.Operand is BoundVariableExpression bve && this.boxInfo.TryGetValue(bve.Variable, out var bi) &&
+            if node.Operand is BoundVariableExpression bve &&
+                this.boxInfo.TryGetValue(bve.Variable, out var bi) &&
                 !(bi.Original is ParameterSymbol) &&
-                !this.allocated.Contains(bve.Variable) && this.foundSet.Add(bve.Variable) {
+                !this.allocated.Contains(bve.Variable) &&
+                this.foundSet.Add(bve.Variable) {
                 this.found.Add(bi)
             }
             base.VisitAddressOfExpression(node)
@@ -602,10 +604,9 @@ internal shared class CaptureBoxingRewriter {
             } else {
                 this.RewriteStatement(node.FinallyBlock)
             }
-            if object.ReferenceEquals(tryBlock, node.TryBlock) && !clausesChanged && object.ReferenceEquals(
-                finallyBlock,
-                node.FinallyBlock
-            ) {
+            if object.ReferenceEquals(tryBlock, node.TryBlock) &&
+                !clausesChanged &&
+                object.ReferenceEquals(finallyBlock, node.FinallyBlock) {
                 return node
             }
             return BoundTryStatement(nil, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock){
@@ -848,10 +849,9 @@ internal shared class CaptureBoxingRewriter {
                     newCaptured.Add(cv)
                 }
             }
-            if object.ReferenceEquals(newBody, node.Body) && !anyCaptureChange && object.ReferenceEquals(
-                closedArg,
-                node.ClosedFirstArgument
-            ) {
+            if object.ReferenceEquals(newBody, node.Body) &&
+                !anyCaptureChange &&
+                object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
                 return node
             }
             // Track the rewritten body so Lower can propagate it to
@@ -1053,7 +1053,9 @@ internal shared class CaptureBoxingRewriter {
                 out var rewrittenArguments,
                 out var prologue
             )
-            if argumentsChanged || !object.ReferenceEquals(body, plan.Body) || !rewrittenArguments.Equals(arguments) ||
+            if argumentsChanged ||
+                !object.ReferenceEquals(body, plan.Body) ||
+                !rewrittenArguments.Equals(arguments) ||
                 !prologue.IsEmpty ||
                 !plan.Prologue.Statements.IsEmpty {
                 initializers ??= program.Initializers.ToBuilder()
@@ -1101,7 +1103,8 @@ internal shared class CaptureBoxingRewriter {
         var statement = program.Statement
         // Binder registers synthesized top-level statements as the same block
         // instance in Statement and Functions[EntryPoint].
-        if program.EntryPoint != nil && program.Functions.TryGetValue(program.EntryPoint, out var entryPointBody) &&
+        if program.EntryPoint != nil &&
+            program.Functions.TryGetValue(program.EntryPoint, out var entryPointBody) &&
             object.ReferenceEquals(statement, entryPointBody) {
             statement = finalFunctions[program.EntryPoint]
         }
@@ -1399,9 +1402,9 @@ internal shared class CaptureBoxingRewriter {
         // Parameters are boxable only when they belong to *this* function:
         // a captured parameter from an enclosing function is the responsibility
         // of that outer pass.
-        if local is ParameterSymbol parameter && !function.Parameters.Contains(parameter) && !nestedParameters.Contains(
-            parameter
-        ) {
+        if local is ParameterSymbol parameter &&
+            !function.Parameters.Contains(parameter) &&
+            !nestedParameters.Contains(parameter) {
             return false
         }
         return true
@@ -1426,19 +1429,19 @@ internal shared class CaptureBoxingRewriter {
         let statements = ImmutableArray.CreateBuilder[BoundStatement](
             1 +
                 (
-                if initialValue == nil {
-                    0
-                } else {
-                    1
-                }
-            ) +
+                    if initialValue == nil {
+                        0
+                    } else {
+                        1
+                    }
+                ) +
                 (
-                if box.RetainedCapture == nil {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if box.RetainedCapture == nil {
+                        0
+                    } else {
+                        1
+                    }
+                )
         )
         statements.Add(
             BoundVariableDeclaration(

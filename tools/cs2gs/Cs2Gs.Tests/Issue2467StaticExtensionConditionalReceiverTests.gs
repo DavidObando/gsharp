@@ -471,7 +471,7 @@ Translated G#:
             name string,
             source string,
             printed string,
-            expectations[]string
+            expectations []string
         ) {
             let workDir = Path.Combine(
                 AppContext.BaseDirectory,

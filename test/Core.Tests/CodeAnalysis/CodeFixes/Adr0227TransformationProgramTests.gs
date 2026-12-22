@@ -87,10 +87,8 @@ open class Adr0227TransformationProgramTests {
         let importedCompilation = Compilation(importedTree)
         let importedTarget = importedCompilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0125")
         let importedFix = Assert.Single(ProgramService(DropNew).GetFixes(importedCompilation, importedTarget))
-        let importedBuiltIn = CodeFixService(CodeFixRegistry.CreateDefault()).GetFixes(
-            importedCompilation,
-            importedTarget
-        )
+        let importedBuiltIn = CodeFixService(CodeFixRegistry.CreateDefault())
+            .GetFixes(importedCompilation, importedTarget)
             .Single()
         Assert.Equal(
             Assert.Single(importedFix.GetChanges().Documents).GetChangedText().ToString(),

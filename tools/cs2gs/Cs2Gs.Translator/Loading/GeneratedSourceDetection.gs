@@ -45,10 +45,8 @@ shared class GeneratedSourceDetection {
         let normalized = filePath.Replace('\\', '/')
         let objPrefix = Path.Combine(projectDirectory, "obj").Replace('\\', '/').TrimEnd('/') + "/"
         let binPrefix = Path.Combine(projectDirectory, "bin").Replace('\\', '/').TrimEnd('/') + "/"
-        return normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) || normalized.StartsWith(
-            binPrefix,
-            StringComparison.OrdinalIgnoreCase
-        )
+        return normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) ||
+            normalized.StartsWith(binPrefix, StringComparison.OrdinalIgnoreCase)
     }
 
     /// Sniffs the leading comment lines of a source file for the standard

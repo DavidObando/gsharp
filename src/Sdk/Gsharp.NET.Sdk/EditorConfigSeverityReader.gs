@@ -64,7 +64,7 @@ internal shared class EditorConfigSeverityReader {
     private func ParseFile(editorConfigPath string, severities Dictionary[string, string]) {
         // The netstandard2.0 File.ReadAllLines result is oblivious. `!!` checks only the array.
         // Keep the elements nullable, and examine each element before its non-null use (#5413).
-        var lines[]string?
+        var lines []string?
         try {
             lines = File.ReadAllLines(editorConfigPath)!!
         } catch (IOException) {
@@ -77,7 +77,7 @@ internal shared class EditorConfigSeverityReader {
     /// @param editorConfigPath The file that supplied the lines.
     /// @param lines The lines of the file.
     /// @param severities The severities to update.
-    func ParseLines(editorConfigPath string, lines[]string?, severities Dictionary[string, string]) {
+    func ParseLines(editorConfigPath string, lines []string?, severities Dictionary[string, string]) {
         var sectionAppliesToGs = false
         for raw in lines {
             let line = StripComment(RequireLine(editorConfigPath, raw))
@@ -92,17 +92,14 @@ internal shared class EditorConfigSeverityReader {
                 continue
             }
             let (key, value) = SplitKeyValue(line)
-            if key == nil || value == nil || !key.StartsWith(
-                "dotnet_diagnostic.",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            if key == nil ||
+                value == nil ||
+                !key.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase) ||
                 !key.EndsWith(".severity", StringComparison.OrdinalIgnoreCase) {
                 continue
             }
-            let id = key.Substring(
-                "dotnet_diagnostic.".Length,
-                key.Length - "dotnet_diagnostic.".Length - ".severity".Length
-            )
+            let id = key
+                .Substring("dotnet_diagnostic.".Length, key.Length - "dotnet_diagnostic.".Length - ".severity".Length)
                 .Trim()
             if id.Length == 0 {
                 continue

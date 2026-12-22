@@ -365,10 +365,10 @@ func bad(out value string) {
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                func (t SyntaxTree) IEnumerable[Diagnostic] {
-                    return t.Diagnostics
-                }
-            )
+                    func(t SyntaxTree) IEnumerable[Diagnostic] {
+                        return t.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .ToImmutableArray()

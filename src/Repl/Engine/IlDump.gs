@@ -19,7 +19,7 @@ import System.Text
 internal shared class IlDump {
     private let opCodes Dictionary[int16, OpCode] = BuildOpCodes()
 
-    func Create(image[]uint8) string {
+    func Create(image []uint8) string {
         using let stream = MemoryStream(image, writable: false)
         using let pe = PEReader(stream)
         let metadata = pe.GetMetadataReader()
@@ -54,7 +54,7 @@ internal shared class IlDump {
         return table
     }
 
-    private func AppendBody(text StringBuilder, bytes[]uint8) {
+    private func AppendBody(text StringBuilder, bytes []uint8) {
         var offset = 0
         while offset < bytes.Length {
             let instructionOffset = offset
@@ -92,7 +92,7 @@ internal shared class IlDump {
         }
     }
 
-    private func AppendOperand(text StringBuilder, bytes[]uint8, ref offset int32, operandType OperandType) {
+    private func AppendOperand(text StringBuilder, bytes []uint8, ref offset int32, operandType OperandType) {
         switch operandType {
             case OperandType.InlineNone {
                 return
@@ -110,9 +110,11 @@ internal shared class IlDump {
                 if offset + 4 > bytes.Length {
                     return
                 }
-                text.Append(" IL_").Append(
-                    (offset + 4 + BitConverter.ToInt32(bytes, offset)).ToString("X4", CultureInfo.InvariantCulture)
-                )
+                text
+                    .Append(" IL_")
+                    .Append(
+                        (offset + 4 + BitConverter.ToInt32(bytes, offset)).ToString("X4", CultureInfo.InvariantCulture)
+                    )
                 offset += 4
                 return
             }
@@ -161,9 +163,9 @@ internal shared class IlDump {
                 if offset + 4 > bytes.Length {
                     return
                 }
-                text.Append(' ').Append(
-                    BitConverter.ToSingle(bytes, offset).ToString("R", CultureInfo.InvariantCulture)
-                )
+                text
+                    .Append(' ')
+                    .Append(BitConverter.ToSingle(bytes, offset).ToString("R", CultureInfo.InvariantCulture))
                 offset += 4
                 return
             }
@@ -179,9 +181,9 @@ internal shared class IlDump {
                 if offset + 8 > bytes.Length {
                     return
                 }
-                text.Append(' ').Append(
-                    BitConverter.ToDouble(bytes, offset).ToString("R", CultureInfo.InvariantCulture)
-                )
+                text
+                    .Append(' ')
+                    .Append(BitConverter.ToDouble(bytes, offset).ToString("R", CultureInfo.InvariantCulture))
                 offset += 8
                 return
             }
@@ -189,9 +191,9 @@ internal shared class IlDump {
                 if offset + 4 > bytes.Length {
                     return
                 }
-                text.Append(" 0x").Append(
-                    BitConverter.ToInt32(bytes, offset).ToString("X8", CultureInfo.InvariantCulture)
-                )
+                text
+                    .Append(" 0x")
+                    .Append(BitConverter.ToInt32(bytes, offset).ToString("X8", CultureInfo.InvariantCulture))
                 offset += 4
                 return
             }

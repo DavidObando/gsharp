@@ -79,10 +79,8 @@ open class NullableLiftingTests {
     /// A same-compilation value type is a TypeBuilder while binding runs (#4184, #5768).
     @Fact
     func GetValueTypeNullableUnderlyingClr_Returns_TypeBuilder_Argument_Of_Nullable() {
-        let module = AssemblyBuilder.DefineDynamicAssembly(
-            AssemblyName("NullableLifting5768"),
-            AssemblyBuilderAccess.Run
-        )
+        let module = AssemblyBuilder
+            .DefineDynamicAssembly(AssemblyName("NullableLifting5768"), AssemblyBuilderAccess.Run)
             .DefineDynamicModule("NullableLifting5768")
         let builder = module.DefineType("Value5768", TypeAttributes.Public | TypeAttributes.Sealed, typeof(ValueType))
         Assert.Same(

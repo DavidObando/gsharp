@@ -30,9 +30,8 @@ open class GsStubClassShapeTests {
     func UnconstrainedNullableCopyConstructor_ReportsSourceKindDiagnostic() {
         const firstPart = "open class Base {}\nopen partial data class Target[T] : Base { public init() {} }"
         const secondPart = "open partial data class Target[T] { protected init(other Target[T?]) {} }"
-        let trees = []string{firstPart, secondPart}.Select(
-            (source string) -> GsSyntaxTree.Parse(SourceText.From("package App\n" + source))
-        )
+        let trees = []string{firstPart, secondPart}
+            .Select((source string) -> GsSyntaxTree.Parse(SourceText.From("package App\n" + source)))
             .ToArray()
         let error = Assert.Single(
             Compilation(trees).GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
@@ -221,7 +220,8 @@ open partial class Target : Base { override func Visit() int32 { return 1 } }`, 
             Assert.Equal("App.Target|constructors=$expectedConstructors", constructors.GetMessage())
             let generated = Assert.Single(result.GeneratedGsFiles)
             let combined = Compilation(
-                trees.Append(GsSyntaxTree.Parse(SourceText.From(generated.GSharpSource, generated.HintName + ".gs")))
+                trees
+                    .Append(GsSyntaxTree.Parse(SourceText.From(generated.GSharpSource, generated.HintName + ".gs")))
                     .ToArray()
             ){IsLibrary = true}
             Assert.DoesNotContain(
@@ -585,9 +585,8 @@ class Plain {
         expectedBaseConstructors string,
         expectedTargetConstructors string
     ) {
-        let trees = []string{firstPart, secondPart}.Select(
-            (source string) -> GsSyntaxTree.Parse(SourceText.From("package App\n" + source))
-        )
+        let trees = []string{firstPart, secondPart}
+            .Select((source string) -> GsSyntaxTree.Parse(SourceText.From("package App\n" + source)))
             .ToArray()
         let gs = Compilation(trees){IsLibrary = true}
         Assert.DoesNotContain(
@@ -603,21 +602,22 @@ class Plain {
                 .DiagnosticSeverity
                 .Error
         )
-        let baseSymbol = compilation.GetTypeByMetadataName("App.Base") ?? compilation.GetTypeByMetadataName(
-            "App.Base`2"
-        )
+        let baseSymbol = compilation.GetTypeByMetadataName("App.Base") ??
+            compilation.GetTypeByMetadataName("App.Base`2")
         Assert.NotNull(baseSymbol)
         let actualBaseConstructors = string.Join(
             ";",
             baseSymbol!!
                 .InstanceConstructors
                 .Select(
-                (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() + "(" + string.Join(
-                    ",",
-                    constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
-                ) +
-                    ")"
-            )
+                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() +
+                        "(" +
+                        string.Join(
+                            ",",
+                            constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
+                        ) +
+                        ")"
+                )
                 .OrderBy((signature string) -> signature, StringComparer.Ordinal)
         )
         Assert.Equal(expectedBaseConstructors, actualBaseConstructors)
@@ -628,12 +628,14 @@ class Plain {
             symbol!!
                 .InstanceConstructors
                 .Select(
-                (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() + "(" + string.Join(
-                    ",",
-                    constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
-                ) +
-                    ")"
-            )
+                    (constructor IMethodSymbol) -> constructor.DeclaredAccessibility.ToString() +
+                        "(" +
+                        string.Join(
+                            ",",
+                            constructor.Parameters.Select((parameter IParameterSymbol) -> parameter.Type.Name)
+                        ) +
+                        ")"
+                )
                 .OrderBy((signature string) -> signature, StringComparer.Ordinal)
         )
         Assert.Equal(expectedTargetConstructors, actualConstructors)
@@ -733,16 +735,16 @@ class Plain {
                     type!!
                         .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                         .Select(
-                        (constructor ConstructorInfo) -> ConstructorAccessName(constructor.Attributes) +
-                            "(" +
-                            string.Join(
-                            ",",
-                            constructor.GetParameters().Select(
-                                (parameter ParameterInfo) -> parameter.ParameterType.Name.Split('`')[0]
-                            )
-                        ) +
-                            ")"
-                    )
+                            (constructor ConstructorInfo) -> ConstructorAccessName(constructor.Attributes) +
+                                "(" +
+                                string.Join(
+                                    ",",
+                                    constructor
+                                        .GetParameters()
+                                        .Select((parameter ParameterInfo) -> parameter.ParameterType.Name.Split('`')[0])
+                                ) +
+                                ")"
+                        )
                         .OrderBy((signature string) -> signature, StringComparer.Ordinal)
                 )
                 Assert.Equal(expectedConstructors, actualConstructors)
@@ -813,11 +815,11 @@ public sealed class AbstractShapeGenerator : IIncrementalGenerator
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Concat(
-                []PortableExecutableReference{
-                    MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location)
-                }
-            )
+                    []PortableExecutableReference{
+                        MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
+                        MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location)
+                    }
+                )
                 .GroupBy((reference MetadataReference) -> reference.Display!!)
                 .Select((group IGrouping[string, MetadataReference]) -> group.First())
             let compilation = CSharpCompilation.Create(

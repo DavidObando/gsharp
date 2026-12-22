@@ -44,10 +44,10 @@ internal shared class ConstantExpressionEvaluator {
                 TryNormalizeFinalPayload(converted, targetType, out var payload) &&
                 TryInvoke(payload, out value) &&
                 (
-                value == nil || targetType.StripToBareShape() == TypeSymbol.String || !Conversion.IsReferenceLikeTarget(
-                    targetType.StripToBareShape()
+                    value == nil ||
+                        targetType.StripToBareShape() == TypeSymbol.String ||
+                        !Conversion.IsReferenceLikeTarget(targetType.StripToBareShape())
                 )
-            )
         } catch (ex Exception) when IsFoldFailure(ex) {
             return false
         }
@@ -256,11 +256,11 @@ internal shared class ConstantExpressionEvaluator {
         }
         return operation != nil &&
             TryConvert(
-            operation,
-            unary.Type,
-            checkedNegation && unary.Op.Kind == BoundUnaryOperatorKind.Negation,
-            out built
-        )
+                operation,
+                unary.Type,
+                checkedNegation && unary.Op.Kind == BoundUnaryOperatorKind.Negation,
+                out built
+            )
     }
 
     private func TryBuildBinary(binary BoundBinaryExpression, @NotNullWhen(true) out built Expression?) bool {
@@ -362,10 +362,10 @@ internal shared class ConstantExpressionEvaluator {
         }
         let checkedResult = checkedArithmetic &&
             (
-            binary.Op.Kind is BoundBinaryOperatorKind.Sum or
-                BoundBinaryOperatorKind.Difference or
-                BoundBinaryOperatorKind.Product
-        )
+                binary.Op.Kind is BoundBinaryOperatorKind.Sum or
+                    BoundBinaryOperatorKind.Difference or
+                    BoundBinaryOperatorKind.Product
+            )
         return TryConvert(operation, binary.Type, checkedResult, out built)
     }
 
@@ -485,9 +485,9 @@ internal shared class ConstantExpressionEvaluator {
     ) bool {
         converted = nil
         let bareTarget = targetType.StripToBareShape()
-        if bareTarget is not TypeParameterSymbol && bareTarget != TypeSymbol.String && Conversion.IsReferenceLikeTarget(
-            bareTarget
-        ) &&
+        if bareTarget is not TypeParameterSymbol &&
+            bareTarget != TypeSymbol.String &&
+            Conversion.IsReferenceLikeTarget(bareTarget) &&
             TryInvoke(source, out var referenceValue) &&
             referenceValue == nil {
             converted = Expression.Constant(nil, typeof(object))
@@ -519,10 +519,10 @@ internal shared class ConstantExpressionEvaluator {
         return bare is not TypeParameterSymbol &&
             bare != TypeSymbol.String &&
             (
-            Conversion.IsReferenceLikeTarget(bare) ||
-                type.IsValueTypeNullable ||
-                ConversionMetadataHelpers.IsValueTypeNullable(type)
-        )
+                Conversion.IsReferenceLikeTarget(bare) ||
+                    type.IsValueTypeNullable ||
+                    ConversionMetadataHelpers.IsValueTypeNullable(type)
+            )
     }
 
     private func TryConvert(
@@ -821,9 +821,8 @@ internal shared class ConstantExpressionEvaluator {
 
     private func IsIntegralConstantTarget(type Type) bool -> TryGetIntegralBounds(type, out _, out _, out _)
 
-    private func IsFloatingRuntimeType(type Type) bool -> type.IsSameAs(typeof(float64)) || type.IsSameAs(
-        typeof(float32)
-    )
+    private func IsFloatingRuntimeType(type Type) bool -> type.IsSameAs(typeof(float64)) ||
+        type.IsSameAs(typeof(float32))
 
     private func TryInvoke(expression Expression, out value object?) bool {
         let boxed = if expression.Type.IsSameAs(typeof(object)) {
@@ -904,12 +903,12 @@ internal shared class ConstantExpressionEvaluator {
 
     private func GetConstantStorageType(type TypeSymbol) TypeSymbol -> EnumOperatorTable.GetUnderlyingType(type) ?? type
 
-    private func IsUnsignedRuntimeType(type Type) bool -> type.IsSameAs(typeof(uint8)) || type.IsSameAs(
-        typeof(uint16)
-    ) ||
-        type.IsSameAs(typeof(uint32)) || type.IsSameAs(typeof(uint64)) || type.IsSameAs(typeof(nuint)) || type.IsSameAs(
-        typeof(char)
-    )
+    private func IsUnsignedRuntimeType(type Type) bool -> type.IsSameAs(typeof(uint8)) ||
+        type.IsSameAs(typeof(uint16)) ||
+        type.IsSameAs(typeof(uint32)) ||
+        type.IsSameAs(typeof(uint64)) ||
+        type.IsSameAs(typeof(nuint)) ||
+        type.IsSameAs(typeof(char))
 
     private func IsFoldFailure(exception Exception) bool -> exception is ArithmeticException ||
         exception is InvalidOperationException ||

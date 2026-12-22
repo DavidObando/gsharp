@@ -754,9 +754,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         if structLiteral.IsZeroInitialization ||
             (
-            !structLiteral.StructType.HasPrimaryConstructor &&
-                structLiteral.StructType.NeedsSynthesizedValueStructDefaultCtor
-        ) {
+                !structLiteral.StructType.HasPrimaryConstructor &&
+                    structLiteral.StructType.NeedsSynthesizedValueStructDefaultCtor
+            ) {
             return this.BuildOwningStructLiteralExpression(structLiteral, parameterMap)
         }
         if structLiteral.Initializers.IsDefaultOrEmpty || structLiteral.Initializers.Length == 0 {
@@ -891,9 +891,14 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     BoundLiteralExpression(nil, nil, TypeSymbol.Null)
                 )
             )
-            let markers = Enumerable.Range(0, markerCount).Select(
-                (_ int32) -> this.TranslateExpression(BoundLiteralExpression(nil, false, TypeSymbol.Bool), parameterMap)
-            )
+            let markers = Enumerable
+                .Range(0, markerCount)
+                .Select(
+                    (_ int32) -> this.TranslateExpression(
+                        BoundLiteralExpression(nil, false, TypeSymbol.Bool),
+                        parameterMap
+                    )
+                )
             construction = BoundClrStaticCallExpression(
                 literal.Syntax,
                 ExpressionNewCtorMethod,
@@ -911,10 +916,10 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 markerCount > 0 &&
                 initializer.Field is {} zeroField &&
                 MagicCollectionZeroValue.TrySynthesizeInTypeZeroField(
-                literal.Syntax,
-                literal.StructType,
-                zeroField
-            ) != nil {
+                    literal.Syntax,
+                    literal.StructType,
+                    zeroField
+                ) != nil {
                 continue
             }
             let member = if initializer.Field != nil {
@@ -1182,9 +1187,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(UnaryExpression),
             NullabilityFreeReason.TypeLiteral
         )
-        let conversionTarget = if !conversion.IsLifted && conversion.Type.TryGetValueNullableUnderlying(
-            out var targetUnderlying
-        ) &&
+        let conversionTarget = if !conversion.IsLifted &&
+            conversion.Type.TryGetValueNullableUnderlying(out var targetUnderlying) &&
             !ReturnsValueTypeNullable(conversion) {
             targetUnderlying
         } else {
@@ -1334,7 +1338,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
             for var i = 0; i < parameters.Length; i++ {
                 paramTypes.Add(
-                    MemberLookup.GetClrMethodParameterTypeSymbol(symbolicOwner, call.Function.Method, i)
+                    MemberLookup
+                        .GetClrMethodParameterTypeSymbol(symbolicOwner, call.Function.Method, i)
                         .StripToBareShape()
                 )
             }
@@ -1623,12 +1628,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         let bindings = ImmutableArray.CreateBuilder[BoundExpression](statements.Length)
         for statement in statements {
-            if statement is not BoundExpressionStatement expressionStatement || !this.TryBuildMemberBinding(
-                expressionStatement.Expression,
-                tempVariable,
-                parameterMap,
-                out var binding
-            ) {
+            if statement is not BoundExpressionStatement expressionStatement ||
+                !this.TryBuildMemberBinding(
+                    expressionStatement.Expression,
+                    tempVariable,
+                    parameterMap,
+                    out var binding
+                ) {
                 return this.TryBuildSequentialObjectInitializer(
                     block,
                     tempVariable,
@@ -1714,44 +1720,44 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 assignment = spilled.Expression
             }
             let target BoundExpression? = switch assignment {
-                case field is BoundFieldAssignmentExpression when field.Receiver != nil && receivers.Contains(
-                    field.Receiver
-                ) ||
+                case field is BoundFieldAssignmentExpression when field.Receiver != nil &&
+                    receivers.Contains(field.Receiver) ||
                     ReferencesReceiver(field.ReceiverExpression, receivers): this.BuildFieldAccessExpression(
-                    BoundFieldAccessExpression(
-                        field.Syntax,
-                        field.ReceiverExpression ?? BoundVariableExpression(field.Syntax, field.Receiver ?? receiver),
-                        BoundNodeForm.DeclaringType(field),
-                        field.Field
-                    ),
-                    scopedMap
-                )
+                        BoundFieldAccessExpression(
+                            field.Syntax,
+                            field.ReceiverExpression ??
+                                BoundVariableExpression(field.Syntax, field.Receiver ?? receiver),
+                            BoundNodeForm.DeclaringType(field),
+                            field.Field
+                        ),
+                        scopedMap
+                    )
                 case property is BoundPropertyAssignmentExpression when ReferencesReceiver(
                     property.Receiver,
                     receivers
                 ): this
                     .BuildPropertyAccessExpression(
-                    BoundPropertyAccessExpression(
-                        property.Syntax,
-                        property.Receiver,
-                        property.StructType,
-                        property.Property
-                    ),
-                    scopedMap
-                )
+                        BoundPropertyAccessExpression(
+                            property.Syntax,
+                            property.Receiver,
+                            property.StructType,
+                            property.Property
+                        ),
+                        scopedMap
+                    )
                 case clrProperty is BoundClrPropertyAssignmentExpression when ReferencesReceiver(
                     clrProperty.Receiver,
                     receivers
                 ): this
                     .BuildClrPropertyAccessExpression(
-                    BoundClrPropertyAccessExpression(
-                        clrProperty.Syntax,
-                        clrProperty.Receiver,
-                        clrProperty.Member,
-                        clrProperty.Type
-                    ),
-                    scopedMap
-                )
+                        BoundClrPropertyAccessExpression(
+                            clrProperty.Syntax,
+                            clrProperty.Receiver,
+                            clrProperty.Member,
+                            clrProperty.Type
+                        ),
+                        scopedMap
+                    )
                 default: default(BoundExpression?)
             }
             let value BoundExpression? = switch assignment {
@@ -1834,7 +1840,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
 
     private func TranslateArguments(
         arguments ImmutableArray[BoundExpression],
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) ImmutableArray[BoundExpression] {
         let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
@@ -1888,12 +1894,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         expectedType TypeSymbol?,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if expectedType != nil && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
+        if expectedType != nil &&
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
             (
-            argument is BoundFunctionLiteralExpression ||
-                argument is BoundConversionExpression &&
-                argument.Expression is BoundFunctionLiteralExpression
-        ) {
+                argument is BoundFunctionLiteralExpression ||
+                    argument is BoundConversionExpression &&
+                    argument.Expression is BoundFunctionLiteralExpression
+            ) {
             let lambda = if argument is BoundFunctionLiteralExpression directLambda {
                 directLambda
             } else {
@@ -1910,16 +1917,16 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if expectedType != nil &&
             IsDelegateLike(expectedType) &&
             (
-            argument is BoundFunctionLiteralExpression ||
-                argument is BoundConversionExpression &&
-                (
-                argument.Expression is BoundFunctionLiteralExpression ||
-                    argument.Expression is BoundMethodGroupExpression ||
-                    argument.Expression is BoundClrMethodGroupExpression
-            ) ||
-                argument is BoundMethodGroupExpression ||
-                argument is BoundClrMethodGroupExpression
-        ) {
+                argument is BoundFunctionLiteralExpression ||
+                    argument is BoundConversionExpression &&
+                    (
+                        argument.Expression is BoundFunctionLiteralExpression ||
+                            argument.Expression is BoundMethodGroupExpression ||
+                            argument.Expression is BoundClrMethodGroupExpression
+                    ) ||
+                    argument is BoundMethodGroupExpression ||
+                    argument is BoundClrMethodGroupExpression
+            ) {
             let converted = if argument.Type == expectedType {
                 argument
             } else {
@@ -2296,16 +2303,16 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             let source = UnwrapConversionOwnerType(conversion.Source.Type)
             let target = UnwrapConversionOwnerType(conversion.Type)
             return if method.DeclaringType is {IsGenericTypeDefinition: true} ||
-                ConversionClassifier.NeedsSymbolicConversion(source) || ConversionClassifier.NeedsSymbolicConversion(
-                target
-            ) {
+                ConversionClassifier.NeedsSymbolicConversion(source) ||
+                ConversionClassifier.NeedsSymbolicConversion(target) {
                 BoundLiteralExpression(nil, conversion, ReflectionMethodInfoTypeSymbol)
             } else {
                 BuildMethodInfoConstant(method)
             }
         }
 
-        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
+        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol -> type
+            .UnwrapAnyNullabilityAndAnnotation()
             .StripReferenceNullability(deep: false)
 
         private func ReturnsValueTypeNullable(
@@ -2381,11 +2388,12 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create[BoundExpression](
                     BoundLiteralExpression(
                         nil,
-                        Invariant.Required(
-                            effectiveProperty,
-                            "the bound property was found",
-                            expression: "effectiveProperty"
-                        )
+                        Invariant
+                            .Required(
+                                effectiveProperty,
+                                "the bound property was found",
+                                expression: "effectiveProperty"
+                            )
                             .Name,
                         TypeSymbol.String
                     ),
@@ -2403,10 +2411,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             declaredType TypeSymbol,
             narrowedType TypeSymbol?
         ) BoundExpression {
-            if narrowedType == nil || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                declaredType,
-                narrowedType
-            ) {
+            if narrowedType == nil ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(declaredType, narrowedType) {
                 return expression
             }
             return BoundClrStaticCallExpression(
@@ -2419,23 +2425,23 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
 
         private func GetEffectiveFieldType(access BoundFieldAccessExpression) TypeSymbol -> access.SubstitutedType ??
             (
-            if access.StructType is StructSymbol owner {
-                owner.SubstituteMemberType(access.Field.Type)!!
-            } else {
-                access.Field.Type
-            }
-        )
+                if access.StructType is StructSymbol owner {
+                    owner.SubstituteMemberType(access.Field.Type)!!
+                } else {
+                    access.Field.Type
+                }
+            )
 
         private func GetEffectivePropertyType(
             access BoundPropertyAccessExpression
         ) TypeSymbol -> access.SubstitutedType ??
             (
-            if access.StructType is StructSymbol owner {
-                owner.SubstituteMemberType(access.Property.Type)!!
-            } else {
-                access.Property.Type
-            }
-        )
+                if access.StructType is StructSymbol owner {
+                    owner.SubstituteMemberType(access.Property.Type)!!
+                } else {
+                    access.Property.Type
+                }
+            )
 
         private func UpcastToExpression(
             expression BoundExpression
@@ -2590,8 +2596,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             }
             return candidate ??
                 throw NotSupportedException(
-                "Expression-tree lambda body did not contain a supported trailing expression."
-            )
+                    "Expression-tree lambda body did not contain a supported trailing expression."
+                )
         }
 
         private func TryMatchObjectInitializer(

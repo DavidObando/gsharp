@@ -657,14 +657,12 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
             rewrittenCalls,
             (c BoundImportedInstanceCallExpression) -> c.Method.Name == "GetAwaiter" &&
                 (
-                object.ReferenceEquals(c.Receiver.Type.StripToBareShape(), valueTaskOfLocal) ||
-                    (
-                    c.Receiver is BoundAddressOfExpression addr && object.ReferenceEquals(
-                        addr.Operand.Type.StripToBareShape(),
-                        valueTaskOfLocal
-                    )
+                    object.ReferenceEquals(c.Receiver.Type.StripToBareShape(), valueTaskOfLocal) ||
+                        (
+                            c.Receiver is BoundAddressOfExpression addr &&
+                                object.ReferenceEquals(addr.Operand.Type.StripToBareShape(), valueTaskOfLocal)
+                        )
                 )
-            )
         )
         Assert.Contains(
             rewrittenCalls,
@@ -694,13 +692,13 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
-            rme.emitCtx.Metadata.GetOrAddString("P"),
-            rme.emitCtx.Metadata.GetOrAddString("LocalPayload"),
-            default(EntityHandle),
-            MetadataTokens.FieldDefinitionHandle(1),
-            MetadataTokens.MethodDefinitionHandle(1)
-        )
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                rme.emitCtx.Metadata.GetOrAddString("P"),
+                rme.emitCtx.Metadata.GetOrAddString("LocalPayload"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
         rme.cache.StructTypeDefs[localPayload] = localPayloadDef
         let erasedVtGetAwaiterRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetAwaiterMethod)
         let erasedVtGetResultRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetResultMethod)

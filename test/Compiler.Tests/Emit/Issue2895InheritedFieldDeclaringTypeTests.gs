@@ -325,7 +325,7 @@ Console.WriteLine(value.Read())`
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
                 ) {
                     let body MethodBody? = method.GetMethodBody()
-                    let il[]?uint8 = body?.GetILAsByteArray()
+                    let il []?uint8 = body?.GetILAsByteArray()
                     if il == nil {
                         continue
                     }
@@ -359,7 +359,7 @@ Console.WriteLine(value.Read())`
             }
         }
 
-        private func OperandSize(operandType OperandType, il[]uint8, offset int32) int32 -> switch operandType {
+        private func OperandSize(operandType OperandType, il []uint8, offset int32) int32 -> switch operandType {
             case OperandType.InlineNone: 0
             case OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar: 1
             case OperandType.InlineVar: 2

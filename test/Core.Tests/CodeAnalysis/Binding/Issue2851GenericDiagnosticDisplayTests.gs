@@ -228,10 +228,10 @@ func Make() Box[int32] { return Box[int32]() }`)
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                func (tree SyntaxTree) IEnumerable[Diagnostic] {
-                    return tree.Diagnostics
-                }
-            )
+                    func(tree SyntaxTree) IEnumerable[Diagnostic] {
+                        return tree.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Where((diagnostic Diagnostic) -> diagnostic.IsError)

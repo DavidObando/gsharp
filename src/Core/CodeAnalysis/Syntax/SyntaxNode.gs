@@ -750,7 +750,7 @@ abstract class SyntaxNode {
         /// the cached accessors preserve the historical reflection order (issue #1675).
         /// @param nodeType The concrete (cref:SyntaxNode) type to inspect.
         /// @returns The child-bearing properties in the order (cref:GetChildren) visits them.
-        internal func GetChildPropertiesInEnumerationOrder(nodeType Type)[]PropertyInfo {
+        internal func GetChildPropertiesInEnumerationOrder(nodeType Type) []PropertyInfo {
             let properties = nodeType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             let childProperties = List[PropertyInfo](properties.Length)
             for property in properties {
@@ -762,7 +762,7 @@ abstract class SyntaxNode {
             return childProperties.ToArray()
         }
 
-        private func BuildChildAccessors(nodeType Type)[]ChildAccessor {
+        private func BuildChildAccessors(nodeType Type) []ChildAccessor {
             let childProperties = GetChildPropertiesInEnumerationOrder(nodeType)
             let accessors = [childProperties.Length]ChildAccessor
             for var i = 0; i < childProperties.Length; i++ {

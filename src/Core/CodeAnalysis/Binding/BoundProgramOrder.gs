@@ -32,10 +32,11 @@ internal shared class BoundProgramOrder {
         KeyValuePair[FunctionSymbol, BoundBlockStatement]
     ] {
         CompilationMeasurements.Count("emit.function-sorts")
-        return functions.OrderBy(
-            (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
-            SymbolSourceOrderComparer.Instance
-        )
+        return functions
+            .OrderBy(
+                (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> pair.Key,
+                SymbolSourceOrderComparer.Instance
+            )
             .ToImmutableArray()
     }
 
@@ -61,9 +62,9 @@ internal shared class BoundProgramOrder {
     ] -> program
         .Initializers
         .OrderBy(
-        (pair KeyValuePair[(Owner Symbol, Static bool), BoundInitializationPlan]) -> pair.Key.Owner,
-        SymbolSourceOrderComparer.Instance
-    )
+            (pair KeyValuePair[(Owner Symbol, Static bool), BoundInitializationPlan]) -> pair.Key.Owner,
+            SymbolSourceOrderComparer.Instance
+        )
         .ThenBy((pair KeyValuePair[(Owner Symbol, Static bool), BoundInitializationPlan]) -> pair.Key.Static)
         .ToImmutableArray()
 }

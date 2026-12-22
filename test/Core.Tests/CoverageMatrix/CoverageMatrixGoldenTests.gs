@@ -61,31 +61,33 @@ open class CoverageMatrixGoldenTests {
             return sb.ToString().ReplaceLineEndings(Environment.NewLine)
         }
 
-        private func DescribeBinaryOperators()[]string {
+        private func DescribeBinaryOperators() []string {
             let field FieldInfo? = typeof(BoundBinaryOperator).GetField(
                 "supportedOperators",
                 BindingFlags.NonPublic | BindingFlags.Static
             )
             Assert.NotNull(field)
-            let ops[]?BoundBinaryOperator = cast[[]BoundBinaryOperator](field!!.GetValue(nil))
-            return ops!!.Select(
-                (
-                    op BoundBinaryOperator
-                ) -> "${op.SyntaxKind} ${op.Kind} (${op.LeftType.Name},${op.RightType.Name}) -> ${op.Type.Name}"
-            )
+            let ops []?BoundBinaryOperator = cast[[]BoundBinaryOperator](field!!.GetValue(nil))
+            return ops!!
+                .Select(
+                    (
+                        op BoundBinaryOperator
+                    ) -> "${op.SyntaxKind} ${op.Kind} (${op.LeftType.Name},${op.RightType.Name}) -> ${op.Type.Name}"
+                )
                 .ToArray()
         }
 
-        private func DescribeUnaryOperators()[]string {
+        private func DescribeUnaryOperators() []string {
             let field FieldInfo? = typeof(BoundUnaryOperator).GetField(
                 "supportedOperators",
                 BindingFlags.NonPublic | BindingFlags.Static
             )
             Assert.NotNull(field)
-            let ops[]?BoundUnaryOperator = cast[[]BoundUnaryOperator](field!!.GetValue(nil))
-            return ops!!.Select(
-                (op BoundUnaryOperator) -> "${op.SyntaxKind} ${op.Kind} (${op.OperandType.Name}) -> ${op.Type.Name}"
-            )
+            let ops []?BoundUnaryOperator = cast[[]BoundUnaryOperator](field!!.GetValue(nil))
+            return ops!!
+                .Select(
+                    (op BoundUnaryOperator) -> "${op.SyntaxKind} ${op.Kind} (${op.OperandType.Name}) -> ${op.Type.Name}"
+                )
                 .ToArray()
         }
 

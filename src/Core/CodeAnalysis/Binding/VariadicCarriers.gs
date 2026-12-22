@@ -283,8 +283,9 @@ internal shared class VariadicCarriers {
             for method in builderType.GetMethods(
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
             ) {
-                if method.Name != methodName || !method.IsGenericMethodDefinition || method.GetGenericArguments()
-                    .Length != 1 {
+                if method.Name != methodName ||
+                    !method.IsGenericMethodDefinition ||
+                    method.GetGenericArguments().Length != 1 {
                     continue
                 }
                 var closed MethodInfo
@@ -372,8 +373,8 @@ internal shared class VariadicCarriers {
         // Resolve IEnumerable<elem> in the SAME load context as the carrier
         // (MetadataLoadContext types cannot mix with runtime typeofs).
         for iface in carrierClr.GetInterfaces() {
-            if iface.IsGenericType && iface.GetGenericTypeDefinition()
-                .FullName == "System.Collections.Generic.IEnumerable`1" &&
+            if iface.IsGenericType &&
+                iface.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1" &&
                 iface.GetGenericArguments()[0] == elementClr {
                 return iface
             }

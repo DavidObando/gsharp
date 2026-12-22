@@ -374,7 +374,7 @@ public class Runner {
     }
 
     shared {
-        private func CompileLibrary(dir string, fileName string, source string, references[]string) string {
+        private func CompileLibrary(dir string, fileName string, source string, references []string) string {
             let srcPath = Path.Combine(dir, Path.ChangeExtension(fileName, ".gs"))
             let outPath = Path.Combine(dir, fileName)
             File.WriteAllText(srcPath, source)
@@ -400,7 +400,7 @@ public class Runner {
             return outPath
         }
 
-        private func GetMethodCodeOffset(pe PEReader, bytes[]uint8, rva int32) int32 {
+        private func GetMethodCodeOffset(pe PEReader, bytes []uint8, rva int32) int32 {
             for section in pe.PEHeaders.SectionHeaders {
                 if rva >= section.VirtualAddress && rva < section.VirtualAddress + section.SizeOfRawData {
                     let headerOffset = rva - section.VirtualAddress + section.PointerToRawData
@@ -493,7 +493,8 @@ public class Runner {
             )
 
             let genericIntSigBlob = BlobBuilder()
-            BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false)
+            BlobEncoder(genericIntSigBlob)
+                .MethodSignature(genericParameterCount: 1, isInstanceMethod: false)
                 .Parameters(0, (r ReturnTypeEncoder) -> r.Type().Int32(), (_ ParametersEncoder) -> { })
             let genericIntSig = md.GetOrAddBlob(genericIntSigBlob)
 

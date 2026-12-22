@@ -116,9 +116,8 @@ class Program {
         output.WriteLine("G# source:\n" + source)
         output.WriteLine("SHA256 source: " + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))))
         output.WriteLine(
-            "SHA256 Issue4480.Library.dll: " + Convert.ToHexString(
-                SHA256.HashData(File.ReadAllBytes(fixture.ContractPath))
-            )
+            "SHA256 Issue4480.Library.dll: " +
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fixture.ContractPath)))
         )
         fixture.RejectCSharp(oracle)
         let log = fixture.Compile(source, emitArtifacts: true)
@@ -167,9 +166,9 @@ class Derived : GenericBase[IEnumerable[string?]] {
         prop ContractPath string -> libraryPath
 
         func RejectCSharp(source string) {
-            let references = TrustedPlatformAssemblies().Append(libraryPath).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Append(libraryPath)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 "Oracle",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -240,7 +239,8 @@ class Derived : GenericBase[IEnumerable[string?]] {
                     "Issue4480.Library",
                     []SyntaxTree{CSharpSyntaxTree.ParseText(Issue4480ImportedCallConversionTests.LibrarySource)},
                     references,
-                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithDeterministic(true)
+                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                        .WithDeterministic(true)
                         .WithNullableContextOptions(NullableContextOptions.Enable)
                 )
                 let path = Path.Combine(root, "Issue4480.Library.dll")

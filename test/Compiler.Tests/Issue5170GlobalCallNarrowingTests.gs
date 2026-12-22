@@ -55,7 +55,7 @@ open class Issue5170GlobalCallNarrowingTests {
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("AcceptedCases")
-    func NarrowingNotInvalidatedByCall_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NarrowingNotInvalidatedByCall_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_5170_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -132,9 +132,16 @@ Console.WriteLine(Run(1))
                 }
             }
             let column = dot - lineStart + 2
-            return path + "(" + line.ToString() + "," + column.ToString() + "," + line.ToString() +
+            return path +
+                "(" +
+                line.ToString() +
                 "," +
-                (column + 6).ToString() + "): error GS0158"
+                column.ToString() +
+                "," +
+                line.ToString() +
+                "," +
+                (column + 6).ToString() +
+                "): error GS0158"
         }
 
         /// Gets the rejected programs: each is (name, source).

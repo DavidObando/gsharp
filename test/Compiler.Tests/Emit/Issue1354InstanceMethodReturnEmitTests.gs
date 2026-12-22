@@ -122,7 +122,7 @@ stderr:
             }
         }
 
-        private func RunCompiler(args[]string)(Exit int32, Stdout string, Stderr string) {
+        private func RunCompiler(args []string)(Exit int32, Stdout string, Stderr string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

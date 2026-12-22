@@ -427,7 +427,7 @@ Console.WriteLine("route".Describe(200, contentType: "text/html"))`
     }
 
     shared {
-        private func VerifyAndRunBytes(assembly string)[]uint8 {
+        private func VerifyAndRunBytes(assembly string) []uint8 {
             IlVerifier.Verify(assembly)
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,

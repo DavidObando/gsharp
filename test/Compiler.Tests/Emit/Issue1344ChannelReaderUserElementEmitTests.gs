@@ -58,7 +58,7 @@ Console.WriteLine(total)`
         // but ChannelReader`1<E> on the stack (a verifier-only StackUnexpected the
         // CLR accepts — the tests run the program to prove correctness), mirroring
         // #1088.
-        private let ErasureIlVerifyIgnored[]string = []string{"StackUnexpected"}
+        private let ErasureIlVerifyIgnored []string = []string{"StackUnexpected"}
 
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1344_emit_").FullName
@@ -67,7 +67,7 @@ Console.WriteLine(total)`
                 let outPath = Path.Combine(tempDir, "test.dll")
                 File.WriteAllText(srcPath, source)
                 let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                let Ref = func (name string) string {
+                let Ref = func(name string) string {
                     return "/r:" + Path.Combine(runtimeDir, name)
                 }
                 using let compileOut = StringWriter()

@@ -154,7 +154,7 @@ internal class ProjectedBaseCompilationIndex {
 }
 
 internal class NullableTypeSymbolSlots {
-    private let values[]NullableTypeSymbolSlot = System.Array.Empty[NullableTypeSymbolSlot]()
+    private let values []NullableTypeSymbolSlot = System.Array.Empty[NullableTypeSymbolSlot]()
 
     init(length int32) {
         this.values = [length]NullableTypeSymbolSlot

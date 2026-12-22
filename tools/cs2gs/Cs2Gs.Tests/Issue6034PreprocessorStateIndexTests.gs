@@ -446,17 +446,17 @@ public static class Demo
         ) {
             return Task
                 .Run(
-                () -> {
-                    let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
-                    let translator = CSharpToGSharpTranslator(){
-                        ConditionalCompilation = ConditionalCompilationPolicy.Warn
+                    () -> {
+                        let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
+                        let translator = CSharpToGSharpTranslator(){
+                            ConditionalCompilation = ConditionalCompilationPolicy.Warn
+                        }
+                        let before = GC.GetAllocatedBytesForCurrentThread()
+                        let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
+                        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+                        return (printed, allocated)
                     }
-                    let before = GC.GetAllocatedBytesForCurrentThread()
-                    let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
-                    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
-                    return (printed, allocated)
-                }
-            )
+                )
                 .GetAwaiter()
                 .GetResult()
         }

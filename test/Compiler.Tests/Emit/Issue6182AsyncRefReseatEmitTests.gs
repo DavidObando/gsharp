@@ -1259,10 +1259,8 @@ async func bad() Task[int32] {
 }`, "LiveBlockOpaqueAliasReject6182", executable: false)
         Assert.NotEqual(0, code)
         Assert.True(
-            output.Contains("error GS0258:", StringComparison.Ordinal) || output.Contains(
-                "error GS9998:",
-                StringComparison.Ordinal
-            ),
+            output.Contains("error GS0258:", StringComparison.Ordinal) ||
+                output.Contains("error GS9998:", StringComparison.Ordinal),
             output
         )
     }
@@ -1540,10 +1538,8 @@ async func bad() Task[int32] {
 }`, "OpaquePtrDepSurvives6182", executable: false)
         Assert.NotEqual(0, code)
         Assert.True(
-            output.Contains("error GS0258:", StringComparison.Ordinal) || output.Contains(
-                "error GS9998:",
-                StringComparison.Ordinal
-            ),
+            output.Contains("error GS0258:", StringComparison.Ordinal) ||
+                output.Contains("error GS9998:", StringComparison.Ordinal),
             output
         )
     }

@@ -61,11 +61,8 @@ shared class InlayHintComputer {
         text SourceText,
         ct CancellationToken
     ) {
-        if declaration.TypeClause != nil || SemanticLookup.ResolveSymbol(
-            compilation,
-            declaration.Identifier,
-            ct
-        ) is not VariableSymbol variable ||
+        if declaration.TypeClause != nil ||
+            SemanticLookup.ResolveSymbol(compilation, declaration.Identifier, ct) is not VariableSymbol variable ||
             variable.Type == nil ||
             object.ReferenceEquals(variable.Type, TypeSymbol.Error) {
             return
@@ -105,11 +102,8 @@ shared class InlayHintComputer {
             let param = parameters[i + paramOffset]
             let arg = args[i]
             // Don't show hint if the argument is already a simple identifier matching the parameter name
-            if arg is NameExpressionSyntax nameExpr && string.Equals(
-                nameExpr.IdentifierToken.Text,
-                param.Name,
-                StringComparison.Ordinal
-            ) {
+            if arg is NameExpressionSyntax nameExpr &&
+                string.Equals(nameExpr.IdentifierToken.Text, param.Name, StringComparison.Ordinal) {
                 continue
             }
             let argStart = arg.Span.Start

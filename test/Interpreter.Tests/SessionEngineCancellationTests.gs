@@ -17,7 +17,7 @@ open class SessionEngineCancellationTests {
         using let cts = CancellationTokenSource()
         await cts.CancelAsync()
         await Assert.ThrowsAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return engine.EvaluateAsync("let x = 1", cts.Token)
             }
         )

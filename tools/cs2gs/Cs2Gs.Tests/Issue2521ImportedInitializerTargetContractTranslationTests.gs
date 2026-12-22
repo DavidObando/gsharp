@@ -374,9 +374,8 @@ public static class Repro
                 assemblyName,
                 []SyntaxTree{tree},
                 references,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    nullableContext
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(nullableContext)
                     .WithAllowUnsafe(true)
             )
             let errors = compilation

@@ -95,7 +95,7 @@ struct AppleData : IData {
                 }
                 for mih in td.GetMethodImplementations() {
                     let mi = reader.GetMethodImplementation(mih)
-                    let DeclName = func (h EntityHandle) string {
+                    let DeclName = func(h EntityHandle) string {
                         if h.Kind == HandleKind.MethodDefinition {
                             return reader.GetString(reader.GetMethodDefinition(MethodDefinitionHandle(h)).Name)
                         }

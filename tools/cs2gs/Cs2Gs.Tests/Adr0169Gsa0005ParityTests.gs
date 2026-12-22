@@ -70,11 +70,9 @@ class Adr0169Gsa0005ParityTests : IDisposable {
 
     private func RunTranslatedGsa0005(gsWithMarkers string?) int32 {
         let analyzerDll = CompileTranslatedGsa0005()
-        let gs = gsWithMarkers!!.Replace("[|", string.Empty, StringComparison.Ordinal).Replace(
-            "|]",
-            string.Empty,
-            StringComparison.Ordinal
-        )
+        let gs = gsWithMarkers!!
+            .Replace("[|", string.Empty, StringComparison.Ordinal)
+            .Replace("|]", string.Empty, StringComparison.Ordinal)
         let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(gs, "snippet.gs"))
         Assert.True(
             tree.Diagnostics.IsEmpty,
@@ -158,13 +156,14 @@ class Adr0169Gsa0005ParityTests : IDisposable {
             let result = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "TranslatedGsa0005")
             Assert.True(
                 result.Success,
-                "Translated GSA0005 should compile:\n" + string.Join(
-                    "\n",
-                    result
-                        .Diagnostics
-                        .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-                        .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
-                )
+                "Translated GSA0005 should compile:\n" +
+                    string.Join(
+                        "\n",
+                        result
+                            .Diagnostics
+                            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                            .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Message)
+                    )
             )
         }
         return dllPath

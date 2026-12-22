@@ -43,8 +43,8 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
         }
         return string.Equals(Name, other.Name, StringComparison.OrdinalIgnoreCase) &&
             Version == other.Version &&
-            string.Equals(CultureName, other.CultureName, StringComparison.OrdinalIgnoreCase) && PublicKeyToken.AsSpan()
-            .SequenceEqual(other.PublicKeyToken.AsSpan())
+            string.Equals(CultureName, other.CultureName, StringComparison.OrdinalIgnoreCase) &&
+            PublicKeyToken.AsSpan().SequenceEqual(other.PublicKeyToken.AsSpan())
     }
 
     override func Equals(obj object?) bool -> obj is AssemblyIdentity other && Equals(other)

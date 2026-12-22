@@ -202,9 +202,9 @@ func Main() {
 100000
 `, fixture.Run(dll))
         let il = NormalizedIlDump.Create(dll)
-        let main = il.Split("method ").Single(
-            (body string) -> body.StartsWith("RichCaptureAllocation.<Program>::Main", StringComparison.Ordinal)
-        )
+        let main = il
+            .Split("method ")
+            .Single((body string) -> body.StartsWith("RichCaptureAllocation.<Program>::Main", StringComparison.Ordinal))
         let measuredLoop = main[(main.IndexOf("GetAllocatedBytesForCurrentThread", StringComparison.Ordinal) + 1) ..]
         Assert.DoesNotContain("ManagedLocationKey::Object", measuredLoop)
         Assert.DoesNotContain("ManagedLocationKey::Field", measuredLoop)
@@ -387,9 +387,8 @@ null
                 Assert.DoesNotContain("NotImplementedException", body)
             }
         )
-        let baselineForwarders = adapterBodies.Where(
-            (body string) -> body.Split('\n')[0].Contains("::Read", StringComparison.Ordinal)
-        )
+        let baselineForwarders = adapterBodies
+            .Where((body string) -> body.Split('\n')[0].Contains("::Read", StringComparison.Ordinal))
             .ToArray()
         Assert.NotEmpty(baselineForwarders)
         Assert.All(

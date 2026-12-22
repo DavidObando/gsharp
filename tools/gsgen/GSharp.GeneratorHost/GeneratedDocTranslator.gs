@@ -103,18 +103,16 @@ shared class GeneratedDocTranslator {
             "GsgenBackTranslate",
             trees,
             references,
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithAllowUnsafe(true)
         )
         // Every generated tree is translated; the stub never is. A generated
         // partial method implementation whose definition is in the stub (a
         // user G# declaring part, e.g. `@GeneratedRegex ... partial func`)
         // therefore becomes a G# implementing part (ADR-0192 follow-on 2).
-        let translatedFilePaths = generatedTrees.Select(
-            (t(Doc GeneratedCsDocument, Tree SyntaxTree)) -> t.Tree.FilePath
-        )
+        let translatedFilePaths = generatedTrees
+            .Select((t(Doc GeneratedCsDocument, Tree SyntaxTree)) -> t.Tree.FilePath)
             .ToList()
         // The output-file stems the generator's own hint names occupy: a split
         // unit's name never takes one, so which file keeps a plain name does
@@ -358,12 +356,12 @@ shared class GeneratedDocTranslator {
             candidate = stem +
                 ".split" +
                 (
-                if attempt == 1 {
-                    string.Empty
-                } else {
-                    attempt.ToString(CultureInfo.InvariantCulture)
-                }
-            )
+                    if attempt == 1 {
+                        string.Empty
+                    } else {
+                        attempt.ToString(CultureInfo.InvariantCulture)
+                    }
+                )
         }
         return candidate + ".g.cs"
     }

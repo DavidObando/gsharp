@@ -302,7 +302,7 @@ namespace Gsharp.Concurrency
         // analysis — the thing that decides where `!!` lands — only runs on a
         // compilation whose nullable context is disabled, which is the default for
         // an in-memory load and is what the migration corpus mostly looks like.
-        private let Sources[](FileName string, Source string) = [](FileName string, Source string){("Model.cs", `
+        private let Sources [](FileName string, Source string) = [](FileName string, Source string){("Model.cs", `
 namespace Demo
 {
     public class Node

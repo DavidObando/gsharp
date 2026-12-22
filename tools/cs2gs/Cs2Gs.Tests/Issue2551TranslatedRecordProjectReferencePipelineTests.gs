@@ -42,10 +42,9 @@ class Issue2551TranslatedRecordProjectReferencePipelineTests {
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                app.AppId + " should translate, compile, and run. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                app.AppId +
+                    " should translate, compile, and run. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         let runDirectory = Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId("test/Models"))

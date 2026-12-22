@@ -39,24 +39,14 @@ open class Adr0227CodeActionTests {
         let uri = DocumentUri.From("file:///a.gs")!!
         let at = LanguageServerTestHelpers.PositionOf(source, "null")
         let quickFixOnly = CodeActionContext{Only: []CodeActionKind{CodeActionKind.QuickFix}}
-        let fixes = CodeActionComputer.ComputeCodeActions(
-            uri,
-            content,
-            Range(at, at),
-            quickFixOnly,
-            CodeActionClientOptions()
-        )
+        let fixes = CodeActionComputer
+            .ComputeCodeActions(uri, content, Range(at, at), quickFixOnly, CodeActionClientOptions())
             .ToList()
         Assert.NotEmpty(fixes)
         Assert.All(fixes, (a CommandOrCodeAction) -> Assert.Equal(CodeActionKind.QuickFix, a.CodeAction.Kind))
         let refactorOnly = CodeActionContext{Only: []CodeActionKind{CodeActionKind.Refactor}}
-        let refactors = CodeActionComputer.ComputeCodeActions(
-            uri,
-            content,
-            Range(at, at),
-            refactorOnly,
-            CodeActionClientOptions()
-        )
+        let refactors = CodeActionComputer
+            .ComputeCodeActions(uri, content, Range(at, at), refactorOnly, CodeActionClientOptions())
             .ToList()
         Assert.Equal("Sort imports", Assert.Single(refactors).CodeAction.Title)
     }
@@ -153,28 +143,36 @@ open class Adr0227CodeActionTests {
             .CodeAnalysis
             .CodeFixes
             .FixChanges(
-            System
-                .Collections
-                .Immutable
-                .ImmutableArray
-                .Create(
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .CodeFixes
-                    .DocumentChanges(
-                    other,
-                    System
-                        .Collections
-                        .Immutable
-                        .ImmutableArray
-                        .Create(
-                        GSharp.Core.CodeAnalysis.Text.TextChange(GSharp.Core.CodeAnalysis.Text.TextSpan(0, 0), "// x\n")
-                    ),
-                    System.Collections.Immutable.ImmutableArray[GSharp.Core.CodeAnalysis.Text.TextSpan].Empty
-                )
+                System
+                    .Collections
+                    .Immutable
+                    .ImmutableArray
+                    .Create(
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .CodeFixes
+                            .DocumentChanges(
+                                other,
+                                System
+                                    .Collections
+                                    .Immutable
+                                    .ImmutableArray
+                                    .Create(
+                                        GSharp
+                                            .Core
+                                            .CodeAnalysis
+                                            .Text
+                                            .TextChange(GSharp.Core.CodeAnalysis.Text.TextSpan(0, 0), "// x\n")
+                                    ),
+                                System
+                                    .Collections
+                                    .Immutable
+                                    .ImmutableArray[GSharp.Core.CodeAnalysis.Text.TextSpan]
+                                    .Empty
+                            )
+                    )
             )
-        )
         let stored = DocumentContent(other, List[int32](), nil, nil, 9)
         let client = CodeActionClientOptions{
             SupportsDocumentChanges: true,
@@ -210,14 +208,14 @@ open class Adr0227CodeActionTests {
         registry.Add(ThrowingComputeProvider())
         let titles = CodeActionComputer
             .ComputeCodeActions(
-            uri,
-            content,
-            Range(at, at),
-            nil,
-            CodeActionClientOptions(),
-            registry,
-            default(System.Threading.CancellationToken)
-        )
+                uri,
+                content,
+                Range(at, at),
+                nil,
+                CodeActionClientOptions(),
+                registry,
+                default(System.Threading.CancellationToken)
+            )
             .Select((a CommandOrCodeAction) -> a.CodeAction.Title)
             .ToList()
         Assert.Contains("Use 'nil'", titles)
@@ -248,7 +246,8 @@ open class Adr0227CodeActionTests {
             Assert.Contains(
                 project.GetCodeFixRegistry().Providers,
                 // The host loads the assembly in its own load context, so the type is compared by name.
-                (p GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider) -> p.GetType()
+                (p GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider) -> p
+                    .GetType()
                     .FullName == typeof(Adr0227ProbeFixProvider).FullName
             )
             System.IO.File.Delete(rsp)
@@ -267,9 +266,9 @@ open class Adr0227CodeActionTests {
             .Immutable
             .ImmutableArray
             .Create[GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer](
-            ThrowingMetadataAnalyzer(),
-            ProbeIdAnalyzer()
-        )
+                ThrowingMetadataAnalyzer(),
+                ProbeIdAnalyzer()
+            )
         Assert.True(CodeActionComputer.AnyFixable(analyzers, registry, default(System.Threading.CancellationToken)))
     }
 
@@ -295,11 +294,11 @@ open class Adr0227CodeActionTests {
             .Immutable
             .ImmutableArray
             .Create(
-            GSharp
-                .Core
-                .CodeAnalysis
-                .DiagnosticDescriptor("TEST0229", GSharp.Core.CodeAnalysis.DiagnosticSeverity.Warning, "probe")
-        )
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .DiagnosticDescriptor("TEST0229", GSharp.Core.CodeAnalysis.DiagnosticSeverity.Warning, "probe")
+            )
 
         override func Initialize(context GSharp.Core.CodeAnalysis.Analyzers.AnalysisContext) { }
     }
@@ -362,14 +361,14 @@ open class Adr0227CodeActionTests {
         registry.Add(ThrowingComputeProvider(GSharp.Core.CodeAnalysis.CodeFixes.Applicability.MachineApplicable))
         let fix = CodeActionComputer
             .ComputeCodeActions(
-            uri,
-            content,
-            Range(at, at),
-            nil,
-            CodeActionClientOptions(),
-            registry,
-            default(System.Threading.CancellationToken)
-        )
+                uri,
+                content,
+                Range(at, at),
+                nil,
+                CodeActionClientOptions(),
+                registry,
+                default(System.Threading.CancellationToken)
+            )
             .Single((a CommandOrCodeAction) -> a.CodeAction.Title == "Use 'nil'")
             .CodeAction
         Assert.True(fix.IsPreferred)
@@ -426,15 +425,16 @@ open class Adr0227CodeActionTests {
             (a CommandOrCodeAction) -> a.CodeAction.Kind == CodeActionKind.SourceFixAllGSharp
         )
         let context = CodeActionContext{Only: []CodeActionKind{CodeActionKind("source.fixAll")}}
-        let action = Assert.Single(
-            CodeActionComputer.ComputeCodeActions(
-                uri,
-                content,
-                Range(origin, origin),
-                context,
-                CodeActionClientOptions()
+        let action = Assert
+            .Single(
+                CodeActionComputer.ComputeCodeActions(
+                    uri,
+                    content,
+                    Range(origin, origin),
+                    context,
+                    CodeActionClientOptions()
+                )
             )
-        )
             .CodeAction
         Assert.Equal(CodeActionKind.SourceFixAllGSharp, action.Kind)
         let edit = Assert.Single(action.Edit!!.Changes!![uri])
@@ -499,14 +499,14 @@ open class Adr0227CodeActionTests {
             registry.Add(UndefinedNameProvider(dataDefined))
             let titles = CodeActionComputer
                 .ComputeCodeActions(
-                uri,
-                content,
-                Range(at, at),
-                nil,
-                CodeActionClientOptions(),
-                registry,
-                default(System.Threading.CancellationToken)
-            )
+                    uri,
+                    content,
+                    Range(at, at),
+                    nil,
+                    CodeActionClientOptions(),
+                    registry,
+                    default(System.Threading.CancellationToken)
+                )
                 .Select((a CommandOrCodeAction) -> a.CodeAction.Title)
                 .ToList()
             // The hand-written fix gets only the syntax gate; the data-defined one gets the full gate.
@@ -560,19 +560,19 @@ open class Adr0227CodeActionTests {
             registry.Add(NilProvider())
             let titles = CodeActionComputer
                 .ComputeCodeActions(
-                uri,
-                content,
-                Range(at, at),
-                nil,
-                CodeActionClientOptions(),
-                registry,
-                if withAnalyzers {
-                    analyzers
-                } else {
-                    nil
-                },
-                default(System.Threading.CancellationToken)
-            )
+                    uri,
+                    content,
+                    Range(at, at),
+                    nil,
+                    CodeActionClientOptions(),
+                    registry,
+                    if withAnalyzers {
+                        analyzers
+                    } else {
+                        nil
+                    },
+                    default(System.Threading.CancellationToken)
+                )
                 .Select((a CommandOrCodeAction) -> a.CodeAction.Title)
                 .ToList()
             // The full gate runs the project's analyzers: the edit adds the analyzer's diagnostic.
@@ -596,15 +596,15 @@ open class Adr0227CodeActionTests {
             }
             let titles = CodeActionComputer
                 .ComputeCodeActions(
-                uri,
-                content,
-                Range(at, at),
-                nil,
-                CodeActionClientOptions(),
-                registry,
-                analyzers,
-                default(System.Threading.CancellationToken)
-            )
+                    uri,
+                    content,
+                    Range(at, at),
+                    nil,
+                    CodeActionClientOptions(),
+                    registry,
+                    analyzers,
+                    default(System.Threading.CancellationToken)
+                )
                 .Select((a CommandOrCodeAction) -> a.CodeAction.Title)
                 .ToList()
             // An analyzer that throws before and after the edit leaves the gate incomplete.

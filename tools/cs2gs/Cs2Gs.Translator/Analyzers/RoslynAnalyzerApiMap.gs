@@ -661,11 +661,9 @@ internal shared class RoslynAnalyzerApiMap {
     /// @returns True for Microsoft.CodeAnalysis and its descendants.
     func IsRoslynNamespace(namespaceName string?) bool -> namespaceName != nil &&
         (
-        namespaceName == "Microsoft.CodeAnalysis" || namespaceName.StartsWith(
-            "Microsoft.CodeAnalysis.",
-            StringComparison.Ordinal
+            namespaceName == "Microsoft.CodeAnalysis" ||
+                namespaceName.StartsWith("Microsoft.CodeAnalysis.", StringComparison.Ordinal)
         )
-    )
 
     /// Maps a Roslyn namespace to its G# counterpart for import rewriting.
     /// @param namespaceName The Roslyn namespace.
@@ -702,7 +700,7 @@ internal shared class RoslynAnalyzerApiMap {
     /// @returns True when the kind fans out to more than the one it names.
     func TryMapOperationKindDispatch(
         operationKindMember string,
-        out boundNodeKinds[]string
+        out boundNodeKinds []string
     ) bool -> OperationKindDispatch.TryGetValue(operationKindMember, out boundNodeKinds)
 
     /// Maps a Roslyn enum member to its G# spelling.
@@ -746,8 +744,7 @@ internal shared class RoslynAnalyzerApiMap {
     /// shared-node registry, so a future shared-node row cannot be added to
     /// one without the other).
     /// @returns The flagged rows' metadata names.
-    internal func EnumerateSharedGsNodeTypeNames() IEnumerable[string] -> TypeMap.Where(
-        (kv KeyValuePair[string, Entry]) -> kv.Value.SharedGsNode
-    )
+    internal func EnumerateSharedGsNodeTypeNames() IEnumerable[string] -> TypeMap
+        .Where((kv KeyValuePair[string, Entry]) -> kv.Value.SharedGsNode)
         .Select((kv KeyValuePair[string, Entry]) -> kv.Key)
 }

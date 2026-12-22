@@ -65,9 +65,9 @@ for value in detector.DetectExplicit("abc") {
                         detector!!.GetMethod(name, BindingFlags.Public | BindingFlags.Instance)!!.ReturnType
                     )
                 )
-                let stateMachine = detector!!.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).Single(
-                    (type Type) -> type.Name.StartsWith("<Detect>d__", StringComparison.Ordinal)
-                )
+                let stateMachine = detector!!
+                    .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                    .Single((type Type) -> type.Name.StartsWith("<Detect>d__", StringComparison.Ordinal))
                 Assert.Contains(typeof(IEnumerable[int32]), stateMachine.GetInterfaces())
                 Assert.Contains(typeof(IEnumerator[int32]), stateMachine.GetInterfaces())
             }
@@ -207,9 +207,9 @@ for value in detector.Detect(3) {
         }
 
         private func CompileContract(source string, directory string) string {
-            let references = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            )
+            let references = ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "GSharp.Issue3093.Contracts",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},

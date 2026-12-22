@@ -49,10 +49,10 @@ open class Issue6176SpeculativeStatementTests {
                             .BindPrefix(insertedTree, cut + inserted.Length, options)
                             .Diagnostics
                             .Where(
-                            (d ClassifiedDiagnostic) -> d.Diagnostic.Location.Span.Start > cut &&
-                                d.Diagnostic.Location.Span.End <= cut +
-                                inserted.Length
-                        )
+                                (d ClassifiedDiagnostic) -> d.Diagnostic.Location.Span.Start > cut &&
+                                    d.Diagnostic.Location.Span.End <= cut +
+                                    inserted.Length
+                            )
                             .Select(Describe)
                             .ToList()
                         let actual = result.Diagnostics.Select(Describe).ToList()
@@ -183,7 +183,7 @@ open class Issue6176SpeculativeStatementTests {
     }
 
     shared {
-        private let Statements[]string = []string{
+        private let Statements []string = []string{
             "let probe__ int32 = \"s\"",
             "missing__(1)",
             "let fine__ = 1",
@@ -225,7 +225,8 @@ open class Issue6176SpeculativeStatementTests {
                 for child in node.GetChildren() {
                     pending.Push(child)
                 }
-                if node is StatementSyntax statement && tree.GetParent(node) is BlockStatementSyntax block &&
+                if node is StatementSyntax statement &&
+                    tree.GetParent(node) is BlockStatementSyntax block &&
                     block.OpenBraceToken.Span.Length > 0 &&
                     InFunction(tree, node) {
                     cuts.Add(statement.Span.End)

@@ -158,9 +158,8 @@ func Empty[T]() IEnumerable[T] {
         imps.Visit(body)
         Assert.Contains(
             imps.Collected,
-            (t ImportedTypeSymbol) -> !t.TypeArguments.IsDefaultOrEmpty && t.TypeArguments.Any(
-                (a TypeSymbol) -> a is TypeParameterSymbol tp && tp.Name == "T"
-            )
+            (t ImportedTypeSymbol) -> !t.TypeArguments.IsDefaultOrEmpty &&
+                t.TypeArguments.Any((a TypeSymbol) -> a is TypeParameterSymbol tp && tp.Name == "T")
         )
     }
 

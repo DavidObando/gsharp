@@ -257,9 +257,9 @@ Read()
                 "user_defined_explicit_cast",
                 "class Source { var Callback () -> void }\nfunc operator explicit(src Source) int64 { src.Callback() return 1 }\n" +
                     Loop("let converted = cast[int64](src)", true).Replace(
-                    "    if text == nil",
-                    "    let src = Source{Callback: clear}\n    if text == nil"
-                ),
+                        "    if text == nil",
+                        "    let src = Source{Callback: clear}\n    if text == nil"
+                    ),
                 true
             }
             for arms in[]string{
@@ -299,10 +299,9 @@ Read()
                 rejected
             ).Replace("class C {}", "class C {}\nclass T {}")
             return if inType {
-                source.Replace("func Read(", "class Container[T] { shared { func Read(").Replace(
-                    "\nRead(nil",
-                    "\n} }\nContainer[int32].Read(nil"
-                )
+                source
+                    .Replace("func Read(", "class Container[T] { shared { func Read(")
+                    .Replace("\nRead(nil", "\n} }\nContainer[int32].Read(nil")
             } else {
                 source.Replace("func Read(", "func Read[T](").Replace("Read(nil", "Read[int32](nil")
             }
@@ -349,21 +348,21 @@ Read()
                 rejected
             )
                 .Replace(
-                "class C {}",
-                "class C {}\nclass Matcher {\n    var Callback () -> void\n    override func Equals(other object?) bool { Callback() return false }\n    override func GetHashCode() int32 -> 0\n}"
-            )
+                    "class C {}",
+                    "class C {}\nclass Matcher {\n    var Callback () -> void\n    override func Equals(other object?) bool { Callback() return false }\n    override func GetHashCode() int32 -> 0\n}"
+                )
                 .Replace(
-                "    if text == nil",
-                "    let target object = Matcher{Callback: clear}\n    " +
-                    (
-                    if inLoop {
-                        "const EntryChars []?char = nil\n        "
-                    } else {
-                        declaration
-                    }
-                ) +
-                    "if text == nil"
-            )
+                    "    if text == nil",
+                    "    let target object = Matcher{Callback: clear}\n    " +
+                        (
+                            if inLoop {
+                                "const EntryChars []?char = nil\n        "
+                            } else {
+                                declaration
+                            }
+                        ) +
+                        "if text == nil"
+                )
         }
 
         private func Loop(body string, rejected bool = false) string -> `class C {}
@@ -380,44 +379,44 @@ func Read(value object?PARAMETER) int32 {
 }
 Read(nilARGUMENT)
 `.Replace(
-            "READ",
-            if rejected {
-                "let length = text.Length"
-            } else {
-                ""
-            }
-        ).Replace(
-            "BODY",
-            body
-        ).Replace(
-            "PARAMETER",
-            if rejected {
-                ", replacement C"
-            } else {
-                ""
-            }
-        ).Replace(
-            "ARGUMENT",
-            if rejected {
-                ", C()"
-            } else {
-                ""
-            }
-        ).Replace(
-            "COUNT",
-            if rejected {
-                "2"
-            } else {
-                "1"
-            }
-        ).Replace(
-            "RETURN",
-            if rejected {
-                "if i == 1 { return length }"
-            } else {
-                "return text.Length"
-            }
-        )
+                "READ",
+                if rejected {
+                    "let length = text.Length"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "BODY",
+                body
+            ).Replace(
+                "PARAMETER",
+                if rejected {
+                    ", replacement C"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "ARGUMENT",
+                if rejected {
+                    ", C()"
+                } else {
+                    ""
+                }
+            ).Replace(
+                "COUNT",
+                if rejected {
+                    "2"
+                } else {
+                    "1"
+                }
+            ).Replace(
+                "RETURN",
+                if rejected {
+                    "if i == 1 { return length }"
+                } else {
+                    "return text.Length"
+                }
+            )
 
         private func Switch(arms string, inFinally bool, externalNoop bool = false) string {
             let useExternal = externalNoop || !inFinally
@@ -442,30 +441,30 @@ Read(nilARGUMENT)
 }
 Run(1ARGUMENT)
 `.Replace(
-                "REGION",
-                region
-            ).Replace(
-                "TAIL",
-                if arms.Contains("text.Length") {
-                    "return 2"
-                } else {
-                    "return text.Length"
-                }
-            ).Replace(
-                "NOOP",
-                if useExternal {
-                    ", noop () -> void"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "ARGUMENT",
-                if useExternal {
-                    ", func() { }"
-                } else {
-                    ""
-                }
-            )
+                    "REGION",
+                    region
+                ).Replace(
+                    "TAIL",
+                    if arms.Contains("text.Length") {
+                        "return 2"
+                    } else {
+                        "return text.Length"
+                    }
+                ).Replace(
+                    "NOOP",
+                    if useExternal {
+                        ", noop () -> void"
+                    } else {
+                        ""
+                    }
+                ).Replace(
+                    "ARGUMENT",
+                    if useExternal {
+                        ", func() { }"
+                    } else {
+                        ""
+                    }
+                )
         }
     }
 }

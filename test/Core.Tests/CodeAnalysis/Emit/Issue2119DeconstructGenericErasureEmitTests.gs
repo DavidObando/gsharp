@@ -70,9 +70,9 @@ open class Issue2119DeconstructGenericErasureEmitTests {
             .LocalVariables
             .Select((l LocalVariableInfo) -> l.LocalType)
             .Where(
-            (t Type) -> t.IsGenericType &&
-                t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
-        )
+                (t Type) -> t.IsGenericType &&
+                    t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
+            )
             .ToList()
         Assert.NotEmpty(tupleLocals)
         for tuple in tupleLocals {
@@ -118,9 +118,9 @@ open class Issue2119DeconstructGenericErasureEmitTests {
             .LocalVariables
             .Select((l LocalVariableInfo) -> l.LocalType)
             .Single(
-            (t Type) -> t.IsGenericType &&
-                t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
-        )
+                (t Type) -> t.IsGenericType &&
+                    t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
+            )
         let objectArg = tuple.GetGenericArguments().Last()
         Assert.Equal(typeof(object).FullName, objectArg.FullName)
         Assert.False(objectArg.IsGenericParameter)
@@ -214,10 +214,8 @@ Console.WriteLine("ok")`
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -262,10 +260,8 @@ Console.WriteLine("ok")`
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: false)

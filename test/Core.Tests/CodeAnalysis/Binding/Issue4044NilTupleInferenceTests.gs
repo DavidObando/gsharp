@@ -195,7 +195,8 @@ func Run() {
             diagnostics ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic],
             inferredTarget string
         ) {
-            let errors = diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+            let errors = diagnostics
+                .Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
                 .ToArray()
             Assert.NotEmpty(errors)
             Assert.All(
@@ -290,9 +291,9 @@ namespace Lib4044
                 Path.PathSeparator
             ) ??
                 Array.Empty[string]()
-            let references = referencePaths.Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = referencePaths
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 "Lib4044",
                 []Microsoft.CodeAnalysis.SyntaxTree{syntaxTree},

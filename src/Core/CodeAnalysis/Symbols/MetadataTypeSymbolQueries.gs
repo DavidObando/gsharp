@@ -214,7 +214,8 @@ internal shared class MetadataTypeSymbolQueries {
             return !string.IsNullOrEmpty(fullName)
         }
         let special = LayoutHostTypes.TryGetSpecialType(current)
-        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+        if special != SpecialType.None &&
+            LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
             builtIn?.FullName is {} builtInFullName {
             fullName = builtInFullName
             return true
@@ -1056,14 +1057,14 @@ internal shared class MetadataTypeSymbolQueries {
                 out var keyClr
             ) ||
                 !TryGetExactReflectionTypeCore(
-                map_.ValueType,
-                references,
-                depth + 1,
-                &visits,
-                &memo,
-                &hitDepthLimit,
-                out var valClr
-            ) {
+                    map_.ValueType,
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var valClr
+                ) {
                 return false
             }
             return TryMakeExactGeneric(
@@ -1284,17 +1285,15 @@ internal shared class MetadataTypeSymbolQueries {
     private func TryMakeExactGeneric(
         fullName string,
         hostFallback Type,
-        args[]Type,
+        args []Type,
         references ReferenceResolver?,
         @NotNullWhen(true) out result Type?
     ) bool {
         result = nil
         var openType Type? = nil
-        if references != nil && !string.IsNullOrEmpty(fullName) && references.TryResolveType(
-            fullName,
-            requireExternalVisibility: false,
-            out var resolvedOpen
-        ) {
+        if references != nil &&
+            !string.IsNullOrEmpty(fullName) &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out var resolvedOpen) {
             openType = resolvedOpen
         }
         openType ??= hostFallback
@@ -1308,7 +1307,7 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     private func TryBuildExactValueTupleChain(
-        elements[]Type,
+        elements []Type,
         startIndex int32,
         references ReferenceResolver?,
         @NotNullWhen(true) out tupleClr Type?
@@ -1321,11 +1320,8 @@ internal shared class MetadataTypeSymbolQueries {
         if remaining <= 7 {
             let openName = "System.ValueTuple`" + remaining.ToString(System.Globalization.CultureInfo.InvariantCulture)
             var openVt Type? = nil
-            if references != nil && references.TryResolveType(
-                openName,
-                requireExternalVisibility: false,
-                out var resolved
-            ) {
+            if references != nil &&
+                references.TryResolveType(openName, requireExternalVisibility: false, out var resolved) {
                 openVt = resolved
             } else {
                 openVt = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
@@ -1348,11 +1344,8 @@ internal shared class MetadataTypeSymbolQueries {
             return false
         }
         var openVt8 Type? = nil
-        if references != nil && references.TryResolveType(
-            "System.ValueTuple`8",
-            requireExternalVisibility: false,
-            out var resolved8
-        ) {
+        if references != nil &&
+            references.TryResolveType("System.ValueTuple`8", requireExternalVisibility: false, out var resolved8) {
             openVt8 = resolved8
         } else {
             openVt8 = typeof(object).Assembly.GetType("System.ValueTuple`8", throwOnError: false, ignoreCase: false)
@@ -1389,11 +1382,8 @@ internal shared class MetadataTypeSymbolQueries {
             return false
         }
         if isVoid && paramCount == 0 {
-            if references != nil && references.TryResolveType(
-                "System.Action",
-                requireExternalVisibility: false,
-                out var actionClr
-            ) {
+            if references != nil &&
+                references.TryResolveType("System.Action", requireExternalVisibility: false, out var actionClr) {
                 clrType = actionClr
                 return true
             }
@@ -1411,11 +1401,8 @@ internal shared class MetadataTypeSymbolQueries {
             "System.Func`$totalArgs"
         }
         var openDef Type? = nil
-        if references != nil && references.TryResolveType(
-            openName,
-            requireExternalVisibility: false,
-            out var resolved
-        ) {
+        if references != nil &&
+            references.TryResolveType(openName, requireExternalVisibility: false, out var resolved) {
             openDef = resolved
         } else {
             openDef = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
@@ -1823,11 +1810,8 @@ internal shared class MetadataTypeSymbolQueries {
     ) bool {
         if openParam != nil &&
             (openParam.GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
-            if references != nil && references.TryResolveType(
-                "System.Int32",
-                requireExternalVisibility: false,
-                out var int32Clr
-            ) {
+            if references != nil &&
+                references.TryResolveType("System.Int32", requireExternalVisibility: false, out var int32Clr) {
                 placeholderClr = int32Clr
                 return true
             }
@@ -2079,9 +2063,9 @@ internal shared class MetadataTypeSymbolQueries {
         message string
     ) MethodInfo {
         let clrType = Invariant.Required(type.ClrType, message, expression: "type")
-        return clrType.GetMethods().Single(
-            (m MethodInfo) -> m.Name == name && m.GetParameters().Length == parameterCount
-        )
+        return clrType
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == name && m.GetParameters().Length == parameterCount)
     }
 
     /// Finds a parameterless `ToString()` method on an imported type, or `null` when unavailable.
@@ -2168,9 +2152,9 @@ internal shared class MetadataTypeSymbolQueries {
             return MatchesHandleBackedStaticMethod(imageSet, effectiveType, definition)
         }
         if TryGetLegacyClrType(effectiveType, out var clrType) {
-            return ClrTypeUtilities.SafeGetMethods(clrType, StaticHierarchyFlags).Any(
-                (candidate MethodInfo) -> sameClrMethod(candidate, definition)
-            )
+            return ClrTypeUtilities
+                .SafeGetMethods(clrType, StaticHierarchyFlags)
+                .Any((candidate MethodInfo) -> sameClrMethod(candidate, definition))
         }
         return false
     }
@@ -2194,14 +2178,12 @@ internal shared class MetadataTypeSymbolQueries {
         if TryGetLegacyClrType(owner, out var declaringType) &&
             TryGetLegacyClrType(constraint, out var constraintType) {
             let expectedDeclaring = declaringType
-            return ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(
-                constraintType,
-                BindingFlags.Public | BindingFlags.Static
-            )
+            return ClrTypeUtilities
+                .SafeGetMethodsIncludingInterfaces(constraintType, BindingFlags.Public | BindingFlags.Static)
                 .Any(
-                (candidate MethodInfo) -> expectedDeclaring.Equals(candidate.DeclaringType) &&
-                    sameClrMethod(candidate, definition)
-            )
+                    (candidate MethodInfo) -> expectedDeclaring.Equals(candidate.DeclaringType) &&
+                        sameClrMethod(candidate, definition)
+                )
         }
         return false
     }
@@ -2283,7 +2265,8 @@ internal shared class MetadataTypeSymbolQueries {
         for var i = 0; i < signature.Parameters.Length; i++ {
             let slotParam = MetadataModifiers.Strip(signature.Parameters[i].Type)
             let candParam = candidate.Parameters[i].Type
-            if !TypeSymbol.ContainsTypeParameter(slotParam) && !TypeSymbol.ContainsTypeParameter(candParam) &&
+            if !TypeSymbol.ContainsTypeParameter(slotParam) &&
+                !TypeSymbol.ContainsTypeParameter(candParam) &&
                 !AreSlotParametersEquivalent(imageSet, slotParam, candParam, context) {
                 return false
             }
@@ -2347,19 +2330,17 @@ internal shared class MetadataTypeSymbolQueries {
 
     private func MatchesLegacyClrInterfaceMethod(slot MethodInfo, candidate FunctionSymbol) bool {
         let slotParams = slot.GetParameters()
-        if slot.Name != candidate.Name || slotParams.Length != candidate.Parameters.Length || slot.GetGenericArguments()
-            .Length != candidate
-            .TypeParameters
-            .Length {
+        if slot.Name != candidate.Name ||
+            slotParams.Length != candidate.Parameters.Length ||
+            slot.GetGenericArguments().Length != candidate.TypeParameters.Length {
             return false
         }
         for var i = 0; i < slotParams.Length; i++ {
             let slotClr = slotParams[i].ParameterType
             let candidateClr = candidate.Parameters[i].Type.ClrType
-            if !slotClr.ContainsGenericParameters && candidateClr != nil && !ClrTypeUtilities.AreSame(
-                slotClr,
-                candidateClr
-            ) {
+            if !slotClr.ContainsGenericParameters &&
+                candidateClr != nil &&
+                !ClrTypeUtilities.AreSame(slotClr, candidateClr) {
                 return false
             }
         }
@@ -2395,9 +2376,9 @@ internal shared class MetadataTypeSymbolQueries {
                         }
                         if !accessorHandle.IsNil &&
                             (
-                            definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
-                            MethodAttributes.Static
-                        ) != 0 {
+                                definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
+                                MethodAttributes.Static
+                            ) != 0 {
                             return OwnerTypeMatchesReflectionType(current, propInfo.DeclaringType)
                         }
                     }
@@ -2541,12 +2522,14 @@ internal shared class MetadataTypeSymbolQueries {
             return MetadataDefinitionMatchesReflectionType(metadataDef, reflectionType)
         }
         if current is MetadataArrayTypeSymbol metadataArray {
-            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+            return reflectionType.IsArray &&
+                reflectionType.GetArrayRank() == 1 &&
                 reflectionType.IsSZArray == metadataArray.IsVector &&
                 OwnerTypeMatchesReflectionType(metadataArray.ElementType, reflectionType.GetElementType())
         }
         if current is RectangularArrayTypeSymbol rectArray {
-            return reflectionType.IsArray && reflectionType.GetArrayRank() == rectArray.Rank &&
+            return reflectionType.IsArray &&
+                reflectionType.GetArrayRank() == rectArray.Rank &&
                 OwnerTypeMatchesReflectionType(rectArray.ElementType, reflectionType.GetElementType())
         }
         if current is SliceTypeSymbol sliceType {
@@ -2571,7 +2554,8 @@ internal shared class MetadataTypeSymbolQueries {
                 tp.IsMethodTypeParameter == (reflectionType.DeclaringMethod != nil)
         }
         let special = LayoutHostTypes.TryGetSpecialType(current)
-        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+        if special != SpecialType.None &&
+            LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
             builtIn != nil {
             return ClrTypeUtilities.AreSame(builtIn, reflectionType)
         }

@@ -780,7 +780,7 @@ open class WaikikiHoverAuditTests {
         )
 
         await Assert.ThrowsAnyAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return ReadLspResponseForIdAsync(readerStream, 2, TimeSpan.FromMilliseconds(150))
             }
         )
@@ -874,11 +874,11 @@ open class WaikikiHoverAuditTests {
             return trimmed
         }
 
-        private let ReviewedFailures[]ReviewedFailure = Array.Empty[ReviewedFailure]()
+        private let ReviewedFailures []ReviewedFailure = Array.Empty[ReviewedFailure]()
 
-        private let ReviewedSyntaxGaps[]string = Array.Empty[string]()
+        private let ReviewedSyntaxGaps []string = Array.Empty[string]()
 
-        private let ReviewedDidOpenRepointGaps[]string = Array.Empty[string]()
+        private let ReviewedDidOpenRepointGaps []string = Array.Empty[string]()
 
         internal async func RunWorkspaceAuditAsync(
             corpusRoot string,
@@ -930,9 +930,9 @@ open class WaikikiHoverAuditTests {
                 let projects = workspace
                     .Projects
                     .OrderBy(
-                    (p ProjectState) -> NormalizeRelativePath(corpusRoot, p.ProjectFilePath),
-                    StringComparer.Ordinal
-                )
+                        (p ProjectState) -> NormalizeRelativePath(corpusRoot, p.ProjectFilePath),
+                        StringComparer.Ordinal
+                    )
                     .ToList()
                 Assert.NotEmpty(projects)
 
@@ -984,9 +984,9 @@ open class WaikikiHoverAuditTests {
                     let orderedTrees = compilation
                         .SyntaxTrees
                         .OrderBy(
-                        (t SyntaxTree) -> NormalizeRelativePath(corpusRoot, t.Text.FileName),
-                        StringComparer.Ordinal
-                    )
+                            (t SyntaxTree) -> NormalizeRelativePath(corpusRoot, t.Text.FileName),
+                            StringComparer.Ordinal
+                        )
                         .ToList()
                     for tree in orderedTrees {
                         let filePath = tree.Text.FileName
@@ -1082,7 +1082,8 @@ open class WaikikiHoverAuditTests {
                                     fileRpcCts.Token
                                 )
                                 if tok.Span.Length >= 2 && tok.Kind != SyntaxKind.InterpolatedStringToken {
-                                    let interiorPos = SemanticLookup.ToRange(tree.Text, TextSpan(tok.Span.Start + 1, 0))
+                                    let interiorPos = SemanticLookup
+                                        .ToRange(tree.Text, TextSpan(tok.Span.Start + 1, 0))
                                         .Start
                                     interiorTasks[idx] = clientRpc.InvokeWithParameterObjectAsync[Hover?](
                                         "textDocument/hover",
@@ -1091,9 +1092,9 @@ open class WaikikiHoverAuditTests {
                                     )
                                 }
                             }
-                            await Task.WhenAll(startTasks).WaitAsync(
-                                TimeSpan.FromSeconds(DefaultRpcBatchTimeoutSeconds)
-                            )
+                            await Task
+                                .WhenAll(startTasks)
+                                .WaitAsync(TimeSpan.FromSeconds(DefaultRpcBatchTimeoutSeconds))
 
                             for var idx = 0; idx < orderedTokens.Count; idx++ {
                                 let tok = orderedTokens[idx]
@@ -1372,7 +1373,7 @@ open class WaikikiHoverAuditTests {
             rangeMatches bool,
             interiorMatches bool,
             definitionMatches bool,
-            reviewed[]ReviewedFailure,
+            reviewed []ReviewedFailure,
             matchedReviewed HashSet[string]
         ) AuditFailureRecord? {
             var kind string? = nil
@@ -1410,7 +1411,7 @@ open class WaikikiHoverAuditTests {
             actualSignature string,
             isPlaceholderHover bool,
             alreadyRecorded bool,
-            reviewed[]ReviewedFailure,
+            reviewed []ReviewedFailure,
             matchedReviewed HashSet[string],
             failures List[AuditFailureRecord]
         ) {
@@ -1448,7 +1449,7 @@ open class WaikikiHoverAuditTests {
             interiorHover Hover?,
             interiorMatches bool,
             alreadyRecorded bool,
-            reviewed[]ReviewedFailure,
+            reviewed []ReviewedFailure,
             matchedReviewed HashSet[string],
             failures List[AuditFailureRecord]
         ) {
@@ -1479,9 +1480,9 @@ open class WaikikiHoverAuditTests {
             timeoutSeconds int32 = 30
         ) T {
             using let cts = CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
-            return await clientRpc.InvokeWithParameterObjectAsync[T](method, argument, cts.Token).WaitAsync(
-                TimeSpan.FromSeconds(timeoutSeconds)
-            )
+            return await clientRpc
+                .InvokeWithParameterObjectAsync[T](method, argument, cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(timeoutSeconds))
         }
 
         private async func NotifyRpcWithDeadlineAsync(
@@ -1490,14 +1491,15 @@ open class WaikikiHoverAuditTests {
             argument object?,
             timeoutSeconds int32 = 30
         ) {
-            await clientRpc.NotifyWithParameterObjectAsync(method, argument).WaitAsync(
-                TimeSpan.FromSeconds(timeoutSeconds)
-            )
+            await clientRpc
+                .NotifyWithParameterObjectAsync(method, argument)
+                .WaitAsync(TimeSpan.FromSeconds(timeoutSeconds))
         }
 
         private async func InvokeShutdownWithDeadlineAsync(clientRpc JsonRpc, timeoutSeconds int32 = 30) {
             using let cts = CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
-            let _ = await clientRpc.InvokeWithCancellationAsync[object]("shutdown", Array.Empty[object?](), cts.Token)
+            let _ = await clientRpc
+                .InvokeWithCancellationAsync[object]("shutdown", Array.Empty[object?](), cts.Token)
                 .WaitAsync(TimeSpan.FromSeconds(timeoutSeconds))
         }
 
@@ -1526,9 +1528,9 @@ open class WaikikiHoverAuditTests {
                     .LanguageServer
                     .Protocol
                     .Range(
-                    Position(indexedDeclPos.Line, indexedDeclPos.Character + 5),
-                    Position(indexedDeclPos.Line, indexedDeclPos.Character + 5 + indexedPropName.Length)
-                )
+                        Position(indexedDeclPos.Line, indexedDeclPos.Character + 5),
+                        Position(indexedDeclPos.Line, indexedDeclPos.Character + 5 + indexedPropName.Length)
+                    )
             }
 
             // Phase 1: Cold-open before project discovery completes (#5024).
@@ -1631,11 +1633,13 @@ open class WaikikiHoverAuditTests {
             // canonical and Windows VS Code-style drive URIs, and full-rebind control.
             let uriVariants = List[DocumentUri]{canonicalUri}
             if OperatingSystem.IsWindows() && targetFilePath.Length >= 2 && targetFilePath[1] == ':' {
-                let vscodeUriText = canonicalUri.ToString().Replace(
-                    targetFilePath.Substring(0, 2),
-                    targetFilePath.Substring(0, 1).ToLowerInvariant() + "%3A",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                let vscodeUriText = canonicalUri
+                    .ToString()
+                    .Replace(
+                        targetFilePath.Substring(0, 2),
+                        targetFilePath.Substring(0, 1).ToLowerInvariant() + "%3A",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 uriVariants.Add(DocumentUri.From(vscodeUriText)!!)
             } else {
                 // Verify encoded Windows drive URI parsing deterministically even on POSIX runners.
@@ -2332,10 +2336,8 @@ class Consumer {
         }
 
         private func IsPlaceholderTypeSignature(signature string) bool {
-            return signature.EndsWith(" ?", StringComparison.Ordinal) || signature.Contains(
-                " ? ",
-                StringComparison.Ordinal
-            )
+            return signature.EndsWith(" ?", StringComparison.Ordinal) ||
+                signature.Contains(" ? ", StringComparison.Ordinal)
         }
 
         private func ExtractSignature(hover Hover?) string {
@@ -2525,7 +2527,8 @@ class Consumer {
             }
             if !root.TryGetProperty("id", out var idProp) ||
                 idProp.ValueKind != JsonValueKind.Number ||
-                !idProp.TryGetInt32(out var id) || id != expectedId {
+                !idProp.TryGetInt32(out var id) ||
+                id != expectedId {
                 return false
             }
             let hasResult = root.TryGetProperty("result", out _)
@@ -2609,12 +2612,12 @@ class Consumer {
                     .Append(EscapeCsv(f.Issue))
                     .Append(',')
                     .Append(
-                    if f.IsUnreviewed {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                )
+                        if f.IsUnreviewed {
+                            "true"
+                        } else {
+                            "false"
+                        }
+                    )
                     .Append(',')
                     .Append(EscapeCsv(f.Expected))
                     .Append(',')

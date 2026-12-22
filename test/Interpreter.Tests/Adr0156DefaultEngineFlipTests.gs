@@ -82,7 +82,8 @@ class Adr0156DefaultEngineFlipTests {
     @Fact
     func WebsiteHelpTranscript_MatchesDriverOutput() {
         let (exitCode, stdout, _) = RunMain("--help")
-        let documentation = File.ReadAllText(Path.Combine(FindRepoRoot(), "website", "docs", "tooling", "repl.md"))
+        let documentation = File
+            .ReadAllText(Path.Combine(FindRepoRoot(), "website", "docs", "tooling", "repl.md"))
             .ReplaceLineEndings(Environment.NewLine)
         let opening = "```text${Environment.NewLine}Usage: gsi "
         var blockStart = documentation.IndexOf(opening, StringComparison.Ordinal)

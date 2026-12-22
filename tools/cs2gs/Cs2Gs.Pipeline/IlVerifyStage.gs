@@ -151,7 +151,8 @@ class IlVerifyStage : IMigrationStage {
             let synthetic = IlVerifyError("IlVerifyIncomplete", nil, message)
             artifacts.Add(context.Triage.IlVerifyFailure(synthetic, gsFile))
         } else if artifacts.Count == 0 {
-            let message = "ilverify exited with code " + result.ExitCode.ToString() +
+            let message = "ilverify exited with code " +
+                result.ExitCode.ToString() +
                 " without a parseable verifier finding. Output: " +
                 Truncate(result.Output)
             artifacts.Add(context.Triage.IlVerifyFailure(IlVerifyError("IlVerifyError", nil, message), gsFile))

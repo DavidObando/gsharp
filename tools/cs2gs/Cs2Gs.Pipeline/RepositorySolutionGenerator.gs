@@ -142,9 +142,9 @@ shared class RepositorySolutionGenerator {
         if sourceFiles != nil {
             return sourceFiles
                 .Where(
-                (path string) -> Path.GetExtension(path).Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
-                    Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
-            )
+                    (path string) -> Path.GetExtension(path).Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
+                        Path.GetExtension(path).Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+                )
                 .Select((path string) -> Path.GetFullPath(Path.Combine(sourceRoot, path)))
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToList()
@@ -156,10 +156,8 @@ shared class RepositorySolutionGenerator {
             let directory = directories.Pop()
             for file in Directory.EnumerateFiles(directory) {
                 let extension = Path.GetExtension(file)
-                if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) || extension.Equals(
-                    ".slnx",
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+                if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
+                    extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase) {
                     solutions.Add(Path.GetFullPath(file))
                 }
             }
@@ -273,12 +271,17 @@ shared class RepositorySolutionGenerator {
         let solution = XDocument.Load(xmlPath, LoadOptions.PreserveWhitespace)
         let sourceSolutionDirectory string? = Path.GetDirectoryName(Path.GetFullPath(sourceSolutionPath))
         let destinationDirectory string? = Path.GetDirectoryName(Path.GetFullPath(destinationPath))
-        for project in solution.Descendants().Where(
-            (element XElement) -> element.Name.LocalName.Equals("Project", StringComparison.OrdinalIgnoreCase)
-        ) {
-            let pathAttribute XAttribute? = project.Attributes().FirstOrDefault(
-                (attribute XAttribute) -> attribute.Name.LocalName.Equals("Path", StringComparison.OrdinalIgnoreCase)
-            )
+        for project in solution
+            .Descendants()
+            .Where((element XElement) -> element.Name.LocalName.Equals("Project", StringComparison.OrdinalIgnoreCase)) {
+            let pathAttribute XAttribute? = project
+                .Attributes()
+                .FirstOrDefault(
+                    (attribute XAttribute) -> attribute
+                        .Name
+                        .LocalName
+                        .Equals("Path", StringComparison.OrdinalIgnoreCase)
+                )
             if pathAttribute == nil {
                 continue
             }
@@ -302,19 +305,22 @@ shared class RepositorySolutionGenerator {
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy((project string) -> project, StringComparer.Ordinal)
                     .Select(
-                    (project string) -> {
-                        let relativePath = Path.GetRelativePath(solutionDirectory!!, project).Replace('\\', '/')
-                        let projectType XAttribute? = if Path.GetExtension(project).Equals(
-                            ".gsproj",
-                            StringComparison.OrdinalIgnoreCase
-                        ) {
-                            XAttribute(XName?("Type")!!, "C#")
-                        } else {
-                            default(XAttribute?)
+                        (project string) -> {
+                            let relativePath = Path.GetRelativePath(solutionDirectory!!, project).Replace('\\', '/')
+                            let projectType XAttribute? = if Path
+                                .GetExtension(project)
+                                .Equals(".gsproj", StringComparison.OrdinalIgnoreCase) {
+                                XAttribute(XName?("Type")!!, "C#")
+                            } else {
+                                default(XAttribute?)
+                            }
+                            return XElement(
+                                XName?("Project")!!,
+                                XAttribute(XName?("Path")!!, relativePath),
+                                projectType
+                            )
                         }
-                        return XElement(XName?("Project")!!, XAttribute(XName?("Path")!!, relativePath), projectType)
-                    }
-                )
+                    )
             )
         )
         solution.Save(path, SaveOptions.DisableFormatting)

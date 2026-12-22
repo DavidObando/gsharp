@@ -23,9 +23,9 @@ async func Run(queue Queue, store Store, id int32, ct CancellationToken) {
 }`
         let tree = SyntaxTree.Parse(Source)
         Assert.Empty(tree.Diagnostics)
-        let dueAt = Walk(tree.Root).OfType[NamedArgumentExpressionSyntax]().Single(
-            (argument NamedArgumentExpressionSyntax) -> argument.NameToken.Text == "dueAt"
-        )
+        let dueAt = Walk(tree.Root)
+            .OfType[NamedArgumentExpressionSyntax]()
+            .Single((argument NamedArgumentExpressionSyntax) -> argument.NameToken.Text == "dueAt")
         Assert.IsType[AwaitExpressionSyntax](dueAt.Expression)
     }
 

@@ -436,7 +436,7 @@ open class Adr0208NarrowingStateTests {
         )
 
         private func Effects(
-            assigned[]VariableSymbol = nil,
+            assigned []VariableSymbol = nil,
             member bool = false,
             any bool = false,
             pointer bool = false,

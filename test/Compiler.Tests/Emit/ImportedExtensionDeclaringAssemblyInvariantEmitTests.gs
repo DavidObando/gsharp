@@ -168,7 +168,7 @@ Console.WriteLine(a.Call())`
             assemblyName string,
             source string,
             path string,
-            additionalReferences[]?MetadataReference = nil
+            additionalReferences []?MetadataReference = nil
         ) {
             let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
                 .Split(Path.PathSeparator)

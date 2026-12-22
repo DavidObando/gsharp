@@ -24,7 +24,7 @@ class ManagedReferenceLanguageTests {
         let heapTypes = EmittedFixture.Load(dll).GetTypes().Where((type Type) -> type.IsClass).ToArray()
         Assert.NotEmpty(heapTypes)
         for field in heapTypes.SelectMany(
-            func (type Type) IEnumerable[FieldInfo] {
+            func(type Type) IEnumerable[FieldInfo] {
                 return type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             }
         ) {
@@ -34,10 +34,9 @@ class ManagedReferenceLanguageTests {
             .Create(dll)
             .Split("method ")
             .Where(
-            (body string) -> body.Split('\n')[0].Contains("<>__ManagedLocation") && body.Split('\n')[0].Contains(
-                "::Borrow"
+                (body string) -> body.Split('\n')[0].Contains("<>__ManagedLocation") &&
+                    body.Split('\n')[0].Contains("::Borrow")
             )
-        )
             .ToArray()
         Assert.NotEmpty(borrows)
         Assert.All(

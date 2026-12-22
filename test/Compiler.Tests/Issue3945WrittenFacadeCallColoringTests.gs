@@ -88,7 +88,8 @@ open class Issue3945WrittenFacadeCallColoringTests {
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
-            string.Join(",", typeArguments) + ">"
+            string.Join(",", typeArguments) +
+            ">"
 
         func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 

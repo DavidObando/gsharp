@@ -94,10 +94,10 @@ internal class AssemblyAttributeEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         // Empty fixed/named argument blob: prolog 0x0001 + 0 named args.
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001)
@@ -106,10 +106,10 @@ internal class AssemblyAttributeEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: assemblyHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: assemblyHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Parses the declared AssemblyVersion, or (cref:EmitContext.AssemblyVersionOverride)
@@ -123,9 +123,9 @@ internal class AssemblyAttributeEmitter {
             .Program
             .AssemblyAttributes
             .FirstOrDefault(
-            (attribute BoundAttribute) -> GetAttributeFullName(attribute.AttributeType) ==
-            "System.Reflection.AssemblyVersionAttribute"
-        )
+                (attribute BoundAttribute) -> GetAttributeFullName(attribute.AttributeType) ==
+                "System.Reflection.AssemblyVersionAttribute"
+            )
         let declaredVersion string? = versionAttribute?.GetConstructorArgument(0, "version")?.Value as string
         var versionStr = declaredVersion ?? this.emitCtx.AssemblyVersionOverride
         if string.IsNullOrEmpty(versionStr) {
@@ -163,9 +163,8 @@ internal class AssemblyAttributeEmitter {
         let userDeclaredAttributeTypeNames = this.EmitUserAssemblyAttributes(assemblyHandle)
         // 1. AssemblyInformationalVersionAttribute — carries the full NuGet
         // version string including pre-release suffix.
-        if !string.IsNullOrEmpty(this.emitCtx.AssemblyVersionOverride) && !userDeclaredAttributeTypeNames.Contains(
-            "System.Reflection.AssemblyInformationalVersionAttribute"
-        ) {
+        if !string.IsNullOrEmpty(this.emitCtx.AssemblyVersionOverride) &&
+            !userDeclaredAttributeTypeNames.Contains("System.Reflection.AssemblyInformationalVersionAttribute") {
             this.attrEncoder.EmitStringAttribute(
                 assemblyHandle,
                 "System.Reflection.AssemblyInformationalVersionAttribute",
@@ -173,9 +172,8 @@ internal class AssemblyAttributeEmitter {
                 this.emitCtx.AssemblyVersionOverride!!
             )
         }
-        if !string.IsNullOrEmpty(this.emitCtx.TargetFrameworkMoniker) && !userDeclaredAttributeTypeNames.Contains(
-            "System.Runtime.Versioning.TargetFrameworkAttribute"
-        ) {
+        if !string.IsNullOrEmpty(this.emitCtx.TargetFrameworkMoniker) &&
+            !userDeclaredAttributeTypeNames.Contains("System.Runtime.Versioning.TargetFrameworkAttribute") {
             this.attrEncoder.EmitStringAttribute(
                 assemblyHandle,
                 "System.Runtime.Versioning.TargetFrameworkAttribute",
@@ -317,25 +315,28 @@ internal class AssemblyAttributeEmitter {
     private func EmitNativeProtocolDeclarations(assemblyHandle AssemblyDefinitionHandle) {
         let assemblyIdentity = (this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default") +
             ", Version=" +
-            this.ParseAssemblyVersion().ToString() + ", Culture=neutral, PublicKeyToken=null"
+            this.ParseAssemblyVersion().ToString() +
+            ", Culture=neutral, PublicKeyToken=null"
         let declarations = this
             .emitCtx
             .Program
             .Interfaces
             .Where((item InterfaceSymbol) -> item.IsProtocol && NativeProtocolMetadata.IsPublic(item))
             .Select(
-            (item InterfaceSymbol) -> NativeProtocolRecord(
-                ("type", NativeProtocolMetadata.TypeName(item)),
-                (
-                    "slots",
-                    item
-                        .Methods
-                        .Select((method FunctionSymbol) -> NativeProtocolMetadata.Signature(method, assemblyIdentity))
-                        .OrderBy((signature string) -> signature, StringComparer.Ordinal)
-                        .ToArray()
+                (item InterfaceSymbol) -> NativeProtocolRecord(
+                    ("type", NativeProtocolMetadata.TypeName(item)),
+                    (
+                        "slots",
+                        item
+                            .Methods
+                            .Select(
+                                (method FunctionSymbol) -> NativeProtocolMetadata.Signature(method, assemblyIdentity)
+                            )
+                            .OrderBy((signature string) -> signature, StringComparer.Ordinal)
+                            .ToArray()
+                    )
                 )
             )
-        )
             .OrderBy((item Dictionary[string, object]) -> cast[string](item["type"]), StringComparer.Ordinal)
             .ToArray()
         let entries = List[object]()
@@ -346,9 +347,9 @@ internal class AssemblyAttributeEmitter {
             .Where((item StructSymbol) -> item.NativeProtocolEntry != nil)
             .Select((item StructSymbol) -> item.NativeProtocolEntry!!)
             .OrderBy(
-            (item NativeProtocolEntryPlan) -> NativeProtocolMetadata.Identity(item.SourceType, assemblyIdentity),
-            StringComparer.Ordinal
-        ) {
+                (item NativeProtocolEntryPlan) -> NativeProtocolMetadata.Identity(item.SourceType, assemblyIdentity),
+                StringComparer.Ordinal
+            ) {
             if !NativeProtocolMetadata.IsPublic(entry.SourceType) {
                 continue
             }
@@ -357,9 +358,9 @@ internal class AssemblyAttributeEmitter {
                 .Decisions
                 .Where((item NativeProtocolDecision) -> NativeProtocolMetadata.IsPublic(item.Protocol))
                 .OrderBy(
-                (item NativeProtocolDecision) -> NativeProtocolMetadata.Identity(item.Protocol, assemblyIdentity),
-                StringComparer.Ordinal
-            ) {
+                    (item NativeProtocolDecision) -> NativeProtocolMetadata.Identity(item.Protocol, assemblyIdentity),
+                    StringComparer.Ordinal
+                ) {
                 let targets = List[object]()
                 for witness in decision.Witnesses.OrderBy(
                     (item NativeProtocolWitness) -> NativeProtocolMetadata.Signature(item.Slot, assemblyIdentity),
@@ -412,8 +413,8 @@ internal class AssemblyAttributeEmitter {
                         decision
                             .Slots
                             .Select(
-                            (method FunctionSymbol) -> NativeProtocolMetadata.Signature(method, assemblyIdentity)
-                        )
+                                (method FunctionSymbol) -> NativeProtocolMetadata.Signature(method, assemblyIdentity)
+                            )
                             .OrderBy((signature string) -> signature, StringComparer.Ordinal)
                             .ToArray()
                     ),
@@ -505,28 +506,28 @@ internal class AssemblyAttributeEmitter {
             let parameterEntries = type
                 .PrimaryConstructorParameters
                 .Select(
-                (p ParameterSymbol) -> {
-                    var token = 0
-                    var backingField FieldSymbol? = nil
-                    let hasBacking = if type.UsesConstructorOwnedDataConstruction || type.IsClass && type.IsData {
-                        ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(type, p.Name, out backingField)
-                    } else {
-                        fieldsByName.TryGetValue(p.Name, out backingField)
+                    (p ParameterSymbol) -> {
+                        var token = 0
+                        var backingField FieldSymbol? = nil
+                        let hasBacking = if type.UsesConstructorOwnedDataConstruction || type.IsClass && type.IsData {
+                            ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(type, p.Name, out backingField)
+                        } else {
+                            fieldsByName.TryGetValue(p.Name, out backingField)
+                        }
+                        if hasBacking && this.cache.StructFieldDefs.TryGetValue(backingField!!, out var fieldHandle) {
+                            token = MetadataTokens.GetToken(fieldHandle)
+                        }
+                        let fieldName = if token == 0 {
+                            string.Empty
+                        } else {
+                            Convert.ToBase64String(Encoding.UTF8.GetBytes(backingField!!.Name))
+                        }
+                        return (
+                            Legacy: "${p.Name}:${token.ToString(CultureInfo.InvariantCulture)}",
+                            Stable: "${p.Name}:$fieldName"
+                        )
                     }
-                    if hasBacking && this.cache.StructFieldDefs.TryGetValue(backingField!!, out var fieldHandle) {
-                        token = MetadataTokens.GetToken(fieldHandle)
-                    }
-                    let fieldName = if token == 0 {
-                        string.Empty
-                    } else {
-                        Convert.ToBase64String(Encoding.UTF8.GetBytes(backingField!!.Name))
-                    }
-                    return (
-                        Legacy: "${p.Name}:${token.ToString(CultureInfo.InvariantCulture)}",
-                        Stable: "${p.Name}:$fieldName"
-                    )
-                }
-            )
+                )
                 .ToArray()
             let kind = if type.IsClass {
                 "class"
@@ -610,20 +611,20 @@ internal class AssemblyAttributeEmitter {
             let entries = type
                 .Fields
                 .Concat(
-                if type.UsesConstructorOwnedDataConstruction || type.IsClass && type.IsData {
-                    type
-                        .Properties
-                        .Where(
-                        (property PropertySymbol) -> property.BackingField != nil &&
-                            type.PrimaryConstructorParameters.Any(
-                            (parameter ParameterSymbol) -> parameter.Name == property.Name
-                        )
-                    )
-                        .Select((property PropertySymbol) -> property.BackingField!!)
-                } else {
-                    Enumerable.Empty[FieldSymbol]()
-                }
-            )
+                    if type.UsesConstructorOwnedDataConstruction || type.IsClass && type.IsData {
+                        type
+                            .Properties
+                            .Where(
+                                (property PropertySymbol) -> property.BackingField != nil &&
+                                    type.PrimaryConstructorParameters.Any(
+                                        (parameter ParameterSymbol) -> parameter.Name == property.Name
+                                    )
+                            )
+                            .Select((property PropertySymbol) -> property.BackingField!!)
+                    } else {
+                        Enumerable.Empty[FieldSymbol]()
+                    }
+                )
                 .Where((field FieldSymbol) -> !type.IsClass || primaryFields.Contains(field))
                 .Select((f FieldSymbol) -> (Field: f, Kind: MagicCollectionZeroValue.ClassifyForMarker(f.Type)))
                 .Where((e(Field FieldSymbol, Kind string?)) -> e.Item2 != nil)
@@ -684,10 +685,10 @@ internal class AssemblyAttributeEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001) // Prolog
         let flags = if optimize {
@@ -701,10 +702,10 @@ internal class AssemblyAttributeEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: assemblyHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: assemblyHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Emits `System.Runtime.CompilerServices.NullableContextAttribute(1)`
@@ -727,9 +728,9 @@ internal class AssemblyAttributeEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: assemblyHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: assemblyHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 }

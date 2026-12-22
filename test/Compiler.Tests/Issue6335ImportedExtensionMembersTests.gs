@@ -5692,7 +5692,7 @@ public static class DiagExt14
 `
             let libPath = CompileCSharp(dir, "ExtR14Diag", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, expectedDiag string?) {
+            let ExpectFail = func(tag string, src string, expectedDiag string?) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
@@ -6005,7 +6005,7 @@ public interface IClrObjIdx15
 `
             let libPath = CompileCSharp(dir, "ExtR15Diag", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, expectedDiag string) {
+            let ExpectFail = func(tag string, src string, expectedDiag string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
@@ -6290,7 +6290,7 @@ public interface IAmbigValIn16 : IByValIdx16, IByInIdx16 { }
 `
             let libPath = CompileCSharp(dir, "ExtR16Diag", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, expectedDiag string) {
+            let ExpectFail = func(tag string, src string, expectedDiag string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
@@ -6434,7 +6434,7 @@ func Main() {
     func Issue6388_R17_UnrelatedSourceInterfaceIntAmbiguity_AndOutModifierRejected_ReportDiagnostics() {
         let dir = CreateWorkDir("r17_diag_guards")
         try {
-            let ExpectFail = func (tag string, src string, expectedDiag string?) {
+            let ExpectFail = func(tag string, src string, expectedDiag string?) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe")
                 Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
@@ -6672,7 +6672,7 @@ public interface IClrCountedMut18
 `
             let libPath = CompileCSharp(dir, "ExtR18Narrow", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, extraRef string?) {
+            let ExpectFail = func(tag string, src string, extraRef string?) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = if extraRef != nil {
                     Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
@@ -6832,7 +6832,7 @@ public sealed class ClrKeyBox19
 `
             let libPath = CompileCSharp(dir, "ExtR19KeyConv", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, extraRef string?) {
+            let ExpectFail = func(tag string, src string, extraRef string?) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = if extraRef != nil {
                     Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
@@ -7028,7 +7028,7 @@ public sealed class ClrRefObjBox20 : IClrRefObj20
 `
             let libPath = CompileCSharp(dir, "ExtR20RefNarrow", libSrc, nullable: true)
 
-            let ExpectFail = func (tag string, src string, extraRef string?) {
+            let ExpectFail = func(tag string, src string, extraRef string?) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let log = if extraRef != nil {
                     Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
@@ -7236,7 +7236,7 @@ func Main() {
             // Negative controls: inapplicable derived `this[object]` hides base `this[object?]` BEFORE
             // applicability filtering for reads and writes across source interfaces, source-over-CLR
             // classes, and CLR interfaces on `x[nil]`.
-            let ExpectFail = func (tag string, gsCode string) {
+            let ExpectFail = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
@@ -7306,7 +7306,7 @@ namespace ExtR21RefAwait
 }
 `
             let libPath = CompileCSharp(dir, "ExtR21RefAwait", libSrc, nullable: true)
-            let ExpectSuspendedRefError = func (tag string, gsCode string) {
+            let ExpectSuspendedRefError = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
@@ -7382,7 +7382,7 @@ namespace ExtR22RefYield
 }
 `
             let libPath = CompileCSharp(dir, "ExtR22RefYield", libSrc, nullable: true)
-            let ExpectSuspendedRefError = func (tag string, gsCode string) {
+            let ExpectSuspendedRefError = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
@@ -7479,7 +7479,7 @@ func Main() {
             Assert.Equal(0, exit)
             Assert.Equal([]string{"101:65"}, NonEmptyLines(output))
 
-            let ExpectHiddenError = func (tag string, gsCode string) {
+            let ExpectHiddenError = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
@@ -7623,7 +7623,7 @@ func Main() {
 
             // Negative controls: unrelated `IByValObj24` (`this[object]`) + `IByInObj24` (`this[in object]`)
             // MUST report GS0266 on BOTH read and write for `x[^1]`.
-            let ExpectAmbiguous = func (tag string, gsCode string) {
+            let ExpectAmbiguous = func(tag string, gsCode string) {
                 let outDll = Path.Combine(dir, tag + ".dll")
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected GS0266 for " + tag + ":\n" + failLog)
@@ -10492,7 +10492,7 @@ public sealed class SameRngImpl65<T> : IDerivedRng65<T, T>
 `
             let libPath = CompileCSharp(dir, "ExtR65", libSrc, nullable: true)
 
-            let ExpectAmbiguous = func (tag string, src string) {
+            let ExpectAmbiguous = func(tag string, src string) {
                 let exe = Path.Combine(dir, tag + ".dll")
                 let log = Compile(dir, tag + ".gs", src, exe, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(exe), tag + " must report GS0266:\n" + log)
@@ -11446,7 +11446,7 @@ internal static class InternalHolder
             return dir
         }
 
-        private func RunAndExpect(name string, body string, expectedLines[]string) {
+        private func RunAndExpect(name string, body string, expectedLines []string) {
             let dir = CreateWorkDir(name)
             try {
                 let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
@@ -11470,13 +11470,13 @@ internal static class InternalHolder
             }
         }
 
-        private func NonEmptyLines(output string)[]string -> output
+        private func NonEmptyLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()

@@ -156,12 +156,10 @@ open class Adr0212SpeculativeTypeInfoTests {
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()
             .Single(
-            (n NameExpressionSyntax) -> n.IdentifierToken.Text == "p" && n.Span.Start > Program.IndexOf(
-                "// Narrowed",
-                StringComparison.Ordinal
-            ) &&
-                Program.Substring(n.Span.Start - 8, 8) == "        "
-        )
+                (n NameExpressionSyntax) -> n.IdentifierToken.Text == "p" &&
+                    n.Span.Start > Program.IndexOf("// Narrowed", StringComparison.Ordinal) &&
+                    Program.Substring(n.Span.Start - 8, 8) == "        "
+            )
         let speculative = model.GetSpeculativeTypeInfo(name.Span.Start, name).Type
         let nullable = Assert.IsType[NullableTypeSymbol](speculative)
         Assert.Equal("Point", nullable.UnderlyingType.Name)
@@ -230,7 +228,7 @@ open class Adr0212SpeculativeTypeInfoTests {
 }
 `
         let (model, tree) = Create(source)
-        let Speculate = func (anchorSnippet string, exprText string) TypeSymbol? {
+        let Speculate = func(anchorSnippet string, exprText string) TypeSymbol? {
             let pos = source.IndexOf(anchorSnippet, StringComparison.Ordinal)
             Assert.True(pos >= 0, anchorSnippet)
             let parsed = SyntaxTree.Parse(SourceText.From("func f() {\n    " + exprText + "\n}\n", "probe.gs"))
@@ -266,7 +264,7 @@ func SubsequentFunction() int32 {
 }
 `
         let (topModel, _) = Create(topLevelSource)
-        let TopSpeculate = func (anchorSnippet string, exprText string) TypeSymbol? {
+        let TopSpeculate = func(anchorSnippet string, exprText string) TypeSymbol? {
             let pos = topLevelSource.IndexOf(anchorSnippet, StringComparison.Ordinal)
             Assert.True(pos >= 0, anchorSnippet)
             let parsed = SyntaxTree.Parse(SourceText.From("func f() {\n    " + exprText + "\n}\n", "probe.gs"))
@@ -327,11 +325,10 @@ func SubsequentFunction() int32 {
                 .DescendantNodes()
                 .OfType[ExpressionStatementSyntax]()
                 .First(
-                (s ExpressionStatementSyntax) -> Program.Substring(0, s.Span.Start).EndsWith(
-                    "// " + marker + "\n    ",
-                    StringComparison.Ordinal
+                    (s ExpressionStatementSyntax) -> Program
+                        .Substring(0, s.Span.Start)
+                        .EndsWith("// " + marker + "\n    ", StringComparison.Ordinal)
                 )
-            )
                 .Expression
             let _ = model.GetSpeculativeTypeInfo(expression.Span.Start, expression)
         }
@@ -376,10 +373,9 @@ func SubsequentFunction() int32 {
     func GetSpeculativeTypeInfo_AgreesWithTheBinder_OnTheSamples() {
         let mismatches = List[string]()
         var compared = 0
-        for file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "samples"), "*.gs").OrderBy(
-            (f string) -> f,
-            StringComparer.Ordinal
-        ) {
+        for file in Directory
+            .GetFiles(Path.Combine(RepositoryRoot(), "samples"), "*.gs")
+            .OrderBy((f string) -> f, StringComparer.Ordinal) {
             let tree = SyntaxTree.Parse(SourceText.From(File.ReadAllText(file), file))
             compared += CompareCompilation(Compilation(tree), mismatches)
         }
@@ -530,8 +526,9 @@ ShadowedGlobal("hi")
                 .DescendantNodes()
                 .OfType[ExpressionSyntax]()
                 .Where(
-                (e ExpressionSyntax) -> e.Span.Start > start && Program.Substring(e.Span.Start, e.Span.Length) == text
-            )
+                    (e ExpressionSyntax) -> e.Span.Start > start &&
+                        Program.Substring(e.Span.Start, e.Span.Length) == text
+                )
                 .OrderBy((e ExpressionSyntax) -> e.Span.Start)
                 .ThenByDescending((e ExpressionSyntax) -> e.Span.Length)
                 .First()
@@ -588,12 +585,13 @@ ShadowedGlobal("hi")
                     }
                 }
                 for call in tree.Root.DescendantNodes().OfType[CallExpressionSyntax]() {
-                    if call.Identifier.IsMissing || model.GetSymbolInfo(call.Identifier)
-                        .Symbol is not FunctionSymbol{LocalDeclaration: not nil} {
+                    if call.Identifier.IsMissing ||
+                        model.GetSymbolInfo(call.Identifier).Symbol is not FunctionSymbol{LocalDeclaration: not nil} {
                         continue
                     }
                     let boundType = model.GetTypeInfo(call).Type
-                    if boundType == nil || object.ReferenceEquals(boundType, TypeSymbol.Error) ||
+                    if boundType == nil ||
+                        object.ReferenceEquals(boundType, TypeSymbol.Error) ||
                         object.ReferenceEquals(boundType, TypeSymbol.Void) {
                         continue
                     }

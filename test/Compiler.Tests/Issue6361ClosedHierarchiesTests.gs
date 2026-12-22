@@ -1189,7 +1189,7 @@ namespace ClosedFixture6361 {
             fullName string,
             expectClosed bool,
             expectCfrOnCtors bool,
-            expectedDerived[]string
+            expectedDerived []string
         ) {
             let bytes = File.ReadAllBytes(assemblyPath)
             using let pe = PEReader(System.Collections.Immutable.ImmutableArray.Create(bytes))
@@ -1245,10 +1245,10 @@ namespace ClosedFixture6361 {
                     let ca = reader.GetCustomAttribute(caHandle)
                     if GetCustomAttributeFullName(reader, ca) == CompilerFeatureRequiredMetadata.AttributeFullName &&
                         CompilerFeatureRequiredMetadata.TryDecodeBlob(
-                        reader.GetBlobBytes(ca.Value),
-                        out var featureName,
-                        out var isOptional
-                    ) &&
+                            reader.GetBlobBytes(ca.Value),
+                            out var featureName,
+                            out var isOptional
+                        ) &&
                         !isOptional &&
                         featureName == ClosedTypeMetadata.ClosedClassesFeatureName {
                         hasClosedCfr = true
@@ -1285,7 +1285,7 @@ namespace ClosedFixture6361 {
         }
 
         internal prop DirectoryPath string
-        internal prop Net11RefPaths[]string
+        internal prop Net11RefPaths []string
         internal prop CscPath string
 
         internal func CompileCSharp15(
@@ -1293,7 +1293,7 @@ namespace ClosedFixture6361 {
             assemblyName string,
             executable bool = false,
             warnAsError bool = false,
-            references[]?string = nil
+            references []?string = nil
         ) string {
             let (code, output) = TryCompileCSharp15(source, assemblyName, executable, warnAsError, references)
             Assert.True(code == 0, output)
@@ -1309,7 +1309,7 @@ namespace ClosedFixture6361 {
             assemblyName string,
             executable bool = false,
             warnAsError bool = false,
-            references[]?string = nil
+            references []?string = nil
         )(Code int32, Output string) {
             let sourcePath = Path.Combine(DirectoryPath, assemblyName + ".cs")
             let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
@@ -1347,7 +1347,7 @@ namespace ClosedFixture6361 {
             source string,
             name string,
             executable bool,
-            references[]string,
+            references []string,
             extra ...string
         ) string {
             let (code, output) = TryCompileGSharpNet11(source, name, executable, references, extra)
@@ -1359,7 +1359,7 @@ namespace ClosedFixture6361 {
             source string,
             name string,
             executable bool,
-            references[]string,
+            references []string,
             extra ...string
         )(Code int32, Output string) {
             let sourceFile = Path.Combine(DirectoryPath, name + ".gs")
@@ -1475,7 +1475,7 @@ namespace ClosedFixture6361 {
                 voidCtorSigHandle
             )
             let methodBodyEncoder = MethodBodyStreamEncoder(ilStream)
-            let EmitChainingCtor = func (baseCtor EntityHandle) int32 {
+            let EmitChainingCtor = func(baseCtor EntityHandle) int32 {
                 let il = InstructionEncoder(BlobBuilder())
                 il.LoadArgument(0)
                 il.OpCode(ILOpCode.Call)
@@ -1630,14 +1630,13 @@ namespace ClosedFixture6361 {
                 return candidates
             }
 
-            private func LocateNet10ReferencePaths()[]string {
+            private func LocateNet10ReferencePaths() []string {
                 let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
                 let nugetRoot = Path.Combine(home, ".nuget", "packages", "microsoft.netcore.app.ref")
                 if Directory.Exists(nugetRoot) {
-                    for dir in Directory.GetDirectories(nugetRoot, "10.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(nugetRoot, "10.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net10.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -1649,10 +1648,9 @@ namespace ClosedFixture6361 {
                     if !Directory.Exists(packRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(packRoot, "10.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(packRoot, "10.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net10.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -1662,16 +1660,15 @@ namespace ClosedFixture6361 {
                 throw InvalidOperationException("Could not locate .NET 10 reference assemblies.")
             }
 
-            private func LocateNet11ReferencePaths()[]string {
+            private func LocateNet11ReferencePaths() []string {
                 for root in CandidateDotnetRoots() {
                     let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                     if !Directory.Exists(packRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(packRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net11.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -1687,10 +1684,9 @@ namespace ClosedFixture6361 {
                     if !Directory.Exists(sdkRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(sdkRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(sdkRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
                         if File.Exists(csc) {
                             return csc

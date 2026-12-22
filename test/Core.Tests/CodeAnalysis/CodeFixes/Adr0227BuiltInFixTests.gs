@@ -195,9 +195,9 @@ open class Adr0227BuiltInFixTests {
         let compilation = Compilation(tree)
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0158")
         Assert.Empty(
-            CodeFixService(CodeFixRegistry.CreateDefault()).GetFixes(compilation, target).Where(
-                (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-            )
+            CodeFixService(CodeFixRegistry.CreateDefault())
+                .GetFixes(compilation, target)
+                .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
         )
     }
 
@@ -221,9 +221,9 @@ open class Adr0227BuiltInFixTests {
         Assert.NotEmpty(targets)
         for target in targets {
             Assert.Empty(
-                CodeFixService(CodeFixRegistry.CreateDefault()).GetFixes(compilation, target).Where(
-                    (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-                )
+                CodeFixService(CodeFixRegistry.CreateDefault())
+                    .GetFixes(compilation, target)
+                    .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
             )
         }
     }
@@ -236,9 +236,9 @@ open class Adr0227BuiltInFixTests {
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0158")
         Assert.DoesNotContain("may be nil", target.Message, StringComparison.Ordinal)
         Assert.Empty(
-            CodeFixService(CodeFixRegistry.CreateDefault()).GetFixes(compilation, target).Where(
-                (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-            )
+            CodeFixService(CodeFixRegistry.CreateDefault())
+                .GetFixes(compilation, target)
+                .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
         )
     }
 
@@ -255,9 +255,9 @@ open class Adr0227BuiltInFixTests {
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0158")
         let service = CodeFixService(CodeFixRegistry.CreateDefault())
         let fix = Assert.Single(
-            service.GetFixes(compilation, target).Where(
-                (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-            )
+            service
+                .GetFixes(compilation, target)
+                .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
         )
         Assert.Contains("c?.N", Assert.Single(service.Apply(fix)).Text.ToString())
     }
@@ -276,9 +276,9 @@ open class Adr0227BuiltInFixTests {
             let target = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0158")
             let service = CodeFixService(CodeFixRegistry.CreateDefault())
             let fix = Assert.Single(
-                service.GetFixes(compilation, target).Where(
-                    (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-                )
+                service
+                    .GetFixes(compilation, target)
+                    .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
             )
             Assert.Contains("c?.N", Assert.Single(service.Apply(fix)).Text.ToString())
         }
@@ -332,9 +332,9 @@ open class Adr0227BuiltInFixTests {
         let compilation = Compilation(tree)
         let target = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0127")
         Assert.Empty(
-            CodeFixService(CodeFixRegistry.CreateDefault()).GetFixes(compilation, target).Where(
-                (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LetToVar"
-            )
+            CodeFixService(CodeFixRegistry.CreateDefault())
+                .GetFixes(compilation, target)
+                .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LetToVar")
         )
     }
 
@@ -363,9 +363,9 @@ open class Adr0227BuiltInFixTests {
         let compilation = Compilation(tree)
         let diagnostic = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
         let service = CodeFixService(CodeFixRegistry.CreateDefault())
-        let fallback = service.GetFixes(compilation, diagnostic).Single(
-            (f CodeFix) -> f.Title.StartsWith("Provide default", StringComparison.Ordinal)
-        )
+        let fallback = service
+            .GetFixes(compilation, diagnostic)
+            .Single((f CodeFix) -> f.Title.StartsWith("Provide default", StringComparison.Ordinal))
         Assert.Contains("return ((x = y) ?? 0)", Assert.Single(service.Apply(fallback)).Text.ToString())
     }
 
@@ -383,9 +383,9 @@ open class Adr0227BuiltInFixTests {
             let service = CodeFixService(CodeFixRegistry.CreateDefault())
             for target in compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0130" || d.Id == "GS0125") {
                 Assert.Empty(
-                    service.GetFixes(compilation, target).Where(
-                        (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LogicalWord"
-                    )
+                    service
+                        .GetFixes(compilation, target)
+                        .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LogicalWord")
                 )
             }
         }
@@ -441,9 +441,9 @@ open class Adr0227BuiltInFixTests {
         let compilation = Compilation(tree)
         let diagnostic = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
         let service = CodeFixService(CodeFixRegistry.CreateDefault())
-        let fallback = service.GetFixes(compilation, diagnostic).Single(
-            (f CodeFix) -> f.Title.StartsWith("Provide default", StringComparison.Ordinal)
-        )
+        let fallback = service
+            .GetFixes(compilation, diagnostic)
+            .Single((f CodeFix) -> f.Title.StartsWith("Provide default", StringComparison.Ordinal))
         Assert.Contains("(x ?? uint8(0))", Assert.Single(service.Apply(fallback)).Text.ToString())
         Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(service.ComputeDelta(compilation, fallback)))
     }
@@ -462,9 +462,9 @@ open class Adr0227BuiltInFixTests {
             Assert.NotEmpty(words)
             for word in words {
                 Assert.Empty(
-                    service.GetFixes(compilation, word).Where(
-                        (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LogicalWord"
-                    )
+                    service
+                        .GetFixes(compilation, word)
+                        .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.LogicalWord")
                 )
             }
         }
@@ -477,9 +477,9 @@ open class Adr0227BuiltInFixTests {
         let compilation = Compilation(tree)
         let diagnostic = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
         let service = CodeFixService(CodeFixRegistry.CreateDefault())
-        let assertion = service.GetFixes(compilation, diagnostic).Single(
-            (f CodeFix) -> f.Title == "Assert non-nil with '!!'"
-        )
+        let assertion = service
+            .GetFixes(compilation, diagnostic)
+            .Single((f CodeFix) -> f.Title == "Assert non-nil with '!!'")
         let changed = Assert.Single(service.Apply(assertion))
         Assert.Contains("return ((a + b)!!)", changed.Text.ToString())
         Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(service.ComputeDelta(compilation, assertion)))
@@ -551,9 +551,9 @@ open class Adr0227BuiltInFixTests {
             let service = CodeFixService(CodeFixRegistry.CreateDefault())
             for target in compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0156") {
                 Assert.Empty(
-                    service.GetFixes(compilation, target).Where(
-                        (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NumericConversion"
-                    )
+                    service
+                        .GetFixes(compilation, target)
+                        .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NumericConversion")
                 )
             }
         }
@@ -717,9 +717,9 @@ open class Adr0227BuiltInFixTests {
         Assert.NotEmpty(targets)
         for target in targets {
             Assert.Empty(
-                service.GetFixes(compilation, target).Where(
-                    (f CodeFix) -> f.ProviderId.StartsWith("GSharp.CodeFixes.DropNew", StringComparison.Ordinal)
-                )
+                service
+                    .GetFixes(compilation, target)
+                    .Where((f CodeFix) -> f.ProviderId.StartsWith("GSharp.CodeFixes.DropNew", StringComparison.Ordinal))
             )
         }
     }

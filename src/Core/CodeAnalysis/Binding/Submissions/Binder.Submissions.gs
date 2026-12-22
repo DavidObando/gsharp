@@ -202,10 +202,9 @@ partial class Binder {
                 }
                 case switchStatement is BoundPatternSwitchStatement when switchStatement.Arms.Length > 0 &&
                     (
-                    switchStatement.IsExhaustive || switchStatement.Arms.Any(
-                        (a BoundPatternSwitchArm) -> a.IsDefault && a.Guard == nil
-                    )
-                ) {
+                        switchStatement.IsExhaustive ||
+                            switchStatement.Arms.Any((a BoundPatternSwitchArm) -> a.IsDefault && a.Guard == nil)
+                    ) {
                     var common TypeSymbol? = nil
                     for arm in switchStatement.Arms {
                         if !TryInferTrailingCaptureType(arm.Body, out var armType) ||
@@ -281,13 +280,13 @@ partial class Binder {
                         switchStatement
                             .Arms
                             .Select(
-                            (a BoundPatternSwitchArm) -> BoundPatternSwitchArm(
-                                a.Syntax,
-                                a.Pattern,
-                                a.Guard,
-                                RewriteTrailingCapture(a.Body, resultVariable)
+                                (a BoundPatternSwitchArm) -> BoundPatternSwitchArm(
+                                    a.Syntax,
+                                    a.Pattern,
+                                    a.Guard,
+                                    RewriteTrailingCapture(a.Body, resultVariable)
+                                )
                             )
-                        )
                             .ToImmutableArray(),
                         switchStatement.IsExhaustive
                     )

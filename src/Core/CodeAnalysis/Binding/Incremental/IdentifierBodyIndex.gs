@@ -52,7 +52,7 @@ internal class IdentifierBodyIndex {
             let seenMembers = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
             let namesScratch = HashSet[string](StringComparer.Ordinal)
 
-            let indexBody = func (member FunctionSymbol?, body SyntaxNode?) {
+            let indexBody = func(member FunctionSymbol?, body SyntaxNode?) {
                 if member == nil || body == nil || !seenMembers.Add(member) {
                     return
                 }
@@ -67,7 +67,7 @@ internal class IdentifierBodyIndex {
                 }
             }
 
-            let indexDeclExpr = func (node SyntaxNode?) {
+            let indexDeclExpr = func(node SyntaxNode?) {
                 if node == nil || node.SyntaxTree == nil {
                     return
                 }

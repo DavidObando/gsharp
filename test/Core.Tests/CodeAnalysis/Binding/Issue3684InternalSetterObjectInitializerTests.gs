@@ -312,8 +312,8 @@ func Run(source Program) Program {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]Issue3684InternalSetterObjectInitializerTests.DiagnosticInfo,
-        Image[]uint8
+        Diagnostics []Issue3684InternalSetterObjectInitializerTests.DiagnosticInfo,
+        Image []uint8
     ) : IEquatable[Issue3684InternalSetterObjectInitializerTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -427,10 +427,10 @@ func Run() Bag {
                 emit
                     .Diagnostics
                     .Select(
-                    (
-                        d GSharp.Core.CodeAnalysis.Diagnostic
-                    ) -> Issue3684InternalSetterObjectInitializerTests.DiagnosticInfo(d.Id, d.Message)
-                )
+                        (
+                            d GSharp.Core.CodeAnalysis.Diagnostic
+                        ) -> Issue3684InternalSetterObjectInitializerTests.DiagnosticInfo(d.Id, d.Message)
+                    )
                     .ToArray(),
                 output.ToArray()
             )
@@ -441,9 +441,8 @@ func Run() Bag {
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft
