@@ -689,14 +689,19 @@ internal partial class ExpressionBinder {
             } else {
                 // Issue #6663: candidates that keep every arm's value come first, then the element-wise
                 // tuple joins, and only then a candidate that some arm reaches by rebuilding its value.
-                common = SelectUniqueBestCommonCandidate(significant, preservingOnly: true)
+                // A preserving candidate set that has no unique best is ambiguous: it reports no common
+                // type instead of falling back to a candidate that rebuilds an arm.
+                let preserving = CollectBestCommonCandidates(significant, preservingOnly: true)
+                common = SelectUniqueBestCommonCandidate(preserving)
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
                     if common == nil {
                         common = TryJoinTupleArmsElementWise(significant)
                     }
-                    if common == nil {
-                        common = SelectUniqueBestCommonCandidate(significant, preservingOnly: false)
+                    if common == nil && preserving.Count == 0 {
+                        common = SelectUniqueBestCommonCandidate(
+                            CollectBestCommonCandidates(significant, preservingOnly: false)
+                        )
                         if common != nil {
                             common = RestoreUnconflictingTupleNames(common, significant)
                         }
@@ -957,10 +962,9 @@ internal partial class ExpressionBinder {
         /// independent of arm order. Concrete candidates outrank interface candidates so a
         /// shared base class beats unrelated sibling interfaces. Returns `null` when no
         /// candidate accepts every arm or when multiple incomparable candidates tie.
-        private func SelectUniqueBestCommonCandidate(
-            significant IReadOnlyList[TypeSymbol],
-            preservingOnly bool
-        ) TypeSymbol? {
+        private func CollectBestCommonCandidates(significant IReadOnlyList[TypeSymbol], preservingOnly bool) List[
+            TypeSymbol
+        ] {
             let tested = HashSet[TypeSymbol]()
             let candidates = List[TypeSymbol]()
             for arm in significant {
@@ -972,6 +976,10 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
+            return candidates
+        }
+
+        private func SelectUniqueBestCommonCandidate(candidates List[TypeSymbol]) TypeSymbol? {
             if candidates.Count == 0 {
                 return nil
             }

@@ -528,6 +528,37 @@ let x = ` + expr + `
         Assert.Equal(expected, actual)
     }
 
+    @Theory
+    @InlineData("switch i { case 0: Narrow(1)\n default: Broad(2) }", "GS0179")
+    @InlineData("switch i { case 0: Broad(2)\n default: Narrow(1) }", "GS0179")
+    @InlineData("if i == 0 { Narrow(1) } else { Broad(2) }", "GS0263")
+    @InlineData("if i == 0 { Broad(2) } else { Narrow(1) }", "GS0263")
+    @InlineData("i == 0 ? Narrow(1) : Broad(2)", "GS0263")
+    @InlineData("i == 0 ? Broad(2) : Narrow(1)", "GS0263")
+    func UntargetedArms_AmbiguousPreservingCandidates_DoNotFallBackToARebuild(expr string, id string) {
+        // Issue #6663: ILhs and IRhs both keep each value but neither is best, so the projection to Broad
+        // must not be chosen as a fallback.
+        let diagnostics = Bind(SiblingCases + `
+func Pick(i int32) {
+    let x = ` + expr + `
+}
+`)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Narrow(1)\n default: Broad(2) }")
+    @InlineData("if i == 0 { Narrow(1) } else { Broad(2) }")
+    @InlineData("i == 0 ? Broad(2) : Narrow(1)")
+    func TargetTypedArms_AmbiguousPreservingCandidates_UseTheTarget(expr string) {
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x ILhs = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        Assert.Equal("ILhs", scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type.Name)
+    }
+
     shared {
         private const SiblingCases string = `
 enum Reply {
@@ -546,6 +577,10 @@ data class Source(Value int32, Extra int32) : ICommon {
         public func operator implicit(s Source) Target -> Target(s.Value)
     }
 }
+interface ILhs { }
+interface IRhs { }
+data class Narrow(Value int32) : ILhs, IRhs
+data class Broad(Value int64) : ILhs, IRhs
 `
 
         private const InterfaceHierarchy string = `

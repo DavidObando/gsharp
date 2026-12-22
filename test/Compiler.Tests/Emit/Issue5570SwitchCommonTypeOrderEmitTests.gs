@@ -428,7 +428,30 @@ data class Source(Value int32, Extra int32) : ICommon {
     }
 }
 
+interface ILhs { }
+interface IRhs { }
+data class Narrow(Value int32) : ILhs, IRhs
+data class Broad(Value int64) : ILhs, IRhs
+
 func Name(r object) string -> r.GetType().Name
+
+func TargetedSwitch(i int32) ILhs {
+    let r ILhs = switch i {
+        case 0: Narrow(1)
+        default: Broad(2)
+    }
+    return r
+}
+
+func TargetedIf(i int32) ILhs {
+    let r ILhs = if i == 0 { Narrow(1) } else { Broad(2) }
+    return r
+}
+
+func TargetedCond(i int32) ILhs {
+    let r ILhs = i == 0 ? Broad(2) : Narrow(1)
+    return r
+}
 
 func WideIf(i int32) Wide {
     let r = if i == 0 { Small(1) } else { Big(2) }
@@ -490,6 +513,7 @@ func Main() {
     Console.WriteLine("wide ${Name(WideIf(0))} ${Name(WideIf(1))} ${Name(WideCond(0))} ${Name(WideCond(1))}")
     Console.WriteLine("tuple ${Name(TupleAB(0))} ${Name(TupleAB(1))} ${Name(TupleBA(0))} ${Name(TupleBA(1))}")
     Console.WriteLine("operator ${OperatorSwitch(0)} ${OperatorSwitch(1)}")
+    Console.WriteLine("targeted ${Name(TargetedSwitch(0))} ${Name(TargetedSwitch(1))} ${Name(TargetedIf(0))} ${Name(TargetedIf(1))} ${Name(TargetedCond(0))} ${Name(TargetedCond(1))}")
 }`
         let output = CompileVerifyAndRun(source)
         Assert.Contains("switch Request Response Response Request", output)
@@ -497,6 +521,7 @@ func Main() {
         Assert.Contains("wide Small Big Big Small", output)
         Assert.Contains("tuple Request Response Response Request", output)
         Assert.Contains("operator 101 3", output)
+        Assert.Contains("targeted Narrow Broad Narrow Broad Broad Narrow", output)
     }
 
     shared {
