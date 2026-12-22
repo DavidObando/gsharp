@@ -2928,9 +2928,18 @@ internal class ConversionClassifier {
                         // (metadata records no length — #3962's
                         // `ContainsMetadataRecoveredArray` line), so this
                         // cannot fire on an interop slot.
+                        // Issue #6729: an explicit conversion that can fail at
+                        // run time (downcast, unboxing, explicit user-defined)
+                        // is never applied silently; C# reports CS1503. The
+                        // extension receiver keeps #3673's `int32?` → `int32`
+                        // unwrap.
                         let allowExplicitArgument = !parameterConversion.IsStructuralProjection &&
                             !(effectiveTargetType is ArrayTypeSymbol) &&
-                            !requiresRuntimeContract
+                            !requiresRuntimeContract &&
+                            (
+                                i < receiverArgCount ||
+                                    IsNonThrowingExplicitArgumentConversion(argument, effectiveTargetType)
+                            )
                         rebound = BindConversion(
                             location,
                             argument,
@@ -5562,6 +5571,33 @@ internal class ConversionClassifier {
     private func ClrMatchesOrImplementsInterface(candidate Type, targetInterface Type) bool ->
     ClrTypeUtilities.AreSame(candidate, targetInterface) ||
         ClrTypeUtilities.ImplementsInterfaceByName(candidate, targetInterface)
+
+    /// Issue #6729: tells whether the CLR-argument leniency (#481/#4012) may apply
+    /// an explicit [`argument`](paramref) → [`target`](paramref) conversion. Only
+    /// conversions that cannot fail at run time qualify: dropping reference
+    /// nullability, a pointer to `*void` (C# §23.5.1), an integer constant that fits the target (C# §10.2.11), and an enum that widens
+    /// through its underlying type. Reference downcasts, unboxing, interface → class,
+    /// nullable-value unwrapping, non-constant numeric narrowing and explicit
+    /// user-defined conversions do not, so they report GS0156 like any other argument.
+    /// @param argument The bound argument.
+    /// @param target The resolved parameter type.
+    /// @returns Whether the explicit conversion is safe to apply implicitly.
+    internal func IsNonThrowingExplicitArgumentConversion(argument BoundExpression, target TypeSymbol) bool {
+        let source = argument.Type.StripReferenceNullability(deep: true)
+        let destination = target.StripReferenceNullability(deep: true)
+        if Conversion.Classify(source, destination).IsImplicit {
+            return true
+        }
+        if source is PointerTypeSymbol && TypeSymbol.IsVoidPointer(destination) {
+            return true
+        }
+        if ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, destination) {
+            return true
+        }
+        return ConversionMetadataHelpers.TryGetEnumUnderlyingType(source, out var underlying) &&
+            ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(destination, out _) &&
+            Conversion.Classify(underlying, destination).IsImplicit
+    }
 
     /// Issue #6618: converts one expanded `params` element to the element type with the implicit
     /// argument conversion every imported argument needs. An explicit-only conversion is reported
