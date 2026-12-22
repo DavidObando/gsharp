@@ -162,7 +162,7 @@ internal shared class DelegateRefKindUtilities {
             for var i = 0; i < arity; i++ {
                 let refKind = firstMatching.Function.Parameters[firstOffset + i].RefKind
                 let litParam = lit.Function.Parameters[litOffset + i]
-                if litParam.RefKind != refKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(litParam.RefKind, refKind) {
                     allCompatible = false
                     break
                 }
@@ -518,21 +518,5 @@ internal shared class DelegateRefKindUtilities {
         }
     }
 
-    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-        RefKind.None
-    } else {
-        (
-            if parameter.IsOut {
-                RefKind.Out
-            } else {
-                (
-                    if parameter.IsIn {
-                        RefKind.In
-                    } else {
-                        RefKind.Ref
-                    }
-                )
-            }
-        )
-    }
+    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(parameter)
 }

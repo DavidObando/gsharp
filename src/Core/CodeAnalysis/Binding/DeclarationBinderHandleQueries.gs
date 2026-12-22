@@ -1894,19 +1894,23 @@ internal shared class DeclarationBinderHandleQueries {
     // -------------------------------------------------------------------------
 
     /// Computes the G# (cref:RefKind) of a handle-backed (cref:MetadataParameter).
-    internal func GetMetadataParameterRefKind(parameter MetadataParameter) RefKind {
-        let stripped = MetadataModifiers.Strip(parameter.Type)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut && !parameter.IsIn {
-            return RefKind.Out
-        }
-        if (parameter.IsIn || HasRequiredModifier(parameter.Type, InAttributeFullName)) && !parameter.IsOut {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    internal func GetMetadataParameterRefKind(parameter MetadataParameter) RefKind ->
+    GetMetadataParameterRefKind(parameter, parameter.Type)
+
+    internal func GetMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind ->
+    RefCapabilities.ClassifyParameterRefKind(
+        MetadataModifiers.Strip(parameterType) is ByRefTypeSymbol,
+        parameter.IsIn,
+        parameter.IsOut,
+        parameter.HasReadOnlyAttribute ||
+            HasRequiredModifier(parameter.Type, InAttributeFullName) ||
+            HasRequiredModifier(parameter.Type, "System.Runtime.CompilerServices.IsReadOnlyAttribute") ||
+            HasRequiredModifier(parameterType, InAttributeFullName) ||
+            HasRequiredModifier(parameterType, "System.Runtime.CompilerServices.IsReadOnlyAttribute"),
+        parameter.HasRequiresLocationAttribute ||
+            HasModifier(parameter.Type, "System.Runtime.CompilerServices.RequiresLocationAttribute", false) ||
+            HasModifier(parameterType, "System.Runtime.CompilerServices.RequiresLocationAttribute", false)
+    )
 
     /// Computes the return (cref:RefKind) of a handle-backed (cref:MetadataMethodSymbol).
     internal func GetMetadataMethodReturnRefKind(method MetadataMethodSymbol, returnType TypeSymbol) RefKind {
@@ -2763,15 +2767,24 @@ internal shared class DeclarationBinderHandleQueries {
         default: typeof(object)
     }
 
-    private func HasRequiredModifier(type TypeSymbol, expectedFullName string) bool {
+    private func HasRequiredModifier(type TypeSymbol, expectedFullName string) bool ->
+    HasModifier(type, expectedFullName, true)
+
+    private func HasModifier(type TypeSymbol, expectedFullName string, isRequired bool) bool {
         for modifier in MetadataModifiers.Of(type) {
-            if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(modifier.Type, expectedFullName) {
+            if modifier.IsRequired == isRequired && MetadataTypeSymbolQueries.HasFullName(
+                modifier.Type,
+                expectedFullName
+            ) {
                 return true
             }
         }
         if MetadataModifiers.Strip(type) is ByRefTypeSymbol byRef {
             for modifier in MetadataModifiers.Of(byRef.PointeeType) {
-                if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(modifier.Type, expectedFullName) {
+                if modifier.IsRequired == isRequired && MetadataTypeSymbolQueries.HasFullName(
+                    modifier.Type,
+                    expectedFullName
+                ) {
                     return true
                 }
             }

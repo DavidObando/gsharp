@@ -588,6 +588,37 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     @Fact
+    func MetadataParameterRefKind_PreservesRawModifiersAfterSubstitution() {
+        let set = BuildImageSetWithLibraries([][]uint8{})
+        let inAttribute = RequireWellKnown(set, "System.Runtime.InteropServices.InAttribute")
+        let byRefInt = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let requiredIn = MetadataModifiedTypeSymbol(
+            byRefInt,
+            ImmutableArray.Create(MetadataCustomModifier(inAttribute, true))
+        )
+        let rawParameter = MetadataParameter("value", 0, requiredIn, ParameterAttributes.None)
+        Assert.Equal(RefKind.In, DeclarationBinderHandleQueries.GetMetadataParameterRefKind(rawParameter, byRefInt))
+        let requiresLocation = RequireWellKnown(set, "System.Runtime.CompilerServices.RequiresLocationAttribute")
+        let dualMarker = MetadataModifiedTypeSymbol(
+            byRefInt,
+            ImmutableArray.Create(
+                MetadataCustomModifier(inAttribute, true),
+                MetadataCustomModifier(requiresLocation, false)
+            )
+        )
+        let readonlyParameter = MetadataParameter("value", 0, dualMarker, ParameterAttributes.In)
+        Assert.Equal(
+            RefKind.RefReadOnly,
+            DeclarationBinderHandleQueries.GetMetadataParameterRefKind(readonlyParameter, byRefInt)
+        )
+        let plainParameter = MetadataParameter("value", 0, byRefInt, ParameterAttributes.In)
+        Assert.Equal(
+            RefKind.RefReadOnly,
+            DeclarationBinderHandleQueries.GetMetadataParameterRefKind(plainParameter, dualMarker)
+        )
+    }
+
+    @Fact
     func ConversionMetadataHelpers_ReviewRegressions_Operators_Lifting_Delegates_And_NotNullIfNotNull() {
         let libBytes = EmitLibraryBytes(
             "package DemoReview\n" +
@@ -682,12 +713,12 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.True(ConversionMetadataHelpers.IsHandleBackedType(nullableToken))
         Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableToken, nullableInt32))
 
-        // Finding 6 (PRRT_kwDOCzQNb87Dc_Oi): C# `[In] ref int` (ParameterAttributes.In without IsReadOnlyAttribute)
-        // decodes as RefKind.In, matching DelegateRefKindUtilities.GetParameterRefKind.
+        // Marshal direction on a ref parameter must not make its storage readonly.
+        // A genuine in parameter and a virtual ref readonly delegate slot retain their distinct kinds.
         using let csharpInRefFixture = CSharpFixture(
             "using System.Runtime.InteropServices;\n" +
                 "namespace N5144InRef {\n" +
-                "    public delegate int InAttrRefDel([In] ref int a, ref int b, out int c);\n" +
+                "    public delegate int InAttrRefDel([In] ref int a, ref int b, out int c, in int d, ref readonly int e);\n" +
                 "}\n",
             assemblyName: "InAttrRefDel5144"
         )
@@ -698,10 +729,25 @@ open class Issue5144ConversionHandleBackedTests {
         let inAttrRefDel = RequireType(inRefModule, "N5144InRef.InAttrRefDel")
         Assert.Null(inAttrRefDel.ClrType)
         Assert.True(inAttrRefDel.Kinds.IsDelegate)
-        let delRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(inAttrRefDel, 3, out _)
-        Assert.Equal(RefKind.In, delRefKinds[0])
+        let delRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(inAttrRefDel, 5, out _)
+        Assert.Equal(RefKind.Ref, delRefKinds[0])
         Assert.Equal(RefKind.Ref, delRefKinds[1])
         Assert.Equal(RefKind.Out, delRefKinds[2])
+        Assert.Equal(RefKind.In, delRefKinds[3])
+        Assert.Equal(RefKind.RefReadOnly, delRefKinds[4])
+        let liveParams = csharpInRefFixture.Load().GetType("N5144InRef.InAttrRefDel")!!.GetMethod(
+            "Invoke"
+        )!!.GetParameters()
+        Assert.True(liveParams[0].IsIn)
+        Assert.Empty(liveParams[0].GetRequiredCustomModifiers())
+        Assert.DoesNotContain(
+            liveParams[0].GetCustomAttributesData(),
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+        )
+        for var i = 0; i < liveParams.Length; i++ {
+            Assert.Equal(delRefKinds[i], RefCapabilities.GetParameterRefKind(liveParams[i]))
+        }
 
         // Finding 7 (PRRT_kwDOCzQNb87Dc_Or): distinct specializations of GenericBox<T> are not deduplicated away.
         let boxInt = set.GetConstructed(genericBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))

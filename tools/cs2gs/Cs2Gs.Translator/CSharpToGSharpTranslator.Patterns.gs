@@ -536,7 +536,21 @@ partial class CSharpToGSharpTranslator {
                     return TypeOfExpression(this.MapTypeOfOperand(typeOf.Type))
                 }
                 case explicitDefault is DefaultExpressionSyntax {
-                    return DefaultValueExpression(this.MapTypeSyntax(explicitDefault.Type))
+                    // Issue #6687: a typed null leaf that null-flow analysis accepted into
+                    // storage states that storage's contract once the storage widens.
+                    let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
+                    if ObliviousNullabilityAnalyzer.NullArgumentNullLeafContract(
+                        this.context.Compilation,
+                        explicitDefault,
+                        this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    ) is {} storage {
+                        let mappedStorage = this.typeMapper.Map(storage, this.context, explicitDefault.GetLocation())
+                        let promoted = this.PromoteObliviousContainerCreation(mappedStorage, storage, explicitDefault)
+                        if !Object.ReferenceEquals(promoted, mappedStorage) {
+                            return DefaultValueExpression(promoted)
+                        }
+                    }
+                    return DefaultValueExpression(mappedDefault)
                 }
                 case isPattern is IsPatternExpressionSyntax {
                     return this.TranslateIsPattern(isPattern)

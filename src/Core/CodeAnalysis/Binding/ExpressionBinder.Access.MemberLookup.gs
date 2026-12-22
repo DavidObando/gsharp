@@ -3414,7 +3414,11 @@ internal partial class ExpressionBinder {
             return false
         }
         for var i = 0; i < candidate.Parameters.Length; i++ {
-            if candidate.Parameters[i].RefKind != selected.Parameters[i].RefKind || !object.Equals(
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                candidate.Parameters[i].RefKind,
+                selected.Parameters[i].RefKind
+            ) ||
+                !object.Equals(
                 SubstituteIndexerType(candidate.Parameters[i].Type, substitution),
                 selected.Parameters[i].Type
             ) {
@@ -4745,8 +4749,9 @@ internal partial class ExpressionBinder {
                 let selectedIndexer = writeIndexer
                 let paramType = SubstituteIndexerType(selectedIndexer.Parameters[0].Type, writeSubstitution)
                 let ConvertWriteIndex = func () BoundExpression {
-                    if boundIndexOverride != nil &&
-                        selectedIndexer.Parameters[0].RefKind == RefKind.In &&
+                    if boundIndexOverride != nil && RefCapabilities.IsReadOnlyParameterKind(
+                        selectedIndexer.Parameters[0].RefKind
+                    ) &&
                         (boundIndexOverride is BoundAddressOfExpression || boundIndexOverride.Type is ByRefTypeSymbol) {
                         return boundIndexOverride
                     }
@@ -5311,7 +5316,7 @@ internal partial class ExpressionBinder {
             }
             if syntax is RefArgumentExpressionSyntax refArgument {
                 let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-                if argumentRefKind != expectedRefKind {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(expectedRefKind, argumentRefKind) {
                     let parameterName = if i < indexParameters.Length {
                         indexParameters[i].Name ?? "index"
                     } else {
@@ -7981,7 +7986,10 @@ internal partial class ExpressionBinder {
             return false
         }
         for var i = 0; i < clrParams.Length; i++ {
-            if userProp.Parameters[i].RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                userProp.Parameters[i].RefKind,
+                RefCapabilities.GetParameterRefKind(clrParams[i])
+            ) {
                 return false
             }
             let userParamType = SubstituteIndexerType(userProp.Parameters[i].Type, userSub)
@@ -8117,7 +8125,7 @@ internal partial class ExpressionBinder {
                         continue
                     }
                     let rk = cand.Indexer.Parameters[0].RefKind
-                    if rk != RefKind.None && rk != RefKind.In {
+                    if rk != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(rk) {
                         continue
                     }
                     if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -8162,7 +8170,7 @@ internal partial class ExpressionBinder {
                             continue
                         }
                         let rk = p.Parameters[0].RefKind
-                        if rk != RefKind.None && rk != RefKind.In {
+                        if rk != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(rk) {
                             continue
                         }
                         if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -8300,7 +8308,7 @@ internal partial class ExpressionBinder {
         ]()
         for cand in arityUsers {
             var beatenByRelatedByValue = false
-            if cand.Indexer.Parameters[0].RefKind == RefKind.In {
+            if RefCapabilities.IsReadOnlyParameterKind(cand.Indexer.Parameters[0].RefKind) {
                 for other in arityUsers {
                     if other.Indexer.Parameters[0].RefKind == RefKind.None &&
                         (
@@ -10249,7 +10257,7 @@ internal partial class ExpressionBinder {
                     let otherSynth = entry.Key
                     if object.ReferenceEquals(otherSynth, selected) ||
                         otherSynth.Parameters.Length == 0 ||
-                        otherSynth.Parameters[0].RefKind != RefKind.In {
+                        !RefCapabilities.IsReadOnlyParameterKind(otherSynth.Parameters[0].RefKind) {
                         continue
                     }
                     let otherOrigin = entry.Value
@@ -11114,7 +11122,7 @@ internal partial class ExpressionBinder {
         let rawSyntax = argSyntax ?? argExpr.Syntax
         if rawSyntax is RefArgumentExpressionSyntax refArgument {
             let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-            if argumentRefKind != parameter.RefKind {
+            if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argumentRefKind) {
                 Diagnostics.ReportRefKindMismatch(
                     location,
                     argumentIndex + 1,
@@ -11152,7 +11160,7 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        if param.RefKind != RefKind.None && param.RefKind != RefKind.In {
+        if param.RefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(param.RefKind) {
             return false
         }
         if indexArg is BoundDefaultExpression && indexArg.Type == TypeSymbol.Error {
@@ -12759,7 +12767,31 @@ internal partial class ExpressionBinder {
                         if slot != nil {
                             let boundArgs = ImmutableArray.CreateBuilder[BoundExpression](callSyntax.Arguments.Count)
                             for var i = 0; i < callSyntax.Arguments.Count; i++ {
-                                boundArgs.Add(BindExpression(callSyntax.Arguments[i]))
+                                let argSyntax = callSyntax.Arguments[i]
+                                let slotParameter = slot.Parameters[i]
+                                if slotParameter.RefKind == RefKind.None {
+                                    boundArgs.Add(BindExpression(argSyntax))
+                                    continue
+                                }
+                                let parameterType = SubstituteThroughConstructedInterface(
+                                    slotParameter.Type,
+                                    tpSym.InterfaceConstraint!!
+                                )
+                                let parameter = ParameterSymbol(slotParameter, parameterType)
+                                let bound = if argSyntax is RefArgumentExpressionSyntax refArgument {
+                                    BindRefArgumentExpression(refArgument, parameter)
+                                } else {
+                                    BindExpression(argSyntax)
+                                }
+                                boundArgs.Add(
+                                    conversions.BindCallArgumentWithRefKind(
+                                        argSyntax.Location,
+                                        bound,
+                                        parameterType,
+                                        parameter,
+                                        i + 1
+                                    )
+                                )
                             }
                             // Substitute the slot's return type T → caller's T
                             // (which is also the receiver tpSym). The slot was
@@ -12771,11 +12803,19 @@ internal partial class ExpressionBinder {
                                 slot.Type,
                                 tpSym.InterfaceConstraint!!
                             )
+                            let slotArguments = boundArgs.MoveToImmutable()
+                            overloads.ValidateRefArguments(
+                                slotArguments,
+                                ImmutableArray.CreateRange(slot.Parameters.Select((p ParameterSymbol) -> p.RefKind)),
+                                methodName,
+                                callSyntax.Location,
+                                sourceParameters: slot.Parameters
+                            )
                             return BoundConstrainedStaticCallExpression(
                                 callSyntax,
                                 tpSym,
                                 slot,
-                                boundArgs.MoveToImmutable(),
+                                slotArguments,
                                 returnType
                             )
                         }
@@ -12921,11 +12961,22 @@ internal partial class ExpressionBinder {
         }
         let boundArgs = ImmutableArray.CreateBuilder[BoundExpression](callSyntax.Arguments.Count)
         for var i = 0; i < callSyntax.Arguments.Count; i++ {
-            boundArgs.Add(BindExpression(OverloadResolver.UnwrapNamedArgumentValue(callSyntax.Arguments[i])))
+            let argSyntax = OverloadResolver.UnwrapNamedArgumentValue(callSyntax.Arguments[i])
+            boundArgs.Add(
+                if argSyntax is RefArgumentExpressionSyntax refArgument {
+                    BindRefArgumentExpression(refArgument, parameter: nil)
+                } else {
+                    BindExpression(argSyntax)
+                }
+            )
         }
         var arguments = boundArgs.MoveToImmutable()
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
+            if TryGetInlineOutVarArgument(callSyntax, i, out _) {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
             let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
                 if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
@@ -13010,6 +13061,13 @@ internal partial class ExpressionBinder {
             return false
         }
         let parameters = method.GetParameters()
+        arguments = RebindInlineOutVarArguments(
+            callSyntax,
+            arguments,
+            method,
+            resolution.ParameterMapping,
+            constraintType
+        )
         let refinedSymbolicArgs = RefineSymbolicArgsForMethodGroups(
             method,
             arguments,
@@ -13152,6 +13210,7 @@ internal partial class ExpressionBinder {
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
+        overloads.ValidateRefArguments(orderedArgs, refKinds, methodName, callSyntax.Location, parameters)
         result = BoundConstrainedStaticCallExpression(
             callSyntax,
             tp,
@@ -13797,7 +13856,9 @@ internal partial class ExpressionBinder {
                 .Parameters
                 .Zip(declared.Parameters)
                 .All(
-                (pair(First ParameterSymbol, Second ParameterSymbol)) -> pair.First.RefKind == pair.Second.RefKind &&
+                (
+                    pair(First ParameterSymbol, Second ParameterSymbol)
+                ) -> RefCapabilities.DeclarationSlotRefKindsCompatible(pair.First.RefKind, pair.Second.RefKind) &&
                     object.Equals(
                     pair.First.Type,
                     declaredOwner?.SubstituteMemberType(pair.Second.Type) ?? pair.Second.Type
@@ -14492,7 +14553,11 @@ internal partial class ExpressionBinder {
                 return false
             }
             for var i = 0; i < candidate.Parameters.Length; i++ {
-                if candidate.Parameters[i].RefKind != selected.Parameters[i].RefKind || !object.Equals(
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    candidate.Parameters[i].RefKind,
+                    selected.Parameters[i].RefKind
+                ) ||
+                    !object.Equals(
                     StructSymbol.SubstituteTypeParameters(candidate.Parameters[i].Type, typeParameterMap),
                     selected.Parameters[i].Type
                 ) {

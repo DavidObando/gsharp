@@ -1302,7 +1302,7 @@ internal class LambdaBinder {
             }
             // Ref-kind disagreement (e.g. `ref` against a by-value delegate slot) is not
             // a type conversion error; skip so we never report a misleading GS0155/GS0156.
-            if boundParam.RefKind != targetRefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(boundParam.RefKind, targetRefKind) {
                 continue
             }
             if targetFunctionType.ParameterTypes[i] is not TypeSymbol targetParameterType ||
@@ -2832,7 +2832,12 @@ internal class LambdaBinder {
             adapterParameters.Add(parameter)
             var argument BoundExpression = BoundVariableExpression(nil, parameter)
             if refKind != RefKind.None {
-                argument = BoundAddressOfExpression(nil, argument, unmanaged: false, isReadOnly: refKind == RefKind.In)
+                argument = BoundAddressOfExpression(
+                    nil,
+                    argument,
+                    unmanaged: false,
+                    isReadOnly: RefCapabilities.IsReadOnlyParameterKind(refKind)
+                )
             }
             arguments.Add(
                 if refKind == RefKind.None {
@@ -3193,7 +3198,7 @@ internal class LambdaBinder {
                         nil,
                         receiverArgument,
                         unmanaged: false,
-                        isReadOnly: function.Parameters[0].RefKind == RefKind.In
+                        isReadOnly: RefCapabilities.IsReadOnlyParameterKind(function.Parameters[0].RefKind)
                     )
                 } else if !object.ReferenceEquals(receiverArgument.Type, receiverParameterType) {
                     receiverArgument = BoundConversionExpression(nil, receiverParameterType, receiverArgument)
@@ -3230,7 +3235,7 @@ internal class LambdaBinder {
                     nil,
                     argument,
                     unmanaged: false,
-                    isReadOnly: parameter.RefKind == RefKind.In
+                    isReadOnly: RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)
                 )
             }
             arguments.Add(argument)
@@ -3452,6 +3457,7 @@ internal class LambdaBinder {
         let attributes = bindParameterAttributes(syntax)
         if !attributes.IsDefaultOrEmpty {
             parameter.SetAttributes(attributes)
+            PInvokeBinder.ValidateParameterDirection(parameter, Diagnostics)
             PInvokeBinder.BindParameterMarshalAs(parameter, Diagnostics)
             let annotation BoundAttribute? = attributes.FirstOrDefault(KnownAttributes.IsUnscopedRef)
             if annotation == nil {

@@ -653,13 +653,21 @@ internal shared class ObliviousNullabilityAnalyzer {
         init(owner Compilation, seeds HashSet[string]) {
             this.Owner = owner
             this.Seeds = seeds
+            this.WriteSeeds = HashSet[string](StringComparer.Ordinal)
             this.NullableHierarchySeeds = HashSet[string](StringComparer.Ordinal)
             this.Incoming = Dictionary[string, List[string]](StringComparer.Ordinal)
             this.Symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
             this.UnsafeIncoming = HashSet[string](StringComparer.Ordinal)
+            this.NullLeafContracts = Dictionary[SyntaxNode, ITypeSymbol]()
         }
 
         prop UnsafeIncoming HashSet[string] {
+            get;
+        }
+
+        // Issue #6687: each typed null leaf that a container value accepts, with the
+        // storage it fills. The emitter lowers the leaf with that storage's contract.
+        prop NullLeafContracts Dictionary[SyntaxNode, ITypeSymbol] {
             get;
         }
 
@@ -681,6 +689,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
 
         prop Seeds HashSet[string] {
+            get;
+        }
+
+        prop WriteSeeds HashSet[string] {
             get;
         }
 
@@ -2021,6 +2033,19 @@ internal shared class ObliviousNullabilityAnalyzer {
         if keys.Count == 0 {
             return nil
         }
+        let graphs = NullArgumentGraphsFor(compilation, siblingCompilations)
+        return if graphs == nil {
+            nil
+        } else {
+            NullArgumentRunFor(graphs)
+        }
+    }
+
+    private func NullArgumentGraphsFor(
+        compilation CSharpCompilation,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?,
+        requireSeeds bool = true
+    ) List[NullArgumentGraph]? {
         // The compilation being translated first, then the siblings in the
         // order the run supplied them: the answer is an existential OR, so the
         // order cannot change it, and no hash order is ever iterated.
@@ -2033,7 +2058,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        if !graphs.Any((g NullArgumentGraph) -> g.Seeds.Count != 0 || g.NullableHierarchySeeds.Count != 0) {
+        if requireSeeds && !graphs.Any(
+            (g NullArgumentGraph) -> g.Seeds.Count != 0 || g.NullableHierarchySeeds.Count != 0
+        ) {
             return nil
         }
         // Some compilation has a null argument, so the forwarding edges can
@@ -2041,7 +2068,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         for graph in graphs {
             EnsureNullArgumentForwarding(graph, graphs)
         }
-        return NullArgumentRunFor(graphs)
+        return graphs
     }
 
     /// Issue #3848 (family B): whether [`symbol`](paramref) is an
@@ -5375,6 +5402,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let forward = run.Forwarding
         let seeds = HashSet[string](StringComparer.Ordinal)
         let nullableHierarchySeeds = HashSet[string](StringComparer.Ordinal)
+        let writeSeeds = HashSet[string](StringComparer.Ordinal)
         let declarations = Dictionary[string, List[ISymbol]](StringComparer.Ordinal)
         for graph in run.Members {
             for seed in graph.Seeds {
@@ -5382,6 +5410,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             for seed in graph.NullableHierarchySeeds {
                 nullableHierarchySeeds.Add(CanonicalNullArgumentKey(seed, run))
+            }
+            for seed in graph.WriteSeeds {
+                writeSeeds.Add(CanonicalNullArgumentKey(seed, run))
             }
             for entry in graph.Incoming {
                 let target = CanonicalNullArgumentKey(entry.Key, run)
@@ -5468,6 +5499,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 unsafeIncoming.Add(CanonicalNullArgumentKey(key, run))
             }
         }
+        // Declarations that another declaration forwards to; filled once the reads have
+        // registered their slots, before the fixed point evaluates (cref:CanWiden).
+        let forwardedTargets = HashSet[string](StringComparer.Ordinal)
         let CanWiden = func (candidate string) bool {
             return !blocked.Contains(candidate) &&
                 (
@@ -5486,10 +5520,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                     candidate,
                     out var candidateReads
                 ) &&
-                    // Write-only storage has no observed null consumer; keep its declared contract and bridges.
+                    // Keep initializer-only storage pinned when it has no reads or incoming handoffs.
                 (
                     candidate.StartsWith("element:", StringComparison.Ordinal) || hierarchy.ContainsKey(candidate) ||
-                        !seeds.Contains(candidate) || candidateReads.Count != 0 || !declarations.TryGetValue(
+                        !seeds.Contains(candidate) || writeSeeds.Contains(candidate) ||
+                        candidateReads.Count != 0 ||
+                        forwardedTargets.Contains(candidate) || !declarations.TryGetValue(
                         candidate,
                         out var storageDeclarations
                     ) ||
@@ -5527,6 +5563,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
             pending = next
+        }
+        for entry in forward {
+            for target in entry.Value {
+                if target != entry.Key {
+                    forwardedTargets.Add(target)
+                }
+            }
         }
         let considered = HashSet[string](widened, StringComparer.Ordinal)
         var changed = true
@@ -5890,26 +5933,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun
     )(Safe bool, Slot string?) {
         let unsafe = (false, default(string?))
-        var value = expression
-        while true {
-            value = OuterNullArgumentValue(value)
-            if model.GetConversion(value).IsUserDefined {
-                return unsafe
-            }
-            if value.Parent is ConditionalExpressionSyntax conditional &&
-                (conditional.WhenTrue == value || conditional.WhenFalse == value) {
-                value = conditional
-            } else if value.Parent is SwitchExpressionArmSyntax arm &&
-                arm.Expression == value &&
-                arm.Parent is SwitchExpressionSyntax switched {
-                value = switched
-            } else if value.Parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(
-                SyntaxKind.CoalesceExpression
-            ) {
-                value = coalesce
-            } else {
-                break
-            }
+        let (value, boundary) = NullArgumentBranchRoot(expression, model)
+        if boundary {
+            return unsafe
         }
         if IsInsideNameof(value, model) {
             return (true, default(string?))
@@ -6140,36 +6166,38 @@ internal shared class ObliviousNullabilityAnalyzer {
             if argument.Parameter?.IsParams != true || argument.ArgumentKind != ArgumentKind.Explicit {
                 continue
             }
-            let value = ArgumentValueExpression(argument.Value)
-            let sourceSymbol = if value != nil {
-                NullArgumentCollectionElementDeclaration(
-                    model.GetSymbolInfo(Unwrap(value, unwrapSuppressions: true)).Symbol
-                )
-            } else {
-                nil
-            }
-            if sourceSymbol != nil &&
-                IsNullArgumentCollectionElementCandidate(sourceSymbol) &&
-                IsEmittedByRun(sourceSymbol, run.Members) &&
-                NullArgumentCollectionElementKeys(sourceSymbol) is {Count: > 0} elementKeys {
-                AddNullArgumentRead(
-                    reads,
-                    key,
-                    (false, RegisterNullArgumentElementSlot(sourceSymbol, elementKeys[0], run))
-                )
+            let argumentValue = ArgumentValueExpression(argument.Value)
+            if argumentValue == nil || model.GetConversion(argumentValue).IsUserDefined {
+                AddNullArgumentRead(reads, key, (false, default(string?)))
                 continue
             }
-            let source = sourceSymbol as IParameterSymbol
-            if source != nil &&
-                SameParamsElement(source, parameter) &&
-                IsNullArgumentCandidate(source.OriginalDefinition) &&
-                IsEmittedByRun(source, run.Members) &&
-                NullArgumentKeys(source) is {Count: > 0} sourceKeys {
-                AddNullArgumentRead(reads, key, (false, CanonicalNullArgumentKey(sourceKeys[0], run)))
-            } else {
-                // Do not rely on unchecked invariant C[T] -> C[T?] conversions.
-                let element = if value != nil {
-                    ParamsArgumentElementType(
+            for (value, boundary) in NullArgumentBranchLeaves(argumentValue, model) {
+                if boundary {
+                    AddNullArgumentRead(reads, key, (false, default(string?)))
+                    continue
+                }
+                let sourceSymbol = NullArgumentCollectionElementDeclaration(model.GetSymbolInfo(value).Symbol)
+                if sourceSymbol != nil &&
+                    IsNullArgumentCollectionElementCandidate(sourceSymbol) &&
+                    IsEmittedByRun(sourceSymbol, run.Members) &&
+                    NullArgumentCollectionElementKeys(sourceSymbol) is {Count: > 0} elementKeys {
+                    AddNullArgumentRead(
+                        reads,
+                        key,
+                        (false, RegisterNullArgumentElementSlot(sourceSymbol, elementKeys[0], run))
+                    )
+                    continue
+                }
+                let source = sourceSymbol as IParameterSymbol
+                if source != nil &&
+                    SameParamsElement(source, parameter) &&
+                    IsNullArgumentCandidate(source.OriginalDefinition) &&
+                    IsEmittedByRun(source, run.Members) &&
+                    NullArgumentKeys(source) is {Count: > 0} sourceKeys {
+                    AddNullArgumentRead(reads, key, (false, CanonicalNullArgumentKey(sourceKeys[0], run)))
+                } else {
+                    // Do not rely on unchecked invariant C[T] -> C[T?] conversions.
+                    let element = ParamsArgumentElementType(
                         TranslationContext.GetRawCSharpExpressionType(
                             model,
                             value,
@@ -6177,23 +6205,21 @@ internal shared class ObliviousNullabilityAnalyzer {
                         ),
                         TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
                     )
-                } else {
-                    nil
-                }
-                let expected = ParamsElementType(parameter)
-                AddNullArgumentRead(
-                    reads,
-                    key,
-                    (
-                        NullabilityImportAdapter.IsDeclaredNullable(element) &&
-                            expected != nil &&
-                            SymbolEqualityComparer.IncludeNullability.Equals(
-                            element,
-                            NullabilityImportAdapter.WithDeclaredNullable(expected)
-                        ),
-                        default(string?)
+                    let expected = ParamsElementType(parameter)
+                    AddNullArgumentRead(
+                        reads,
+                        key,
+                        (
+                            NullabilityImportAdapter.IsDeclaredNullable(element) &&
+                                expected != nil &&
+                                SymbolEqualityComparer.IncludeNullability.Equals(
+                                element,
+                                NullabilityImportAdapter.WithDeclaredNullable(expected)
+                            ),
+                            default(string?)
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -6867,9 +6893,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         run NullArgumentRun
     )(Safe bool, Slot string?) {
-        var value = expression
-        while value.Parent is ParenthesizedExpressionSyntax parenthesized {
-            value = parenthesized
+        let (value, boundary) = NullArgumentBranchRoot(expression, model)
+        if boundary {
+            return (false, default(string?))
         }
         if value.Parent is MemberAccessExpressionSyntax access && access.Expression == value {
             let member = model.GetSymbolInfo(access).Symbol
@@ -7524,8 +7550,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         OriginalNullArgumentDeclaration(symbol)
     }
 
-    private func NullArgumentCollectionElementType(symbol ISymbol?) ITypeSymbol? {
-        let type = switch symbol {
+    private func NullArgumentCollectionElementType(symbol ISymbol?) ITypeSymbol? -> NullArgumentAllowedContainerElement(
+        NullArgumentStorageType(symbol)
+    )
+
+    private func NullArgumentStorageType(symbol ISymbol?) ITypeSymbol? {
+        return switch symbol {
             case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
                 parameter,
                 RawRoslynTypeReason.PrePassAnalysis
@@ -7548,7 +7578,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             )
             default: default(ITypeSymbol?)
         }
-        return NullArgumentAllowedContainerElement(type)
     }
 
     internal func NullArgumentAllowedContainerElement(type ITypeSymbol?) ITypeSymbol? {
@@ -7568,50 +7597,196 @@ internal shared class ObliviousNullabilityAnalyzer {
         return nil
     }
 
-    private func NullArgumentContainerBranches(value ExpressionSyntax) List[ExpressionSyntax] {
-        let branches = List[ExpressionSyntax]()
-        let pending = Stack[ExpressionSyntax]()
-        pending.Push(value)
+    // Issue #6687: the single branch walk of null-flow analysis. It descends through
+    // `?:` arms, switch-expression arms, `??` operands, parentheses and suppressions,
+    // and yields each leaf. `Boundary` marks a leaf whose path from the value crosses a
+    // user-defined conversion: such a leaf is never an accepted null or handoff.
+    private func NullArgumentBranchLeaves(value ExpressionSyntax, model SemanticModel) List[
+        (Leaf ExpressionSyntax, Boundary bool)
+    ] {
+        let branches = List[(Leaf ExpressionSyntax, Boundary bool)]()
+        let pending = Stack[(Value ExpressionSyntax, Boundary bool)]()
+        pending.Push((value, false))
         while pending.Count > 0 {
-            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
+            let (next, inherited) = pending.Pop()
+            var expression = next
+            var boundary = inherited || model.GetConversion(expression).IsUserDefined
+            while Unwrap(expression, unwrapSuppressions: true) != expression {
+                expression = switch expression {
+                    case parenthesized is ParenthesizedExpressionSyntax: parenthesized.Expression
+                    default: cast[PostfixUnaryExpressionSyntax](expression).Operand
+                }
+                boundary = boundary || model.GetConversion(expression).IsUserDefined
+            }
             switch expression {
                 case conditional is ConditionalExpressionSyntax {
-                    pending.Push(conditional.WhenFalse)
-                    pending.Push(conditional.WhenTrue)
+                    pending.Push((conditional.WhenFalse, boundary))
+                    pending.Push((conditional.WhenTrue, boundary))
                 }
                 case switched is SwitchExpressionSyntax {
-                    for arm in switched.Arms {
-                        pending.Push(arm.Expression)
+                    for var i = switched.Arms.Count - 1; i >= 0; i-- {
+                        pending.Push((switched.Arms[i].Expression, boundary))
                     }
                 }
                 case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    pending.Push(coalesce.Right)
-                    pending.Push(coalesce.Left)
+                    pending.Push((coalesce.Right, boundary))
+                    pending.Push((coalesce.Left, boundary))
                 }
                 default {
-                    branches.Add(expression)
+                    branches.Add((expression, boundary))
                 }
             }
         }
         return branches
     }
 
-    private func NullArgumentSourceContainerValue(
-        value ExpressionSyntax,
-        model SemanticModel,
-        graphs List[NullArgumentGraph]
-    ) bool {
-        if model.GetConversion(value).IsUserDefined {
+    // Issue #6687: the outermost value that [`leaf`](paramref) reaches through the
+    // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
+    // conversion boundary on the way there. The boundary reads the conversions on the
+    // leaf's own ancestor path, the same nodes that the branch walk checks for it.
+    private func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
+        Root ExpressionSyntax,
+        Boundary bool
+    ) {
+        let target = Unwrap(leaf, unwrapSuppressions: true)
+        // A branching node is not a leaf of the walk, so it is never an accepted leaf.
+        var boundary = target is ConditionalExpressionSyntax or
+            SwitchExpressionSyntax ||
+            target is BinaryExpressionSyntax targetCoalesce &&
+            targetCoalesce.IsKind(SyntaxKind.CoalesceExpression)
+        var root = target
+        while true {
+            boundary = boundary || model.GetConversion(root).IsUserDefined
+            let parent = root.Parent
+            if parent is ParenthesizedExpressionSyntax parenthesized {
+                root = parenthesized
+            } else if parent is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
+                root = suppression
+            } else if parent is ConditionalExpressionSyntax conditional && conditional.Condition != root {
+                root = conditional
+            } else if parent is SwitchExpressionArmSyntax arm &&
+                arm.Expression == root &&
+                arm.Parent is SwitchExpressionSyntax switched {
+                root = switched
+            } else if parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                root = coalesce
+            } else {
+                break
+            }
+        }
+        return (root, boundary)
+    }
+
+    // Whether the callee of a parameter has another candidate that overload
+    // resolution could select once an argument changes its static type.
+    private func NullArgumentHasOverloads(target ISymbol?) bool {
+        if target is not IParameterSymbol parameter {
             return false
         }
-        let pending = Stack[ExpressionSyntax]()
-        for branch in NullArgumentContainerBranches(value) {
+        let callee = parameter.ContainingSymbol
+        if callee is IMethodSymbol method {
+            if method.IsExtensionMethod || method.MethodKind == MethodKind.ReducedExtension {
+                return true
+            }
+            if method.MethodKind is (
+                MethodKind.LocalFunction or MethodKind.AnonymousFunction or MethodKind.DelegateInvoke
+            ) {
+                return false
+            }
+            if method.MethodKind == MethodKind.Constructor {
+                return method.ContainingType.InstanceConstructors.Length > 1
+            }
+        }
+        var count = 0
+        var type INamedTypeSymbol? = callee.ContainingType
+        while type != nil {
+            for member in type.GetMembers(callee.Name) {
+                if member.Kind == callee.Kind {
+                    count++
+                }
+            }
+            type = type.BaseType
+        }
+        return count > 1
+    }
+
+    /// Issue #6687: the storage type that an accepted typed null leaf
+    /// ([`leaf`](paramref), a `default(T)`) is lowered with, when that storage widens.
+    /// Null-flow analysis records it when it accepts the leaf, so acceptance and
+    /// lowering read one fact.
+    /// @param compilation The compilation being translated.
+    /// @param leaf The typed default.
+    /// @param siblingCompilations Other projects in this run.
+    /// @returns The storage type, or null when the leaf keeps its own type.
+    func NullArgumentNullLeafContract(
+        compilation CSharpCompilation?,
+        leaf ExpressionSyntax,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) ITypeSymbol? {
+        if compilation == nil {
+            return nil
+        }
+        // Element widening can come from any analysis, so the facts are needed even
+        // when this run has no null-argument seed.
+        let graphs = NullArgumentGraphsFor(compilation, siblingCompilations, requireSeeds: false)
+        return if graphs != nil && graphs[0].NullLeafContracts.TryGetValue(leaf, out var storage) {
+            storage
+        } else {
+            nil
+        }
+    }
+
+    // Issue #6687: the one rule for a typed default that flows into container storage.
+    // An accepted leaf must be lowerable once the storage widens: an authored null is
+    // retyped with the storage's contract (recorded here for the emitter), unless that
+    // retyping could change which overload a call selects. A struct-capable `default(T)`
+    // keeps its own type, so it is accepted only where the widened contract is covariant
+    // (`IEnumerable<>`); any other storage pins.
+    private func AcceptNullArgumentTypedDefault(
+        target ISymbol?,
+        leaf DefaultExpressionSyntax,
+        model SemanticModel,
+        graph NullArgumentGraph
+    ) bool {
+        let storage = NullArgumentStorageType(target)
+        if storage == nil {
+            return false
+        }
+        if !IsAuthoredNullValue(model, leaf) {
+            return storage is INamedTypeSymbol named &&
+                named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+        }
+        if NullArgumentHasOverloads(target) {
+            return false
+        }
+        graph.NullLeafContracts[leaf] = storage
+        return true
+    }
+
+    private func NullArgumentSourceContainerValue(
+        target ISymbol?,
+        value ExpressionSyntax,
+        model SemanticModel,
+        graph NullArgumentGraph,
+        graphs List[NullArgumentGraph]
+    ) bool {
+        let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
+        for branch in NullArgumentBranchLeaves(value, model) {
             pending.Push(branch)
         }
         while pending.Count > 0 {
-            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
-            if model.GetConversion(expression).IsUserDefined {
+            let (expression, boundary) = pending.Pop()
+            if boundary {
                 return false
+            }
+            if ArgumentWritesNullValue(model, expression) {
+                if expression is DefaultExpressionSyntax typedDefault &&
+                    !AcceptNullArgumentTypedDefault(target, typedDefault, model, graph) {
+                    return false
+                }
+                continue
             }
             if expression is BaseObjectCreationExpressionSyntax creation {
                 if NullArgumentAllowedContainerElement(
@@ -7628,7 +7803,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                         if argumentType is IArrayTypeSymbol or
                             INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
-                            for branch in NullArgumentContainerBranches(argument.Expression) {
+                            for branch in NullArgumentBranchLeaves(argument.Expression, model) {
                                 pending.Push(branch)
                             }
                         }
@@ -7660,7 +7835,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
             return
         }
-        if !NullArgumentSourceContainerValue(value, model, graphs) {
+        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
             for key in NullArgumentCollectionElementKeys(declaration) {
                 graph.Symbols[key] = declaration
                 graph.UnsafeIncoming.Add(key)
@@ -7680,13 +7855,23 @@ internal shared class ObliviousNullabilityAnalyzer {
         creation BaseObjectCreationExpressionSyntax,
         model SemanticModel
     ) ISymbol? {
-        let value = OuterNullArgumentValue(creation)
+        let (value, boundary) = NullArgumentBranchRoot(creation, model)
+        if boundary {
+            return nil
+        }
         if value.Parent is EqualsValueClauseSyntax equals {
             if equals.Parent is VariableDeclaratorSyntax variable {
                 return model.GetDeclaredSymbol(variable)
             }
             if equals.Parent is PropertyDeclarationSyntax property {
                 return model.GetDeclaredSymbol(property)
+            }
+        }
+        if value.Parent is ArgumentSyntax argument && argument.Parent?.Parent is {} call {
+            for operation in CallArgumentOperations(call, model) {
+                if operation.Syntax == argument && operation.ArgumentKind == ArgumentKind.Explicit {
+                    return operation.Parameter
+                }
             }
         }
         if value.Parent is ReturnStatementSyntax returned && ReturnOwner(returned) is {} owner {
@@ -8037,7 +8222,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
-    /// A literal or concrete reference default is authored nil, not a checked dereference.
+    /// A literal or a default of a known reference type is authored nil, not a checked
+    /// dereference. A type parameter counts only when its constraints make it a reference
+    /// type (`class` or a class-type bound); otherwise `default(T)` can be a struct.
     func IsAuthoredNullValue(model SemanticModel, expression ExpressionSyntax) bool {
         let value = Unwrap(expression, unwrapSuppressions: true)
         if value.IsKind(SyntaxKind.NullLiteralExpression) {
@@ -8045,8 +8232,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let type = TranslationContext.GetRawCSharpExpressionType(model, value, RawRoslynTypeReason.PrePassAnalysis)
         return (value is DefaultExpressionSyntax || value.IsKind(SyntaxKind.DefaultLiteralExpression)) &&
-            type?.IsReferenceType == true &&
-            type is not ITypeParameterSymbol
+            type?.IsReferenceType == true
     }
 
     // The semantic half of `ArgumentWritesNull`: `default(int)` boxed into an
@@ -8162,6 +8348,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func ComputeNullArgumentSeeds(compilation Compilation) NullArgumentGraph {
         let seeds = HashSet[string](StringComparer.Ordinal)
         let nullableHierarchySeeds = HashSet[string](StringComparer.Ordinal)
+        let writeSeeds = HashSet[string](StringComparer.Ordinal)
         let symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
         for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
             let tree = root.SyntaxTree
@@ -8229,6 +8416,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                         for key in NullArgumentKeys(target) {
                             if candidate {
                                 seeds.Add(key)
+                                if node is AssignmentExpressionSyntax {
+                                    writeSeeds.Add(key)
+                                }
                             } else {
                                 nullableHierarchySeeds.Add(key)
                             }
@@ -8276,6 +8466,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let graph = NullArgumentGraph(compilation, seeds)
         graph.NullableHierarchySeeds.UnionWith(nullableHierarchySeeds)
+        graph.WriteSeeds.UnionWith(writeSeeds)
         for entry in symbols {
             graph.Symbols[entry.Key] = entry.Value
         }
@@ -8430,7 +8621,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         let AddContainerAliases = func (target ISymbol?, value ExpressionSyntax, model SemanticModel) {
-            for branch in NullArgumentContainerBranches(value) {
+            for (branch, boundary) in NullArgumentBranchLeaves(value, model) {
+                if boundary {
+                    continue
+                }
                 let source = model.GetSymbolInfo(branch).Symbol
                 if target is IParameterSymbol{IsParams: true} {
                     AddParamsElementEdge(target, source)

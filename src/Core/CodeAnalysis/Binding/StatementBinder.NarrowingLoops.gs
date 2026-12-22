@@ -3072,12 +3072,15 @@ internal partial class StatementBinder {
                 return false
             }
             let paramInfo = methodParameters[i]
+            let paramRefKind = RefCapabilities.GetParameterRefKind(paramInfo)
             if kind == ArgumentReadOnlyReference {
-                if !paramInfo.IsIn {
+                if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) {
                     return false
                 }
             } else if kind == ArgumentByReference || kind == ArgumentInlineDeclaration {
-                if !paramInfo.ParameterType.IsByRef || paramInfo.IsIn {
+                if !paramInfo.ParameterType.IsByRef ||
+                    paramRefKind == RefKind.In ||
+                    (kind == ArgumentInlineDeclaration && paramRefKind != RefKind.Out) {
                     return false
                 }
                 if callSyntax != nil && i < callSyntax.Arguments.Count {
@@ -3087,12 +3090,15 @@ internal partial class StatementBinder {
                     }
                     if argSyntax is RefArgumentExpressionSyntax refArg {
                         let argRefKind = Binder.GetRefKindFromModifier(refArg.RefKindModifier)
-                        if argRefKind != RefKind.None && argRefKind != RefCapabilities.GetParameterRefKind(paramInfo) {
+                        if argRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            paramRefKind,
+                            argRefKind
+                        ) {
                             return false
                         }
                     }
                 }
-            } else if paramInfo.ParameterType.IsByRef && !paramInfo.IsIn {
+            } else if paramInfo.ParameterType.IsByRef && !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) {
                 return false
             }
             let paramType = ResolveClrParameterType(symbolic, method, i, paramInfo, symbolicMethodTypeArgs)
@@ -3139,7 +3145,9 @@ internal partial class StatementBinder {
         } else {
             type
         }
-        return if parameter.ParameterType.IsByRef && !parameter.IsIn {
+        return if parameter.ParameterType.IsByRef && !RefCapabilities.IsReadOnlyParameterKind(
+            RefCapabilities.GetParameterRefKind(parameter)
+        ) {
             ByRefTypeSymbol.Get(pointee)
         } else {
             pointee
@@ -3621,7 +3629,9 @@ internal partial class StatementBinder {
             }
             // A `ref` or `out` parameter is by reference; an `in` parameter takes a value.
             types.Add(
-                if parameters[index].ParameterType.IsByRef && !parameters[index].IsIn {
+                if parameters[index].ParameterType.IsByRef && !RefCapabilities.IsReadOnlyParameterKind(
+                    RefCapabilities.GetParameterRefKind(parameters[index])
+                ) {
                     ByRefTypeSymbol.Get(pointee)
                 } else {
                     pointee

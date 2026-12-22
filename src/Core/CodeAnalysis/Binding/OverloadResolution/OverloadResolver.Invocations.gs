@@ -329,9 +329,8 @@ internal partial class OverloadResolver {
                 (argument is BoundAddressOfExpression or BoundConditionalAddressExpression) {
                 argumentKind = parameterKind
             }
-            if argumentKind != parameterKind &&
-                !(parameterKind == RefKind.In && argumentKind == RefKind.None) &&
-                !(parameterKind == RefKind.RefReadOnly && argumentKind is RefKind.None or RefKind.In or RefKind.Ref) {
+            if !RefCapabilities.IsCompatibleArgumentRefKind(parameterKind, argumentKind) &&
+                !(argumentKind == RefKind.None && RefCapabilities.IsReadOnlyParameterKind(parameterKind)) {
                 Diagnostics.ReportRefKindMismatch(
                     argumentLocation,
                     i + 1,
@@ -806,8 +805,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argumentRefKind = parameter.RefKind
                 }
-                if argumentRefKind != parameter.RefKind {
-                    if parameter.RefKind == RefKind.In && argumentRefKind == RefKind.None {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argumentRefKind) {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argumentRefKind == RefKind.None {
                         // Issue #4400: pass a readonly reference, as in C#. An
                         // untyped lambda is target-bound first, exactly as at
                         // a by-value delegate parameter.
@@ -1944,7 +1943,13 @@ internal partial class OverloadResolver {
             } else {
                 default(LambdaExpressionSyntax?)
             }
-            if (extension.Parameters[i + 1].RefKind is RefKind.None or RefKind.In) &&
+            if (
+                (
+                    extension.Parameters[i + 1].RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(
+                        extension.Parameters[i + 1].RefKind
+                    )
+                )
+            ) &&
                 TryConvertLambdaArgumentWithTarget(
                 permutedArgument,
                 expectedType,
@@ -2543,7 +2548,7 @@ internal partial class OverloadResolver {
             } else {
                 default(LambdaExpressionSyntax?)
             }
-            if (parameter.RefKind is RefKind.None or RefKind.In) &&
+            if ((parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind))) &&
                 TryConvertLambdaArgumentWithTarget(
                 permutedArguments[i],
                 expectedType,

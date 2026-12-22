@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Reflection
 import System.Runtime.InteropServices
 
 /// Helpers for validating and extracting P/Invoke metadata from a function
@@ -701,6 +702,62 @@ internal shared class PInvokeBinder {
             }
         }
         return nil
+    }
+
+    internal func ValidateParameterDirection(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        for attribute in parameter.Attributes {
+            let type = attribute.AttributeType
+            let fullName = if type is StructSymbol source && source.ContainingType == nil {
+                source.PackageName + "." + source.Name
+            } else {
+                MetadataTypeSymbolQueries.GetFullNameOrName(type)
+            }
+            if fullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" ||
+                fullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute" ||
+                fullName == "System.Runtime.CompilerServices.ScopedRefAttribute" {
+                diagnostics.ReportReservedParameterAttribute(attribute.Syntax.Location, fullName)
+            }
+        }
+        let directionFlags = KnownAttributes.GetPseudoAttributeFlags(
+            parameter.Attributes,
+            AttributeTargetKind.Param,
+            PseudoAttributeMetadataKind.Parameter
+        )
+        let conflict = if parameter.RefKind == RefKind.Out {
+            int32(ParameterAttributes.In)
+        } else if parameter.RefKind == RefKind.In ||
+            (parameter.RefKind == RefKind.Ref && (directionFlags & int32(ParameterAttributes.In)) == 0) {
+            int32(ParameterAttributes.Out)
+        } else {
+            0
+        }
+        if conflict == 0 {
+            return
+        }
+        for attribute in parameter.Attributes {
+            let flags = KnownAttributes.GetPseudoAttributeFlags(
+                ImmutableArray.Create(attribute),
+                AttributeTargetKind.Param,
+                PseudoAttributeMetadataKind.Parameter
+            )
+            if (flags & conflict) != 0 {
+                diagnostics.ReportConflictingParameterDirection(
+                    attribute.Syntax.Location,
+                    if parameter.RefKind == RefKind.Out {
+                        "out"
+                    } else if parameter.RefKind == RefKind.In {
+                        "in"
+                    } else {
+                        "ref without @In"
+                    },
+                    if parameter.RefKind == RefKind.Out {
+                        "In"
+                    } else {
+                        "Out"
+                    }
+                )
+            }
+        }
     }
 
     internal func BindParameterMarshalAs(parameter ParameterSymbol, diagnostics DiagnosticBag) {
