@@ -714,6 +714,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.Widened = HashSet[string](StringComparer.Ordinal)
             this.Pinned = HashSet[string](StringComparer.Ordinal)
             this.PinnedHierarchy = HashSet[string](StringComparer.Ordinal)
+            this.ContractPinnedHierarchy = HashSet[string](StringComparer.Ordinal)
             this.Canonical = Dictionary[string, string](StringComparer.Ordinal)
             this.Forwarding = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
             this.Slots = Dictionary[string, ISymbol](StringComparer.Ordinal)
@@ -732,6 +733,14 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
 
         prop PinnedHierarchy HashSet[string] {
+            get;
+        }
+
+        // The subset of PinnedHierarchy connected to a fixed contract (an
+        // imported or non-candidate member) that no rule may widen. The rest
+        // failed only this run's null-argument proof and stays open to
+        // independent evidence (taint, the EF entity model).
+        prop ContractPinnedHierarchy HashSet[string] {
             get;
         }
 
@@ -1968,14 +1977,24 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     // Other parameter-forwarding decisions must honor the same component pin.
+    // `contractOnly` restricts the answer to hierarchies pinned by a fixed contract.
     internal func IsNullArgumentHierarchyPinned(
         compilation CSharpCompilation?,
         symbol ISymbol?,
-        siblingCompilations IReadOnlyList[CSharpCompilation]?
+        siblingCompilations IReadOnlyList[CSharpCompilation]?,
+        contractOnly bool = false
     ) bool {
         let run = NullArgumentRunForSymbol(compilation, symbol, siblingCompilations)
         let keys = NullArgumentKeys(OriginalNullArgumentDeclaration(symbol))
-        return run != nil && keys.Count > 0 && run.PinnedHierarchy.Contains(CanonicalNullArgumentKey(keys[0], run))
+        return run != nil &&
+            keys.Count > 0 &&
+            (
+                if contractOnly {
+                    run.ContractPinnedHierarchy
+                } else {
+                    run.PinnedHierarchy
+                }
+            ).Contains(CanonicalNullArgumentKey(keys[0], run))
     }
 
     private func NullArgumentRunForSymbol(
@@ -5269,21 +5288,29 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !declarations.ContainsKey(key) {
                 declarations[key] = NullArgumentDeclarationsInRun(original, run)
             }
-            let type ITypeSymbol? = switch original {
-                case slot is IParameterSymbol: ParamsElementType(slot) ??
-                    TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.PrePassAnalysis)
-                case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
-                    property,
-                    RawRoslynTypeReason.PrePassAnalysis
-                )
-                default: default(ITypeSymbol?)
+            let IsNullableSlot = func(declaration ISymbol) bool {
+                let type ITypeSymbol? = switch declaration {
+                    case slot is IParameterSymbol: ParamsElementType(slot) ??
+                        TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.PrePassAnalysis)
+                    case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                        property,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    default: default(ITypeSymbol?)
+                }
+                return type != nil && type.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(type)
             }
-            let nullable = type != nil && type.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(type)
+            let nullable = IsNullableSlot(original)
             if nullable {
                 alreadyNullable.Add(key)
             }
-            if SourceDeclarationKeys(original, run.Members).Count == 0 ||
-                (!nullable && !IsNullArgumentCandidate(original)) {
+            // An imported contract that already accepts null (including a
+            // nullable type-parameter slot constructed over a reference type,
+            // e.g. `IEqualityComparer<T>.Equals(T? x, T? y)`) cannot conflict
+            // with widening its source implementations, so it does not pin them.
+            let accepted = nullable || IsNullableSlot(symbol)
+            if !accepted &&
+                (SourceDeclarationKeys(original, run.Members).Count == 0 || !IsNullArgumentCandidate(original)) {
                 blocked.Add(key)
             }
             return key
@@ -5434,7 +5461,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         let pinned = Stack[string](blocked.Where((key string) -> hierarchy.ContainsKey(key)))
         while pinned.Count != 0 {
             let key = pinned.Pop()
-            if run.PinnedHierarchy.Add(key) && hierarchy.TryGetValue(key, out var peers) {
+            run.PinnedHierarchy.Add(key)
+            if run.ContractPinnedHierarchy.Add(key) && hierarchy.TryGetValue(key, out var peers) {
                 for peer in peers {
                     pinned.Push(peer)
                 }
@@ -6037,9 +6065,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             expression = access
         }
         // A plain store into the declaration is a write, whichever compilation sees the declaration.
-        if expression.Parent is AssignmentExpressionSyntax store && store.Left == expression && store.IsKind(
-            SyntaxKind.SimpleAssignmentExpression
-        ) {
+        if expression.Parent is AssignmentExpressionSyntax store &&
+            store.Left == expression &&
+            store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
             if original is IParameterSymbol{IsParams: true} || original is ILocalSymbol {
                 AddNullArgumentRead(reads, candidate, (false, default(string?)))
             }

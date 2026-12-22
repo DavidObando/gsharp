@@ -1655,7 +1655,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return type
             }
@@ -2740,7 +2741,8 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
                     this.context.Compilation,
                     symbol,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    contractOnly: true
                 ) {
                 return false
             }

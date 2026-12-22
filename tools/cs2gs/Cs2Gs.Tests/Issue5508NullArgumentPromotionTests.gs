@@ -1860,8 +1860,10 @@ public static class Usage {
     @Fact
     func NullWrittenThroughEmittedReference_WidensSourceOwnedPropertyHierarchy() {
         let data = Compile("Data", NullableContextOptions.Disable, nil, ("Entities.cs", `
+namespace Microsoft.EntityFrameworkCore { public class DbSet<T> { } }
 public interface IConversion { string DownloadFileName { get; } }
 public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+public class Context { public Microsoft.EntityFrameworkCore.DbSet<Conversion> Conversions { get; set; } }
 `))
         using let image = System.IO.MemoryStream()
         Assert.True(data.Emit(image).Success)
@@ -1873,11 +1875,12 @@ public class Conversion : IConversion { public string DownloadFileName { get; se
             ("Library.cs", `
 public static class Library {
     public static void Reset(Conversion conv) { conv.DownloadFileName = null; }
+    public static int Length(Conversion conv) => conv.DownloadFileName.Length;
 }
 `)
         )
         let siblings = []CSharpCompilation{data, core}
-        let Translate = func (compilation CSharpCompilation) string {
+        let Translate = func(compilation CSharpCompilation) string {
             let tree = compilation.SyntaxTrees.Single()
             let model = compilation.GetSemanticModel(tree)
             return GSharpPrinter.Print(
@@ -1894,6 +1897,46 @@ public static class Library {
             dataPrinted + "\n----\n" + corePrinted
         )
         Assert.Contains("conv.DownloadFileName = nil", corePrinted)
+    }
+
+    /// Core.Tests `OverloadResolutionPropertyTests`: a maybe-null value from a
+    /// nullable-enabled sibling reaches a source parameter that implements an
+    /// imported interface member; the C# has no `!`, so none is emitted.
+    @Fact
+    func MaybeNullIntoImportedInterfaceImplementation_DoesNotAssert() {
+        let producer = Compile("Producer", NullableContextOptions.Enable, nil, ("Producer.cs", `
+using System.Reflection;
+public sealed class Result { public MethodInfo? Best { get; set; } }
+`))
+        using let image = System.IO.MemoryStream()
+        Assert.True(producer.Emit(image).Success)
+        image.Position = 0
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Disable,
+            MetadataReference.CreateFromStream(image),
+            ("Consumer.cs", `
+using System.Collections.Generic;
+using System.Reflection;
+public sealed class Comparer : IEqualityComparer<MethodInfo> {
+    public bool Equals(MethodInfo x, MethodInfo y) => x is null ? y is null : y is not null && x.MetadataToken == y.MetadataToken;
+    public int GetHashCode(MethodInfo obj) => obj.MetadataToken;
+}
+public static class Use {
+    public static bool Same(Result first, Result second) => new Comparer().Equals(first.Best, second.Best);
+}
+`)
+        )
+        let siblings = []CSharpCompilation{producer, consumer}
+        let tree = consumer.SyntaxTrees.Single()
+        let model = consumer.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, model),
+                TranslationContext(consumer, model, tree.FilePath, siblings)
+            )
+        )
+        Assert.DoesNotContain("Best!!", printed)
     }
 
     private func Compile(
