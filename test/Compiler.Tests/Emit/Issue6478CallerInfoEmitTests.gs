@@ -1088,7 +1088,7 @@ class Driver {
                 RedirectStandardError = true,
                 UseShellExecute = false
             }
-            let listResult = IlVerifier.RunProcess(listPsi, "dotnet --list-sdks", 15000)
+            let listResult = IlVerifier.RunProcess(listPsi, "dotnet --list-sdks", 300_000)
             Assert.Equal(0, listResult.ExitCode)
             var cscDll string? = nil
             for rawLine in listResult.Stdout.Split('\n') {
@@ -1115,7 +1115,7 @@ class Driver {
                 UseShellExecute = false,
                 WorkingDirectory = directory
             }
-            let compileResult = IlVerifier.RunProcess(psi, libPath, 30000)
+            let compileResult = IlVerifier.RunProcess(psi, libPath, 300_000)
             Assert.True(
                 compileResult.ExitCode == 0 && File.Exists(libPath),
                 compileResult.Stdout + compileResult.Stderr

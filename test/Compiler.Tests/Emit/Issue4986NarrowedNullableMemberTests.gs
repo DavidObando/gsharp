@@ -6,7 +6,12 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -2555,17 +2560,28 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
 
     @Fact
     func Nested_Fallbacks_Have_Linear_Binding_Work() {
-        var nested = "0"
-        for var i = 0; i < 22; i++ {
-            nested = "n.GetValueOrDefault(" + nested + ")"
-        }
-        let timer = Stopwatch.StartNew()
-        let result = CompileAndRun((`import System
+        let source = func(depth int32) string {
+            var nested = "0"
+            for var i = 0; i < depth; i++ {
+                nested = "n.GetValueOrDefault(" + nested + ")"
+            }
+            return (`import System
 func nested(n int32?) int32 -> n != nil ? ` + nested + ` : -1
 Console.WriteLine("${nested(9)} ${nested(nil)}")
-`))
+`)
+        }
+        // ADR-0238: binding work is measured in compiler events, not elapsed time.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4986-fallbacks",
+            (depth int32) -> {
+                using let peStream = MemoryStream()
+                Assert.True(Compilation(SyntaxTree.Parse(SourceText.From(source(depth)))).Emit(peStream).Success)
+            },
+            11
+        )
+        Assert.True(violations.Count == 0, "Superlinear nested fallback binding:\n" + string.Join("\n", violations))
+        let result = CompileAndRun(source(22))
         Assert.Equal("9 -1" + Environment.NewLine, result.Output)
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(30), "Nested nullable fallback binding must remain linear.")
     }
 
     @Fact
@@ -3219,7 +3235,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
                         for argument in arguments {
                             compileInfo.ArgumentList.Add(argument)
                         }
-                        let (code, stdout, stderr) = IlVerifier.RunProcess(compileInfo, outputPath, 30_000)
+                        let (code, stdout, stderr) = IlVerifier.RunProcess(compileInfo, outputPath, 300_000)
                         exitCode = code
                         Console.Write(stdout)
                         Console.Error.Write(stderr)
@@ -3253,7 +3269,7 @@ stderr:
                 startInfo.ArgumentList.Add("--runtimeconfig")
                 startInfo.ArgumentList.Add(Path.ChangeExtension(outputPath, ".runtimeconfig.json"))
                 startInfo.ArgumentList.Add(outputPath)
-                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 300_000)
                 Assert.True(sampleExit == 0, (`sample exited ` + "$sampleExit" + `
 stdout:
 ` + "$stdout" + `

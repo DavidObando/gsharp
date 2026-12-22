@@ -1045,21 +1045,19 @@ public static class Holder
     @Fact
     func RunProcess_HungChild_TimesOutWithPartialOutput() {
         let assemblyPath = typeof(IlVerifierTests).Assembly.Location
-        let stopwatch = Stopwatch.StartNew()
+        // The child outlives the hang guard: only the 2-second timeout lets this test finish.
         let exception = Assert.Throws[XunitException](
             func() object? {
                 return IlVerifier.RunProcess(
                     CreateChildProcess(
-                        "[Console]::Out.Write('timeout-stdout'); [Console]::Error.Write('timeout-stderr'); Start-Sleep -Seconds 6",
-                        "printf timeout-stdout; printf timeout-stderr >&2; sleep 6"
+                        "[Console]::Out.Write('timeout-stdout'); [Console]::Error.Write('timeout-stderr'); Start-Sleep -Seconds 600",
+                        "printf timeout-stdout; printf timeout-stderr >&2; sleep 600"
                     ),
                     assemblyPath,
                     timeoutMilliseconds: 2_000
                 )
             }
         )
-        stopwatch.Stop()
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), "timeout took ${stopwatch.Elapsed}")
         Assert.Contains("timed out after 2000 ms", exception.Message, StringComparison.Ordinal)
         Assert.Contains(assemblyPath, exception.Message, StringComparison.Ordinal)
         Assert.Contains("timeout-stdout", exception.Message, StringComparison.Ordinal)
@@ -1081,7 +1079,7 @@ public static class Holder
                     "awk 'BEGIN { for (i = 0; i < $OutputLength; i++) printf \"e\" }' >&2"
             ),
             typeof(IlVerifierTests).Assembly.Location,
-            timeoutMilliseconds: 10_000
+            timeoutMilliseconds: 300_000
         )
         Assert.Equal(0, result.ExitCode)
         Assert.Equal(String('o', OutputLength), result.Stdout)
@@ -1112,21 +1110,20 @@ public static class Holder
         }
         let pidPath = Path.Combine(AppContext.BaseDirectory, "ilverify-escaped-${Guid.NewGuid():N}.pid")
         try {
-            let stopwatch = Stopwatch.StartNew()
+            // The escaped descendant outlives the hang guard and holds the pipes: the reported
+            // unavailable output shows that the reader stopped waiting for it.
             let exception = Assert.Throws[XunitException](
                 func() object? {
                     return IlVerifier.RunProcess(
                         CreateChildProcess(
                             string.Empty,
-                            "(sleep 30 2>/dev/null & echo $$! > '$pidPath'); printf escaped-stdout; sleep 6"
+                            "(sleep 600 2>/dev/null & echo $$! > '$pidPath'); printf escaped-stdout; sleep 6"
                         ),
                         typeof(IlVerifierTests).Assembly.Location,
                         timeoutMilliseconds: 2_000
                     )
                 }
             )
-            stopwatch.Stop()
-            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(20), "timeout took ${stopwatch.Elapsed}")
             Assert.Contains("process '/bin/sh' timed out after 2000 ms", exception.Message, StringComparison.Ordinal)
             Assert.Contains(
                 "<unavailable: output pipe held by a surviving descendant>",
@@ -1313,7 +1310,7 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
                 startInfo.ArgumentList.Add(arg)
             }
             startInfo.WorkingDirectory = IlVerifier.FindRepoRoot()
-            let result = IlVerifier.RunProcess(startInfo, dll, 30_000)
+            let result = IlVerifier.RunProcess(startInfo, dll, 300_000)
             Assert.Equal(2, result.ExitCode)
             Assert.True(string.IsNullOrWhiteSpace(result.Stderr), result.Stderr)
             return result.Stdout

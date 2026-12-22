@@ -4582,7 +4582,7 @@ public static class Demo {
         )
         context.BeforeOwnershipTree = func() {
             entered.Set()
-            if !release.Wait(TimeSpan.FromSeconds(10)) {
+            if !release.Wait(TimeSpan.FromMinutes(5)) {
                 throw TimeoutException("ownership test barrier not released")
             }
         }
@@ -4592,18 +4592,16 @@ public static class Demo {
             }
         )
         try {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)), "ownership walk did not enter barrier")
+            Assert.True(entered.Wait(TimeSpan.FromMinutes(5)), "ownership walk did not enter barrier")
             cancellation.Cancel()
         } finally {
             cancellation.Cancel()
             release.Set()
-            try {
-                await worker.WaitAsync(TimeSpan.FromSeconds(10))
-            } catch (error OperationCanceledException) { }
+            CompilerEventRecorder.WaitWithinHangGuard(worker, "Issue5617 ownership walk")
         }
         await Assert.ThrowsAnyAsync[OperationCanceledException](
             async func() {
-                await worker.WaitAsync(TimeSpan.FromSeconds(10))
+                await worker
             }
         )
         Assert.False(context.HasOwnershipIndex)
@@ -4846,23 +4844,17 @@ public static class Demo {
         let context = TranslationContext(compilation, model, tree.FilePath, cancellationToken: cancellation.Token)
         context.AfterStorageComparerFactory = () -> {
             entered.Set()
-            if !release.Wait(TimeSpan.FromSeconds(15)) {
+            if !release.Wait(TimeSpan.FromMinutes(5)) {
                 throw TimeoutException("Comparer index barrier was not released.")
             }
         }
         let translation = Task.Run(() -> CSharpToGSharpTranslator().TranslateDocument(document, context))
         try {
-            Assert.True(
-                entered.Wait(TimeSpan.FromSeconds(15)),
-                "The actual comparer index scan must reach its barrier."
-            )
+            Assert.True(entered.Wait(TimeSpan.FromMinutes(5)), "The actual comparer index scan must reach its barrier.")
             cancellation.Cancel()
         } finally {
             release.Set()
-            Assert.Same(
-                translation,
-                Task.WhenAny(translation, Task.Delay(TimeSpan.FromSeconds(15))).GetAwaiter().GetResult()
-            )
+            CompilerEventRecorder.WaitWithinHangGuard(translation, "Issue5617 cancelled translation")
             context.AfterStorageComparerFactory = nil
         }
         Assert.ThrowsAny[OperationCanceledException](() -> translation.GetAwaiter().GetResult())
@@ -4910,21 +4902,18 @@ public static class Demo {
         context.BeforeStorageEffectBody = () -> {
             if Interlocked.Increment(ref visits) == 1 {
                 entered.Set()
-                if !release.Wait(TimeSpan.FromSeconds(15)) {
+                if !release.Wait(TimeSpan.FromMinutes(5)) {
                     throw TimeoutException("Callee barrier was not released.")
                 }
             }
         }
         let translation = Task.Run(() -> CSharpToGSharpTranslator().TranslateDocument(document, context))
         try {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)), "The product callee walk must reach its barrier.")
+            Assert.True(entered.Wait(TimeSpan.FromMinutes(5)), "The product callee walk must reach its barrier.")
             cancellation.Cancel()
         } finally {
             release.Set()
-            Assert.Same(
-                translation,
-                Task.WhenAny(translation, Task.Delay(TimeSpan.FromSeconds(15))).GetAwaiter().GetResult()
-            )
+            CompilerEventRecorder.WaitWithinHangGuard(translation, "Issue5617 cancelled translation")
             context.BeforeStorageEffectBody = nil
         }
         Assert.ThrowsAny[OperationCanceledException](() -> translation.GetAwaiter().GetResult())

@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis.Syntax
 
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Tests
 import System.Collections.Generic
 import System.Linq
 import Xunit
@@ -88,49 +89,67 @@ open class Adr0200BlockTailParserTests {
 
     // The switch form is decided by a token scan after the header is parsed
     // once, so nested switch headers parse in linear time (a speculative
-    // header parse doubled the work at every level).
+    // header parse doubled the work at every level). ADR-0238: the work is
+    // measured in compiler events, not elapsed time.
     @Fact
-    func NestedSwitchHeaders_ParseInLinearTime() {
-        var inner = "switch 0 { default { } }"
-        for var i = 0; i < 40; i++ {
-            inner = "switch { " + inner + " 0 } { default { } }"
-        }
-        let source = "func f() {\n" + inner + "\n}"
-        let stopwatch = System.Diagnostics.Stopwatch.StartNew()
-        let tree = Parse(source)
-        stopwatch.Stop()
-        Assert.True(stopwatch.ElapsedMilliseconds < 5000, "parse took ${stopwatch.ElapsedMilliseconds} ms")
-        Assert.Equal(41, Walk(tree.Root).OfType[SwitchStatementSyntax]().Count())
+    func NestedSwitchHeaders_ParseInLinearWork() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "adr0200-switch",
+            (depth int32) -> {
+                var inner = "switch 0 { default { } }"
+                for var i = 0; i < depth; i++ {
+                    inner = "switch { " + inner + " 0 } { default { } }"
+                }
+                let source = "func f() {\n" + inner + "\n}"
+                let tree = Parse(source)
+                Assert.Equal(depth + 1, Walk(tree.Root).OfType[SwitchStatementSyntax]().Count())
+            },
+            20
+        )
+        Assert.True(violations.Count == 0, "Superlinear parser work:\n" + string.Join("\n", violations))
     }
 
     // The single-arm fallback skips brace bodies, so a switch nested in a
-    // first-arm guard is not parsed twice per level either.
+    // first-arm guard is not parsed twice per level either. Each level still
+    // scans its nested guard once, so the bound is quadratic; the defect was
+    // exponential.
     @Fact
-    func NestedSwitchesInFirstArmGuards_ParseInLinearTime() {
-        var inner = "switch 0 { default { } }"
-        for var i = 0; i < 40; i++ {
-            inner = "switch 0 { case _ when true ? { " + inner + " true } : false { } }"
-        }
-        let source = "func f() {\n" + inner + "\n}"
-        let stopwatch = System.Diagnostics.Stopwatch.StartNew()
-        let tree = Parse(source)
-        stopwatch.Stop()
-        Assert.True(stopwatch.ElapsedMilliseconds < 5000, "parse took ${stopwatch.ElapsedMilliseconds} ms")
-        Assert.Equal(41, Walk(tree.Root).OfType[SwitchStatementSyntax]().Count())
+    func NestedSwitchesInFirstArmGuards_ParseInLinearWork() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "adr0200-guards",
+            (depth int32) -> {
+                var inner = "switch 0 { default { } }"
+                for var i = 0; i < depth; i++ {
+                    inner = "switch 0 { case _ when true ? { " + inner + " true } : false { } }"
+                }
+                let source = "func f() {\n" + inner + "\n}"
+                let tree = Parse(source)
+                Assert.Equal(depth + 1, Walk(tree.Root).OfType[SwitchStatementSyntax]().Count())
+            },
+            15,
+            4.5
+        )
+        Assert.True(violations.Count == 0, "Superlinear parser work:\n" + string.Join("\n", violations))
     }
 
     @Fact
-    func NestedIfLetInitializers_ParseInLinearTime() {
-        var initializer = "input"
-        for var i = 0; i < 40; i++ {
-            initializer = "if let value = " + initializer + " { value } else { nil }"
-        }
-        let source = "func f(input string?) { let g = () -> { if let result = " + initializer + " { 1 } else { 0 } } }"
-        let stopwatch = System.Diagnostics.Stopwatch.StartNew()
-        let tree = Parse(source)
-        stopwatch.Stop()
-        Assert.True(stopwatch.ElapsedMilliseconds < 5000, "parse took ${stopwatch.ElapsedMilliseconds} ms")
-        Assert.Equal(41, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
+    func NestedIfLetInitializers_ParseInLinearWork() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "adr0200-iflet",
+            (depth int32) -> {
+                var initializer = "input"
+                for var i = 0; i < depth; i++ {
+                    initializer = "if let value = " + initializer + " { value } else { nil }"
+                }
+                let source = "func f(input string?) { let g = () -> { if let result = " +
+                    initializer +
+                    " { 1 } else { 0 } } }"
+                let tree = Parse(source)
+                Assert.Equal(depth + 1, Walk(tree.Root).OfType[IfLetExpressionSyntax]().Count())
+            },
+            20
+        )
+        Assert.True(violations.Count == 0, "Superlinear parser work:\n" + string.Join("\n", violations))
     }
 
     @Fact

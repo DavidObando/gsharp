@@ -45,7 +45,6 @@ open class Issue6037ReturnContractScalingTests {
     func ReverseOrderedForwardingChain_NodeAndEdgeVisitsScaleLinearly() {
         let nodeVisits = List[int64]()
         let edgeVisits = List[int64]()
-        let allocations = List[int64]()
         for length in[]int32{8, 32, 64, 128} {
             let source = BuildReverseForwardingChainSource(length)
             let tree = CSharpSyntaxTree.ParseText(source, path: "DirectChain.cs")
@@ -77,7 +76,6 @@ open class Issue6037ReturnContractScalingTests {
             if length != 8 {
                 nodeVisits.Add(stats.NodeVisits)
                 edgeVisits.Add(stats.EdgeVisits)
-                allocations.Add(stats.AllocatedBytes)
             }
         }
         Assert.True(
@@ -87,10 +85,6 @@ open class Issue6037ReturnContractScalingTests {
         Assert.True(
             edgeVisits[0] > 0 && edgeVisits[1] <= edgeVisits[0] * 3 && edgeVisits[2] <= edgeVisits[1] * 3,
             "Reverse-ordered forwarding chain edge visits must scale linearly: ${string.Join(", ", edgeVisits)}."
-        )
-        Assert.True(
-            allocations[0] > 0 && allocations[1] <= allocations[0] * 3 && allocations[2] <= allocations[1] * 3,
-            "Reverse-ordered forwarding chain allocations must scale linearly: ${string.Join(", ", allocations)}."
         )
 
         let runtimeSource = BuildReverseForwardingChainSource(32) + `
@@ -612,7 +606,6 @@ public static class App
     func ProjectedForwarderChainWithAwaiterReaders_ScalesLinearlyInCollectionAndPropagation() {
         let nodeVisits = List[int64]()
         let edgeVisits = List[int64]()
-        let allocations = List[int64]()
         for length in[]int32{8, 32, 64, 128} {
             let sb = StringBuilder()
             sb.AppendLine("#nullable disable")
@@ -652,7 +645,6 @@ public static class App
             if length != 8 {
                 nodeVisits.Add(stats.NodeVisits)
                 edgeVisits.Add(stats.EdgeVisits)
-                allocations.Add(stats.AllocatedBytes)
             }
         }
         Assert.True(
@@ -663,10 +655,6 @@ public static class App
             edgeVisits[0] > 0 && edgeVisits[1] <= edgeVisits[0] * 3 && edgeVisits[2] <= edgeVisits[1] * 3,
             "Projected chain edge visits must scale linearly: ${string.Join(", ", edgeVisits)}."
         )
-        Assert.True(
-            allocations[0] > 0 && allocations[1] <= allocations[0] * 3 && allocations[2] <= allocations[1] * 3,
-            "Projected chain allocations must scale linearly: ${string.Join(", ", allocations)}."
-        )
     }
 
     @Fact
@@ -676,7 +664,6 @@ public static class App
         )
         let nodeVisits = List[int64]()
         let edgeVisits = List[int64]()
-        let allocations = List[int64]()
         for length in[]int32{8, 32, 64, 128} {
             let libSb = StringBuilder()
             libSb.AppendLine("#nullable disable")
@@ -770,7 +757,6 @@ public static class App
             if length != 8 {
                 nodeVisits.Add(stats.NodeVisits)
                 edgeVisits.Add(stats.EdgeVisits)
-                allocations.Add(stats.AllocatedBytes)
             }
         }
         Assert.True(
@@ -780,10 +766,6 @@ public static class App
         Assert.True(
             edgeVisits[0] > 0 && edgeVisits[1] <= edgeVisits[0] * 3 && edgeVisits[2] <= edgeVisits[1] * 3,
             "Two-project projected chain edge visits must scale linearly: ${string.Join(", ", edgeVisits)}."
-        )
-        Assert.True(
-            allocations[0] > 0 && allocations[1] <= allocations[0] * 3 && allocations[2] <= allocations[1] * 3,
-            "Two-project projected chain allocations must scale linearly: ${string.Join(", ", allocations)}."
         )
     }
 

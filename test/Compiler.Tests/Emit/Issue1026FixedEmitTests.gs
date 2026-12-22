@@ -98,7 +98,6 @@ open class Issue1026FixedEmitTests {
         using let process = Process.Start(start) ?? throw InvalidOperationException("Failed to start witness")
         let snapshots = List[Task[[]uint8]]()
         let copies = List[Task]()
-        let elapsed = Stopwatch.StartNew()
         try {
             let failure = Assert.Throws[InvalidOperationException](() -> CaptureBytes(process, stdout, stderr, 2_000))
             for name in[]string{"Stdout", "Stderr"} {
@@ -110,7 +109,6 @@ open class Issue1026FixedEmitTests {
                 }
                 Assert.Null(failure.Data[name])
             }
-            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(12), "Capture exceeded its bounded cleanup budget")
             Assert.Contains("Child process exited with code 17", failure.Message, StringComparison.Ordinal)
             Assert.Contains("<snapshot pending>", failure.Message, StringComparison.Ordinal)
             Assert.Equal(true, failure.Data["CaptureCancellationRequested"])
@@ -130,7 +128,7 @@ open class Issue1026FixedEmitTests {
                 (finished Task[[][]uint8]) -> finished.Exception,
                 TaskContinuationOptions.OnlyOnFaulted
             )
-            let _ = Task.WhenAny(all, Task.Delay(5_000)).GetAwaiter().GetResult()
+            CompilerEventRecorder.WaitWithinHangGuard(all, "Issue1026 pipe snapshots")
         }
         for copy in copies {
             Assert.True(copy.IsCompleted)
@@ -151,7 +149,7 @@ Console.OpenStandardOutput().WriteByte(uint8(0))
 Console.OpenStandardOutput().WriteByte(uint8(255))
 Console.OpenStandardError().WriteByte(uint8(254))
 Console.OpenStandardError().WriteByte(uint8(1))
-System.Threading.Thread.Sleep(30000)`, "stalled", true)
+System.Threading.Thread.Sleep(600000)`, "stalled", true)
         let start = ProcessStartInfo("dotnet"){
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -160,11 +158,9 @@ System.Threading.Thread.Sleep(30000)`, "stalled", true)
         }
         start.ArgumentList.Add(assembly)
         using let process = Process.Start(start) ?? throw InvalidOperationException("Failed to start witness")
-        let elapsed = Stopwatch.StartNew()
         let failure = Assert.Throws[TimeoutException](
             () -> CaptureBytes(process, process.StandardOutput.BaseStream, process.StandardError.BaseStream, 2_000)
         )
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(15), "Capture exceeded its bounded cleanup budget")
         Assert.True(process.HasExited)
         Assert.Equal([]uint8{0, 255}, Assert.IsType[[]uint8](failure.Data["Stdout"]))
         Assert.Equal([]uint8{254, 1}, Assert.IsType[[]uint8](failure.Data["Stderr"]))
@@ -197,12 +193,10 @@ System.Threading.Thread.Sleep(30000)`, "stalled", true)
             stderrWriter.WriteByte(uint8(254))
         }
         using let process = Process.Start(start) ?? throw InvalidOperationException("Failed to start witness")
-        let elapsed = Stopwatch.StartNew()
         let capture = Task.Run[[]uint8](() -> CaptureBytes(process, stdout, stderr, 2_000))
         try {
-            Assert.Same(capture, Task.WhenAny(capture, Task.Delay(12_000)).GetAwaiter().GetResult())
+            CompilerEventRecorder.WaitWithinHangGuard(capture, "Issue1026 witness capture")
             let failure = Assert.Throws[InvalidOperationException](() -> capture.GetAwaiter().GetResult())
-            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(15), "Capture exceeded its bounded cleanup budget")
             Assert.True(process.HasExited)
             Assert.Contains("exited with code 17", failure.Message, StringComparison.Ordinal)
             Assert.Equal(

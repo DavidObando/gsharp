@@ -16,6 +16,25 @@ class CompilationMeasurements : IDisposable {
     private class DisabledMeasurement : IDisposable {
         func Dispose() { }
     }
+
+    /// A phase outside any request, written only to (cref:CompilerEventSource).
+    private class EventPhase : IDisposable {
+        private let name string
+        private var disposed bool
+
+        internal init(name string) {
+            this.name = name
+            CompilerEventSource.Log.PhaseStart(name, string.Empty)
+        }
+
+        func Dispose() {
+            if disposed {
+                return
+            }
+            disposed = true
+            CompilerEventSource.Log.PhaseStop(name, string.Empty)
+        }
+    }
     private let previous CompilationMeasurements?
     private let outputPath string?
     private let started int64 = Stopwatch.GetTimestamp()
@@ -35,6 +54,7 @@ class CompilationMeasurements : IDisposable {
         this.outputPath = outputPath
         previous = current.Value
         current.Value = this
+        Interlocked.Increment(&activeRequests)
     }
 
     prop Tool string {
@@ -63,6 +83,9 @@ class CompilationMeasurements : IDisposable {
             cpu = process.TotalProcessorTime
             owner.active.Value = this
             owner.phases.Enqueue(this)
+            if CompilerEventSource.Log.IsEnabled() {
+                CompilerEventSource.Log.PhaseStart(name, owner.Tool)
+            }
         }
 
         prop Id int32 {
@@ -115,6 +138,9 @@ class CompilationMeasurements : IDisposable {
             PeakWorkingSetBytes = process.PeakWorkingSet64
             ManagedHeapBytes = GC.GetTotalMemory(forceFullCollection: false)
             owner.active.Value = parent
+            if CompilerEventSource.Log.IsEnabled() {
+                CompilerEventSource.Log.PhaseStop(Name, owner.Tool)
+            }
         }
     }
 
@@ -159,6 +185,7 @@ class CompilationMeasurements : IDisposable {
             return
         }
         disposed = true
+        Interlocked.Decrement(&activeRequests)
         current.Value = previous
         if outputPath is {} path {
             WriteJson(path)
@@ -169,6 +196,8 @@ class CompilationMeasurements : IDisposable {
         private let current AsyncLocal[CompilationMeasurements?] = AsyncLocal[CompilationMeasurements?]()
         private let disabled IDisposable = DisabledMeasurement()
         private let processOrigin int64 = Stopwatch.GetTimestamp()
+        // ADR-0238: lets (cref:Count) return after one branch when no request or listener is active.
+        private var activeRequests int32
         /// Gets whether the current request records measurements.
         prop IsEnabled bool -> current.Value != nil
 
@@ -197,30 +226,42 @@ class CompilationMeasurements : IDisposable {
             )
         }
 
-        /// Opens a nested phase, or returns a shared no-op when measurements are disabled.
+        /// Opens a nested phase, or returns a shared no-op when neither measurements nor compiler events are enabled.
         func BeginPhase(name string) IDisposable -> BeginPhase(name, enabled: true)
 
         internal func BeginPhase(name string, enabled bool) IDisposable {
-            let owner = current.Value
-            return if !enabled || owner == nil {
-                disabled
+            if !enabled {
+                return disabled
+            }
+            if current.Value is {} owner {
+                return Phase(owner, name)
+            }
+            return if CompilerEventSource.Log.IsEnabled() {
+                cast[IDisposable](EventPhase(name))
             } else {
-                cast[IDisposable](Phase(owner, name))
+                disabled
             }
         }
 
-        /// Adds a request counter, or does nothing when measurements are disabled.
+        /// Adds a request counter and writes a (cref:CompilerEventSource) counter event when a listener is enabled.
         func Count(name string, amount int64 = 1) {
-            current
-                .Value
-                ?.counters
-                .AddOrUpdate[int64](
-                    name,
-                    (key string, delta int64) -> delta,
-                    (key string, value int64, delta int64) -> value + delta,
-                    amount
-                )
+            if Volatile.Read(&activeRequests) == 0 && !CompilerEventSource.Log.IsEnabled() {
+                return
+            }
+            let owner = current.Value
+            owner?.counters.AddOrUpdate[int64](
+                name,
+                (key string, delta int64) -> delta,
+                (key string, value int64, delta int64) -> value + delta,
+                amount
+            )
+            if CompilerEventSource.Log.IsEnabled() {
+                CompilerEventSource.Log.Counter(name, amount, owner?.Tool ?? string.Empty)
+            }
         }
+
+        /// Gets the tool name of the active request, or empty, for event correlation.
+        internal prop CurrentTool string -> current.Value?.Tool ?? string.Empty
 
         /// Records a request option or tool identity without changing diagnostics.
         func SetProperty(name string, value string) {
