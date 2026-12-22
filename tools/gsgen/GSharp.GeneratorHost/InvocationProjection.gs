@@ -68,6 +68,57 @@ internal class InvocationProjection : BoundTreeWalker {
     }
 
     shared {
+        private func IsExtensionMethod(method MethodInfo) bool {
+            try {
+                return method.GetCustomAttributesData().Any(
+                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.ExtensionAttribute"
+                )
+            } catch (Exception) {
+                return false
+            }
+        }
+
+        private func ReceiverSyntax(argument BoundExpression) GSharp.Core.CodeAnalysis.Syntax.SyntaxNode? {
+            var current = argument
+            while current is BoundConversionExpression conversion {
+                current = conversion.Expression
+            }
+            return current.Syntax
+        }
+
+        /// Projects a G# function literal as a C# lambda, so generators that classify
+        /// arguments by syntax (for example the OpenAPI generator) see the shape the user wrote.
+        private func LambdaWitness(argument BoundExpression, parameterType Type) string? {
+            var current = argument
+            while current is BoundConversionExpression conversion {
+                current = conversion.Expression
+            }
+            if current is not BoundFunctionLiteralExpression literal {
+                return nil
+            }
+            let invoke = parameterType.GetMethod("Invoke")
+            if invoke == nil || invoke.GetParameters().Length != literal.Function.Parameters.Length ||
+                literal
+                .Function
+                .Parameters
+                .Any(
+                (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None || !IsIdentifier(parameter.Name)
+            ) {
+                return nil
+            }
+            let parameters = string.Join(
+                ", ",
+                literal.Function.Parameters.Select((parameter ParameterSymbol) -> EscapeIdentifier(parameter.Name))
+            )
+            let body = if invoke.ReturnType.FullName == "System.Void" {
+                "{ }"
+            } else {
+                "throw null!"
+            }
+            return "(" + parameters + ") => " + body
+        }
+
         private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
             SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(
             name
@@ -157,7 +208,6 @@ internal class InvocationProjection : BoundTreeWalker {
                 suffix++
                 helper = "__GsgenInvocations" + suffix.ToString(CultureInfo.InvariantCulture)
             }
-            builder.Append("internal static class ").Append(helper).AppendLine(" {")
             for call in walker.calls.OrderBy(
                 (call BoundImportedCallExpression) -> InvocationInterception.Key(call.Syntax)!!,
                 StringComparer.Ordinal
@@ -275,7 +325,10 @@ internal class InvocationProjection : BoundTreeWalker {
                     } else {
                         parameters.Add(speller.Spell(argument.Type) + " " + name)
                     }
-                    if argument is BoundLiteralExpression literal && literal.Value is string value {
+                    if LambdaWitness(argument, method.GetParameters()[i].ParameterType) is {} lambda {
+                        parameters.RemoveAt(parameters.Count - 1)
+                        arguments.Add(lambda)
+                    } else if argument is BoundLiteralExpression literal && literal.Value is string value {
                         arguments.Add("(" + parameterType + ")" + SymbolDisplay.FormatLiteral(value, true))
                     } else {
                         arguments.Add("(" + parameterType + ")" + name)
@@ -289,24 +342,54 @@ internal class InvocationProjection : BoundTreeWalker {
                     continue
                 }
                 let owner = string.Join(".", ownerParts.Select(EscapeIdentifier))
+                // Keep the reduced form of an extension call: generators match `receiver.Name(...)`
+                // and classify by the remaining argument count.
+                let reduced = IsExtensionMethod(method) &&
+                    !method.GetParameters()[0].ParameterType.IsByRef &&
+                    call.Syntax is GSharp.Core.CodeAnalysis.Syntax.CallExpressionSyntax callSyntax &&
+                    ReceiverSyntax(call.Arguments[0]) is {} receiver &&
+                    receiver.Span.Start < callSyntax.OpenParenthesisToken.Span.Start
                 let witness = StringBuilder()
                 witness
-                    .Append("static void Site")
+                    .Append("namespace ")
+                    .Append(helper)
+                    .Append(".Site")
                     .Append(index.ToString(CultureInfo.InvariantCulture))
-                    .Append('(')
+                    .AppendLine(" {")
+                if reduced && !string.IsNullOrEmpty(ownerType.Namespace) {
+                    witness
+                        .Append("using global::")
+                        .Append(string.Join(".", ownerType.Namespace!!.Split('.').Select(EscapeIdentifier)))
+                        .AppendLine(";")
+                }
+                witness
+                    .Append("internal static class Witness { static void Run(")
                     .Append(string.Join(", ", parameters))
                     .AppendLine(") {")
-                witness
-                    .Append("global::")
-                    .Append(owner)
-                    .Append('.')
-                    .Append(EscapeIdentifier(methodName))
-                    .Append("/*")
-                    .Append(key)
-                    .Append("*/(")
-                    .Append(string.Join(", ", arguments))
-                    .AppendLine("); }")
-                let witnessTree = CSharpSyntaxTree.ParseText("class __Witness {" + witness.ToString() + "}")
+                if reduced {
+                    witness
+                        .Append("(")
+                        .Append(arguments[0])
+                        .Append(").")
+                        .Append(EscapeIdentifier(methodName))
+                        .Append("/*")
+                        .Append(key)
+                        .Append("*/(")
+                        .Append(string.Join(", ", arguments.Skip(1)))
+                        .AppendLine("); } } }")
+                } else {
+                    witness
+                        .Append("global::")
+                        .Append(owner)
+                        .Append('.')
+                        .Append(EscapeIdentifier(methodName))
+                        .Append("/*")
+                        .Append(key)
+                        .Append("*/(")
+                        .Append(string.Join(", ", arguments))
+                        .AppendLine("); } } }")
+                }
+                let witnessTree = CSharpSyntaxTree.ParseText(witness.ToString())
                 if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
                     witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
                     witnessTree.GetDiagnostics().Any(
@@ -318,7 +401,6 @@ internal class InvocationProjection : BoundTreeWalker {
                 builder.Append(witness)
                 index++
             }
-            builder.AppendLine("}")
             return builder.ToString()
         }
     }

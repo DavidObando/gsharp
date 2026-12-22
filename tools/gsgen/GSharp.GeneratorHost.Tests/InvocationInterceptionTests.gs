@@ -184,6 +184,66 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
         }
     }
 
+    /// Issue #6722: a generator that classifies `receiver.Name(lambda)` by syntax, like the
+    /// OpenAPI XML comment generator, must see the reduced extension call with a lambda
+    /// argument, not the static form whose extra argument selects a different overload.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReducedExtensionCallWithLambda_KeepsSyntaxShapeForGenerators(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path}
+        )
+        let user = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+import System.Text
+class Holder {
+    prop Builder StringBuilder -> StringBuilder()
+}
+shared class Program {
+    public func Run() int32 -> Holder().Builder.Configure((builder StringBuilder) -> {
+        let _ = builder.Append("x")
+    })
+}`, "Input.gs"))
+        using let input = GsCompilation(references, user){IsLibrary = true}
+        let result = GeneratorHostRunner.Run(
+            input,
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture.Path)).ToList(),
+            []IIncrementalGenerator{SyntaxShapeGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        Assert.NotEmpty(result.GeneratedGsFiles)
+        let generated = result.GeneratedGsFiles.Select(
+            (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
+                SourceText.From(file.GSharpSource, file.HintName)
+            )
+        )
+        using let combined = GsCompilation(references, []GsSyntaxTree{user}.Concat(generated).ToArray()){
+            IsLibrary = true
+        }
+        using let image = MemoryStream()
+        let emitted = combined.Emit(image)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        VerifyIl(image.ToArray())
+        let context = AssemblyLoadContext("syntax-shape-test", isCollectible: true)
+        try {
+            image.Position = 0
+            let assembly = context.LoadFromStream(image)
+            Assert.Equal(42, assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)
@@ -1502,7 +1562,7 @@ func Run() string -> string.Concat("a", "b")`, "Input.gs"))
         let type = typeof(GsToCSharpProjection).Assembly.GetType("GSharp.GeneratorHost.InvocationProjection")!!
         let append = type.GetMethod("Append", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
         let projection = cast[string](append.Invoke(nil, []object? {compilation, stub}))
-        Assert.Contains("internal static class __GsgenInvocations2", projection, StringComparison.Ordinal)
+        Assert.Contains("namespace __GsgenInvocations2.Site0", projection, StringComparison.Ordinal)
         let roslyn = CSharpCompilation
             .Create("Projection")
             .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
@@ -1906,7 +1966,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } }"
+                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",
@@ -1934,6 +1994,43 @@ func Run() string {
                     output.AddSource("Bad.g.cs", `namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method)] internal class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } }
 internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unmapped")] public static void Method() {} }`)
                     output.AddSource("Good.g.cs", "internal class Good {}")
+                }
+            )
+        }
+    }
+
+    /// Classifies `Configure` calls by syntax only, as the OpenAPI XML comment generator does.
+    private class SyntaxShapeGenerator : IIncrementalGenerator {
+        func Initialize(context IncrementalGeneratorInitializationContext) {
+            context.RegisterSourceOutput(
+                context.CompilationProvider,
+                (output SourceProductionContext, compilation Microsoft.CodeAnalysis.Compilation) -> {
+                    for tree in compilation.SyntaxTrees {
+                        let model = compilation.GetSemanticModel(tree)
+                        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                            if invocation.Expression is not MemberAccessExpressionSyntax access ||
+                                access.Name.Identifier.ValueText != "Configure" {
+                                continue
+                            }
+                            let location = model.GetInterceptableLocation(invocation)!!
+                            let arguments = invocation.ArgumentList.Arguments
+                            let signature = if arguments.Count == 2 {
+                                "string name, System.Action<System.Text.StringBuilder> configure"
+                            } else if arguments.Count == 1 && arguments[0].Expression is LambdaExpressionSyntax {
+                                "System.Action<System.Text.StringBuilder> configure"
+                            } else {
+                                continue
+                            }
+                            output.AddSource(
+                                "Configure.g.cs",
+                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
+                                    SymbolDisplay.FormatLiteral(location.Data, true) +
+                                    ")] public static int Configure(this System.Text.StringBuilder target, " +
+                                    signature +
+                                    ") => 42; } }"
+                            )
+                        }
+                    }
                 }
             )
         }

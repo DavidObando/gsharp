@@ -15,6 +15,7 @@ The compiler must not silently use a stale or incompatible interceptor.
 
 The generator host adds projected invocation witnesses to its C# declaration projection.
 It orders them by source identity and maps Roslyn interceptor locations back to the original G# call.
+Witnesses keep the syntax shape of the G# call, because some generators classify calls by syntax: a call written with a receiver to an extension method stays in reduced form (`receiver.Name(...)`), and a function literal argument for a delegate parameter stays a lambda (#6722).
 A mapped identity contains the source file name, source checksum, and call position.
 The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
 The host translates generated C# as before, after it replaces projected location data with the mapped identity.
