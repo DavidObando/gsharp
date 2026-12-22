@@ -6014,6 +6014,20 @@ internal shared class ObliviousNullabilityAnalyzer {
         if !candidates.Contains(candidate) {
             return
         }
+        // The whole read: `holder.Stored`, and a call's result for a method.
+        var expression ExpressionSyntax = name
+        if name.Parent is MemberAccessExpressionSyntax access && access.Name == name {
+            expression = access
+        }
+        // A plain store into the declaration is a write, whichever compilation sees the declaration.
+        if expression.Parent is AssignmentExpressionSyntax store && store.Left == expression && store.IsKind(
+            SyntaxKind.SimpleAssignmentExpression
+        ) {
+            if original is IParameterSymbol{IsParams: true} || original is ILocalSymbol {
+                AddNullArgumentRead(reads, candidate, (false, default(string?)))
+            }
+            return
+        }
         // Oblivious imports keep their platform contract. Reference assemblies can expose a stated translated-source contract.
         let imported = !SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, model.Compilation.Assembly)
         let sourceContract = !NullabilityImportAdapter.IsDeclaredOblivious(SymbolDeclaredType(original)) &&
@@ -6030,11 +6044,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         if !IsEmittedByRun(original, run.Members) || (imported && !sourceContract) {
             AddNullArgumentRead(reads, candidate, (false, default(string?)))
             return
-        }
-        // The whole read: `holder.Stored`, and a call's result for a method.
-        var expression ExpressionSyntax = name
-        if name.Parent is MemberAccessExpressionSyntax access && access.Name == name {
-            expression = access
         }
         if read is IMethodSymbol {
             if expression.Parent is not InvocationExpressionSyntax invocation || invocation.Expression != expression {
@@ -6080,17 +6089,6 @@ internal shared class ObliviousNullabilityAnalyzer {
                 candidate,
                 (false, RegisterNullArgumentElementSlot(collectionTarget, elementKeys[0], run))
             )
-            return
-        }
-        // A `nameof` reads no value, and a plain store into the declaration is a write.
-        if IsInsideNameof(expression, model) ||
-            expression.Parent is AssignmentExpressionSyntax store &&
-            store.Left == expression &&
-            store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
-            if !IsInsideNameof(expression, model) &&
-                (original is IParameterSymbol{IsParams: true} || original is ILocalSymbol) {
-                AddNullArgumentRead(reads, candidate, (false, default(string?)))
-            }
             return
         }
         let classified = if original is IParameterSymbol{IsParams: true} parameter {

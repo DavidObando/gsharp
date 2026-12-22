@@ -1151,7 +1151,7 @@ internal partial class OverloadResolver {
                 compositeConversionType,
                 compositeConversionType.Name
             )
-            return conversions.BindConversion(syntax.Arguments[0], compositeConversionType, allowExplicit: true)
+            return bindExplicitConversionOperand(syntax.Arguments[0], compositeConversionType)
         }
         // Issue #2185: an indirect invocation whose callee is an arbitrary
         // function-typed expression (`(expr)(args)`, `expr!!(args)`, a curried
@@ -1388,7 +1388,7 @@ internal partial class OverloadResolver {
                         }
                     )
                 }
-                return conversions.BindConversion(syntax.Arguments[0], explicitConversionType, allowExplicit: true)
+                return bindExplicitConversionOperand(syntax.Arguments[0], explicitConversionType)
             }
             if syntax.NullableQuestionToken != nil ||
                 !IsConstructibleSourceType(conversionType, syntax.Arguments.Count) {
@@ -1399,7 +1399,7 @@ internal partial class OverloadResolver {
                     explicitConversionType,
                     explicitConversionType.Name
                 )
-                return conversions.BindConversion(syntax.Arguments[0], explicitConversionType, allowExplicit: true)
+                return bindExplicitConversionOperand(syntax.Arguments[0], explicitConversionType)
             }
         }
         // Phase 3.B.3 sub-step 2: `ClassName(arg1, arg2, ...)` invokes the

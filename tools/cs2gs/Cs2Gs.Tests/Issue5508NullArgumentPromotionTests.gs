@@ -1855,6 +1855,47 @@ public static class Usage {
         Assert.Contains("prop Author string -> Meta?.Author", imported)
     }
 
+    /// Oahu `BookLibrary.cs:631`: null written from a sibling project into an
+    /// emitted-reference property that implements a get-only interface property.
+    @Fact
+    func NullWrittenThroughEmittedReference_WidensSourceOwnedPropertyHierarchy() {
+        let data = Compile("Data", NullableContextOptions.Disable, nil, ("Entities.cs", `
+public interface IConversion { string DownloadFileName { get; } }
+public class Conversion : IConversion { public string DownloadFileName { get; set; } }
+`))
+        using let image = System.IO.MemoryStream()
+        Assert.True(data.Emit(image).Success)
+        image.Position = 0
+        let core = Compile(
+            "Core",
+            NullableContextOptions.Disable,
+            MetadataReference.CreateFromStream(image),
+            ("Library.cs", `
+public static class Library {
+    public static void Reset(Conversion conv) { conv.DownloadFileName = null; }
+}
+`)
+        )
+        let siblings = []CSharpCompilation{data, core}
+        let Translate = func (compilation CSharpCompilation) string {
+            let tree = compilation.SyntaxTrees.Single()
+            let model = compilation.GetSemanticModel(tree)
+            return GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, model),
+                    TranslationContext(compilation, model, tree.FilePath, siblings)
+                )
+            )
+        }
+        let dataPrinted = Translate(data)
+        let corePrinted = Translate(core)
+        Assert.True(
+            System.Text.RegularExpressions.Regex.Matches(dataPrinted, "DownloadFileName string\\?").Count == 2,
+            dataPrinted + "\n----\n" + corePrinted
+        )
+        Assert.Contains("conv.DownloadFileName = nil", corePrinted)
+    }
+
     private func Compile(
         name string,
         nullable NullableContextOptions,

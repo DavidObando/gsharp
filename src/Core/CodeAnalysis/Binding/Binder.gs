@@ -232,6 +232,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitConversionOperand: (
+                syntax ExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitCastOperand(syntax, targetType),
             bindRefArgumentExpression: (
                 refSyntax RefArgumentExpressionSyntax,
                 parameter ParameterSymbol?

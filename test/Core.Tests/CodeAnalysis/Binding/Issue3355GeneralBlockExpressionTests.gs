@@ -86,10 +86,48 @@ open class Issue3355GeneralBlockExpressionTests {
         "Source()"
     )
     func ExplicitCast_BlockTailMatchesPlainCast(template string, target string, statements string, tail string) {
-        let plainCast = "cast[" + target + "](" + tail + ")"
+        AssertBlockTailMatchesPlainConversion(template, "cast[" + target + "]", statements, tail)
+    }
+
+    /// Issue #6698: the `T(x)` conversion spelling binds a block operand the
+    /// same way `cast[T]` does.
+    @Theory
+    @InlineData("let value object = \"hello\"\n__CAST__", "string", "let n = 1", "value")
+    @InlineData("let value object = 42\n__CAST__", "int32", "let n = 1", "value")
+    @InlineData("let value object? = \"hello\"\n__CAST__", "string?", "let n = 1", "value")
+    @InlineData("let value = true\n__CAST__", "string", "let n = 1", "value")
+    @InlineData(
+        "import System\nclass Source { }\nfunc operator explicit(value Source) string { Console.Write(\"cast;\") return \"ok\" }\nlet value string = __CAST__\nvalue",
+        "string",
+        "defer Console.Write(\"cleanup;\")",
+        "Source()"
+    )
+    @InlineData("import System.Numerics\nlet value int32 = __CAST__\nvalue", "int32", "let n = 1", "BigInteger(42)")
+    @InlineData(
+        "unsafe func run() int32 {\n var x = 1\n let p *void = __CAST__\n return 42\n}\nrun()",
+        "*void",
+        "if x == 0 { x = 2 }",
+        "(&x)"
+    )
+    func ConversionCall_BlockTailMatchesPlainConversion(
+        template string,
+        target string,
+        statements string,
+        tail string
+    ) {
+        AssertBlockTailMatchesPlainConversion(template, target, statements, tail)
+    }
+
+    private func AssertBlockTailMatchesPlainConversion(
+        template string,
+        conversion string,
+        statements string,
+        tail string
+    ) {
+        let plainCast = conversion + "(" + tail + ")"
         let plain = EmittedOracle.Evaluate(template.Replace("__CAST__", "{ " + statements + "\n " + plainCast + " }"))
         let block = EmittedOracle.Evaluate(
-            template.Replace("__CAST__", "cast[" + target + "]({ " + statements + "\n " + tail + " })")
+            template.Replace("__CAST__", conversion + "({ " + statements + "\n " + tail + " })")
         )
         let plainErrors = plain
             .Diagnostics

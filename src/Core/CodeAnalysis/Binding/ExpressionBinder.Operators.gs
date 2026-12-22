@@ -625,11 +625,7 @@ internal partial class ExpressionBinder {
             voidCast.TypeArgumentList == nil &&
             voidCast.NullableQuestionToken == nil &&
             voidCast.Arguments.Count == 1 {
-            return conversions.BindConversion(
-                voidCast.Arguments[0],
-                PointerTypeSymbol.Get(TypeSymbol.Void),
-                allowExplicit: true
-            )
+            return BindExplicitCastOperand(voidCast.Arguments[0], PointerTypeSymbol.Get(TypeSymbol.Void))
         }
         // ADR-0122 §4 / issue #1034: `*Point(expr)` is the cast to a pointer to
         // a blittable user struct `*Point` — the struct analogue of the
@@ -1748,7 +1744,7 @@ internal partial class ExpressionBinder {
         allowFirstArmFallback
     )
 
-    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+    internal func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
         var operand = syntax
         while operand is ParenthesizedExpressionSyntax parenthesized {
             operand = parenthesized.Expression
