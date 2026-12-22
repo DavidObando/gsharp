@@ -295,37 +295,7 @@ internal partial class OverloadResolver {
         if ClrOverloadResolution.IsMethodGroupArgument(arg) {
             return conversions.BindConversion(location, arg, elementTypeSymbol)
         }
-        if arg.Type == nil || arg.Type == TypeSymbol.Error {
-            return arg
-        }
-        if arg.Type == elementTypeSymbol {
-            return arg
-        }
-        let conversion = Conversion.Classify(arg.Type, elementTypeSymbol)
-        if conversions.TryRejectClrPlatformContainerArgument(
-            arg,
-            parameter,
-            elementTypeSymbol,
-            location,
-            out var rejectedArgument,
-            conversion
-        ) {
-            return rejectedArgument
-        }
-        if conversion.IsExplicit && conversions.TryApplyUserDefinedImplicitArgumentConversion(
-            arg,
-            elementTypeSymbol,
-            out var implicitArg
-        ) {
-            return implicitArg
-        }
-        if conversion.Exists {
-            return conversions.BindConversion(location, arg, elementTypeSymbol, allowExplicit: true)
-        }
-        if conversions.TryApplyUserDefinedImplicitArgumentConversion(arg, elementTypeSymbol, out var udc) {
-            return udc
-        }
-        return conversions.BindConversion(location, arg, elementTypeSymbol)
+        return conversions.BindParamsElementConversion(location, arg, parameter, elementTypeSymbol)
     }
 
     /// Issue #1281: C# §10.2.11 implicit constant expression conversion at a call

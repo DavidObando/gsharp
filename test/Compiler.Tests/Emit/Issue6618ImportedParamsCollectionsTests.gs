@@ -392,6 +392,65 @@ func f() string -> Contracts.ShapeSpan("seed", x -> x, []Base{Base()})
     }
 
     @Fact
+    func ExpandedElementsRejectImplicitDowncastLikeArrayLiteral() {
+        // Roslyn reports CS1503 for every call: B has no implicit conversion to D.
+        let calls = []string{
+            "Contracts.ElementArr[D]([]D{B()})",
+            "Contracts.Generic[D](B())",
+            "Contracts.Generic[D](D(), B())",
+            "Contracts.ElementArr[D](B())",
+            "Contracts.ElementList[D](B())",
+            "Contracts.ElementSeq[D](B())",
+            "Contracts.GenericBuilder[D](B())",
+        }
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            for call in calls {
+                let (exit, log) = fixture.Compile(
+                    "import Probe\nopen class B { }\nclass D : B { }\nfunc f() int32 -> " + call + "\n",
+                    library: true
+                )
+                Assert.NotEqual(0, exit)
+                Assert.Contains(
+                    "GS0156: Cannot convert type 'B' to 'D'. An explicit conversion exists",
+                    log,
+                    StringComparison.Ordinal
+                )
+            }
+            let (exit, log) = fixture.Compile(`import Probe
+open class B { }
+class D : B { }
+class X : GenericBase[D] { init() : base(B()) { } }
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("App.gs(4,", log, StringComparison.Ordinal)
+            Assert.Contains(
+                "GS0156: Cannot convert type 'B' to 'D'. An explicit conversion exists",
+                log,
+                StringComparison.Ordinal
+            )
+        }
+    }
+
+    @Fact
+    func ExpandedElementsKeepImplicitUpcastsAndWidening() {
+        AssertRuntime(`import System
+import Probe
+open class B { }
+class D : B { }
+class X : GenericBase[B] { init() : base(D()) { } }
+let n int32 = 1
+Console.WriteLine(Contracts.Generic[B](D()))
+Console.WriteLine(Contracts.ElementArr[B](D(), B()))
+Console.WriteLine(Contracts.ElementList[B](D()))
+Console.WriteLine(Contracts.ElementSeq[B](D()))
+Console.WriteLine(Contracts.Generic[int64](n, 2))
+Console.WriteLine(X().Value)
+`, "1\n2\n1\n1\n2\nB\n")
+    }
+
+    @Fact
     func SymbolicArrayAndInterfaceTargetsRemainAmbiguous() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1140,6 +1199,9 @@ namespace Probe {
   public static string Pick(params int[] xs) => "array";
   public static string Pick(params ReadOnlySpan<int> xs) => "read";
   public static int Generic<T>(params ReadOnlySpan<T> xs) => xs.Length;
+  public static int ElementArr<T>(params T[] xs) => xs.Length;
+  public static int ElementList<T>(params List<T> xs) => xs.Count;
+  public static int ElementSeq<T>(params IEnumerable<T> xs) => System.Linq.Enumerable.Count(xs);
   public static int Nullable(params ReadOnlySpan<string?> xs) => xs.Length;
   public static ImmutableArray<int> GetImmutable() => ImmutableArray.Create(4, 5);
   public static int Immutable(params ImmutableArray<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] + xs[1] : 0);

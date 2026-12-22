@@ -581,33 +581,12 @@ internal partial class DeclarationBinder {
             let packed = ImmutableArray.CreateBuilder[BoundExpression](tailCount)
             for var j = 0; j < tailCount; j++ {
                 let srcIndex = paramsIndex + j
-                var element = boundArguments[srcIndex]
-                if conversions.TryRejectClrPlatformContainerArgument(
-                    element,
-                    ctorParams[paramsIndex],
-                    elementTypeSymbol,
+                let element = conversions.BindParamsElementConversion(
                     argLocation(srcIndex),
-                    out var rejectedElement
-                ) {
-                    element = rejectedElement
-                } else if element.Type != nil && element.Type != TypeSymbol.Error && element.Type != elementTypeSymbol {
-                    if Conversion.Classify(element.Type, elementTypeSymbol).Exists {
-                        element = conversions.BindConversion(
-                            argLocation(srcIndex),
-                            element,
-                            elementTypeSymbol,
-                            allowExplicit: true
-                        )
-                    } else if conversions.TryApplyUserDefinedImplicitArgumentConversion(
-                        element,
-                        elementTypeSymbol,
-                        out var udc
-                    ) {
-                        element = udc
-                    } else {
-                        element = conversions.BindConversion(argLocation(srcIndex), element, elementTypeSymbol)
-                    }
-                }
+                    boundArguments[srcIndex],
+                    ctorParams[paramsIndex],
+                    elementTypeSymbol
+                )
                 packed.Add(element)
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
