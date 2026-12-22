@@ -144,6 +144,50 @@ public static class Demo {
 `, strictIl: true, expectedOutput: "3:4:1")
     }
 
+    /// Issue #6689: a conditional receiver is bridged inside the null guard before the handler
+    /// that takes it as an `in Row<string>` constructor argument is constructed.
+    @Theory
+    @InlineData(
+        "string first = row?.Touch($\"{Change()}\") ?? \"none\"; row = null; string second = row?.Touch($\"{Change()}\") ?? \"none\"; return first + \":\" + second + \":\" + Count;",
+        "3:3:none:1"
+    )
+    @InlineData(
+        "row?.Touch($\"{Change()}\"); row?.Touch($\"{1}\"); row = null; row?.Touch($\"{Change()}\"); return Last + \":\" + Count;",
+        "3:3:1"
+    )
+    @InlineData(
+        "Field = row; string a = Field?.Touch($\"{Change()}\") ?? \"none\"; string b = Make()?.Touch($\"{Change()}\") ?? \"none\"; return a + \":\" + b + \":\" + Count;",
+        "3:3:5:5:3"
+    )
+    func ConditionalHandlerInExtensionReceiver_BridgesBeforeHandlerConstruction(body string, expected string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public struct Row<T> { public int Count; public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => Demo.Last = handler.Seen + ":" + row.Count;
+}
+public static class Demo {
+    public static Row<string?>? Field;
+    static Row<string?>? Make() { Count++; return new Row<string?> { Count = 5 }; }
+    public static string Last = "";
+    static int Count;
+    static int Change() { Count++; return 0; }
+    public static string Run() {
+        Row<string?>? row = new Row<string?> { Count = 3 };
+        BODY
+    }
+}
+`.Replace("BODY", body), strictIl: true, expectedOutput: expected)
+    }
+
     @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`
