@@ -317,13 +317,12 @@ class BoundStructLiteralExpression : BoundExpression {
         internal func UsesImportedPositionalConstructor(type StructSymbol) bool -> type.IsClass &&
             !type.PrimaryConstructorParameters.IsDefaultOrEmpty &&
             !ReflectionMetadataEmitter.IsUserGenericTypeReference(type) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) && imported.GetConstructor(
-            Type.EmptyTypes
-        ) == nil &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) &&
+            imported.GetConstructor(Type.EmptyTypes) == nil &&
             ResolveImportedPositionalConstructor(imported, type.PrimaryConstructorParameters.Length) != nil &&
             type.PrimaryConstructorParameters.All(
-            (parameter ParameterSymbol) -> GetPrimaryMember(type, parameter.Name) != nil
-        )
+                (parameter ParameterSymbol) -> GetPrimaryMember(type, parameter.Name) != nil
+            )
 
         /// Gets whether brace inputs supply constructor arguments before construction.
         internal func StagesPositionalInputs(type StructSymbol) bool ->

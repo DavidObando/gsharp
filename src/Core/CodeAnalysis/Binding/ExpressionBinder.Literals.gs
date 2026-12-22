@@ -3553,7 +3553,8 @@ internal partial class ExpressionBinder {
                 )
                 stagedMemberNames.Add(member.FieldIdentifier.ValueText)
             }
-            inits = BoundStructLiteralExpression.PreparePrimaryArguments(syntax, structSymbol!!, inits.ToImmutable())
+            inits = BoundStructLiteralExpression
+                .PreparePrimaryArguments(syntax, structSymbol!!, inits.ToImmutable())
                 .ToBuilder()
         }
         let structLiteral = BoundStructLiteralExpression(syntax, structSymbol!!, inits.ToImmutable())
