@@ -1,6 +1,6 @@
 # ADR-0239: Selective compatibility with Roslyn analyzer rules
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-20
 - **Phase**: Tooling parity
 - **Issue**: [#6609](https://github.com/DavidObando/gsharp/issues/6609)

@@ -1138,7 +1138,7 @@ internal partial class ExpressionBinder {
                         targetType,
                         targetType.Name
                     )
-                    result = conversions.BindConversion(syntax.Arguments[0], targetType, allowExplicit: true)
+                    result = BindExplicitCastOperand(syntax.Arguments[0], targetType)
                     return true
                 }
             }
