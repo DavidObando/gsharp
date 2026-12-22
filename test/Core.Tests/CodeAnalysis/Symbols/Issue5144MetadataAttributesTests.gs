@@ -160,10 +160,12 @@ open class Issue5144MetadataAttributesTests {
         let reflectedParams = reflectedType.GetMethod("Call")!!.GetParameters()
         Assert.Equal(4, reflectedParams.Length)
         for p in reflectedParams {
-            let dpv = p.GetCustomAttributesData().FirstOrDefault(
-                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
-            )
+            let dpv = p
+                .GetCustomAttributesData()
+                .FirstOrDefault(
+                    (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                )
             Assert.NotNull(dpv)
             Assert.Equal(1, dpv!!.ConstructorArguments.Count)
             // MLC does not recognize attribute-only `DefaultParameterValueAttribute` defaults without `HasDefault`.
@@ -175,9 +177,9 @@ open class Issue5144MetadataAttributesTests {
             reflectedParams[0]
                 .GetCustomAttributesData()
                 .First(
-                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
-            )
+                    (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                )
                 .ConstructorArguments[0]
                 .Value
         )
@@ -185,9 +187,9 @@ open class Issue5144MetadataAttributesTests {
             reflectedParams[1]
                 .GetCustomAttributesData()
                 .First(
-                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
-            )
+                    (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                )
                 .ConstructorArguments[0]
                 .Value
         )
@@ -195,9 +197,9 @@ open class Issue5144MetadataAttributesTests {
             reflectedParams[2]
                 .GetCustomAttributesData()
                 .First(
-                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
-            )
+                    (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                )
                 .ConstructorArguments[0]
                 .Value
         )
@@ -629,7 +631,7 @@ open class Issue5144MetadataAttributesTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
@@ -656,7 +658,7 @@ open class Issue5144MetadataAttributesTests {
         }
 
         // Builds a minimal PE image containing a method with one parameter in its signature and zero `Param` rows.
-        private func BuildRowlessParameterAssembly()[]uint8 {
+        private func BuildRowlessParameterAssembly() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -722,7 +724,7 @@ open class Issue5144MetadataAttributesTests {
         }
 
         // Builds a minimal PE image with `[DefaultParameterValueAttribute]` custom attributes and no `HasDefault` flag.
-        private func BuildDefaultParameterValueAssembly()[]uint8 {
+        private func BuildDefaultParameterValueAssembly() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -829,7 +831,7 @@ open class Issue5144MetadataAttributesTests {
 
         // Builds a minimal PE image with `HasDefault` parameter and field constants, optionally patching a Constant
         // `#Blob` entry in-place to test malformed payloads deterministically.
-        private func BuildConstantAssembly(assemblyName string, mutation ConstantMutation)[]uint8 {
+        private func BuildConstantAssembly(assemblyName string, mutation ConstantMutation) []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -936,16 +938,14 @@ open class Issue5144MetadataAttributesTests {
             if mutation == ConstantMutation.EmptyNullRef {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
                 bytes[offset] = uint8(0)
-                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
-                    reader.GetConstant(nullFieldConstant).Value
-                )
+                let fieldOffset = blobStreamStart +
+                    MetadataTokens.GetHeapOffset(reader.GetConstant(nullFieldConstant).Value)
                 bytes[fieldOffset] = uint8(0)
             } else if mutation == ConstantMutation.NonZeroNullRef {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
                 bytes[offset + 1] = uint8(1)
-                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
-                    reader.GetConstant(nullFieldConstant).Value
-                )
+                let fieldOffset = blobStreamStart +
+                    MetadataTokens.GetHeapOffset(reader.GetConstant(nullFieldConstant).Value)
                 bytes[fieldOffset + 1] = uint8(1)
             } else if mutation == ConstantMutation.TruncatedInt32 {
                 let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(intParamConstant).Value)
@@ -955,7 +955,7 @@ open class Issue5144MetadataAttributesTests {
         }
 
         // Locates a named metadata stream's relative offset from the `BSJB` metadata root header (ECMA-335 II.24.2.1).
-        private func FindMetadataStreamOffset(peBytes[]uint8, metadataStart int32, targetName string) int32 {
+        private func FindMetadataStreamOffset(peBytes []uint8, metadataStart int32, targetName string) int32 {
             let versionLength = BitConverter.ToInt32(peBytes, metadataStart + 12)
             var cursor = metadataStart + 16 + versionLength + 2
             let streamCount = int32(BitConverter.ToUInt16(peBytes, cursor))
@@ -979,7 +979,7 @@ open class Issue5144MetadataAttributesTests {
 
         // Builds a minimal PE image with truncated `[DecimalConstantAttribute]`, `[DateTimeConstantAttribute]`, and
         // `[DefaultParameterValueAttribute]` blobs alongside valid positive controls.
-        private func BuildMalformedDefaultAttributeAssembly()[]uint8 {
+        private func BuildMalformedDefaultAttributeAssembly() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,

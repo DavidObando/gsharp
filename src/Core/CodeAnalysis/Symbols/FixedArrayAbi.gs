@@ -28,7 +28,8 @@ internal class FixedArrayAbi {
     private let ownerMvid Guid
 
     internal init(owner Assembly) {
-        if owner.GetName().Name != NativeSliceTypes.AssemblyName || owner.GetName().Version != ExpectedOwnerVersion ||
+        if owner.GetName().Name != NativeSliceTypes.AssemblyName ||
+            owner.GetName().Version != ExpectedOwnerVersion ||
             !string.IsNullOrEmpty(owner.GetName().CultureName) ||
             (owner.GetName().GetPublicKeyToken()?.Length ?? 0) != 0 ||
             ReadMarker(owner, OwnerKey) != Revision {
@@ -119,7 +120,8 @@ internal class FixedArrayAbi {
         let identity = definition.Module.Identity
         if identity.Name != NativeSliceTypes.AssemblyName ||
             identity.Version != ExpectedOwnerVersion ||
-            !string.IsNullOrEmpty(identity.CultureName) || !identity.PublicKeyToken.IsEmpty {
+            !string.IsNullOrEmpty(identity.CultureName) ||
+            !identity.PublicKeyToken.IsEmpty {
             return false
         }
         if ownerMvid == Guid.Empty {
@@ -204,8 +206,8 @@ internal class FixedArrayAbi {
         }
         let activeDecodeMemo = decodeMemo ??
             Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)](
-            ReferenceEqualityComparer.Instance
-        )
+                ReferenceEqualityComparer.Instance
+            )
         decodeMemo = activeDecodeMemo
         activeDecodeMemo[constructed] = result
         return result
@@ -352,7 +354,8 @@ internal class FixedArrayAbi {
                     return true
                 }
             }
-            return !hasWrapped && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var shape) &&
+            return !hasWrapped &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var shape) &&
                 ContainsCandidateCore(shape, depth, ref remainingNodes)
         }
 
@@ -376,10 +379,8 @@ internal class FixedArrayAbi {
             if def == nil || def.EnclosingType != nil || def.Namespace != "Gsharp.Values.FixedArrays.V1" {
                 return false
             }
-            return def.Name.StartsWith("Empty`", StringComparison.Ordinal) || def.Name.StartsWith(
-                "Leaf`",
-                StringComparison.Ordinal
-            ) ||
+            return def.Name.StartsWith("Empty`", StringComparison.Ordinal) ||
+                def.Name.StartsWith("Leaf`", StringComparison.Ordinal) ||
                 def.Name.StartsWith("Branch`", StringComparison.Ordinal)
         }
 
@@ -444,10 +445,8 @@ internal class FixedArrayAbi {
                 return current.GetElementPositions()
             }
             if current is ConstructedMetadataTypeSymbol con {
-                if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    con.Definition,
-                    "System.Nullable`1"
-                ) {
+                if con.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
                     return GetSignatureElementPositions(con.TypeArguments[0])
                 }
                 return con.TypeArguments
@@ -513,10 +512,8 @@ internal class FixedArrayAbi {
             if definition.IsNested || definition.Namespace != "Gsharp.Values.FixedArrays.V1" {
                 return false
             }
-            return definition.Name.StartsWith("Empty`", StringComparison.Ordinal) || definition.Name.StartsWith(
-                "Leaf`",
-                StringComparison.Ordinal
-            ) ||
+            return definition.Name.StartsWith("Empty`", StringComparison.Ordinal) ||
+                definition.Name.StartsWith("Leaf`", StringComparison.Ordinal) ||
                 definition.Name.StartsWith("Branch`", StringComparison.Ordinal)
         }
 
@@ -564,8 +561,13 @@ internal class FixedArrayAbi {
                 throw InvalidDataException("malformed fixed-array assembly metadata constructor")
             }
             var sig = reader.GetBlobReader(sigHandle)
-            if sig.RemainingBytes != 5 || sig.ReadByte() != 0x20 || sig.ReadCompressedInteger() != 2 ||
-                sig.ReadByte() != 0x01 || sig.ReadByte() != 0x0E || sig.ReadByte() != 0x0E || sig.RemainingBytes != 0 {
+            if sig.RemainingBytes != 5 ||
+                sig.ReadByte() != 0x20 ||
+                sig.ReadCompressedInteger() != 2 ||
+                sig.ReadByte() != 0x01 ||
+                sig.ReadByte() != 0x0E ||
+                sig.ReadByte() != 0x0E ||
+                sig.RemainingBytes != 0 {
                 throw InvalidDataException("malformed fixed-array assembly metadata constructor")
             }
         }
@@ -693,16 +695,12 @@ internal class FixedArrayAbi {
             }
             if typeHandle.Kind == HandleKind.TypeReference {
                 let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
-                return reader.StringComparer.Equals(tr.Name, expectedName) && reader.StringComparer.Equals(
-                    tr.Namespace,
-                    expectedNs
-                )
+                return reader.StringComparer.Equals(tr.Name, expectedName) &&
+                    reader.StringComparer.Equals(tr.Namespace, expectedNs)
             }
             let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
-            return reader.StringComparer.Equals(td.Name, expectedName) && reader.StringComparer.Equals(
-                td.Namespace,
-                expectedNs
-            )
+            return reader.StringComparer.Equals(td.Name, expectedName) &&
+                reader.StringComparer.Equals(td.Namespace, expectedNs)
         }
 
         internal func TryReadCustomAttributeTypeName(
@@ -839,10 +837,11 @@ internal class FixedArrayAbi {
 
         private func SameElement(left TypeSymbol, right TypeSymbol) bool -> object.ReferenceEquals(left, right) ||
             (
-            SameElementRuntimeType(left, right) && NullableFlagsBuilder.BuildBounded(left, MaxNodes).SequenceEqual(
-                NullableFlagsBuilder.BuildBounded(right, MaxNodes)
+                SameElementRuntimeType(left, right) &&
+                    NullableFlagsBuilder
+                        .BuildBounded(left, MaxNodes)
+                        .SequenceEqual(NullableFlagsBuilder.BuildBounded(right, MaxNodes))
             )
-        )
 
         private func SameElementRuntimeType(left TypeSymbol, right TypeSymbol) bool {
             if object.ReferenceEquals(left, right) {
@@ -872,7 +871,8 @@ internal class FixedArrayAbi {
 
         private func CheckElementSymbol(element TypeSymbol) {
             let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(element)
-            if bare == nil || MetadataTypeSymbolQueries.IsVoidType(bare) ||
+            if bare == nil ||
+                MetadataTypeSymbolQueries.IsVoidType(bare) ||
                 bare is ByRefTypeSymbol ||
                 bare is PointerTypeSymbol ||
                 bare is FunctionPointerTypeSymbol ||
@@ -974,7 +974,7 @@ internal class FixedArrayAbi {
             )
         }
 
-        private func RequireDefinition(owner Assembly, name string, arity int32, names[]string) Type {
+        private func RequireDefinition(owner Assembly, name string, arity int32, names []string) Type {
             let definition = owner.GetType(Namespace + name)
             if definition == nil ||
                 definition.Assembly != owner ||
@@ -1009,10 +1009,12 @@ internal class FixedArrayAbi {
                 ) ||
                     constraints.Length == 1 &&
                     constraints[0].FullName != "System.ValueType" ||
-                    parameters[index].GetCustomAttributesData().Any(
-                    (attribute CustomAttributeData) ->
-                    attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
-                ) {
+                    parameters[index]
+                        .GetCustomAttributesData()
+                        .Any(
+                            (attribute CustomAttributeData) ->
+                            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
+                        ) {
                     throw InvalidDataException("incompatible fixed-array constraint types " + name)
                 }
             }
@@ -1028,12 +1030,12 @@ internal class FixedArrayAbi {
                     !fields[index].IsPublic ||
                     fields[index].IsInitOnly ||
                     fields[index].FieldType != parameters[
-                    if arity == 1 {
-                        0
-                    } else {
-                        index + 1
-                    }
-                ] {
+                        if arity == 1 {
+                            0
+                        } else {
+                            index + 1
+                        }
+                    ] {
                     throw InvalidDataException("incompatible fixed-array field layout " + name)
                 }
             }

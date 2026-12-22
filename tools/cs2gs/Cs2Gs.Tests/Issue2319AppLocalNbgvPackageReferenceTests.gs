@@ -82,10 +82,8 @@ open class Issue2319AppLocalNbgvPackageReferenceTests {
         // Expected fix (3): the real dotnet build (via-sdk) actually succeeds.
         Assert.True(
             appResult.Succeeded,
-            "Expected the --via-sdk build to succeed for the app-local nbgv fixture. AppResult: " + string.Join(
-                "; ",
-                appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status)
-            )
+            "Expected the --via-sdk build to succeed for the app-local nbgv fixture. AppResult: " +
+                string.Join("; ", appResult.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status))
         )
     }
 

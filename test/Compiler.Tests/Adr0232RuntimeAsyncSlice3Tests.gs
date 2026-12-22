@@ -115,7 +115,7 @@ public async func Work(x int32) int32 {
     }
 
     shared {
-        private func BuildNet11GscArgs(baseArgs[]string)[]string {
+        private func BuildNet11GscArgs(baseArgs []string) []string {
             let args = List[string](baseArgs)
             args.Add("/targetframework:net11.0")
             for reference in LocateNet11ReferencePaths() {
@@ -124,7 +124,7 @@ public async func Work(x int32) int32 {
             return args.ToArray()
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             let candidates = List[string]()
             let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
             if !string.IsNullOrEmpty(dotnetRoot) {
@@ -147,10 +147,9 @@ public async func Work(x int32) int32 {
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "11.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net11.0")
                     if Directory.Exists(refDir) {
                         let dlls = Directory.GetFiles(refDir, "*.dll")
@@ -169,7 +168,7 @@ public async func Work(x int32) int32 {
             )
         }
 
-        private func RunGsc(args[]string)(ExitCode int32, Output string) {
+        private func RunGsc(args []string)(ExitCode int32, Output string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let prevOut = Console.Out

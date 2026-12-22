@@ -57,12 +57,12 @@ shared class TestDiscoveryComputer {
                         .Methods
                         .Where(IsTest)
                         .Select(
-                        (m FunctionDeclarationSyntax) -> CreateItem(
-                            uri,
-                            m.Identifier,
-                            (name string) -> className + "." + name
+                            (m FunctionDeclarationSyntax) -> CreateItem(
+                                uri,
+                                m.Identifier,
+                                (name string) -> className + "." + name
+                            )
                         )
-                    )
                         .ToArray()
                     if methods.Length > 0 {
                         // The middle grouping node is the fully-qualified type name
@@ -108,10 +108,9 @@ shared class TestDiscoveryComputer {
             let name = LastSegment(annotation.GetNameText())
             if TestAttributeNames.Contains(name) ||
                 (
-                name.EndsWith("Attribute", StringComparison.Ordinal) && TestAttributeNames.Contains(
-                    name.Substring(0, name.Length - "Attribute".Length)
-                )
-            ) {
+                    name.EndsWith("Attribute", StringComparison.Ordinal) &&
+                        TestAttributeNames.Contains(name.Substring(0, name.Length - "Attribute".Length))
+                ) {
                 return true
             }
         }

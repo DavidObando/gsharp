@@ -315,9 +315,8 @@ namespace Demo
         Assert.DoesNotContain("__init", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "1731 N1"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("1731 N1")
         )
     }
 
@@ -345,9 +344,8 @@ namespace Demo
         Assert.DoesNotContain("__init0(", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "1731 N1"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("1731 N1")
         )
     }
 
@@ -381,9 +379,8 @@ namespace Demo
         Assert.DoesNotContain("__init", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "1731 N1"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("1731 N1")
         )
     }
 
@@ -412,9 +409,8 @@ namespace Demo
         Assert.DoesNotContain("__init0(", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message!!.Contains(
-                "1731 N1"
-            )
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
+                d.Message!!.Contains("1731 N1")
         )
     }
 
@@ -450,11 +446,9 @@ namespace Demo
     shared {
         private func CountOccurrences(haystack string, needle string) int32 {
             var count = 0
-            for var index = haystack.IndexOf(needle, StringComparison.Ordinal); index >= 0; index = haystack.IndexOf(
-                needle,
-                index + needle.Length,
-                StringComparison.Ordinal
-            ) {
+            for var index = haystack.IndexOf(needle, StringComparison.Ordinal);
+                index >= 0;
+                index = haystack.IndexOf(needle, index + needle.Length, StringComparison.Ordinal) {
                 count++
             }
             return count

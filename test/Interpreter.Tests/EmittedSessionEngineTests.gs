@@ -349,7 +349,7 @@ Console.WriteLine("body-33")`)
         using let cts = CancellationTokenSource()
         await cts.CancelAsync()
         await Assert.ThrowsAsync[OperationCanceledException](
-            func () Task {
+            func() Task {
                 return engine.EvaluateAsync("let x = 1", cts.Token)
             }
         )
@@ -630,10 +630,8 @@ var c = Counter{N: 1}`).HasError)
         let state = engine.Snapshot()
         Assert.Contains(
             state.Variables,
-            (v ReplSymbol) -> v.Display.Contains("counter", StringComparison.Ordinal) && v.Display.Contains(
-                "42",
-                StringComparison.Ordinal
-            )
+            (v ReplSymbol) -> v.Display.Contains("counter", StringComparison.Ordinal) &&
+                v.Display.Contains("42", StringComparison.Ordinal)
         )
         Assert.Contains(state.Functions, (f ReplSymbol) -> f.Display.Contains("addOne", StringComparison.Ordinal))
         Assert.Contains(state.Types, (t ReplSymbol) -> t.Display.Contains("Point", StringComparison.Ordinal))

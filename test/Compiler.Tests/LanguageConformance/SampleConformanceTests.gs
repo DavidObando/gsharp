@@ -68,11 +68,11 @@ open class SampleConformanceTests {
         let actual = SampleConformanceData
             .GetSingleFileSamples(samplesDirectory)
             .Where(
-            (sample string) -> Regex.IsMatch(
-                File.ReadAllText(Path.Combine(samplesDirectory!!, sample)),
-                "(?m)^\\s*func\\s+Main\\s*\\("
+                (sample string) -> Regex.IsMatch(
+                    File.ReadAllText(Path.Combine(samplesDirectory!!, sample)),
+                    "(?m)^\\s*func\\s+Main\\s*\\("
+                )
             )
-        )
             .OrderBy((sample string) -> sample, StringComparer.Ordinal)
             .ToArray()
         Assert.Equal(MainOnlySamples, actual)
@@ -88,7 +88,7 @@ open class SampleConformanceTests {
 
     shared {
         private const MinimumSingleFileSampleCount int32 = 133
-        private let MainOnlySamples[]string = []string{"RefStructGenericField.gs", "SpanComprehensive.gs"}
+        private let MainOnlySamples []string = []string{"RefStructGenericField.gs", "SpanComprehensive.gs"}
         private let WindowsSkippedSamples HashSet[string] = HashSet[string](StringComparer.Ordinal){
             "PInvoke.gs",
             "PInvokeLibraryImport.gs",

@@ -51,7 +51,7 @@ open class Issue4400ImplicitInArgumentTests {
     func SourceDeclaredInParameter_OmittedModifier_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4400_").FullName
         try {
@@ -1467,7 +1467,7 @@ func G[U](q Q, u U) {
 let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
@@ -1507,10 +1507,11 @@ let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
             let result = compilation.Emit(path)
             Assert.True(
                 result.Success,
-                "the C# source must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# source must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return path
         }

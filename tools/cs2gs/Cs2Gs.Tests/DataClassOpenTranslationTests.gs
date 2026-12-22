@@ -24,8 +24,8 @@ open class DataClassOpenTranslationTests {
             .Members
             .OfType[TypeDeclaration]()
             .Single(
-            (t TypeDeclaration) -> t.Name == "Message" && (t.TypeParameters == nil || t.TypeParameters.Count == 0)
-        )
+                (t TypeDeclaration) -> t.Name == "Message" && (t.TypeParameters == nil || t.TypeParameters.Count == 0)
+            )
         Assert.Equal(TypeDeclarationKind.DataClass, message.Kind)
         Assert.True(message.IsOpen)
     }
@@ -63,10 +63,8 @@ namespace Corpus.DataOpen
             let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Message.cs", Source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

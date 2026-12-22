@@ -57,16 +57,17 @@ namespace Repro
             .DescendantNodes()
             .OfType[InvocationExpressionSyntax]()
             .Single(
-            (i InvocationExpressionSyntax) -> (
-                document.SemanticModel.GetSymbolInfo(i).Symbol is IMethodSymbol and {Name: "Checksum32"}
+                (i InvocationExpressionSyntax) -> (
+                    document.SemanticModel.GetSymbolInfo(i).Symbol is IMethodSymbol and {Name: "Checksum32"}
+                )
             )
-        )
         let accountProperty = root
             .DescendantNodes()
             .OfType[IdentifierNameSyntax]()
             .First(
-            (i IdentifierNameSyntax) -> i.Identifier.Text == "AccountName" && i.Parent is PostfixUnaryExpressionSyntax
-        )
+                (i IdentifierNameSyntax) -> i.Identifier.Text == "AccountName" &&
+                    i.Parent is PostfixUnaryExpressionSyntax
+            )
         let accountMethod = Assert.IsAssignableFrom[IMethodSymbol](
             document.SemanticModel.GetSymbolInfo(accountAccess).Symbol
         )
@@ -142,10 +143,11 @@ namespace Repro
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "Emit failed:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
-                )
+                "Emit failed:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                    )
             )
             Assert.DoesNotContain(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
         }

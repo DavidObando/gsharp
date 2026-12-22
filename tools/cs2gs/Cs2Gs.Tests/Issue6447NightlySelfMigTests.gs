@@ -979,7 +979,7 @@ namespace App6447C
         )
 
         private func LoadProjectFiles(
-            files[](string, source string),
+            files [](string, source string),
             assemblyName string,
             nullable NullableContextOptions,
             extraReferences IReadOnlyList[MetadataReference]?
@@ -1001,21 +1001,19 @@ namespace App6447C
                 let docs = baseProject
                     .Documents
                     .Select(
-                    (d LoadedDocument) -> LoadedDocument(
-                        d.FilePath,
-                        d.SyntaxTree,
-                        enabledComp.GetSemanticModel(d.SyntaxTree)
+                        (d LoadedDocument) -> LoadedDocument(
+                            d.FilePath,
+                            d.SyntaxTree,
+                            enabledComp.GetSemanticModel(d.SyntaxTree)
+                        )
                     )
-                )
                     .ToList()
                 LoadedCSharpProject(enabledComp, docs, enabledComp.GetDiagnostics())
             }
             Assert.True(
                 project.BoundWithoutErrors,
-                "$assemblyName should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "$assemblyName should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             return project
         }

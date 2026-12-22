@@ -61,7 +61,7 @@ open class SyntaxFactsTests {
 
     @Fact
     func GetEmittedIdentifier_ReservesLegalSourceNamesBeforeSuffixing() {
-        let names[]string = []string{"params", "params_"}
+        let names []string = []string{"params", "params_"}
         Assert.Equal("params__", SyntaxFacts.GetEmittedIdentifier("params", IdentifierNameContext.Parameter, names))
         Assert.Equal("params_", SyntaxFacts.GetEmittedIdentifier("params_", IdentifierNameContext.Parameter, names))
     }
@@ -82,9 +82,12 @@ open class SyntaxFactsTests {
 
     @Fact
     func GetText_RoundTripsThroughGetKeywordKind() {
-        let keywordKinds = Enum.GetValues[SyntaxKind]().Where(
-            (k SyntaxKind) -> k.ToString().EndsWith("Keyword", StringComparison.Ordinal) && k != SyntaxKind.TypeKeyword
-        )
+        let keywordKinds = Enum
+            .GetValues[SyntaxKind]()
+            .Where(
+                (k SyntaxKind) -> k.ToString().EndsWith("Keyword", StringComparison.Ordinal) &&
+                    k != SyntaxKind.TypeKeyword
+            )
         for kind in keywordKinds {
             let text string? = SyntaxFacts.GetText(kind)
             Assert.NotNull(text)

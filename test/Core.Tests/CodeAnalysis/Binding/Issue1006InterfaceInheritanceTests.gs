@@ -42,10 +42,10 @@ interface B : A { func G() int32; }`
         let memberNames = b
             .SelfAndAllBaseInterfaces()
             .SelectMany(
-            func (i InterfaceSymbol) IEnumerable[FunctionSymbol] {
-                return i.Methods
-            }
-        )
+                func(i InterfaceSymbol) IEnumerable[FunctionSymbol] {
+                    return i.Methods
+                }
+            )
             .Select((m FunctionSymbol) -> m.Name)
             .ToList()
         Assert.Contains("F", memberNames)

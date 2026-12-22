@@ -238,12 +238,12 @@ class SelectWaiter : IValueTaskSource[int32] {
             let hasCancelled = cancelledArm >= 0
             let count = armCount +
                 (
-                if hasCancelled {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if hasCancelled {
+                        1
+                    } else {
+                        0
+                    }
+                )
             let start = if count > 0 {
                 SelectRandom.Next(count)
             } else {

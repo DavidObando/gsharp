@@ -317,22 +317,22 @@ internal class ForeignReceiveArm[T] : ArmDescriptor {
             .ConfigureAwait(false)
             .GetAwaiter()
             .UnsafeOnCompleted(
-            () -> {
-                if !waiter.TryClaim(generation, arm) {
-                    return
-                }
-                try {
-                    if readiness.Result {
-                        waiter.Deposit(nil, ok: true, needsReprobe: true)
-                    } else {
-                        waiter.Deposit(default(T), ok: false, needsReprobe: false)
+                () -> {
+                    if !waiter.TryClaim(generation, arm) {
+                        return
                     }
-                } catch (exception Exception) {
-                    waiter.DepositFault(exception)
+                    try {
+                        if readiness.Result {
+                            waiter.Deposit(nil, ok: true, needsReprobe: true)
+                        } else {
+                            waiter.Deposit(default(T), ok: false, needsReprobe: false)
+                        }
+                    } catch (exception Exception) {
+                        waiter.DepositFault(exception)
+                    }
+                    waiter.PublishOutcome()
                 }
-                waiter.PublishOutcome()
-            }
-        )
+            )
     }
 
     /// ```xmldoc
@@ -407,22 +407,22 @@ internal class ForeignSendArm[T] : ArmDescriptor {
             .ConfigureAwait(false)
             .GetAwaiter()
             .UnsafeOnCompleted(
-            () -> {
-                if !waiter.TryClaim(generation, arm) {
-                    return
-                }
-                try {
-                    if readiness.Result {
-                        waiter.Deposit(nil, ok: true, needsReprobe: true)
-                    } else {
-                        waiter.DepositFault(ChannelClosedException("send on closed channel"))
+                () -> {
+                    if !waiter.TryClaim(generation, arm) {
+                        return
                     }
-                } catch (exception Exception) {
-                    waiter.DepositFault(exception)
+                    try {
+                        if readiness.Result {
+                            waiter.Deposit(nil, ok: true, needsReprobe: true)
+                        } else {
+                            waiter.DepositFault(ChannelClosedException("send on closed channel"))
+                        }
+                    } catch (exception Exception) {
+                        waiter.DepositFault(exception)
+                    }
+                    waiter.PublishOutcome()
                 }
-                waiter.PublishOutcome()
-            }
-        )
+            )
     }
 
     /// ```xmldoc

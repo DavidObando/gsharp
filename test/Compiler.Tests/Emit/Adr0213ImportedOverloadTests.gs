@@ -326,9 +326,9 @@ func Main() {
             .IO
             .File
             .Copy(
-            lib.AssemblyPath,
-            System.IO.Path.Combine(fixture.Directory, System.IO.Path.GetFileName(lib.AssemblyPath))
-        )
+                lib.AssemblyPath,
+                System.IO.Path.Combine(fixture.Directory, System.IO.Path.GetFileName(lib.AssemblyPath))
+            )
         let exe = fixture.Compile(source, "ParenthesizedFmt", executable: true, "/reference:" + lib.AssemblyPath)
         IlVerifier.Verify(exe, []string{lib.AssemblyPath})
         Assert.Equal("fmt:n={0}:1|sfmt:n={0}:1", fixture.Run(exe).Trim())

@@ -134,9 +134,9 @@ func native_set_flag(@MarshalAs(UnmanagedType.Bool) ref flag bool) int32;
                 .MethodDefinitions
                 .Select(md.GetMethodDefinition)
                 .Single(
-                (m MethodDefinition) -> md.GetString(m.Name).Contains("native_set_flag") &&
-                    (m.Attributes & MethodAttributes.PinvokeImpl) != 0
-            )
+                    (m MethodDefinition) -> md.GetString(m.Name).Contains("native_set_flag") &&
+                        (m.Attributes & MethodAttributes.PinvokeImpl) != 0
+                )
             let parameter = method
                 .GetParameters()
                 .Select(md.GetParameter)
@@ -351,7 +351,7 @@ Marshal.FreeHGlobal(dest)`
             }
         }
 
-        private func ReadMarshalAsBlob(source string, functionName string, parameterName string)[]uint8 {
+        private func ReadMarshalAsBlob(source string, functionName string, parameterName string) []uint8 {
             let tempDir = Directory.CreateTempSubdirectory("gs_762_blob_").FullName
             try {
                 let (srcPath, outPath) = WriteAndCompile(tempDir, source)
@@ -380,7 +380,7 @@ Marshal.FreeHGlobal(dest)`
             }
         }
 
-        private func ReadFieldMarshalAsBlob(source string, fieldName string)[]uint8 {
+        private func ReadFieldMarshalAsBlob(source string, fieldName string) []uint8 {
             let tempDir = Directory.CreateTempSubdirectory("gs_762_field_blob_").FullName
             try {
                 let (srcPath, outPath) = WriteAndCompile(tempDir, source)

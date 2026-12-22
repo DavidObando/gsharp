@@ -208,10 +208,10 @@ shared class EmittedOracle {
         let all = compilation
             .SyntaxTrees
             .SelectMany(
-            func (tree SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
-                return tree.Diagnostics
-            }
-        )
+                func(tree SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
+                    return tree.Diagnostics
+                }
+            )
             .Concat(compilation.GlobalScope.Diagnostics)
             .Concat(compilation.BoundProgram.Diagnostics)
             .ToImmutableArray()
@@ -242,7 +242,7 @@ shared class EmittedOracle {
             var returnValue object? = nil
             var unhandledException Exception? = nil
             if entryPoint != nil {
-                let arguments[]?object? = if entryPoint.GetParameters().Length == 0 {
+                let arguments []?object? = if entryPoint.GetParameters().Length == 0 {
                     default([]?object?)
                 } else {
                     []object? {Array.Empty[string]()}
@@ -275,11 +275,11 @@ shared class EmittedOracle {
                     .Core
                     .CodeAnalysis
                     .Diagnostic(
-                    default(TextLocation),
-                    "GS9999",
-                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
-                    unhandledException.Message
-                )
+                        default(TextLocation),
+                        "GS9999",
+                        GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
+                        unhandledException.Message
+                    )
                 return EmittedOracleResult(
                     warnings.Add(runtimeDiagnostic),
                     value: nil,
@@ -321,7 +321,7 @@ shared class EmittedOracle {
 
     private func TryReadResultField(assembly Assembly, out value object?) bool {
         value = nil
-        var types[]Type
+        var types []Type
         try {
             types = assembly.GetTypes()
         } catch (ex ReflectionTypeLoadException) {

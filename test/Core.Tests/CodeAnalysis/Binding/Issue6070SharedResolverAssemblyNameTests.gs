@@ -349,18 +349,18 @@ public class Tagged {}
         let attrAssemblies = tagged
             .GetCustomAttributes()
             .Select(
-            (h CustomAttributeHandle) -> {
-                let attr = md.GetCustomAttribute(h)
-                let mr = md.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
-                let tr = md.GetTypeReference(cast[TypeReferenceHandle](mr.Parent))
-                return (
-                    Assembly: md.GetString(
-                        md.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
-                    ),
-                    Name: md.GetString(tr.Name)
-                )
-            }
-        )
+                (h CustomAttributeHandle) -> {
+                    let attr = md.GetCustomAttribute(h)
+                    let mr = md.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                    let tr = md.GetTypeReference(cast[TypeReferenceHandle](mr.Parent))
+                    return (
+                        Assembly: md.GetString(
+                            md.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
+                        ),
+                        Name: md.GetString(tr.Name)
+                    )
+                }
+            )
             .Where((entry(Assembly string, Name string)) -> entry.Name == "MarkerAttribute")
             .ToArray()
         let emittedAttr = Assert.Single(attrAssemblies)
@@ -541,10 +541,10 @@ public func Format(v int32) string -> "v=$v"
             .Select((h TypeReferenceHandle) -> friendMd.GetTypeReference(h))
             .Where((tr TypeReference) -> friendMd.GetString(tr.Name) == "DefaultInterpolatedStringHandler")
             .Select(
-            (tr TypeReference) -> friendMd.GetString(
-                friendMd.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
+                (tr TypeReference) -> friendMd.GetString(
+                    friendMd.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
+                )
             )
-        )
             .ToArray()
         Assert.Equal("FriendOnlyHandler", Assert.Single(friendHandlerScopes))
 
@@ -556,10 +556,10 @@ public func Format(v int32) string -> "v=$v"
             .Select((h TypeReferenceHandle) -> strangerMd.GetTypeReference(h))
             .Where((tr TypeReference) -> strangerMd.GetString(tr.Name) == "DefaultInterpolatedStringHandler")
             .Select(
-            (tr TypeReference) -> strangerMd.GetString(
-                strangerMd.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
+                (tr TypeReference) -> strangerMd.GetString(
+                    strangerMd.GetAssemblyReference(cast[AssemblyReferenceHandle](tr.ResolutionScope)).Name
+                )
             )
-        )
             .ToArray()
         Assert.NotEqual("FriendOnlyHandler", Assert.Single(strangerHandlerScopes))
     }
@@ -883,7 +883,7 @@ namespace Lib {
         private func Describe(diagnostics System.Collections.Immutable.ImmutableArray[Diagnostic]) string ->
         string.Join(Environment.NewLine, diagnostics.Select((d Diagnostic) -> d.Id + ": " + d.Message))
 
-        private func InvokeRunMethod(peBytes[]uint8, dependencyPath string, typeName string, methodName string) int32 {
+        private func InvokeRunMethod(peBytes []uint8, dependencyPath string, typeName string, methodName string) int32 {
             let alc = AssemblyLoadContext("issue6070-${Guid.NewGuid():N}", isCollectible: true)
             try {
                 alc.LoadFromAssemblyPath(dependencyPath)

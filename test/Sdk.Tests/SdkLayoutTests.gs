@@ -68,12 +68,12 @@ open class SdkLayoutTests {
             .Descendants(MsbuildNs + "PropertyGroup")
             .Elements()
             .ToDictionary(
-            func (e XElement) string {
-                return e.Name.LocalName
-            },
-            (e XElement) -> e.Value,
-            StringComparer.Ordinal
-        )
+                func(e XElement) string {
+                    return e.Name.LocalName
+                },
+                (e XElement) -> e.Value,
+                StringComparer.Ordinal
+            )
         Assert.Equal("Gsharp", props["Language"])
         Assert.Equal("Managed", props["TargetRuntime"])
         Assert.Equal("true", props["GSharpUseSharedCompilation"])
@@ -91,13 +91,13 @@ open class SdkLayoutTests {
         // ADR-0145 added a second UsingTask (GsgenTask) alongside BuildTask,
         // so select the one this test cares about by TaskName rather than
         // assuming BuildTask is the only <UsingTask> declared.
-        let usingTask = doc.Descendants(MsbuildNs + "UsingTask").Single(
-            (t XElement) -> string(t.Attribute(XName?("TaskName")!!)) == "Gsharp.NET.Sdk.Tools.BuildTask"
-        )
+        let usingTask = doc
+            .Descendants(MsbuildNs + "UsingTask")
+            .Single((t XElement) -> string(t.Attribute(XName?("TaskName")!!)) == "Gsharp.NET.Sdk.Tools.BuildTask")
         Assert.Equal("$$(GsharpToolFullPath)", string(usingTask.Attribute(XName?("AssemblyFile")!!)))
-        let coreCompile XElement? = doc.Descendants(MsbuildNs + "Target").FirstOrDefault(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile"
-        )
+        let coreCompile XElement? = doc
+            .Descendants(MsbuildNs + "Target")
+            .FirstOrDefault((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile")
         Assert.NotNull(coreCompile)
         Assert.Equal("@(GsharpCommandLineArgs)", string(coreCompile!!.Attribute(XName?("Returns")!!)))
         let buildTask XElement? = coreCompile!!.Element(MsbuildNs + "BuildTask")
@@ -105,7 +105,7 @@ open class SdkLayoutTests {
         // The BuildTask invocation has to forward the inputs gsc actually
         // consumes; if any of these drop off, consumer builds silently no-op.
         let attrs = buildTask!!.Attributes().ToDictionary(
-            func (a XAttribute) string {
+            func(a XAttribute) string {
                 return a.Name.LocalName
             },
             (a XAttribute) -> a.Value
@@ -139,9 +139,9 @@ open class SdkLayoutTests {
                 StringComparison.Ordinal
             )
         )
-        let runSettingsTarget = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpGenerateRunSettings"
-        )
+        let runSettingsTarget = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpGenerateRunSettings")
         Assert.Equal("CoreCompile;VSTest", string(runSettingsTarget.Attribute(XName?("BeforeTargets")!!)))
         Assert.Equal(
             "$$([MSBuild]::NormalizePath('$$(MSBuildProjectDirectory)', '$$(IntermediateOutputPath)', 'gsharp.generated.runsettings'))",
@@ -151,9 +151,9 @@ open class SdkLayoutTests {
             runSettingsTarget.Descendants(MsbuildNs + "_GsharpRunSettingsLine"),
             (line XElement) -> line.Attribute(XName?("Include")!!)?.Value.Contains("$$(TargetFramework)") == true
         )
-        let compileDesignTime = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CompileDesignTime"
-        )
+        let compileDesignTime = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CompileDesignTime")
         Assert.Equal("@(_CompilerCommandLineArgs)", string(compileDesignTime.Attribute(XName?("Returns")!!)))
         Assert.Equal(
             "_CheckCompileDesignTimePrerequisite;Compile",
@@ -167,9 +167,9 @@ open class SdkLayoutTests {
             compileDesignTime.Descendants(MsbuildNs + "_CompilerCommandLineArgs"),
             (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "@(GsharpCommandLineArgs)"
         )
-        let prerequisite = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_CheckCompileDesignTimePrerequisite"
-        )
+        let prerequisite = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_CheckCompileDesignTimePrerequisite")
         let prerequisiteError XElement? = prerequisite.Element(MsbuildNs + "Error")
         Assert.NotNull(prerequisiteError)
         Assert.Contains(
@@ -177,17 +177,17 @@ open class SdkLayoutTests {
             string(prerequisiteError!!.Attribute(XName?("Condition")!!)),
             StringComparison.Ordinal
         )
-        let hotReloadCompile = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpHotReloadCompile"
-        )
+        let hotReloadCompile = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpHotReloadCompile")
         Assert.Equal("Compile", string(hotReloadCompile.Attribute(XName?("DependsOnTargets")!!)))
         Assert.Contains(
             hotReloadCompile.Elements(MsbuildNs + "Copy"),
             (copy XElement) -> string(copy.Attribute(XName?("SourceFiles")!!)) == "@(IntermediateAssembly)"
         )
-        let hotReloadBaseline = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpBuildHotReloadBaseline"
-        )
+        let hotReloadBaseline = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpBuildHotReloadBaseline")
         Assert.Equal("_GsharpFilterHotReloadWatchItems", string(hotReloadBaseline.Attribute(XName?("AfterTargets")!!)))
         Assert.Contains(
             "$$(GsharpEnableHotReload)",
@@ -223,18 +223,18 @@ open class SdkLayoutTests {
             doc.Descendants(MsbuildNs + "ProjectCapability"),
             (capability XElement) -> string(capability.Attribute(XName?("Include")!!)) == "SupportsHotReload"
         )
-        let formatCheck = doc.Descendants(MsbuildNs + "Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "GsharpFormatCheck"
-        )
+        let formatCheck = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "GsharpFormatCheck")
         Assert.Equal("CoreCompile", string(formatCheck.Attribute(XName?("BeforeTargets")!!)))
         Assert.Contains("$$(GsharpFormatOnBuild)", string(formatCheck.Attribute(XName?("Condition")!!)))
         let formatCommand string? = string(formatCheck.Element(MsbuildNs + "Exec")!!.Attribute(XName?("Command")!!))
         Assert.Contains("$$(GsharpFormatterFullPath)", formatCommand)
         Assert.Contains("--check", formatCommand)
         Assert.DoesNotContain("--write", formatCommand)
-        let hotReloadManifest = doc.Descendants(MsbuildNs + "None").Single(
-            (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "$$(GsharpHotReloadManifestPath)"
-        )
+        let hotReloadManifest = doc
+            .Descendants(MsbuildNs + "None")
+            .Single((item XElement) -> string(item.Attribute(XName?("Include")!!)) == "$$(GsharpHotReloadManifestPath)")
         Assert.Equal("PreserveNewest", string(hotReloadManifest.Attribute(XName?("CopyToOutputDirectory")!!)))
         Assert.Contains(
             "$$(DesignTimeBuild)",
@@ -260,9 +260,9 @@ open class SdkLayoutTests {
     func Core_Targets_Pin_HotReload_Watch_Inputs_And_Serialized_Agent_Build() {
         let path = Path.Combine(RepoRoot.SdkSourceDir, "build", "Gsharp.NET.Core.Sdk.targets")
         let doc = XDocument.Load(path)
-        let baselineTarget = doc.Descendants(MsbuildNs + "Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpBuildHotReloadBaseline"
-        )
+        let baselineTarget = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpBuildHotReloadBaseline")
         let baselineBuild = Assert.Single(baselineTarget.Elements(MsbuildNs + "MSBuild"))
         let baselineProperties = (string(baselineBuild.Attribute(XName?("Properties")!!)) ?? string.Empty).Split(
             ';',
@@ -281,26 +281,34 @@ open class SdkLayoutTests {
         Assert.Contains("SkipCompilerExecution", removedProperties)
         Assert.Contains("ProvideCommandLineArgs", removedProperties)
         Assert.Contains("BuildingInsideVisualStudio", removedProperties)
-        let gatedItems = doc.Descendants(MsbuildNs + "ItemGroup").Single(
-            (group XElement) -> group.Elements(MsbuildNs + "Reference").Any(
-                (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "Gsharp.HotReload.Runtime"
-            ) &&
-                group.Elements(MsbuildNs + "None").Any(
-                (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "$$(GsharpHotReloadManifestPath)"
-            ) &&
-                group.Elements(MsbuildNs + "ProjectCapability").Any(
-                (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "SupportsHotReload"
+        let gatedItems = doc
+            .Descendants(MsbuildNs + "ItemGroup")
+            .Single(
+                (group XElement) -> group
+                    .Elements(MsbuildNs + "Reference")
+                    .Any(
+                        (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "Gsharp.HotReload.Runtime"
+                    ) &&
+                    group
+                        .Elements(MsbuildNs + "None")
+                        .Any(
+                            (item XElement) -> string(
+                                item.Attribute(XName?("Include")!!)
+                            ) == "$$(GsharpHotReloadManifestPath)"
+                        ) &&
+                    group
+                        .Elements(MsbuildNs + "ProjectCapability")
+                        .Any((item XElement) -> string(item.Attribute(XName?("Include")!!)) == "SupportsHotReload")
             )
-        )
         let gatedItemsCondition string? = string(gatedItems.Attribute(XName?("Condition")!!))
         Assert.Contains("'$$(GsharpEnableHotReload)' == 'true'", gatedItemsCondition, StringComparison.Ordinal)
         Assert.Contains("'$$(_GsharpHotReloadSupported)' == 'true'", gatedItemsCondition, StringComparison.Ordinal)
-        let prepareTarget = doc.Descendants(MsbuildNs + "Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpPrepareHotReload"
-        )
-        let manifestTarget = doc.Descendants(MsbuildNs + "Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpWriteHotReloadManifest"
-        )
+        let prepareTarget = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpPrepareHotReload")
+        let manifestTarget = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpWriteHotReloadManifest")
         Assert.Contains(
             "'$$(_GsharpHotReloadSupported)' == 'true'",
             string(prepareTarget.Attribute(XName?("Condition")!!)),
@@ -321,9 +329,9 @@ open class SdkLayoutTests {
             (target XElement) -> Assert.Equal(
                 "@(_GsharpHotReloadWatch)",
                 string(
-                    Assert.Single(target.Elements(MsbuildNs + "WriteGsharpHotReloadArtifactsTask")).Attribute(
-                        XName?("WatchFiles")!!
-                    )
+                    Assert
+                        .Single(target.Elements(MsbuildNs + "WriteGsharpHotReloadArtifactsTask"))
+                        .Attribute(XName?("WatchFiles")!!)
                 )
             )
         )
@@ -377,9 +385,11 @@ open class SdkLayoutTests {
                     .Attribute(XName?("Include")!!)
             )
         )
-        let filterTarget = doc.Descendants(MsbuildNs + "Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpFilterHotReloadWatchItems"
-        )
+        let filterTarget = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single(
+                (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "_GsharpFilterHotReloadWatchItems"
+            )
         Assert.Contains(
             "_GsharpFilterHotReloadWatchItems",
             doc.Descendants(MsbuildNs + "CustomCollectWatchItems").Single().Value,
@@ -421,9 +431,9 @@ open class SdkLayoutTests {
             .Descendants(MsbuildNs + "DefaultItemExcludes")
             .Single()
         Assert.Contains("**/*.gsproj.lscache", excludes.Value, StringComparison.Ordinal)
-        let hiddenCache = doc.Descendants(MsbuildNs + "None").Single(
-            (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "**/*.gsproj.lscache"
-        )
+        let hiddenCache = doc
+            .Descendants(MsbuildNs + "None")
+            .Single((item XElement) -> string(item.Attribute(XName?("Include")!!)) == "**/*.gsproj.lscache")
         Assert.Equal("false", string(hiddenCache.Attribute(XName?("Visible")!!)))
     }
 
@@ -450,20 +460,22 @@ open class SdkLayoutTests {
         // ProjectReference for ordering, a pack target under tools/channels/.
         let path = SdkProjectPath
         let doc = XDocument.Load(path)
-        let runtimeReference = doc.Descendants("ProjectReference").Single(
-            (reference XElement) -> ReferencesProject(reference, "Gsharp.Runtime.Channels")
-        )
+        let runtimeReference = doc
+            .Descendants("ProjectReference")
+            .Single((reference XElement) -> ReferencesProject(reference, "Gsharp.Runtime.Channels"))
         Assert.Equal("false", string(runtimeReference.Attribute(XName?("Private")!!)))
         Assert.Equal("false", string(runtimeReference.Attribute(XName?("ReferenceOutputAssembly")!!)))
         Assert.Equal("true", string(runtimeReference.Attribute(XName?("SkipGetTargetFrameworkProperties")!!)))
-        let runtimeTarget = doc.Descendants("Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "PackGsharpChannelsRuntime"
-        )
+        let runtimeTarget = doc
+            .Descendants("Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "PackGsharpChannelsRuntime")
         Assert.Equal("_GetPackageFiles", string(runtimeTarget.Attribute(XName?("BeforeTargets")!!)))
         Assert.Equal("Build", string(runtimeTarget.Attribute(XName?("DependsOnTargets")!!)))
-        let runtimePayload = runtimeTarget.Descendants("None").Single(
-            (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "@(_GsharpChannelsRuntimePayload)"
-        )
+        let runtimePayload = runtimeTarget
+            .Descendants("None")
+            .Single(
+                (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "@(_GsharpChannelsRuntimePayload)"
+            )
         Assert.Equal("true", string(runtimePayload.Attribute(XName?("Pack")!!)))
         Assert.Equal("tools\\channels\\", string(runtimePayload.Attribute(XName?("PackagePath")!!)))
     }
@@ -489,20 +501,22 @@ open class SdkLayoutTests {
     func Sdk_Csproj_Uses_BuildOnly_HotReload_Runtime_Reference_And_Packs_Runtime() {
         let path = SdkProjectPath
         let doc = XDocument.Load(path)
-        let runtimeReference = doc.Descendants("ProjectReference").Single(
-            (reference XElement) -> ReferencesProject(reference, "Gsharp.HotReload.Runtime")
-        )
+        let runtimeReference = doc
+            .Descendants("ProjectReference")
+            .Single((reference XElement) -> ReferencesProject(reference, "Gsharp.HotReload.Runtime"))
         Assert.Equal("false", string(runtimeReference.Attribute(XName?("Private")!!)))
         Assert.Equal("false", string(runtimeReference.Attribute(XName?("ReferenceOutputAssembly")!!)))
         Assert.Equal("true", string(runtimeReference.Attribute(XName?("SkipGetTargetFrameworkProperties")!!)))
-        let runtimeTarget = doc.Descendants("Target").Single(
-            (target XElement) -> string(target.Attribute(XName?("Name")!!)) == "PackGsharpHotReloadRuntime"
-        )
+        let runtimeTarget = doc
+            .Descendants("Target")
+            .Single((target XElement) -> string(target.Attribute(XName?("Name")!!)) == "PackGsharpHotReloadRuntime")
         Assert.Equal("_GetPackageFiles", string(runtimeTarget.Attribute(XName?("BeforeTargets")!!)))
         Assert.Equal("Build", string(runtimeTarget.Attribute(XName?("DependsOnTargets")!!)))
-        let runtimePayload = runtimeTarget.Descendants("None").Single(
-            (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "@(_GsharpHotReloadRuntimePayload)"
-        )
+        let runtimePayload = runtimeTarget
+            .Descendants("None")
+            .Single(
+                (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "@(_GsharpHotReloadRuntimePayload)"
+            )
         Assert.Equal("true", string(runtimePayload.Attribute(XName?("Pack")!!)))
         Assert.Equal("tools\\hotreload\\", string(runtimePayload.Attribute(XName?("PackagePath")!!)))
     }
@@ -516,7 +530,7 @@ open class SdkLayoutTests {
             .First((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CoreCompile")
             .Element(MsbuildNs + "BuildTask")
         let attrs = buildTask!!.Attributes().ToDictionary(
-            func (a XAttribute) string {
+            func(a XAttribute) string {
                 return a.Name.LocalName
             },
             (a XAttribute) -> a.Value
@@ -538,11 +552,11 @@ open class SdkLayoutTests {
         let fileWrites = doc
             .Descendants(MsbuildNs + "FileWrites")
             .Where(
-            (fw XElement) -> (string(fw.Attribute(XName?("Include")!!)) ?? string.Empty).Contains(
-                "_DebugSymbolsIntermediatePath",
-                StringComparison.Ordinal
+                (fw XElement) -> (string(fw.Attribute(XName?("Include")!!)) ?? string.Empty).Contains(
+                    "_DebugSymbolsIntermediatePath",
+                    StringComparison.Ordinal
+                )
             )
-        )
             .ToList()
         Assert.Single(fileWrites)
         // The PDB FileWrites entry must be gated so Clean / incremental skips
@@ -567,13 +581,15 @@ open class SdkLayoutTests {
         // gap silently.
         let path = Path.Combine(RepoRoot.SdkSourceDir, "build", "Gsharp.NET.Core.Sdk.targets")
         let doc = XDocument.Load(path)
-        let hook XElement? = doc.Descendants(MsbuildNs + "Target").FirstOrDefault(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "GenerateMSBuildEditorConfigFileShouldRun"
-        )
+        let hook XElement? = doc
+            .Descendants(MsbuildNs + "Target")
+            .FirstOrDefault(
+                (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "GenerateMSBuildEditorConfigFileShouldRun"
+            )
         Assert.NotNull(hook)
-        let runGenerators = doc.Descendants(MsbuildNs + "Target").First(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpRunSourceGenerators"
-        )
+        let runGenerators = doc
+            .Descendants(MsbuildNs + "Target")
+            .First((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpRunSourceGenerators")
         let dependsOn = (string(runGenerators.Attribute(XName?("DependsOnTargets")!!))).Split(
             ';',
             StringSplitOptions.RemoveEmptyEntries
@@ -585,9 +601,9 @@ open class SdkLayoutTests {
     func Core_Targets_Computes_Standard_Manifest_Resource_Names() {
         let path = Path.Combine(RepoRoot.SdkSourceDir, "build", "Gsharp.NET.Core.Sdk.targets")
         let doc = XDocument.Load(path)
-        let target = doc.Descendants(MsbuildNs + "Target").Single(
-            (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CreateManifestResourceNames"
-        )
+        let target = doc
+            .Descendants(MsbuildNs + "Target")
+            .Single((t XElement) -> string(t.Attribute(XName?("Name")!!)) == "CreateManifestResourceNames")
         let namingTasks = target.Elements(MsbuildNs + "CreateCSharpManifestResourceName").ToList()
         Assert.Equal(2, namingTasks.Count)
         Assert.All(
@@ -638,10 +654,8 @@ open class SdkLayoutTests {
         private func ReferencesProject(reference XElement, projectName string) bool {
             let include = (string(reference.Attribute(XName?("Include")!!)) ?? string.Empty).Replace('\\', '/')
             let stem = projectName + "/" + projectName + "."
-            return include.EndsWith(stem + "csproj", StringComparison.Ordinal) || include.EndsWith(
-                stem + "gsproj",
-                StringComparison.Ordinal
-            )
+            return include.EndsWith(stem + "csproj", StringComparison.Ordinal) ||
+                include.EndsWith(stem + "gsproj", StringComparison.Ordinal)
         }
     }
 }

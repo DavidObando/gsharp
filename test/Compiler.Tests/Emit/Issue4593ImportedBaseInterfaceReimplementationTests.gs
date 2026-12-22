@@ -35,10 +35,10 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probe = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .Single((method MethodInfo) -> method.Name == "Probe4593")
             // Count (inherited ICollection[int32] property slot) = 2,
             // list[1] = 4, IndexOf(4) = 1: every slot binds to Collection<int>.
@@ -62,10 +62,10 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probes = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .ToArray()
             // Collection<int>'s own IsReadOnly is false; the field says true.
             // Direct slot (ICollection[int32] declares IsReadOnly):
@@ -118,10 +118,10 @@ class Issue4593ImportedBaseInterfaceReimplementationTests {
             let probes = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func(type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .ToArray()
             Assert.Equal(271, probes.Single((method MethodInfo) -> method.Name == "Probe4613").Invoke(nil, nil))
             Assert.Equal(

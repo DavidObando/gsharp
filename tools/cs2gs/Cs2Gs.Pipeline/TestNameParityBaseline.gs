@@ -56,27 +56,30 @@ class TestNameParityBaseline {
         if result == nil {
             throw ArgumentNullException("result")
         }
-        let scoped_ = this.entries!!.Where(
-            (entry TestNameParityBaselineEntry) -> string.Equals(
-                NormalizeAppId(entry.App),
-                NormalizeAppId(appId),
-                StringComparison.OrdinalIgnoreCase
+        let scoped_ = this.entries!!
+            .Where(
+                (entry TestNameParityBaselineEntry) -> string.Equals(
+                    NormalizeAppId(entry.App),
+                    NormalizeAppId(appId),
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
-        )
             .ToList()
         let fired = HashSet[TestNameParityBaselineEntry]()
         // An exact entry excuses ONE occurrence of its name (or `count`): name
         // parity is a multiset, so a second identical missing row is a second
         // difference, not the same one.
-        let remaining = scoped_.Where(
-            (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == MissingKind || entry.Kind.Trim() == ExtraKind
-        )
+        let remaining = scoped_
+            .Where(
+                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == MissingKind ||
+                    entry.Kind.Trim() == ExtraKind
+            )
             .ToDictionary(
-            func (entry TestNameParityBaselineEntry) TestNameParityBaselineEntry {
-                return entry
-            },
-            (entry TestNameParityBaselineEntry) -> entry.Count ?? 1
-        )
+                func(entry TestNameParityBaselineEntry) TestNameParityBaselineEntry {
+                    return entry
+                },
+                (entry TestNameParityBaselineEntry) -> entry.Count ?? 1
+            )
         // `renamed-argument`: pair each missing row with the extra row it
         // becomes when one argument label is renamed. Paired rows leave the
         // pools; everything else is judged by the other kinds below.
@@ -148,10 +151,11 @@ class TestNameParityBaseline {
         }
         // Unused, or used fewer times than its `count` claims: either way the
         // entry overstates the difference and should shrink.
-        let stale = scoped_.Where(
-            (entry TestNameParityBaselineEntry) -> !fired.Contains(entry) ||
-                (remaining.TryGetValue(entry, out var left) && left > 0)
-        )
+        let stale = scoped_
+            .Where(
+                (entry TestNameParityBaselineEntry) -> !fired.Contains(entry) ||
+                    (remaining.TryGetValue(entry, out var left) && left > 0)
+            )
             .ToList()
         return TestNameParityVerdict(unexplainedMissing, unexplainedExtra, explained, stale)
     }
@@ -264,9 +268,9 @@ class TestNameParityBaseline {
                 let test = (entry.Test ?? string.Empty).Trim()
                 let reason = (entry.Reason ?? string.Empty).Trim()
                 let issue = (entry.Issue ?? string.Empty).Trim()
-                if !app.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || app.IndexOf('*') >= 0 || app.IndexOf(
-                    '?'
-                ) >= 0 {
+                if !app.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                    app.IndexOf('*') >= 0 ||
+                    app.IndexOf('?') >= 0 {
                     errors.Add(
                         where +
                             ": 'app' must be the literal repository-relative '.csproj' " +
@@ -291,12 +295,10 @@ class TestNameParityBaseline {
                 }
                 if kind == RenamedArgumentKind &&
                     (
-                    !IsIdentifier(entry.Argument) || !IsIdentifier(entry.RenamedTo) || string.Equals(
-                        entry.Argument,
-                        entry.RenamedTo,
-                        StringComparison.Ordinal
-                    )
-                ) {
+                        !IsIdentifier(entry.Argument) ||
+                            !IsIdentifier(entry.RenamedTo) ||
+                            string.Equals(entry.Argument, entry.RenamedTo, StringComparison.Ordinal)
+                    ) {
                     errors.Add(
                         where +
                             " ('" +
@@ -373,10 +375,8 @@ class TestNameParityBaseline {
         ) TestNameParityBaselineEntry? {
             let normalized = name
             let exact TestNameParityBaselineEntry? = $scoped.FirstOrDefault(
-                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == kind && remaining.TryGetValue(
-                    entry,
-                    out var left
-                ) &&
+                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == kind &&
+                    remaining.TryGetValue(entry, out var left) &&
                     left > 0 &&
                     string.Equals(entry.Test.Trim(), normalized, StringComparison.Ordinal)
             )
@@ -389,11 +389,8 @@ class TestNameParityBaseline {
                 return nil
             }
             return $scoped.FirstOrDefault(
-                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == RowsKind && string.Equals(
-                    entry.Test.Trim(),
-                    method,
-                    StringComparison.Ordinal
-                )
+                (entry TestNameParityBaselineEntry) -> entry.Kind.Trim() == RowsKind &&
+                    string.Equals(entry.Test.Trim(), method, StringComparison.Ordinal)
             )
         }
 
@@ -402,23 +399,20 @@ class TestNameParityBaseline {
         /// values, which are exactly what a `rows` entry allows to differ.
         private func ArgumentShape(row string) string -> string.Join(
             ",",
-            ArgumentNamePattern.Matches(row.Substring(row.IndexOf('(') + 1)).Select(
-                (match Match) -> match.Groups[1].Value
-            )
+            ArgumentNamePattern
+                .Matches(row.Substring(row.IndexOf('(') + 1))
+                .Select((match Match) -> match.Groups[1].Value)
         )
 
         // App ids are repository-relative with '/' (as the gate reports them); an
         // entry written with '\' must still match.
         private func NormalizeAppId(appId string) string -> (appId ?? string.Empty).Trim().Replace('\\', '/')
 
-        private func IsIdentifier(value string) bool -> !string.IsNullOrEmpty(value) && value.All(
-            (c char) -> char.IsLetterOrDigit(c) || c == '_'
-        )
+        private func IsIdentifier(value string) bool -> !string.IsNullOrEmpty(value) &&
+            value.All((c char) -> char.IsLetterOrDigit(c) || c == '_')
 
-        private func IsRowOf(name string, method string?) bool -> name.Length > method!!.Length && name.StartsWith(
-            method!!,
-            StringComparison.Ordinal
-        ) &&
+        private func IsRowOf(name string, method string?) bool -> name.Length > method!!.Length &&
+            name.StartsWith(method!!, StringComparison.Ordinal) &&
             name[method!!.Length] == '('
     }
 }

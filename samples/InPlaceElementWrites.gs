@@ -46,7 +46,7 @@ func idx() int32 {
     return 0
 }
 
-func grab()[]Point {
+func grab() []Point {
     return ss
 }
 

@@ -97,7 +97,7 @@ open class ChunkReaderTests {
 
     @Fact
     func AChunkHoldsAtLeastOneElement() -> Assert.Throws[ArgumentOutOfRangeException](
-        func () object? {
+        func() object? {
             return Chunks.Of(Chan[int32](1), 0)
         }
     )

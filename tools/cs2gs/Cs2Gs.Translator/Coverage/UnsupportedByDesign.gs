@@ -61,10 +61,8 @@ shared class UnsupportedByDesign {
                 registry[kind] = UnsupportedRationale.NotReachable
                 continue
             }
-            let isDocStructure = name.StartsWith("Xml", StringComparison.Ordinal) || name.Contains(
-                "Cref",
-                StringComparison.Ordinal
-            ) ||
+            let isDocStructure = name.StartsWith("Xml", StringComparison.Ordinal) ||
+                name.Contains("Cref", StringComparison.Ordinal) ||
                 kind == SyntaxKind.SingleLineDocumentationCommentTrivia ||
                 kind == SyntaxKind.MultiLineDocumentationCommentTrivia ||
                 kind == SyntaxKind.SkippedTokensTrivia

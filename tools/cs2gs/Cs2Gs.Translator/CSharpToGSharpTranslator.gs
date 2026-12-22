@@ -351,12 +351,11 @@ partial class CSharpToGSharpTranslator {
         let entryType INamedTypeSymbol? = entryPoint?.ContainingType
         let preserveEntryType = entryType != nil &&
             (
-            this.preserveEntryType || entryType.GetTypeMembers().Any(
-                (type INamedTypeSymbol) -> type.TypeKind != TypeKind.Delegate
-            ) ||
-                EntryTypeRequiresDeclaration(entryType, entryPoint) ||
-                DeclaresGeneratedRegexDefinition(entryType)
-        )
+                this.preserveEntryType ||
+                    entryType.GetTypeMembers().Any((type INamedTypeSymbol) -> type.TypeKind != TypeKind.Delegate) ||
+                    EntryTypeRequiresDeclaration(entryType, entryPoint) ||
+                    DeclaresGeneratedRegexDefinition(entryType)
+            )
         let keptTopLevelProgram INamedTypeSymbol? = if preserveEntryType && IsTopLevelStatementsProgram(entryType) {
             entryType
         } else {
@@ -387,9 +386,8 @@ partial class CSharpToGSharpTranslator {
                 entryType
             }
         )
-        let extraUsingTrees IEnumerable[Microsoft.CodeAnalysis.SyntaxTree] = contributingTrees.Where(
-            (tree Microsoft.CodeAnalysis.SyntaxTree) -> tree != root.SyntaxTree
-        )
+        let extraUsingTrees IEnumerable[Microsoft.CodeAnalysis.SyntaxTree] = contributingTrees
+            .Where((tree Microsoft.CodeAnalysis.SyntaxTree) -> tree != root.SyntaxTree)
             .OrderBy((tree Microsoft.CodeAnalysis.SyntaxTree) -> tree.FilePath, StringComparer.Ordinal)
         let imports = this.TranslateImports(root, extraUsingTrees, context, nameAllocator)
         let openBases = GetOrCollectSubclassedBaseTypes(context.Compilation)
@@ -475,10 +473,10 @@ partial class CSharpToGSharpTranslator {
             entryPoint.DeclaringSyntaxReferences.Length > 0 &&
             entryPoint.DeclaringSyntaxReferences[0].SyntaxTree == root.SyntaxTree &&
             entryPoint.DeclaringSyntaxReferences[0].GetSyntax() is Microsoft
-            .CodeAnalysis
-            .CSharp
-            .Syntax
-            .CompilationUnitSyntax
+                .CodeAnalysis
+                .CSharp
+                .Syntax
+                .CompilationUnitSyntax
         let members = List[GNode]()
         let trailingStatements = List[GNode]()
         if hasNativeTopLevelStatements {
@@ -487,10 +485,11 @@ partial class CSharpToGSharpTranslator {
             trailingStatements.AddRange(entryStatements)
         }
         let allTopLevelDeclarations = EnumerateTopLevelDeclarations(root).ToList()
-        let unitDeclarations = allTopLevelDeclarations.Where(
-            (member MemberDeclarationSyntax) -> this.packageFilter == nil ||
-                DeclarationBelongsToPackage(member, context, this.packageFilter, this.includeGlobalNamespace)
-        )
+        let unitDeclarations = allTopLevelDeclarations
+            .Where(
+                (member MemberDeclarationSyntax) -> this.packageFilter == nil ||
+                    DeclarationBelongsToPackage(member, context, this.packageFilter, this.includeGlobalNamespace)
+            )
             .ToList()
         for member in unitDeclarations {
             if member is Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax {
@@ -566,9 +565,9 @@ partial class CSharpToGSharpTranslator {
             imports.ToList()
         }
         let existingAliases = HashSet[string](
-            allImports.Where(($import ImportDirective) -> $import.Alias != nil).Select(
-                ($import ImportDirective) -> $import.Alias!!
-            ),
+            allImports
+                .Where(($import ImportDirective) -> $import.Alias != nil)
+                .Select(($import ImportDirective) -> $import.Alias!!),
             StringComparer.Ordinal
         )
         for alias in typeMapper.SynthesizedTypeAliases.OrderBy(
@@ -580,9 +579,9 @@ partial class CSharpToGSharpTranslator {
             }
         }
         let alreadyImported = HashSet[string](
-            allImports.Where(($import ImportDirective) -> $import.Alias == nil).Select(
-                ($import ImportDirective) -> $import.Name
-            )
+            allImports
+                .Where(($import ImportDirective) -> $import.Alias == nil)
+                .Select(($import ImportDirective) -> $import.Name)
         )
         for ns in typeMapper.ShortenedNamespaces.OrderBy((n string) -> n, StringComparer.Ordinal) {
             var importName = ns
@@ -598,7 +597,8 @@ partial class CSharpToGSharpTranslator {
             // binding whichever came first (now GS0547). The reference is G#'s;
             // the Roslyn namespace it was translated away from must not be
             // imported at all.
-            if this.analyzerApiMode && RoslynAnalyzerApiMap.IsRoslynNamespace(importName) &&
+            if this.analyzerApiMode &&
+                RoslynAnalyzerApiMap.IsRoslynNamespace(importName) &&
                 !RoslynAnalyzerApiMap.TryMapNamespace(importName, out importName) {
                 continue
             }
@@ -609,10 +609,9 @@ partial class CSharpToGSharpTranslator {
         // Issue #4602: pin bare-printed metadata types if a synthesized import
         // (such as an extension method's namespace) introduced a homonym in the
         // final import set.
-        for alias in typeMapper.CollectSynthesizedImportHomonymAliases(alreadyImported, context).OrderBy(
-            (pair KeyValuePair[string, string]) -> pair.Key,
-            StringComparer.Ordinal
-        ) {
+        for alias in typeMapper
+            .CollectSynthesizedImportHomonymAliases(alreadyImported, context)
+            .OrderBy((pair KeyValuePair[string, string]) -> pair.Key, StringComparer.Ordinal) {
             if existingAliases.Add(alias.Key) {
                 allImports.Add(ImportDirective(alias.Value, alias.Key))
             }
@@ -640,20 +639,22 @@ partial class CSharpToGSharpTranslator {
     ) string? {
         let namespaces List[(Name string, Location Location)] = EnumerateTopLevelDeclarations(root)
             .Select(
-            (member MemberDeclarationSyntax) -> (
-                Symbol: context.GetDeclaredSymbol(member),
-                Location: member.GetLocation()
+                (member MemberDeclarationSyntax) -> (
+                    Symbol: context.GetDeclaredSymbol(member),
+                    Location: member.GetLocation()
+                )
             )
-        )
             .Where(
-            (item(Symbol ISymbol, Location Location)) -> item.Item1?.ContainingNamespace is {IsGlobalNamespace: false}
-        )
-            .Select(
-            (item(Symbol ISymbol, Location Location)) -> (
-                nameAllocator.GetNamespaceName(item.Item1.ContainingNamespace)!!,
-                item.Item2
+                (item(Symbol ISymbol, Location Location)) -> item
+                    .Item1
+                    ?.ContainingNamespace is {IsGlobalNamespace: false}
             )
-        )
+            .Select(
+                (item(Symbol ISymbol, Location Location)) -> (
+                    nameAllocator.GetNamespaceName(item.Item1.ContainingNamespace)!!,
+                    item.Item2
+                )
+            )
             .ToList()
         if namespaces.Count == 0 {
             return nil
@@ -692,9 +693,9 @@ partial class CSharpToGSharpTranslator {
             } else {
                 rawSegment
             }
-            current = current!!.GetNamespaceMembers().FirstOrDefault(
-                (candidate INamespaceSymbol) -> candidate.Name == segment
-            )
+            current = current!!
+                .GetNamespaceMembers()
+                .FirstOrDefault((candidate INamespaceSymbol) -> candidate.Name == segment)
             if current == nil {
                 return packageName
             }
@@ -715,10 +716,10 @@ partial class CSharpToGSharpTranslator {
                 .DescendantNodes()
                 .OfType[BaseNamespaceDeclarationSyntax]()
                 .SelectMany(
-                func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
-                    return n.Usings
-                }
-            )
+                    func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                        return n.Usings
+                    }
+                )
         )
         for extraTree in extraUsingTrees {
             let extraRoot = cast[Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax](extraTree.GetRoot())
@@ -727,10 +728,10 @@ partial class CSharpToGSharpTranslator {
                     .DescendantNodes()
                     .OfType[BaseNamespaceDeclarationSyntax]()
                     .SelectMany(
-                    func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
-                        return n.Usings
-                    }
-                )
+                        func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                            return n.Usings
+                        }
+                    )
             )
         }
         for directive in usings {
@@ -1547,10 +1548,8 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        private func IsTopLevelStatementsProgram(type INamedTypeSymbol?) bool -> type != nil && !type.GetMembers(
-            WellKnownMemberNames.TopLevelStatementsEntryPointMethodName
-        )
-            .IsEmpty
+        private func IsTopLevelStatementsProgram(type INamedTypeSymbol?) bool -> type != nil &&
+            !type.GetMembers(WellKnownMemberNames.TopLevelStatementsEntryPointMethodName).IsEmpty
 
         private func EnumerateTopLevelDeclarations(
             root Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
@@ -1728,9 +1727,9 @@ partial class CSharpToGSharpTranslator {
                 if (receiver!!.TypeKind == TypeKind.Class || receiver!!.TypeKind == TypeKind.Struct) &&
                     !NullabilityImportAdapter.IsParameterDeclaredNullable(method.Parameters[0]) &&
                     TranslationContext.GetRawCSharpParameterType(
-                    method.Parameters[0],
-                    RawRoslynTypeReason.OverloadResolution
-                ) is INamedTypeSymbol receiverType &&
+                        method.Parameters[0],
+                        RawRoslynTypeReason.OverloadResolution
+                    ) is INamedTypeSymbol receiverType &&
                     !IsGenericReceiver(receiverType) &&
                     !HasApplicableInstanceMember(receiver!!, method) {
                     result.Add(receiver!!, syntax)
@@ -1748,9 +1747,9 @@ partial class CSharpToGSharpTranslator {
                 !method.IsExtensionMethod ||
                 method.Parameters.Length == 0 ||
                 TranslationContext.GetRawCSharpParameterType(
-                method.Parameters[0],
-                RawRoslynTypeReason.OverloadResolution
-            ) is not INamedTypeSymbol receiverType {
+                    method.Parameters[0],
+                    RawRoslynTypeReason.OverloadResolution
+                ) is not INamedTypeSymbol receiverType {
                 return false
             }
             receiverDefinition = receiverType.OriginalDefinition
@@ -1761,13 +1760,13 @@ partial class CSharpToGSharpTranslator {
                 receiverDefinition!!.TypeKind == TypeKind.Class || receiverDefinition!!.TypeKind == TypeKind.Struct
             ) &&
                 SymbolEqualityComparer.Default.Equals(
-                receiverDefinition!!.ContainingAssembly,
-                method.ContainingAssembly
-            ) &&
+                    receiverDefinition!!.ContainingAssembly,
+                    method.ContainingAssembly
+                ) &&
                 SymbolEqualityComparer.Default.Equals(
-                receiverDefinition!!.ContainingNamespace,
-                method.ContainingNamespace
-            )
+                    receiverDefinition!!.ContainingNamespace,
+                    method.ContainingNamespace
+                )
         }
 
         private func HasCrossContainerOwnedExtensionOverload(receiver INamedTypeSymbol?, method IMethodSymbol?) bool {
@@ -1807,9 +1806,9 @@ partial class CSharpToGSharpTranslator {
             }
             return TryGetOwnedExtensionReceiver(original, out var receiver) &&
                 (
-                HasCrossContainerOwnedExtensionOverload(receiver, original) ||
-                    HasReducedDeclarationCollision(receiver, original)
-            )
+                    HasCrossContainerOwnedExtensionOverload(receiver, original) ||
+                        HasReducedDeclarationCollision(receiver, original)
+                )
         }
 
         private func RequiresOwnerScopedExtension(method IMethodSymbol?) bool {
@@ -1838,10 +1837,10 @@ partial class CSharpToGSharpTranslator {
             return original?.IsExtensionMethod == true &&
                 HasPrivateNestedAggregate(original.ContainingType) &&
                 (
-                TryGetOwnedExtensionReceiver(original, out _) ||
-                    SignatureTypesNamePrivateNestedType(original) ||
-                    AttributesNamePrivateNestedType(original)
-            )
+                    TryGetOwnedExtensionReceiver(original, out _) ||
+                        SignatureTypesNamePrivateNestedType(original) ||
+                        AttributesNamePrivateNestedType(original)
+                )
         }
 
         /// Whether the receiver, a parameter, the return type or a type-parameter constraint of
@@ -2032,7 +2031,8 @@ partial class CSharpToGSharpTranslator {
                     // itself, and it may carry type arguments (`Outer<Box>.Inner` names `Box`
                     // through the CONTAINING type's arguments, not Inner's own).
                     for var current INamedTypeSymbol? = named; current != nil; current = current!!.ContainingType {
-                        if !liftedDelegate && SymbolEqualityComparer.Default.Equals(current.ContainingType, owner) &&
+                        if !liftedDelegate &&
+                            SymbolEqualityComparer.Default.Equals(current.ContainingType, owner) &&
                             current.DeclaredAccessibility == Accessibility.Private {
                             return true
                         }
@@ -2144,7 +2144,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func MinimumArgumentCount(parameters ImmutableArray[IParameterSymbol], offset int32) int32 -> parameters
-            .Skip(offset).Count((parameter IParameterSymbol) -> !parameter.IsOptional && !parameter.IsParams)
+            .Skip(offset)
+            .Count((parameter IParameterSymbol) -> !parameter.IsOptional && !parameter.IsParams)
 
         private func MaximumArgumentCount(
             parameters ImmutableArray[IParameterSymbol],
@@ -2183,10 +2184,16 @@ partial class CSharpToGSharpTranslator {
                 let rightParameter = right.Parameters[rightOffset + i]
                 if leftParameter.RefKind != rightParameter.RefKind ||
                     SignatureType(
-                    TranslationContext.GetRawCSharpParameterType(leftParameter, RawRoslynTypeReason.OverloadResolution)
-                ) != SignatureType(
-                    TranslationContext.GetRawCSharpParameterType(rightParameter, RawRoslynTypeReason.OverloadResolution)
-                ) {
+                        TranslationContext.GetRawCSharpParameterType(
+                            leftParameter,
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                    ) != SignatureType(
+                        TranslationContext.GetRawCSharpParameterType(
+                            rightParameter,
+                            RawRoslynTypeReason.OverloadResolution
+                        )
+                    ) {
                     return false
                 }
             }
@@ -2218,8 +2225,8 @@ partial class CSharpToGSharpTranslator {
                     .Select((r SyntaxReference) -> r.GetSyntax())
                     .OfType[TypeDeclarationSyntax]()
                     .OrderByDescending(
-                    (p TypeDeclarationSyntax) -> p is RecordDeclarationSyntax record && record.ParameterList != nil
-                )
+                        (p TypeDeclarationSyntax) -> p is RecordDeclarationSyntax record && record.ParameterList != nil
+                    )
                     .ThenBy((p TypeDeclarationSyntax) -> p.SyntaxTree.FilePath, StringComparer.Ordinal)
                     .ThenBy((p TypeDeclarationSyntax) -> p.SpanStart)
                     .ToList()
@@ -2277,7 +2284,9 @@ partial class CSharpToGSharpTranslator {
                     !NamespaceBelongsToPackage(type?.ContainingNamespace, packageFilter, includeGlobalNamespace) {
                     continue
                 }
-                if !preservePartialParts && type != nil && partialTypeParts.TryGetValue(type, out var parts) &&
+                if !preservePartialParts &&
+                    type != nil &&
+                    partialTypeParts.TryGetValue(type, out var parts) &&
                     (parts[0].SyntaxTree != declaration.SyntaxTree || parts[0].Span != declaration.Span) {
                     continue
                 }
@@ -2292,10 +2301,11 @@ partial class CSharpToGSharpTranslator {
                 trees.Add(declaration.SyntaxTree)
                 let model = TranslationContext.GetEffectiveSemanticModel(context.Compilation, declaration.SyntaxTree)
                 let type INamedTypeSymbol? = model.GetDeclaredSymbol(declaration)
-                let isFlattenedEntry = type != nil && SymbolEqualityComparer.Default.Equals(
-                    type.OriginalDefinition,
-                    flattenedEntryType?.OriginalDefinition
-                )
+                let isFlattenedEntry = type != nil &&
+                    SymbolEqualityComparer.Default.Equals(
+                        type.OriginalDefinition,
+                        flattenedEntryType?.OriginalDefinition
+                    )
                 if isFlattenedEntry {
                     continue
                 }
@@ -2375,10 +2385,10 @@ partial class CSharpToGSharpTranslator {
                     .DescendantNodes()
                     .OfType[BaseNamespaceDeclarationSyntax]()
                     .SelectMany(
-                    func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
-                        return n.Usings
-                    }
-                )
+                        func(n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                            return n.Usings
+                        }
+                    )
             )
             for directive in usings {
                 if directive.StaticKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
@@ -2397,37 +2407,37 @@ partial class CSharpToGSharpTranslator {
             INamedTypeSymbol
         ] -> AllStaticUsingTargetsCache
             .GetValue(
-            compilation,
-            (current Compilation) -> {
-                let targets = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
-                for tree in current.SyntaxTrees {
-                    if tree.GetRoot() is not Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax root {
-                        continue
-                    }
-                    let model = TranslationContext.GetEffectiveSemanticModel(current, tree)
-                    let usings = root.Usings.Concat(
-                        root
-                            .DescendantNodes()
-                            .OfType[BaseNamespaceDeclarationSyntax]()
-                            .SelectMany(
-                            func (declaration BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
-                                return declaration.Usings
-                            }
-                        )
-                    )
-                    for directive in usings {
-                        if directive.StaticKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
-                            directive.Name == nil ||
-                            directive.Alias != nil {
+                compilation,
+                (current Compilation) -> {
+                    let targets = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
+                    for tree in current.SyntaxTrees {
+                        if tree.GetRoot() is not Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax root {
                             continue
                         }
-                        if model.GetSymbolInfo(directive.Name!!).Symbol is INamedTypeSymbol type {
-                            targets.Add(type.OriginalDefinition)
+                        let model = TranslationContext.GetEffectiveSemanticModel(current, tree)
+                        let usings = root.Usings.Concat(
+                            root
+                                .DescendantNodes()
+                                .OfType[BaseNamespaceDeclarationSyntax]()
+                                .SelectMany(
+                                    func(declaration BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                                        return declaration.Usings
+                                    }
+                                )
+                        )
+                        for directive in usings {
+                            if directive.StaticKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
+                                directive.Name == nil ||
+                                directive.Alias != nil {
+                                continue
+                            }
+                            if model.GetSymbolInfo(directive.Name!!).Symbol is INamedTypeSymbol type {
+                                targets.Add(type.OriginalDefinition)
+                            }
                         }
                     }
+                    return targets
                 }
-                return targets
-            }
-        )
+            )
     }
 }

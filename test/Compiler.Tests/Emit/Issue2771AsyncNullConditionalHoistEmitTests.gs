@@ -234,7 +234,7 @@ none
 `)
         }
 
-        private func Case(name string, body string, expected string)[]object -> []object{name, body, expected}
+        private func Case(name string, body string, expected string) []object -> []object{name, body, expected}
 
         private func Wrap(body string) string -> `package issue2771
 import System

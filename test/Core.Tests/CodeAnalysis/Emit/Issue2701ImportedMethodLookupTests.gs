@@ -95,5 +95,5 @@ class Issue2701ImportedMethodLookupTests {
 }
 
 class Issue2701MethodFixture {
-    func Shapes(visible bool, groups List[[]bool], grid[,]bool, ref enabled bool) { }
+    func Shapes(visible bool, groups List[[]bool], grid [,]bool, ref enabled bool) { }
 }

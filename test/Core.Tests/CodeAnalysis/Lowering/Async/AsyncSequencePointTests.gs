@@ -43,7 +43,8 @@ async func compute() int32 {
         let moveNextBody = GetMoveNextBody(Source)
         let markers = CollectMarkers(moveNextBody.Body)
         let yieldPoints = markers.Where((m BoundAwaitSequencePoint) -> m.Kind == BoundNodeKind.AwaitYieldPoint).ToList()
-        let resumePoints = markers.Where((m BoundAwaitSequencePoint) -> m.Kind == BoundNodeKind.AwaitResumePoint)
+        let resumePoints = markers
+            .Where((m BoundAwaitSequencePoint) -> m.Kind == BoundNodeKind.AwaitResumePoint)
             .ToList()
         Assert.Equal(2, yieldPoints.Count)
         Assert.Equal(2, resumePoints.Count)
@@ -242,10 +243,8 @@ async func doIt() {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -288,10 +287,8 @@ async func doIt() {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: true)
@@ -315,17 +312,17 @@ async func doIt() {
                     .GetInterfaces()
                     .Concat([]Type{typeof(IAsyncEnumerator[T])})
                     .SelectMany(
-                    func (i Type) IEnumerable[MethodInfo] {
-                        return i.GetMethods()
-                    }
-                )
+                        func(i Type) IEnumerable[MethodInfo] {
+                            return i.GetMethods()
+                        }
+                    )
                     .First((m MethodInfo) -> m.Name == "MoveNextAsync")
                 // Fallback: use IAsyncDisposable pattern.
                 let items = List[T]()
-                let moveNext MethodInfo? = enumeratorType.GetMethod("MoveNextAsync") ?? enumerator!!.GetType()
-                    .GetMethod("MoveNextAsync")
-                let currentProp PropertyInfo? = enumeratorType.GetProperty("Current") ?? enumerator!!.GetType()
-                    .GetProperty("Current")
+                let moveNext MethodInfo? = enumeratorType.GetMethod("MoveNextAsync") ??
+                    enumerator!!.GetType().GetMethod("MoveNextAsync")
+                let currentProp PropertyInfo? = enumeratorType.GetProperty("Current") ??
+                    enumerator!!.GetType().GetProperty("Current")
                 while true {
                     let vt = ValueTask[bool](moveNext!!.Invoke(enumerator, nil)!!)
                     if !vt.AsTask().GetAwaiter().GetResult() {

@@ -324,7 +324,7 @@ stderr:
             return dllPath
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out
@@ -345,7 +345,7 @@ stderr:
 ` + "$stderrWriter"))
         }
 
-        private func CompileCapturingOutput(args[]string) string {
+        private func CompileCapturingOutput(args []string) string {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

@@ -877,20 +877,19 @@ public static class Obj
             let translated = Dictionary[string, string](StringComparer.Ordinal)
             let translator = CSharpToGSharpTranslator(preservePartialParts: preservePartialParts)
             for document in project.Documents.Where(
-                (candidate LoadedDocument) -> targetPath == nil || candidate.FilePath.EndsWith(
-                    targetPath,
-                    StringComparison.Ordinal
-                )
+                (candidate LoadedDocument) -> targetPath == nil ||
+                    candidate.FilePath.EndsWith(targetPath, StringComparison.Ordinal)
             ) {
                 let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
                 let unit = translator.TranslateDocument(document, context)
                 translated.Add(
-                    sources.Single(
-                        (source(Path string, Source string)) -> document.FilePath.EndsWith(
-                            source.Path,
-                            StringComparison.Ordinal
+                    sources
+                        .Single(
+                            (source(Path string, Source string)) -> document.FilePath.EndsWith(
+                                source.Path,
+                                StringComparison.Ordinal
+                            )
                         )
-                    )
                         .Path,
                     GSharpPrinter.Print(unit)
                 )

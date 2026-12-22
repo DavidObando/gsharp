@@ -35,7 +35,7 @@ var b = Box[int32]{Value: 21}
 // Value-type argument and value-type return through the open delegate.
 Console.WriteLine(
     b.Map[int32](
-        func (x int32) int32 {
+        func(x int32) int32 {
             return x + x
         }
     )
@@ -44,7 +44,7 @@ Console.WriteLine(
 // Reference-type return through the open delegate.
 Console.WriteLine(
     b.Map[string](
-        func (x int32) string {
+        func(x int32) string {
             return "mapped"
         }
     )
@@ -54,7 +54,7 @@ Console.WriteLine(
 Console.WriteLine(
     b.Fold[int32](
         100,
-        func (acc int32, x int32) int32 {
+        func(acc int32, x int32) int32 {
             return acc + x
         }
     )
@@ -64,7 +64,7 @@ Console.WriteLine(
 var s = Box[string]{Value: "hi"}
 Console.WriteLine(
     s.Map[string](
-        func (t string) string {
+        func(t string) string {
             return t + t
         }
     )
@@ -74,7 +74,7 @@ Console.WriteLine(
 Console.WriteLine(
     Apply[int32, int32](
         10,
-        func (x int32) int32 {
+        func(x int32) int32 {
             return x * 3
         }
     )
@@ -82,7 +82,7 @@ Console.WriteLine(
 Console.WriteLine(
     Apply[int32, bool](
         5,
-        func (x int32) bool {
+        func(x int32) bool {
             return x > 3
         }
     )

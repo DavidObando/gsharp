@@ -30,7 +30,7 @@ class Issue4853StopAfterTests : IDisposable {
     @InlineData("compile", []string{"translate", "compile"})
     @InlineData("ilverify", []string{"translate", "compile", "ilverify"})
     @InlineData("test-parity", []string{"translate", "compile", "ilverify", "test-parity"})
-    func StopAfter_ParsesToTheStagePrefix(name string, expected[]string) {
+    func StopAfter_ParsesToTheStagePrefix(name string, expected []string) {
         let parsed object? = Parse("--corpus", "/nonexistent-corpus", "--stop-after", name)
         Assert.NotNull(parsed)
         let stopAfter = MigrationStageKind?(parsed!!.GetType().GetProperty("StopAfter")!!.GetValue(parsed))

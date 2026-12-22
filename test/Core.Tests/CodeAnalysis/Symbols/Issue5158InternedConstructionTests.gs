@@ -211,7 +211,7 @@ namespace Intern5158 {
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)
-    private func BuildDroppedConstruction()[]WeakReference {
+    private func BuildDroppedConstruction() []WeakReference {
         let parameter = Parameter("Dropped")
         let construction = ListOf(parameter)
         Assert.Same(construction, ListOf(parameter))

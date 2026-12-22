@@ -68,7 +68,7 @@ open class Issue3705LoadContextFunnelGuardTests {
             ] = "#3708 — enumerator disposal predicate, fixed under its own issue"
         }
 
-        private let ScannedRoots[]string = []string{
+        private let ScannedRoots []string = []string{
             "src/Core/CodeAnalysis/Binding",
             "src/Core/CodeAnalysis/Lowering",
             "src/Core/CodeAnalysis/Emit",

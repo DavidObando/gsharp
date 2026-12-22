@@ -145,7 +145,7 @@ open class Issue6149FunctionLiteralBodySymbolTests {
 
     shared {
         /// The expressions of the innermost statements, the `a`/`b` declarations and the `return`.
-        private func Expressions(tree SyntaxTree)[]ExpressionSyntax -> tree
+        private func Expressions(tree SyntaxTree) []ExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[VariableDeclarationSyntax]()

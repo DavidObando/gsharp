@@ -32,12 +32,12 @@ open class Adr0169GsAnalyzerFlagTests {
     func GsAnalyzer_ReportsRetainedBoundOperandLocations(call string, enabled bool) {
         let source = "import System.Diagnostics\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"DEBUG\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"DEBUG\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `@Conditional("DEBUG") func (self slice[int32]) LogSlice(value int32) {}
 func Compute(value int32) int32 -> value
 func Build(value int32) slice[int32] -> slice[int32]{value}
@@ -54,11 +54,16 @@ func Read(value int32) {
             .ToArray()
         let computeStart = source.IndexOf("Compute(value)", StringComparison.Ordinal)
         let expected = []string{
-            "Bound active source at " + computeStart.ToString() + " with length " + "Compute(value)".Length.ToString() +
-                ".",
-            "Bound active source at " + (computeStart + "Compute(".Length).ToString() +
+            "Bound active source at " +
+                computeStart.ToString() +
                 " with length " +
-                "value".Length.ToString() + "."
+                "Compute(value)".Length.ToString() +
+                ".",
+            "Bound active source at " +
+                (computeStart + "Compute(".Length).ToString() +
+                " with length " +
+                "value".Length.ToString() +
+                "."
         }
         Assert.Equal(expected.Length, diagnostics.Length)
         for message in expected {

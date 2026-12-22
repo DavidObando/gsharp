@@ -51,9 +51,9 @@ unsafe func Run(sink Sink) {
         Assert.Equal(TextSpan(source.LastIndexOf("&first", StringComparison.Ordinal), 1), error.Location.Span)
         let inactive = source.Replace(call, "@If(false) { " + call + " }", StringComparison.Ordinal)
         Assert.Empty(
-            Compilation(SyntaxTree.Parse(inactive)){IsLibrary = true}.GetDiagnostics().Where(
-                (d Diagnostic) -> d.IsError
-            )
+            Compilation(SyntaxTree.Parse(inactive)){IsLibrary = true}
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.IsError)
         )
     }
 
@@ -102,10 +102,8 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func OrdinaryCalls_CheckConditionalStateOnceWithoutSymbolQueries(count int32) {
-        let source = "func Keep(value int32) {}\nfunc Run() {\n" + string.Join(
-            "\n",
-            Enumerable.Repeat("Keep(1)", count)
-        ) +
+        let source = "func Keep(value int32) {}\nfunc Run() {\n" +
+            string.Join("\n", Enumerable.Repeat("Keep(1)", count)) +
             "\n}"
         let compilation = Compilation(SyntaxTree.Parse(source)){IsLibrary = true}
         using let measurements = CompilationMeasurements.Start("test")
@@ -118,10 +116,8 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func ScopedDefinitionMaps_AllocateOnlyForValidDefinitions(count int32) {
-        let source = "func Run() {\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, count).Select((i int32) -> "let value" + i.ToString() + " = 1")
-        ) +
+        let source = "func Run() {\n" +
+            string.Join("\n", Enumerable.Range(0, count).Select((i int32) -> "let value" + i.ToString() + " = 1")) +
             "\n}"
         let activity = ConditionalCompilationMap(nil)
         let diagnostics = DiagnosticBag()
@@ -138,10 +134,11 @@ unsafe func Run(sink Sink) {
     @InlineData(64)
     @InlineData(512)
     func NarrowedPlainAccessors_DoNotCaptureConditionalRollbackSnapshots(count int32) {
-        let source = "class C { var Value int32 }\nfunc Read(value C?) int32 {\nif value != nil {\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, count).Select((i int32) -> "let field" + i.ToString() + " = value.Value")
-        ) +
+        let source = "class C { var Value int32 }\nfunc Read(value C?) int32 {\nif value != nil {\n" +
+            string.Join(
+                "\n",
+                Enumerable.Range(0, count).Select((i int32) -> "let field" + i.ToString() + " = value.Value")
+            ) +
             "\nreturn value.Value\n}\nreturn 0\n}"
         let compilation = Compilation(SyntaxTree.Parse(source)){IsLibrary = true}
         using let measurements = CompilationMeasurements.Start("test")
@@ -164,13 +161,13 @@ unsafe func Run(sink Sink) {
     @InlineData("ToString")
     @InlineData("Log")
     func ImportedConditionalMetadata_IsReadOncePerMethodWithoutCachingLexicalState(member string) {
-        let paths = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!).Split(Path.PathSeparator).Concat(
-            []string{typeof(ConditionalMetadataDerived).Assembly.Location}
-        )
+        let paths = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)
+            .Split(Path.PathSeparator)
+            .Concat([]string{typeof(ConditionalMetadataDerived).Assembly.Location})
         using let metadata = MetadataLoadContext(PathAssemblyResolver(paths))
-        let owner = metadata.LoadFromAssemblyPath(typeof(ConditionalMetadataDerived).Assembly.Location).GetType(
-            typeof(ConditionalMetadataDerived).FullName!!
-        )!!
+        let owner = metadata
+            .LoadFromAssemblyPath(typeof(ConditionalMetadataDerived).Assembly.Location)
+            .GetType(typeof(ConditionalMetadataDerived).FullName!!)!!
         let method = owner.GetMethod(member)!!
         let imported = ImportedFunctionSymbol(member, ImportedClassSymbol(owner, nil), method, nil)
         let tree = SyntaxTree.Parse("")
@@ -534,15 +531,16 @@ class Child : Parent {
     @InlineData(`shared { @If(ENABLED) public var Saved int32 }`, false)
     @InlineData(`shared { @If(ENABLED) public var Saved int32 }`, true)
     func ProtocolShapeRestrictions_InspectOnlyActiveMembers(member string, enabled bool) {
-        let source = "protocol P { " + member.Replace(
-            "ENABLED",
-            if enabled {
-                "true"
-            } else {
-                "false"
-            },
-            StringComparison.Ordinal
-        ) +
+        let source = "protocol P { " +
+            member.Replace(
+                "ENABLED",
+                if enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                StringComparison.Ordinal
+            ) +
             " }"
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics.Where((d Diagnostic) -> d.IsError))
@@ -704,16 +702,16 @@ class Child : Parent {
             .Cast[object]()
             .OrderBy((region object) -> cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!))
             .Select(
-            (region object) -> (
-                Span: cast[TextSpan](region.GetType().GetProperty("Span", flags)!!.GetValue(region)!!),
-                Symbols: cast[ImmutableHashSet[string]](
-                    region.GetType().GetProperty("Symbols", flags)!!.GetValue(region)!!
-                ),
-                Active: cast[bool](region.GetType().GetProperty("Active", flags)!!.GetValue(region)!!),
-                Open: cast[bool](region.GetType().GetProperty("OpenAtEnd", flags)!!.GetValue(region)!!),
-                Order: cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!)
+                (region object) -> (
+                    Span: cast[TextSpan](region.GetType().GetProperty("Span", flags)!!.GetValue(region)!!),
+                    Symbols: cast[ImmutableHashSet[string]](
+                        region.GetType().GetProperty("Symbols", flags)!!.GetValue(region)!!
+                    ),
+                    Active: cast[bool](region.GetType().GetProperty("Active", flags)!!.GetValue(region)!!),
+                    Open: cast[bool](region.GetType().GetProperty("OpenAtEnd", flags)!!.GetValue(region)!!),
+                    Order: cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!)
+                )
             )
-        )
             .ToArray()
         for var position = 0; position <= source.Length; position++ {
             let span = TextSpan(position, 0)
@@ -835,10 +833,11 @@ class Child : Parent {
     @InlineData(false, 1)
     @InlineData(true, 3)
     func OrdinaryAttributes_DoNotCreateConditionalLookupRegions(conditional bool, expectedRegions int32) {
-        let source = "import System\n" + string.Join(
-            "\n",
-            Enumerable.Range(0, 40).Select((i int32) -> "@Obsolete func F" + i.ToString() + "() {}")
-        ) +
+        let source = "import System\n" +
+            string.Join(
+                "\n",
+                Enumerable.Range(0, 40).Select((i int32) -> "@Obsolete func F" + i.ToString() + "() {}")
+            ) +
             if conditional {
             "\n@If(false) @Obsolete func Hidden() { Missing() }\n" +
                 `@DefineSymbol("A") @Obsolete func Scoped() bool -> @defined("A")`
@@ -1069,10 +1068,11 @@ func Disabled() { let outside = 0 }
         Assert.Equal(TypeSymbol.Int32, cast[FunctionTypeSymbol](enabled.Type).ReturnType)
         Assert.Equal(TypeSymbol.Void, cast[FunctionTypeSymbol](disabled.Type).ReturnType)
         Assert.Null(
-            model.GetSpeculativeTypeInfo(
-                source.IndexOf("inactive", StringComparison.Ordinal),
-                SyntaxTree.ParseExpression("1")!!
-            )
+            model
+                .GetSpeculativeTypeInfo(
+                    source.IndexOf("inactive", StringComparison.Ordinal),
+                    SyntaxTree.ParseExpression("1")!!
+                )
                 .Type
         )
     }
@@ -1085,12 +1085,12 @@ func Disabled() { let outside = 0 }
         let source = prefix +
             "}\n@DefineSymbol(\"HIDE\") @If(@defined(\"HIDE\")) " +
             (
-            if isPartial {
-                "partial "
-            } else {
-                ""
-            }
-        ) +
+                if isPartial {
+                    "partial "
+                } else {
+                    ""
+                }
+            ) +
             "class Console { shared { let Title int32 = 0 } }\n"
         let tree = SyntaxTree.Parse(SourceText.From(source, "hiding.gs"))
         let compilation = Compilation(tree){IsLibrary = true}
@@ -1196,19 +1196,19 @@ func Disabled() { let outside = 0 }
                 } else {
                     "@file:DefineSymbol(\"LOCAL\")\n" +
                         (
-                        if suppress {
-                            "@file:UndefineSymbol(\"ACTIVE\")\n"
-                        } else {
-                            ""
-                        }
-                    ) +
+                            if suppress {
+                                "@file:UndefineSymbol(\"ACTIVE\")\n"
+                            } else {
+                                ""
+                            }
+                        ) +
                         (
-                        if shape == "file" {
-                            "@file:If(@defined(\"ACTIVE\"))\n"
-                        } else {
-                            ""
-                        }
-                    ) +
+                            if shape == "file" {
+                                "@file:If(@defined(\"ACTIVE\"))\n"
+                            } else {
+                                ""
+                            }
+                        ) +
                         "@If(@defined(\"ACTIVE\") && @defined(\"LOCAL\")) " +
                         "func (self string) Length() System.Text.StringBuilder -> System.Text.StringBuilder()\n"
                 },
@@ -1289,7 +1289,7 @@ func Read() bool {
         let tree = SyntaxTree.Parse(SourceText.From(source, "scoped-script.gs"))
         let compilation = Compilation(tree)
         let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations)
-        let AssertQuery = func (result PrefixBindResult, name string, expected bool) {
+        let AssertQuery = func(result PrefixBindResult, name string, expected bool) {
             let declaration = result
                 .SyntaxTree
                 .Root

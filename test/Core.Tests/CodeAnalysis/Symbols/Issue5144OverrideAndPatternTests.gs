@@ -533,193 +533,209 @@ open class Issue5144OverrideAndPatternTests {
 
         // Valid overrides.
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenPub"),
-                candidates,
-                MethodNamed(candidates, "ValidPub")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenPub"),
+                    candidates,
+                    MethodNamed(candidates, "ValidPub")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenProt"),
-                candidates,
-                MethodNamed(candidates, "ValidProt")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenProt"),
+                    candidates,
+                    MethodNamed(candidates, "ValidProt")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenInt"),
-                candidates,
-                MethodNamed(candidates, "ValidInt"),
-                canAccessBaseInternals: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenInt"),
+                    candidates,
+                    MethodNamed(candidates, "ValidInt"),
+                    canAccessBaseInternals: true
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "GenMethod"),
-                candidates,
-                MethodNamed(candidates, "ValidGen")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "GenMethod"),
+                    candidates,
+                    MethodNamed(candidates, "ValidGen")
+                )
                 .Succeeded
         )
 
         // Non-virtual rejected.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.TargetNotVirtual,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "NonVirtual"),
-                candidates,
-                MethodNamed(candidates, "ValidPub")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "NonVirtual"),
+                    candidates,
+                    MethodNamed(candidates, "ValidPub")
+                )
                 .FailureKind
         )
 
         // Sealed (Final) rejected.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.TargetSealed,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                sealedMid,
-                MethodNamed(sealedMid, "OpenPub"),
-                candidates,
-                MethodNamed(candidates, "ValidPub")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    sealedMid,
+                    MethodNamed(sealedMid, "OpenPub"),
+                    candidates,
+                    MethodNamed(candidates, "ValidPub")
+                )
                 .FailureKind
         )
 
         // Accessibility mismatch (protected vs public, internal without IVT).
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenPub"),
-                candidates,
-                MethodNamed(candidates, "WrongAccess")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenPub"),
+                    candidates,
+                    MethodNamed(candidates, "WrongAccess")
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenInt"),
-                candidates,
-                MethodNamed(candidates, "ValidInt"),
-                canAccessBaseInternals: false
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenInt"),
+                    candidates,
+                    MethodNamed(candidates, "ValidInt"),
+                    canAccessBaseInternals: false
+                )
                 .FailureKind
         )
 
         // Substituted parameter type mismatch (int vs Base<string>'s string).
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "OpenPub"),
-                candidates,
-                MethodNamed(candidates, "WrongParamType")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "OpenPub"),
+                    candidates,
+                    MethodNamed(candidates, "WrongParamType")
+                )
                 .FailureKind
         )
 
         // Covariant reference return allowed when enabled, rejected when disabled; value type return always rejected.
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "Make"),
-                candidates,
-                MethodNamed(candidates, "ValidCovariant"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "Make"),
+                    candidates,
+                    MethodNamed(candidates, "ValidCovariant"),
+                    allowCovariantReturn: true
+                )
                 .Succeeded
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "Make"),
-                candidates,
-                MethodNamed(candidates, "ValidCovariant"),
-                allowCovariantReturn: false
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "Make"),
+                    candidates,
+                    MethodNamed(candidates, "ValidCovariant"),
+                    allowCovariantReturn: false
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "MakeObj"),
-                candidates,
-                MethodNamed(candidates, "InvalidValueCovariant"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "MakeObj"),
+                    candidates,
+                    MethodNamed(candidates, "InvalidValueCovariant"),
+                    allowCovariantReturn: true
+                )
                 .FailureKind
         )
 
         // RefKind mismatch on parameter (out vs ref) and on return (ref readonly vs ref).
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ParameterRefKindMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "RefTake"),
-                candidates,
-                MethodNamed(candidates, "WrongRefKind")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "RefTake"),
+                    candidates,
+                    MethodNamed(candidates, "WrongRefKind")
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ReturnRefKindMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "RefReturn"),
-                candidates,
-                MethodNamed(candidates, "WrongReturnRefKind")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "RefReturn"),
+                    candidates,
+                    MethodNamed(candidates, "WrongReturnRefKind")
+                )
                 .FailureKind
         )
 
         // Generic arity mismatch and stricter generic constraint mismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.GenericArityMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "GenMethod"),
-                candidates,
-                MethodNamed(candidates, "WrongArity")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "GenMethod"),
+                    candidates,
+                    MethodNamed(candidates, "WrongArity")
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseStr,
-                MethodNamed(baseDef, "GenMethod"),
-                candidates,
-                MethodNamed(candidates, "StricterGen")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseStr,
+                    MethodNamed(baseDef, "GenMethod"),
+                    candidates,
+                    MethodNamed(candidates, "StricterGen")
+                )
                 .FailureKind
         )
     }
@@ -786,37 +802,19 @@ open class Issue5144OverrideAndPatternTests {
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iWork,
-                iStepA,
-                badCand,
-                internalStepA,
-                isExplicit: false
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(set, iWork, iStepA, badCand, internalStepA, isExplicit: false)
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iWork,
-                iStepA,
-                badCand,
-                internalStepA,
-                isExplicit: true
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(set, iWork, iStepA, badCand, internalStepA, isExplicit: true)
                 .Succeeded
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iWork,
-                iStepA,
-                badCand,
-                wrongSigStepA,
-                isExplicit: false
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(set, iWork, iStepA, badCand, wrongSigStepA, isExplicit: false)
                 .FailureKind
         )
     }
@@ -1270,40 +1268,43 @@ open class Issue5144OverrideAndPatternTests {
         // Parameter `modreq(ModA) int32*` vs `int32*` must fail with CustomModifierMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                modSet,
-                modBase,
-                MethodNamed(modBase, "TakePtr"),
-                modDerived,
-                MethodNamed(modDerived, "TakePtr")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    modSet,
+                    modBase,
+                    MethodNamed(modBase, "TakePtr"),
+                    modDerived,
+                    MethodNamed(modDerived, "TakePtr")
+                )
                 .FailureKind
         )
 
         // Return `modreq(ModA) int32*` vs `int32*` must fail with CustomModifierMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                modSet,
-                modBase,
-                MethodNamed(modBase, "RetPtr"),
-                modDerived,
-                MethodNamed(modDerived, "RetPtr")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    modSet,
+                    modBase,
+                    MethodNamed(modBase, "RetPtr"),
+                    modDerived,
+                    MethodNamed(modDerived, "RetPtr")
+                )
                 .FailureKind
         )
 
         // Covariant return `object modreq(ModA)` vs `string modreq(ModB)` must fail with CustomModifierMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                modSet,
-                modBase,
-                MethodNamed(modBase, "CovMod"),
-                modDerived,
-                MethodNamed(modDerived, "CovMod"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    modSet,
+                    modBase,
+                    MethodNamed(modBase, "CovMod"),
+                    modDerived,
+                    MethodNamed(modDerived, "CovMod"),
+                    allowCovariantReturn: true
+                )
                 .FailureKind
         )
 
@@ -1337,37 +1338,40 @@ open class Issue5144OverrideAndPatternTests {
 
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                covSet,
-                covBase,
-                MethodNamed(covBase, "Make"),
-                covCand,
-                MethodNamed(covCand, "ReturnVoid"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    covSet,
+                    covBase,
+                    MethodNamed(covBase, "Make"),
+                    covCand,
+                    MethodNamed(covCand, "ReturnVoid"),
+                    allowCovariantReturn: true
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                covSet,
-                covBase,
-                MethodNamed(covBase, "MakeUnconstrained"),
-                covCand,
-                MethodNamed(covCand, "ReturnUnconstrained"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    covSet,
+                    covBase,
+                    MethodNamed(covBase, "MakeUnconstrained"),
+                    covCand,
+                    MethodNamed(covCand, "ReturnUnconstrained"),
+                    allowCovariantReturn: true
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                covSet,
-                covBase,
-                MethodNamed(covBase, "MakeClass"),
-                covCand,
-                MethodNamed(covCand, "ReturnClass"),
-                allowCovariantReturn: true
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    covSet,
+                    covBase,
+                    MethodNamed(covBase, "MakeClass"),
+                    covCand,
+                    MethodNamed(covCand, "ReturnClass"),
+                    allowCovariantReturn: true
+                )
                 .Succeeded
         )
     }
@@ -1456,23 +1460,13 @@ open class Issue5144OverrideAndPatternTests {
 
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                baseAccept,
-                candidates,
-                MethodNamed(candidates, "Revoked")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(set, baseType, baseAccept, candidates, MethodNamed(candidates, "Revoked"))
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                baseAccept,
-                candidates,
-                MethodNamed(candidates, "Preserved")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(set, baseType, baseAccept, candidates, MethodNamed(candidates, "Preserved"))
                 .Succeeded
         )
     }
@@ -1690,54 +1684,58 @@ open class Issue5144OverrideAndPatternTests {
 
         // Valid implicit public static implementation of static abstract method succeeds (not Virtual!).
         Assert.True(
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iFactoryComplete,
-                ifaceCreate,
-                completeFactory,
-                MethodNamed(completeFactory, "Create"),
-                isExplicit: false
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(
+                    set,
+                    iFactoryComplete,
+                    ifaceCreate,
+                    completeFactory,
+                    MethodNamed(completeFactory, "Create"),
+                    isExplicit: false
+                )
                 .Succeeded
         )
 
         // Instance candidate for static interface slot rejected on BOTH implicit and explicit paths.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iFactoryWrong,
-                ifaceCreate,
-                wrongCand,
-                MethodNamed(wrongCand, "Create"),
-                isExplicit: false
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(
+                    set,
+                    iFactoryWrong,
+                    ifaceCreate,
+                    wrongCand,
+                    MethodNamed(wrongCand, "Create"),
+                    isExplicit: false
+                )
                 .FailureKind
         )
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iFactoryWrong,
-                ifaceCreate,
-                wrongCand,
-                MethodNamed(wrongCand, "Create"),
-                isExplicit: true
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(
+                    set,
+                    iFactoryWrong,
+                    ifaceCreate,
+                    wrongCand,
+                    MethodNamed(wrongCand, "Create"),
+                    isExplicit: true
+                )
                 .FailureKind
         )
 
         // Static candidate for instance interface slot rejected even on explicit path.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iFactoryWrong,
-                ifaceInstanceName,
-                wrongCand,
-                MethodNamed(wrongCand, "InstanceName"),
-                isExplicit: true
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(
+                    set,
+                    iFactoryWrong,
+                    ifaceInstanceName,
+                    wrongCand,
+                    MethodNamed(wrongCand, "InstanceName"),
+                    isExplicit: true
+                )
                 .FailureKind
         )
 
@@ -1832,26 +1830,28 @@ open class Issue5144OverrideAndPatternTests {
 
         // Base `where T : Stream` already proves T is a reference type, so derived `where T : class` is NOT stricter.
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "UseStream"),
-                candidates,
-                MethodNamed(candidates, "ClassStream")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "UseStream"),
+                    candidates,
+                    MethodNamed(candidates, "ClassStream")
+                )
                 .Succeeded
         )
 
         // Base `where T : IDisposable` allows value types, so derived `where T : class` IS stricter -> ConstraintMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "UseDisp"),
-                candidates,
-                MethodNamed(candidates, "ClassDisp")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "UseDisp"),
+                    candidates,
+                    MethodNamed(candidates, "ClassDisp")
+                )
                 .FailureKind
         )
     }
@@ -2072,35 +2072,38 @@ open class Issue5144OverrideAndPatternTests {
         // Adding `unmanaged` over base `struct` is stricter and MUST fail with ConstraintMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "TightenedUnmanaged")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedUnmanaged")
+                )
                 .FailureKind
         )
 
         // Matching `struct` and matching `unmanaged` succeed.
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "MatchingStruct")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingStruct")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "UnmanagedBase"),
-                candidates,
-                MethodNamed(candidates, "MatchingUnmanaged")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "UnmanagedBase"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingUnmanaged")
+                )
                 .Succeeded
         )
     }
@@ -2586,68 +2589,74 @@ open class Issue5144OverrideAndPatternTests {
         // Unconstrained `M<T>()` tightened to `where T : notnull` -> ConstraintMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Unconstrained"),
-                candidates,
-                MethodNamed(candidates, "TightenedNotNull")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Unconstrained"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedNotNull")
+                )
                 .FailureKind
         )
 
         // `where T : class?` tightened to `where T : class` -> ConstraintMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "NullableClass"),
-                candidates,
-                MethodNamed(candidates, "TightenedNonNullClass")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "NullableClass"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedNonNullClass")
+                )
                 .FailureKind
         )
 
         // Valid matches: `class?` -> `class?`, `class` -> `class`, `class` -> `class?`, `notnull` -> `notnull`.
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "NullableClass"),
-                candidates,
-                MethodNamed(candidates, "MatchingNullableClass")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "NullableClass"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingNullableClass")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "NonNullClass"),
-                candidates,
-                MethodNamed(candidates, "TightenedNonNullClass")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "NonNullClass"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedNonNullClass")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "NonNullClass"),
-                candidates,
-                MethodNamed(candidates, "MatchingNullableClass")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "NonNullClass"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingNullableClass")
+                )
                 .Succeeded
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "AlreadyNotNull"),
-                candidates,
-                MethodNamed(candidates, "MatchingNotNull")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "AlreadyNotNull"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingNotNull")
+                )
                 .Succeeded
         )
     }
@@ -2757,14 +2766,15 @@ open class Issue5144OverrideAndPatternTests {
         let staticImpl = TypeOf(module, "N5144VarArgs.StaticVarArgsImpl")
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.SignatureMismatch,
-            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
-                set,
-                iStatic,
-                MethodNamed(iStatic, "S"),
-                staticImpl,
-                MethodNamed(staticImpl, "S"),
-                isExplicit: false
-            )
+            MetadataOverrideSlots
+                .VerifyInterfaceSlotImplementation(
+                    set,
+                    iStatic,
+                    MethodNamed(iStatic, "S"),
+                    staticImpl,
+                    MethodNamed(staticImpl, "S"),
+                    isExplicit: false
+                )
                 .FailureKind
         )
         let completeness = MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, staticImpl, iStatic)
@@ -2803,23 +2813,25 @@ open class Issue5144OverrideAndPatternTests {
         // Invariant IBox<string?> -> IBox<string> tightens inner nullability and MUST fail with ConstraintMismatch.
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "UseBox"),
-                candidates,
-                MethodNamed(candidates, "TightenedNonNullArg")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "UseBox"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedNonNullArg")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "UseBox"),
-                candidates,
-                MethodNamed(candidates, "MatchingNullableArg")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "UseBox"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingNullableArg")
+                )
                 .Succeeded
         )
     }
@@ -2855,24 +2867,26 @@ open class Issue5144OverrideAndPatternTests {
         // Base `where T : class? where U : T` does NOT prove U is non-null -> tightening U to `notnull` MUST fail!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "FromNullableClass"),
-                candidates,
-                MethodNamed(candidates, "TightenedU")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "FromNullableClass"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedU")
+                )
                 .FailureKind
         )
         // Base `where T : class where U : T` DOES prove U is non-null -> U : notnull succeeds!
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "FromNonNullClass"),
-                candidates,
-                MethodNamed(candidates, "ValidU")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "FromNonNullClass"),
+                    candidates,
+                    MethodNamed(candidates, "ValidU")
+                )
                 .Succeeded
         )
     }
@@ -3024,23 +3038,25 @@ open class Issue5144OverrideAndPatternTests {
         // Base `where T : class where U : T?` has explicit nullable flag (2) on U's bound -> does NOT prove U non-null!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "TightenedNotNull")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedNotNull")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "MatchingNullable")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingNullable")
+                )
                 .Succeeded
         )
     }
@@ -3077,23 +3093,25 @@ open class Issue5144OverrideAndPatternTests {
         // Base `where T : IDerived<string?>` projects to `IBase<string?>`, which does NOT satisfy invariant `IBase<string>`!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "TightenedBase")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedBase")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "MatchingBase")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingBase")
+                )
                 .Succeeded
         )
     }
@@ -3130,23 +3148,25 @@ open class Issue5144OverrideAndPatternTests {
         // Closed generic struct `S<string?>` consumes a leading `0` placeholder before `string?`'s `2` flag!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "Tightened")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "Tightened")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "Matching")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "Matching")
+                )
                 .Succeeded
         )
     }
@@ -3309,26 +3329,28 @@ open class Issue5144OverrideAndPatternTests {
 
         // IConsumer<in X>: IConsumer<IParent<string>> implies IConsumer<IChild<string>> (since IChild<string> : IParent<string>).
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Consume"),
-                candidates,
-                MethodNamed(candidates, "ValidChild")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Consume"),
+                    candidates,
+                    MethodNamed(candidates, "ValidChild")
+                )
                 .Succeeded
         )
 
         // IConsumer<IParent<string?>> does NOT imply IConsumer<IChild<string>> (invariant X: string != string?).
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "ConsumeNullable"),
-                candidates,
-                MethodNamed(candidates, "MismatchedChild")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "ConsumeNullable"),
+                    candidates,
+                    MethodNamed(candidates, "MismatchedChild")
+                )
                 .FailureKind
         )
     }
@@ -3364,23 +3386,25 @@ open class Issue5144OverrideAndPatternTests {
         // Base `where T : IBox<string?> where U : T` must reject tightening U to `IBox<string>`!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "TightenedU")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "TightenedU")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Work"),
-                candidates,
-                MethodNamed(candidates, "MatchingU")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Work"),
+                    candidates,
+                    MethodNamed(candidates, "MatchingU")
+                )
                 .Succeeded
         )
     }
@@ -3419,23 +3443,25 @@ open class Issue5144OverrideAndPatternTests {
         // must reject tightening to `IBox<string>`!
         Assert.Equal(
             MetadataOverrideVerificationFailureKind.ConstraintMismatch,
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "Tightened")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "Tightened")
+                )
                 .FailureKind
         )
         Assert.True(
-            MetadataOverrideSlots.VerifyOverride(
-                set,
-                baseType,
-                MethodNamed(baseType, "Use"),
-                candidates,
-                MethodNamed(candidates, "Matching")
-            )
+            MetadataOverrideSlots
+                .VerifyOverride(
+                    set,
+                    baseType,
+                    MethodNamed(baseType, "Use"),
+                    candidates,
+                    MethodNamed(candidates, "Matching")
+                )
                 .Succeeded
         )
     }
@@ -3500,7 +3526,7 @@ open class Issue5144OverrideAndPatternTests {
     // -------------------------------------------------------------------------
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }
@@ -3536,7 +3562,7 @@ open class Issue5144OverrideAndPatternTests {
             return -1
         }
 
-        private func WriteImage(image[]uint8, fileName string) string {
+        private func WriteImage(image []uint8, fileName string) string {
             let directory = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
             let path = Path.Combine(directory, fileName)
@@ -3549,7 +3575,7 @@ open class Issue5144OverrideAndPatternTests {
         /// 2. `PrivBase` (`private virtual Secret()`) + `PrivDerived` (reuse-slot `Secret()`)
         /// 3. `DelRoot.A()` (abstract) <- `DelMid.B()` (abstract newslot + `MethodImpl(B -> A)`) <- `DelLeaf.B()` (override)
         /// 4. `CollideBase<T>` (`virtual M(T)` at lower row, `virtual M(int)` at higher row) + `CollideDerived : CollideBase<int>` (reuse-slot `M(int)`)
-        private func BuildSyntheticMethodImplImage()[]uint8 {
+        private func BuildSyntheticMethodImplImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -3825,7 +3851,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMalformedAsyncBuilderAttributeImage()[]uint8 {
+        private func BuildMalformedAsyncBuilderAttributeImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -3913,7 +3939,7 @@ open class Issue5144OverrideAndPatternTests {
             return metadata.GetOrAddBlob(blob)
         }
 
-        private func BuildNestedModifierOverrideImage()[]uint8 {
+        private func BuildNestedModifierOverrideImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4105,7 +4131,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMalformedAttributeBlobsImage(includeHugeArrayCount bool = true)[]uint8 {
+        private func BuildMalformedAttributeBlobsImage(includeHugeArrayCount bool = true) []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4306,7 +4332,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildAssemblyQualifiedBuilderImage(serializedBuilderName string)[]uint8 {
+        private func BuildAssemblyQualifiedBuilderImage(serializedBuilderName string) []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4388,7 +4414,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildDefaultInterfaceHierarchyImage()[]uint8 {
+        private func BuildDefaultInterfaceHierarchyImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4610,7 +4636,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMissingStaticAbstractImage()[]uint8 {
+        private func BuildMissingStaticAbstractImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4692,7 +4718,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMissingHandlerAttributeAssemblyImage()[]uint8 {
+        private func BuildMissingHandlerAttributeAssemblyImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4770,7 +4796,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMissingVirtualSignatureConcreteImage()[]uint8 {
+        private func BuildMissingVirtualSignatureConcreteImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4871,7 +4897,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildCovariantArrayElementModifierImage()[]uint8 {
+        private func BuildCovariantArrayElementModifierImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -4979,7 +5005,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMissingUnrelatedAttrBeforeHandlerImage()[]uint8 {
+        private func BuildMissingUnrelatedAttrBeforeHandlerImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -5077,7 +5103,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildTruncatedTypeSpecAttributeParentImage()[]uint8 {
+        private func BuildTruncatedTypeSpecAttributeParentImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -5144,7 +5170,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildGenericAttrMissingArgBeforeHandlerImage()[]uint8 {
+        private func BuildGenericAttrMissingArgBeforeHandlerImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -5239,11 +5265,9 @@ open class Issue5144OverrideAndPatternTests {
 
             // TypeSpec: `GenericAttr<OmittedDep.Arg>`
             let specBlob = BlobBuilder()
-            let inst = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
-                genAttrDef,
-                1,
-                isValueType: false
-            )
+            let inst = BlobEncoder(specBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(genAttrDef, 1, isValueType: false)
             inst.AddArgument().Type(missingArgRef, isValueType: false)
             let genAttrMissingArgSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(specBlob))
             let genAttrCtor = metadata.AddMemberReference(
@@ -5282,7 +5306,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildVarArgsMismatchImage()[]uint8 {
+        private func BuildVarArgsMismatchImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -5321,40 +5345,34 @@ open class Issue5144OverrideAndPatternTests {
                 (p ParametersEncoder) -> p.AddParameter().Type().Int32()
             )
             let instVarArgsBlob = BlobBuilder()
-            BlobEncoder(instVarArgsBlob).MethodSignature(
-                convention: SignatureCallingConvention.VarArgs,
-                isInstanceMethod: true
-            )
+            BlobEncoder(instVarArgsBlob)
+                .MethodSignature(convention: SignatureCallingConvention.VarArgs, isInstanceMethod: true)
                 .Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
             let instVarArgsSig = metadata.GetOrAddBlob(instVarArgsBlob)
 
             // Static default `void (int32)` vs static VarArgs `void (int32, __arglist)`
             let staticDefaultBlob = BlobBuilder()
-            BlobEncoder(staticDefaultBlob).MethodSignature(
-                convention: SignatureCallingConvention.Default,
-                isInstanceMethod: false
-            )
+            BlobEncoder(staticDefaultBlob)
+                .MethodSignature(convention: SignatureCallingConvention.Default, isInstanceMethod: false)
                 .Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
             let staticDefaultSig = metadata.GetOrAddBlob(staticDefaultBlob)
 
             let staticVarArgsBlob = BlobBuilder()
-            BlobEncoder(staticVarArgsBlob).MethodSignature(
-                convention: SignatureCallingConvention.VarArgs,
-                isInstanceMethod: false
-            )
+            BlobEncoder(staticVarArgsBlob)
+                .MethodSignature(convention: SignatureCallingConvention.VarArgs, isInstanceMethod: false)
                 .Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
             let staticVarArgsSig = metadata.GetOrAddBlob(staticVarArgsBlob)
 
             var nextMethodRow = 1
@@ -5448,7 +5466,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildNullHandlerArgPayloadsImage()[]uint8 {
+        private func BuildNullHandlerArgPayloadsImage() []uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,

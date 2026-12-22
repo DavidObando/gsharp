@@ -33,7 +33,7 @@ class Issue5160AliasSnapshotTests {
         Assert.Equal(int64(0), measurements.GetCounter("alias.inherited-hierarchy-walks"))
     }
 
-    private func DeclareTypes(count int32)[]StructSymbol {
+    private func DeclareTypes(count int32) []StructSymbol {
         let source = StringBuilder("package Snap5160\n")
         for var index = 0; index < count; index++ {
             source.Append("class T").Append(index).Append(" {}\n")

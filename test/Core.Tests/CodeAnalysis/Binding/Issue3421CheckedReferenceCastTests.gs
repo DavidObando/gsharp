@@ -41,15 +41,18 @@ class Issue3421CheckedReferenceCastTests {
         Assert.True(Conversion.Classify(nullableBase, nullableDerived).IsExplicit)
         Assert.True(Conversion.Classify(interfaceType, derivedType).IsExplicit)
         Assert.True(
-            Conversion.Classify(TypeSymbol.FromClrType(typeof([]object)), TypeSymbol.FromClrType(typeof([]string)))
+            Conversion
+                .Classify(TypeSymbol.FromClrType(typeof([]object)), TypeSymbol.FromClrType(typeof([]string)))
                 .IsExplicit
         )
         Assert.True(
-            Conversion.Classify(TypeSymbol.FromClrType(typeof(IUnrelated3421)), TypeSymbol.FromClrType(openReference))
+            Conversion
+                .Classify(TypeSymbol.FromClrType(typeof(IUnrelated3421)), TypeSymbol.FromClrType(openReference))
                 .IsExplicit
         )
         Assert.False(
-            Conversion.Classify(TypeSymbol.FromClrType(typeof(IUnrelated3421)), TypeSymbol.FromClrType(sealedReference))
+            Conversion
+                .Classify(TypeSymbol.FromClrType(typeof(IUnrelated3421)), TypeSymbol.FromClrType(sealedReference))
                 .Exists
         )
         Assert.False(Conversion.Classify(TypeSymbol.String, TypeSymbol.FromClrType(typeof(Uri))).Exists)
@@ -97,7 +100,7 @@ Cast3421(value)`)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),
@@ -105,7 +108,7 @@ Cast3421(value)`)
         )
         let body MethodBody? = method.GetMethodBody()
         Assert.NotNull(body)
-        let il[]?uint8 = body!!.GetILAsByteArray()
+        let il []?uint8 = body!!.GetILAsByteArray()
         Assert.NotNull(il)
         Assert.Contains(unchecked(uint8(OpCodes.Castclass.Value)), il!!)
     }
@@ -120,7 +123,7 @@ Construct3421("payload")`)
         Assert.NotNull(result.Assembly)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),
@@ -128,7 +131,7 @@ Construct3421("payload")`)
         )
         let body MethodBody? = method.GetMethodBody()
         Assert.NotNull(body)
-        let il[]?uint8 = body!!.GetILAsByteArray()
+        let il []?uint8 = body!!.GetILAsByteArray()
         Assert.NotNull(il)
         Assert.Contains(unchecked(uint8(OpCodes.Newobj.Value)), il!!)
         Assert.DoesNotContain(unchecked(uint8(OpCodes.Castclass.Value)), il!!)
@@ -162,7 +165,7 @@ try {
         Assert.Equal(0, result.ExitCode)
         let method = Assert.Single(
             result.Assembly!!.GetTypes().SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
+                func(type Type) IEnumerable[MethodInfo] {
                     return type.GetMethods()
                 }
             ),

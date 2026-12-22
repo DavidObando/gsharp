@@ -198,9 +198,9 @@ internal partial class ExpressionBinder {
             clauses.Length > 0 &&
             guard_ is not BoundErrorExpression &&
             (
-            IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
-        ) &&
+                IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
+                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+            ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
             Diagnostics.TruncateTo(diagMark)

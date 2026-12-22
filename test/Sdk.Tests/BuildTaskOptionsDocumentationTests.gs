@@ -91,10 +91,8 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         let unquoted = argument.Trim('"')
         let body = if unquoted.StartsWith("--", StringComparison.Ordinal) {
             unquoted.Substring(2)
-        } else if unquoted.StartsWith("/", StringComparison.Ordinal) || unquoted.StartsWith(
-            "-",
-            StringComparison.Ordinal
-        ) {
+        } else if unquoted.StartsWith("/", StringComparison.Ordinal) ||
+            unquoted.StartsWith("-", StringComparison.Ordinal) {
             unquoted.Substring(1)
         } else {
             unquoted
@@ -168,7 +166,7 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         ProvideCommandLineArgs: "true"
     }
 
-    private func Arguments(task BuildTask)[]string {
+    private func Arguments(task BuildTask) []string {
         Assert.True(task.Execute())
         return task.CommandLineArgs.Select[ITaskItem, string]((item ITaskItem) -> item.ItemSpec).ToArray()
     }

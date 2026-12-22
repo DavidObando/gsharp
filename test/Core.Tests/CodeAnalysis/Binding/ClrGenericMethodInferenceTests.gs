@@ -101,7 +101,7 @@ let found = Enumerable.Contains(s, 2)
         let argument = definition.MakeGenericType(marker)
         Assert.Equal("TypeBuilderInstantiation", argument.GetType().Name)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return argument.GetInterfaces()
             }
         )
@@ -123,7 +123,7 @@ let found = Enumerable.Contains(s, 2)
         let argument = typeof(SingleComparer[_]).MakeGenericType(marker)
         Assert.Equal("TypeBuilderInstantiation", argument.GetType().Name)
         Assert.Throws[NotSupportedException](
-            func () object? {
+            func() object? {
                 return argument.GetInterfaces()
             }
         )

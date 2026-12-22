@@ -46,9 +46,9 @@ internal partial class ExpressionBinder {
         var incomingTargetNarrowedType TypeSymbol? = nil
         if boundRead is BoundVariableExpression{NarrowedType: not nil} narrowedVar &&
             (
-            narrowedVar.Variable.Type.IsStatedNullable ||
-                narrowedVar.Variable.Type.ReferenceNullability == ReferenceNullabilityKind.Platform
-        ) {
+                narrowedVar.Variable.Type.IsStatedNullable ||
+                    narrowedVar.Variable.Type.ReferenceNullability == ReferenceNullabilityKind.Platform
+            ) {
             incomingTargetNarrowedType = narrowedVar.NarrowedType
             boundRead = BoundVariableExpression(narrowedVar.Syntax, narrowedVar.Variable)
         } else if boundRead is BoundFieldAccessExpression{NarrowedType: not nil} narrowedField {
@@ -74,9 +74,9 @@ internal partial class ExpressionBinder {
             }
         } else if boundRead is BoundClrPropertyAccessExpression{NarrowedType: not nil} narrowedClr &&
             (
-            narrowedClr.EffectiveDeclaredType.IsStatedNullable ||
-                narrowedClr.EffectiveDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform
-        ) {
+                narrowedClr.EffectiveDeclaredType.IsStatedNullable ||
+                    narrowedClr.EffectiveDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform
+            ) {
             boundRead = BoundClrPropertyAccessExpression(
                 narrowedClr.Syntax,
                 narrowedClr.Receiver,
@@ -103,18 +103,19 @@ internal partial class ExpressionBinder {
             nullableType = NullableTypeSymbol.Get(platformUnderlying)
         }
         let unwrappedRead = UnwrapSyntheticReceiverCaptureBlock(boundRead)
-        let isNonNullableReferenceTarget = nullableType == nil && Conversion.IsReferenceLikeTarget(boundRead.Type) &&
+        let isNonNullableReferenceTarget = nullableType == nil &&
+            Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
-            unwrappedRead is BoundIndexExpression or
-                BoundClrIndexExpression ||
-                (
-                unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
-                    FindIndexerByGetter(
-                    userIdxRead.ConstrainedInterfaceType ?? userIdxRead.Receiver.Type,
-                    userIdxRead.Method
-                ) != nil
+                unwrappedRead is BoundIndexExpression or
+                    BoundClrIndexExpression ||
+                    (
+                        unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
+                            FindIndexerByGetter(
+                                userIdxRead.ConstrainedInterfaceType ?? userIdxRead.Receiver.Type,
+                                userIdxRead.Method
+                            ) != nil
+                    )
             )
-        )
         if nullableType == nil && !isNonNullableReferenceTarget {
             Diagnostics.ReportNullCoalescingAssignmentTargetNotNullable(syntax.OperatorToken.Location, boundRead.Type)
             let _ = BindExpression(syntax.Value)
@@ -180,18 +181,17 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
-            out var nullableUnderlying
-        ) {
+        let underlying TypeSymbol? = if nullableType != nil &&
+            nullableType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             nullableUnderlying
         } else {
             default(TypeSymbol?)
         }
         let assignedValueType = if underlying != nil &&
             (
-            ProvesNestedNonNil(preConversion, underlying) ||
-                RhsArmsProveNonNil(preConversion, rhsTargetType, underlying)
-        ) {
+                ProvesNestedNonNil(preConversion, underlying) ||
+                    RhsArmsProveNonNil(preConversion, rhsTargetType, underlying)
+            ) {
             underlying
         } else if incomingTargetNarrowedType != nil &&
             underlying != nil &&
@@ -346,9 +346,8 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
-            out var nullableUnderlying
-        ) {
+        let underlying TypeSymbol? = if nullableType != nil &&
+            nullableType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             nullableUnderlying
         } else {
             default(TypeSymbol?)
@@ -510,9 +509,8 @@ internal partial class ExpressionBinder {
         if memberReceiver != nil &&
             !ReceiverTypeIsReference(memberReceiver.Type) &&
             !IsWritableStructFieldReceiver(memberReceiver) {
-            if ReceiverBlocksValueTypeMemberWrite(memberReceiver) || RefCapabilities.IsReadOnlyReference(
-                memberReceiver
-            ) {
+            if ReceiverBlocksValueTypeMemberWrite(memberReceiver) ||
+                RefCapabilities.IsReadOnlyReference(memberReceiver) {
                 Diagnostics.ReportCannotAssign(
                     syntax.OperatorToken.Location,
                     GetNullCoalescingReadOnlyReceiverName(memberReceiver, boundRead, syntax.Target)
@@ -528,7 +526,7 @@ internal partial class ExpressionBinder {
                 return (nil, nil)
             }
         }
-        let SnapshotsExpression = func (expression BoundExpression?) bool {
+        let SnapshotsExpression = func(expression BoundExpression?) bool {
             if snapshotReceivers {
                 return true
             }
@@ -536,7 +534,7 @@ internal partial class ExpressionBinder {
                 mayReassignVariable != nil &&
                 mayReassignVariable(variable.Variable)
         }
-        let SnapshotsReference = func (receiver BoundExpression?) bool {
+        let SnapshotsReference = func(receiver BoundExpression?) bool {
             return receiver != nil && ReceiverTypeIsReference(receiver.Type) && SnapshotsExpression(receiver)
         }
         switch boundRead {
@@ -599,10 +597,10 @@ internal partial class ExpressionBinder {
                     // null-coalescing writes through the shared permission rule.
                     if fieldAccess.Field.IsReadOnly &&
                         !IsReadOnlyFieldAssignmentAllowed(
-                        fieldAccess.Field,
-                        fieldAccess.StructType,
-                        ReceiverExpressionIsThis(fieldAccess.Receiver)
-                    ) {
+                            fieldAccess.Field,
+                            fieldAccess.StructType,
+                            ReceiverExpressionIsThis(fieldAccess.Receiver)
+                        ) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, fieldAccess.Field.Name)
                         return (nil, nil)
                     }
@@ -675,10 +673,10 @@ internal partial class ExpressionBinder {
                     if propAccess.StructType is {} propertyReceiverType &&
                         FindPropertyDeclaringType(propertyReceiverType, propAccess.Property) is {} propertyOwner &&
                         !AccessibilityChecker.IsAccessible(
-                        propAccess.Property.SetterAccessibility,
-                        propertyOwner,
-                        function
-                    ) {
+                            propAccess.Property.SetterAccessibility,
+                            propertyOwner,
+                            function
+                        ) {
                         Diagnostics.ReportMemberInaccessible(
                             syntax.OperatorToken.Location,
                             propAccess.Property.Name,
@@ -694,10 +692,10 @@ internal partial class ExpressionBinder {
                         let inInitContext = fn != nil && (fn.Name == ".ctor" || fn.IsInitOnlySetter)
                         let receiverIsThis = propAccess.Receiver == nil ||
                             (
-                            propAccess.Receiver is BoundVariableExpression rbve &&
-                                fn?.ThisParameter != nil &&
-                                object.ReferenceEquals(rbve.Variable, fn.ThisParameter)
-                        )
+                                propAccess.Receiver is BoundVariableExpression rbve &&
+                                    fn?.ThisParameter != nil &&
+                                    object.ReferenceEquals(rbve.Variable, fn.ThisParameter)
+                            )
                         if !inInitContext || !receiverIsThis {
                             Diagnostics.ReportInitOnlyPropertyAssignment(
                                 syntax.OperatorToken.Location,
@@ -849,8 +847,8 @@ internal partial class ExpressionBinder {
                         }
                         hasNonReconstructableClrArg |= RequiresSuspensionFreeAddressCapture(arg)
                     }
-                    var argumentMutationCheckers[]? ((VariableSymbol) -> bool)? = nil
-                    let ArgumentMayReassign = func (startIndex int32, variable VariableSymbol) bool {
+                    var argumentMutationCheckers []? ((VariableSymbol) -> bool)? = nil
+                    let ArgumentMayReassign = func(startIndex int32, variable VariableSymbol) bool {
                         if createVariableMutationChecker == nil {
                             return false
                         }
@@ -877,10 +875,10 @@ internal partial class ExpressionBinder {
                         preStatements,
                         forceCapture: SnapshotsReference(clrIdx.Target) ||
                             (
-                            clrIdx.Target is BoundVariableExpression targetVar &&
-                                ReceiverTypeIsReference(clrIdx.Target.Type) &&
-                                ArgumentMayReassign(0, targetVar.Variable)
-                        )
+                                clrIdx.Target is BoundVariableExpression targetVar &&
+                                    ReceiverTypeIsReference(clrIdx.Target.Type) &&
+                                    ArgumentMayReassign(0, targetVar.Variable)
+                            )
                     )
                     // Evaluate storage checks before arguments, without keeping
                     // the managed pointer alive across a suspending argument.
@@ -902,9 +900,9 @@ internal partial class ExpressionBinder {
                                     preStatements,
                                     forceCapture: SnapshotsExpression(arg) ||
                                         (
-                                        arg is BoundVariableExpression argVar &&
-                                            ArgumentMayReassign(i + 1, argVar.Variable)
-                                    )
+                                            arg is BoundVariableExpression argVar &&
+                                                ArgumentMayReassign(i + 1, argVar.Variable)
+                                        )
                                 )
                             }
                         )
@@ -953,20 +951,20 @@ internal partial class ExpressionBinder {
                 {
                     if userIndexer.SetterSymbol == nil &&
                         !(
-                        (userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type) is StructSymbol or
-                            InterfaceSymbol &&
-                            userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref}
-                    ) {
+                            (userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type) is StructSymbol or
+                                InterfaceSymbol &&
+                                userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref}
+                        ) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, "this[]")
                         return (nil, nil)
                     }
                     if userIndexer.SetterSymbol != nil &&
                         !CheckUserIndexerAccessibility(
-                        userIndexer,
-                        requireGetter: false,
-                        requireSetter: true,
-                        syntax.OperatorToken.Location
-                    ) {
+                            userIndexer,
+                            requireGetter: false,
+                            requireSetter: true,
+                            syntax.OperatorToken.Location
+                        ) {
                         return (nil, nil)
                     }
                     if userIndexer.IsInitOnly {
@@ -1104,10 +1102,9 @@ internal partial class ExpressionBinder {
                     let setter MethodInfo? = clrBaseProperty.SetMethod
                     let friendInternals = clrBaseProperty.DeclaringType?.Assembly is {} declaringAssembly &&
                         $scope.CanAccessInternalMembers(declaringAssembly)
-                    if setter == nil || setter.IsAbstract || !ClrMemberVisibility.IsVisibleFromDerived(
-                        setter,
-                        friendInternals
-                    ) {
+                    if setter == nil ||
+                        setter.IsAbstract ||
+                        !ClrMemberVisibility.IsVisibleFromDerived(setter, friendInternals) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrBaseProperty.Name)
                         return (nil, nil)
                     }
@@ -1154,8 +1151,8 @@ internal partial class ExpressionBinder {
         let current = function
         if declaringType == nil ||
             (
-            current?.ReceiverType ?? current?.StaticOwnerType ?? current?.LexicalEnclosingType
-        ) is not StructSymbol enclosing {
+                current?.ReceiverType ?? current?.StaticOwnerType ?? current?.LexicalEnclosingType
+            ) is not StructSymbol enclosing {
             return false
         }
         let declaringDefinition = if declaringType.IsGenericType {
@@ -1165,8 +1162,7 @@ internal partial class ExpressionBinder {
         }
         for var level Type? = ExpressionBinder.GetInheritedClrBaseType(enclosing);
             level != nil;
-            level = level!!
-            .BaseType {
+            level = level!!.BaseType {
             let levelDefinition = if level.IsGenericType {
                 level.GetGenericTypeDefinition()
             } else {
@@ -1193,7 +1189,7 @@ internal partial class ExpressionBinder {
             storage,
             anchor,
             preStatements,
-            func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+            func(role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
                 let local = LocalVariableSymbol(
                     "<nca$role${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                     isReadOnly,
@@ -1341,11 +1337,11 @@ internal partial class ExpressionBinder {
             case conditional is BoundConditionalExpression {
                 if !TryRewriteNonNilRhsToUnderlying(conditional.WhenTrue, rhsTargetType, underlying, out var trueArm) ||
                     !TryRewriteNonNilRhsToUnderlying(
-                    conditional.WhenFalse,
-                    rhsTargetType,
-                    underlying,
-                    out var falseArm
-                ) {
+                        conditional.WhenFalse,
+                        rhsTargetType,
+                        underlying,
+                        out var falseArm
+                    ) {
                     return false
                 }
                 rewritten = BoundConditionalExpression(
@@ -1380,13 +1376,13 @@ internal partial class ExpressionBinder {
                 if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultVar} &&
                     resultVar.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                     TryRewriteNonNilCleanupBlockResult(
-                    block.Statements,
-                    resultVar,
-                    rhsTargetType,
-                    underlying,
-                    out var rewrittenStatements,
-                    out var newResultVar
-                ) {
+                        block.Statements,
+                        resultVar,
+                        rhsTargetType,
+                        underlying,
+                        out var rewrittenStatements,
+                        out var newResultVar
+                    ) {
                     rewritten = BoundBlockExpression(
                         block.Syntax,
                         rewrittenStatements,
@@ -1452,7 +1448,9 @@ internal partial class ExpressionBinder {
         newResultVar = nil
         var changed = false
         for stmt in statements {
-            if !changed && stmt is BoundVariableDeclaration decl && object.ReferenceEquals(decl.Variable, resultVar) &&
+            if !changed &&
+                stmt is BoundVariableDeclaration decl &&
+                object.ReferenceEquals(decl.Variable, resultVar) &&
                 decl.Initializer is {} initializer &&
                 TryRewriteNonNilRhsToUnderlying(initializer, rhsTargetType, underlying, out var rewrittenInit) {
                 let updatedVar = LocalVariableSymbol(resultVar.Name, resultVar.IsReadOnly, underlying)
@@ -1462,26 +1460,26 @@ internal partial class ExpressionBinder {
             } else if !changed &&
                 stmt is BoundBlockStatement innerBlock &&
                 TryRewriteNonNilCleanupBlockResult(
-                innerBlock.Statements,
-                resultVar,
-                rhsTargetType,
-                underlying,
-                out var innerStatements,
-                out newResultVar
-            ) {
+                    innerBlock.Statements,
+                    resultVar,
+                    rhsTargetType,
+                    underlying,
+                    out var innerStatements,
+                    out newResultVar
+                ) {
                 builder.Add(BoundBlockStatement(innerBlock.Syntax, innerStatements))
                 changed = true
             } else if !changed &&
                 stmt is BoundTryStatement tryStmt &&
                 tryStmt.TryBlock is BoundBlockStatement tryBlock &&
                 TryRewriteNonNilCleanupBlockResult(
-                tryBlock.Statements,
-                resultVar,
-                rhsTargetType,
-                underlying,
-                out var tryStatements,
-                out newResultVar
-            ) {
+                    tryBlock.Statements,
+                    resultVar,
+                    rhsTargetType,
+                    underlying,
+                    out var tryStatements,
+                    out newResultVar
+                ) {
                 builder.Add(
                     BoundTryStatement(
                         tryStmt.Syntax,
@@ -1634,12 +1632,10 @@ internal partial class ExpressionBinder {
                 for candidate in level.Properties {
                     if object.ReferenceEquals(candidate, property) ||
                         (
-                        candidate.Name == property.Name && object.ReferenceEquals(
-                            candidate.GetterSymbol,
-                            property.GetterSymbol
-                        ) &&
-                            candidate.GetterSymbol != nil
-                    ) {
+                            candidate.Name == property.Name &&
+                                object.ReferenceEquals(candidate.GetterSymbol, property.GetterSymbol) &&
+                                candidate.GetterSymbol != nil
+                        ) {
                         return level
                     }
                 }

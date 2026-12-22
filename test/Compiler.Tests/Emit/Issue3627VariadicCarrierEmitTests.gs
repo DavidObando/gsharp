@@ -226,12 +226,12 @@ class Calls {
                 expectedParamTypeName,
                 parameter.ParameterType.Name +
                     (
-                    if parameter.ParameterType.IsArray {
-                        string.Empty
-                    } else {
-                        string.Empty
-                    }
-                )
+                        if parameter.ParameterType.IsArray {
+                            string.Empty
+                        } else {
+                            string.Empty
+                        }
+                    )
             )
             Assert.Contains(
                 parameter.GetCustomAttributesData(),
@@ -250,7 +250,7 @@ class Calls {
             return EmittedFixture.Load(outPath)
         }
 
-        private func CompileAndRun(source string)[]uint8 {
+        private func CompileAndRun(source string) []uint8 {
             let tempDir = Path.Combine(AppContext.BaseDirectory, "gs_vcarrier_run_" + Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(tempDir)
             try {
@@ -288,12 +288,12 @@ stderr:
             }
         }
 
-        private func RunGsc(args[]string) {
+        private func RunGsc(args []string) {
             let result = Compile(args)
             Assert.True(result.Exit == 0, "gsc failed:\n" + result.Log)
         }
 
-        private func Compile(args[]string)(Exit int32, Log string) {
+        private func Compile(args []string)(Exit int32, Log string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

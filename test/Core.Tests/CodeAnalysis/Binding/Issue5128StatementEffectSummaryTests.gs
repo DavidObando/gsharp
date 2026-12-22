@@ -23,11 +23,13 @@ import Xunit
 class Issue5128StatementEffectSummaryTests {
     @Fact
     func PureNestedBlocks_ComposeTheirEffectsBottomUp() {
-        let Count = func (depth int32) int64 {
+        let Count = func(depth int32) int64 {
             using let measurements = CompilationMeasurements.Start("issue5130")
-            let source = "func Run() int32 {\nvar n = 0\n" + string.Concat(Enumerable.Repeat("{\n", depth)) +
+            let source = "func Run() int32 {\nvar n = 0\n" +
+                string.Concat(Enumerable.Repeat("{\n", depth)) +
                 "n = n + 1\n" +
-                string.Concat(Enumerable.Repeat("}\n", depth)) + "return n\n}"
+                string.Concat(Enumerable.Repeat("}\n", depth)) +
+                "return n\n}"
             let tree = SyntaxTree.Parse(SourceText.From(source))
             Assert.Empty(tree.Diagnostics)
             let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
@@ -45,7 +47,7 @@ class Issue5128StatementEffectSummaryTests {
 
     @Fact
     func SwitchBreakPathDiscovery_VisitsTheSwitchOnce() {
-        let Count = func (arms int32) int64 {
+        let Count = func(arms int32) int64 {
             using let measurements = CompilationMeasurements.Start("issue5841")
             let cases = string.Join("\n", Enumerable.Range(0, arms).Select((i int32) -> "case ${i} { break }"))
             let source = "func Run(k int32) int32 {\nvar value string? = \"ok\"\nif value != nil {\nswitch k {\n" +

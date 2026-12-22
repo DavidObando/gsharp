@@ -122,19 +122,22 @@ shared class CorpusDiscovery {
             let outputType string? = doc
                 .Descendants()
                 .Where(
-                (e XElement) -> string.Equals(e.Name.LocalName, "OutputType", StringComparison.OrdinalIgnoreCase)
-            )
+                    (e XElement) -> string.Equals(e.Name.LocalName, "OutputType", StringComparison.OrdinalIgnoreCase)
+                )
                 .Select((e XElement) -> e.Value?.Trim())
                 .LastOrDefault((v string) -> !string.IsNullOrEmpty(v))
-            let executableSdk = doc.Root != nil && SdkPin.ProjectSdkNames(doc.Root).Any(
-                (value string) -> value.Equals("Microsoft.NET.Sdk.Worker", StringComparison.OrdinalIgnoreCase) ||
-                    value.Equals("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)
-            )
-            return if string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                outputType,
-                "WinExe",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
+            let executableSdk = doc.Root != nil &&
+                SdkPin
+                    .ProjectSdkNames(doc.Root)
+                    .Any(
+                        (value string) -> value.Equals(
+                            "Microsoft.NET.Sdk.Worker",
+                            StringComparison.OrdinalIgnoreCase
+                        ) ||
+                            value.Equals("Microsoft.NET.Sdk.Web", StringComparison.OrdinalIgnoreCase)
+                    )
+            return if string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase) ||
                 (string.IsNullOrEmpty(outputType) && executableSdk) {
                 TargetKind.Exe
             } else {

@@ -210,7 +210,7 @@ class Gauges {
 }
 `
 
-        private func Emit(trees ...SyntaxTree)[]uint8 {
+        private func Emit(trees ...SyntaxTree) []uint8 {
             let compilation = Compilation(trees){DebugInformation = DebugInformationOptions{Deterministic: true}}
             using let peStream = MemoryStream()
             let result = compilation.Emit(
@@ -226,27 +226,27 @@ class Gauges {
 
         // Every TypeDef as "Enclosing/Name" in table order; the unrelated file
         // declares no types, so any difference is the shapes' own.
-        private func TypeLayout(image[]uint8) IReadOnlyList[string] {
+        private func TypeLayout(image []uint8) IReadOnlyList[string] {
             using let pe = PEReader(MemoryStream(image, writable: false))
             let reader = pe.GetMetadataReader()
             return reader
                 .TypeDefinitions
                 .Select(
-                (handle TypeDefinitionHandle) -> {
-                    let type = reader.GetTypeDefinition(handle)
-                    let enclosing = type.GetDeclaringType()
-                    let outer = if enclosing.IsNil {
-                        string.Empty
-                    } else {
-                        reader.GetString(reader.GetTypeDefinition(enclosing).Name)
+                    (handle TypeDefinitionHandle) -> {
+                        let type = reader.GetTypeDefinition(handle)
+                        let enclosing = type.GetDeclaringType()
+                        let outer = if enclosing.IsNil {
+                            string.Empty
+                        } else {
+                            reader.GetString(reader.GetTypeDefinition(enclosing).Name)
+                        }
+                        return outer + "/" + reader.GetString(type.Name)
                     }
-                    return outer + "/" + reader.GetString(type.Name)
-                }
-            )
+                )
                 .ToArray()
         }
 
-        private func BoxTypeNames(image[]uint8) IReadOnlyList[string] {
+        private func BoxTypeNames(image []uint8) IReadOnlyList[string] {
             using let pe = PEReader(MemoryStream(image, writable: false))
             let reader = pe.GetMetadataReader()
             return reader
@@ -260,7 +260,7 @@ class Gauges {
         // closures and box constructors they own), keyed by declaring type and
         // name, with metadata tokens resolved to names so a body compares equal
         // only if it references the same members by the same names.
-        private func ProgramMethodBodies(image[]uint8) IReadOnlyDictionary[string, string] {
+        private func ProgramMethodBodies(image []uint8) IReadOnlyDictionary[string, string] {
             using let pe = PEReader(MemoryStream(image, writable: false))
             let reader = pe.GetMetadataReader()
             let bodies = SortedDictionary[string, string](StringComparer.Ordinal)
@@ -281,7 +281,7 @@ class Gauges {
         // rows; the opcode stream (and, through the type and method names keyed
         // above, the synthesized names) is what must not change. Blank every
         // metadata-token operand.
-        private func StripTokens(il[]uint8)[]uint8 {
+        private func StripTokens(il []uint8) []uint8 {
             let copy = cast[[]uint8](il.Clone())
             var offset = 0
             while offset < copy.Length {
@@ -329,7 +329,7 @@ class Gauges {
             return copy
         }
 
-        private func HashIlAndMetadata(bytes[]uint8) string {
+        private func HashIlAndMetadata(bytes []uint8) string {
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let reader = pe.GetMetadataReader()
             let metadata = bytes.AsSpan(pe.PEHeaders.MetadataStartOffset, pe.PEHeaders.MetadataSize).ToArray()

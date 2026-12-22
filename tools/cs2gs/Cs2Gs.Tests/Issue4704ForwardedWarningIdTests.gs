@@ -46,17 +46,13 @@ open class Issue4704ForwardedWarningIdTests {
         )
         Assert.True(
             pipeline.BoundWithoutErrors,
-            "Cs2Gs.Pipeline should bind with no C# errors: " + string.Join(
-                Environment.NewLine,
-                pipeline.ErrorDiagnostics
-            )
+            "Cs2Gs.Pipeline should bind with no C# errors: " +
+                string.Join(Environment.NewLine, pipeline.ErrorDiagnostics)
         )
         Assert.True(
             translator.BoundWithoutErrors,
-            "Cs2Gs.Translator should bind with no C# errors: " + string.Join(
-                Environment.NewLine,
-                translator.ErrorDiagnostics
-            )
+            "Cs2Gs.Translator should bind with no C# errors: " +
+                string.Join(Environment.NewLine, translator.ErrorDiagnostics)
         )
         let document = Assert.Single(
             pipeline.Documents,

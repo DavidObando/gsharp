@@ -71,8 +71,8 @@ shared class NullAssertionPolishPass {
             .Result
             .Diagnostics
             .Where(
-            (d GscDiagnostic) -> string.Equals(d.Id, NullAssertionPolishPass.DiagnosticId, StringComparison.Ordinal)
-        )
+                (d GscDiagnostic) -> string.Equals(d.Id, NullAssertionPolishPass.DiagnosticId, StringComparison.Ordinal)
+            )
             .Select((d GscDiagnostic) -> (d.File, d.Line, d.Column))
             .Distinct()
             .Count()
@@ -221,13 +221,13 @@ shared class NullAssertionPolishPass {
         var stripped = 0
         let byFile = diagnostics
             .Where(
-            (d GscDiagnostic) -> string.Equals(d.Id, DiagnosticId, StringComparison.Ordinal) &&
-                d.Line == d.EndLine &&
-                d.EndColumn - d.Column == 2
-        )
+                (d GscDiagnostic) -> string.Equals(d.Id, DiagnosticId, StringComparison.Ordinal) &&
+                    d.Line == d.EndLine &&
+                    d.EndColumn - d.Column == 2
+            )
             .GroupBy(
-            (d GscDiagnostic) -> ResolveStrippableFile(d.File, ownedByFullPath, strippableRoot) ?? string.Empty
-        )
+                (d GscDiagnostic) -> ResolveStrippableFile(d.File, ownedByFullPath, strippableRoot) ?? string.Empty
+            )
             .Where((g IGrouping[string, GscDiagnostic]) -> g.Key.Length != 0)
         for group in byFile {
             let lines = File.ReadAllLines(group.Key)
@@ -332,12 +332,12 @@ shared class NullAssertionPolishPass {
                     .Where(File.Exists)
                     .Distinct(StringComparer.Ordinal)
                     .ToDictionary(
-                    func (f string) string {
-                        return f
-                    },
-                    File.ReadAllText,
-                    StringComparer.Ordinal
-                )
+                        func(f string) string {
+                            return f
+                        },
+                        File.ReadAllText,
+                        StringComparer.Ordinal
+                    )
                 let roundStripped = Strip(result!!.Diagnostics, emittedGsFiles, strippableRoot, formatOutput)
                 if roundStripped == 0 {
                     // Every reported span was one this pass declines to touch
@@ -429,16 +429,15 @@ shared class NullAssertionPolishPass {
         if ownedByFullPath.TryGetValue(normalized, out var owned) || ownedByFullPath.TryGetValue(canonical, out owned) {
             return owned
         }
-        if string.IsNullOrEmpty(strippableRoot) || !normalized.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) ||
+        if string.IsNullOrEmpty(strippableRoot) ||
+            !normalized.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(normalized) {
             return nil
         }
         let root = Path.GetFullPath(strippableRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar
         let canonicalRoot = CanonicalizePath(root.TrimEnd(Path.DirectorySeparatorChar)) + Path.DirectorySeparatorChar
-        return if normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) || canonical.StartsWith(
-            canonicalRoot,
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        return if normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
+            canonical.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase) {
             normalized
         } else {
             default(string?)

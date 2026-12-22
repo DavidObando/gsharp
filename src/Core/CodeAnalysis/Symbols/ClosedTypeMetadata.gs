@@ -112,7 +112,7 @@ internal shared class ClosedTypeMetadata {
 
     /// Decodes an `IsClosedTypeAttribute` custom attribute blob and extracts `DerivedTypes` type names when present.
     internal func TryDecodeDerivedTypesBlob(
-        blob[]uint8,
+        blob []uint8,
         out hasDerivedTypesProperty bool,
         out derivedTypeNames ImmutableArray[string]
     ) bool {
@@ -274,10 +274,8 @@ internal shared class ClosedTypeMetadata {
             } else {
                 candidate
             }
-            if !object.ReferenceEquals(derivedDef.Assembly, baseDefinition.Assembly) || !object.ReferenceEquals(
-                derivedDef.Module,
-                baseDefinition.Module
-            ) {
+            if !object.ReferenceEquals(derivedDef.Assembly, baseDefinition.Assembly) ||
+                !object.ReferenceEquals(derivedDef.Module, baseDefinition.Module) {
                 return true
             }
             if derivedDef.BaseType is not{} directBase {
@@ -301,7 +299,7 @@ internal shared class ClosedTypeMetadata {
         }
     }
 
-    private func GetAssemblyTypesSafe(assembly Assembly, out isComplete bool)[]Type {
+    private func GetAssemblyTypesSafe(assembly Assembly, out isComplete bool) []Type {
         isComplete = true
         try {
             return assembly.GetTypes()
@@ -403,15 +401,13 @@ internal shared class ClosedTypeMetadata {
             let ctor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
             if ctor.Parent.Kind == HandleKind.TypeReference {
                 let tr = reader.GetTypeReference(cast[TypeReferenceHandle](ctor.Parent))
-                return reader.GetString(tr.Namespace) == AttributeNamespace && reader.GetString(
-                    tr.Name
-                ) == AttributeName
+                return reader.GetString(tr.Namespace) == AttributeNamespace &&
+                    reader.GetString(tr.Name) == AttributeName
             }
             if ctor.Parent.Kind == HandleKind.TypeDefinition {
                 let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](ctor.Parent))
-                return reader.GetString(td.Namespace) == AttributeNamespace && reader.GetString(
-                    td.Name
-                ) == AttributeName
+                return reader.GetString(td.Namespace) == AttributeNamespace &&
+                    reader.GetString(td.Name) == AttributeName
             }
             return false
         }
@@ -432,7 +428,7 @@ internal shared class ClosedTypeMetadata {
         }
     }
 
-    private func TryReadSerString(blob[]uint8, ref pos int32, out value string?) bool {
+    private func TryReadSerString(blob []uint8, ref pos int32, out value string?) bool {
         value = nil
         if pos >= blob.Length {
             return false
@@ -452,7 +448,7 @@ internal shared class ClosedTypeMetadata {
         return true
     }
 
-    private func TryReadCompressedUInt32(blob[]uint8, ref pos int32, out value uint32) bool {
+    private func TryReadCompressedUInt32(blob []uint8, ref pos int32, out value uint32) bool {
         value = 0
         if pos >= blob.Length {
             return false

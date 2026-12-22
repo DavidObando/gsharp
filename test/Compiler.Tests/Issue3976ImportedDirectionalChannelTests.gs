@@ -57,7 +57,7 @@ open class Issue3976ImportedDirectionalChannelTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func AnImportedDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AnImportedDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3976_").FullName
         try {
             let libPath = Path.Combine(tempDir, "Lib.dll")
@@ -379,9 +379,8 @@ public static class Sink
 
     public static int Count(ChannelReader<int> reader) => reader.Count;
 }`
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",
@@ -395,10 +394,11 @@ public static class Sink
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

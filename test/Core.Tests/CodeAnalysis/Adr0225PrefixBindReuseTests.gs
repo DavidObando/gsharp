@@ -559,7 +559,9 @@ func Value(x int32) int32 {
                     return text
                 }
             }
-            return text.Substring(0, start) + "func Main__() {\n" + text.Substring(start, end - start) +
+            return text.Substring(0, start) +
+                "func Main__() {\n" +
+                text.Substring(start, end - start) +
                 "\n}\n" +
                 text.Substring(end)
         }

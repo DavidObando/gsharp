@@ -60,6 +60,7 @@ open class Issue2833RecordToStringParityTests {
 
     shared {
         private func Outcomes(entries ...(Name string, Outcome string)) IReadOnlyList[TestCaseOutcome] -> entries
-            .Select((e(Name string, Outcome string)) -> TestCaseOutcome(e.Name, e.Outcome)).ToList()
+            .Select((e(Name string, Outcome string)) -> TestCaseOutcome(e.Name, e.Outcome))
+            .ToList()
     }
 }

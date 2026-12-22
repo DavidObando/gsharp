@@ -37,10 +37,8 @@ class Issue2504NamedDelegateReturnTaintPipelineTests {
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                "Expected default --via-sdk/gsc compilation to succeed for ${app.AppId}. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                "Expected default --via-sdk/gsc compilation to succeed for ${app.AppId}. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         let contracts = ReadAppOutput(outputRoot, result.RunId, "test_Contracts")

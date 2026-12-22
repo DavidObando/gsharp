@@ -109,7 +109,7 @@ open class Issue2852GenericUnmanagedStackAllocEmitTests {
     }
 
     shared {
-        private let StackAllocIlVerifyIgnored[]string = []string{"Unverifiable"}
+        private let StackAllocIlVerifyIgnored []string = []string{"Unverifiable"}
 
         private const Source string = `package Probe
 
@@ -188,9 +188,8 @@ public enum ImportedEnum : short
         }
 
         private func EmitFixture(path string) {
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((reference string) -> MetadataReference.CreateFromFile(reference))
             let compilation = CSharpCompilation.Create(
                 "ImportedTypes",
@@ -202,7 +201,7 @@ public enum ImportedEnum : short
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func GetMethodIl(pe PEReader, metadata MetadataReader, methodName string)[]uint8 {
+        private func GetMethodIl(pe PEReader, metadata MetadataReader, methodName string) []uint8 {
             for handle in metadata.MethodDefinitions {
                 let method = metadata.GetMethodDefinition(handle)
                 if metadata.GetString(method.Name) == methodName && method.RelativeVirtualAddress != 0 {
@@ -213,7 +212,7 @@ public enum ImportedEnum : short
             throw InvalidOperationException("Method '$methodName' not found.")
         }
 
-        private func GetSizeOfOperands(il[]uint8) List[EntityHandle] {
+        private func GetSizeOfOperands(il []uint8) List[EntityHandle] {
             let operands = List[EntityHandle]()
             for var i = 0; i + 5 < il.Length; i++ {
                 if il[i] != uint8(0xFE) || il[i + 1] != uint8(0x1C) {
@@ -242,7 +241,7 @@ public enum ImportedEnum : short
             return false
         }
 
-        private func ContainsSequence(bytes[]uint8, $sequence ...uint8) bool {
+        private func ContainsSequence(bytes []uint8, $sequence ...uint8) bool {
             for var i = 0; i + $sequence.Length <= bytes.Length; i++ {
                 var match = true
                 for var j = 0; j < $sequence.Length; j++ {

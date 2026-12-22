@@ -1182,10 +1182,8 @@ public static class CExtensions
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("External.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "External snippet should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "External snippet should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             using let stream = System.IO.MemoryStream()
             let emit = project.Compilation.Emit(stream)

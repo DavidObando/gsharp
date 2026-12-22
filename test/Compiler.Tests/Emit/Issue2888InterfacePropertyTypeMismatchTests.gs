@@ -270,9 +270,9 @@ data class NullablePositional(Value int32?) : IPositionalExact[int32?]`
         let supported = source
             .Replace("interface IGenericNullable[T]", "interface IGenericNullable[T class?]")
             .Replace(
-            "class ConstructedValueCovariant : IGenericNullable[int32]",
-            "interface IValueNullable[T struct] { prop Value T? { get; } }\nclass ConstructedValueCovariant : IValueNullable[int32]"
-        )
+                "class ConstructedValueCovariant : IGenericNullable[int32]",
+                "interface IValueNullable[T struct] { prop Value T? { get; } }\nclass ConstructedValueCovariant : IValueNullable[int32]"
+            )
             .Replace("prop Value int32 -> 1", "prop Value int32? -> 1")
             .Replace("interface IOpenNullable[T]", "interface IOpenNullable[T class?]")
             .Replace("class OpenGenericCovariant[T]", "class OpenGenericCovariant[T class?]")
@@ -399,10 +399,9 @@ struct C : I[int32] {
 }`
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(source, []string{"T"}, 1, isLibrary: true)
         AssertEmitsAndLoads(
-            source.Replace("interface I[T]", "interface I[T struct]").Replace(
-                "prop Value int32 -> 1",
-                "prop Value int32? -> 1"
-            )
+            source
+                .Replace("interface I[T]", "interface I[T struct]")
+                .Replace("prop Value int32 -> 1", "prop Value int32? -> 1")
         )
     }
 
@@ -655,7 +654,8 @@ class MissingGetterBox : MissingGetterBase, IValue { }`
     }
 
     shared {
-        private func CountOccurrences(text string, value string) int32 -> text.Split(value, StringSplitOptions.None)
+        private func CountOccurrences(text string, value string) int32 -> text
+            .Split(value, StringSplitOptions.None)
             .Length - 1
 
         private func CompileExpectingFailure(source string, referencePath string? = nil) string {
@@ -706,7 +706,7 @@ class MissingGetterBox : MissingGetterBase, IValue { }`
             }
         }
 
-        private func CreateCompilerArguments(sourcePath string, outputPath string, referencePath string?)[]string {
+        private func CreateCompilerArguments(sourcePath string, outputPath string, referencePath string?) []string {
             let arguments = List[string]{"/out:" + outputPath, "/target:library", "/targetframework:net10.0"}
             if referencePath != nil {
                 arguments.Add("/r:" + referencePath)
@@ -717,7 +717,8 @@ class MissingGetterBox : MissingGetterBase, IValue { }`
 
         private func CompileCSharpFixture(directory string) string {
             let outputPath = Path.Combine(directory, "ClrContracts." + Guid.NewGuid().ToString("N") + ".dll")
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))).Split(Path.PathSeparator)
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(outputPath),

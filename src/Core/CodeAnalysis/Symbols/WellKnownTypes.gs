@@ -16,7 +16,7 @@ import System.Threading
 /// The order of the names is fixed, so the table never depends on hash order.
 internal class WellKnownTypes {
     private let set ReferenceImageSet
-    private let resolved[]ResolvedTypeReference?
+    private let resolved []ResolvedTypeReference?
 
     internal init(set ReferenceImageSet) {
         this.set = set
@@ -83,7 +83,7 @@ internal class WellKnownTypes {
             return names.ToImmutable()
         }
 
-        private let TaggedTypes[]KeyValuePair[SpecialType, string] = []KeyValuePair[SpecialType, string]{
+        private let TaggedTypes []KeyValuePair[SpecialType, string] = []KeyValuePair[SpecialType, string]{
             KeyValuePair[SpecialType, string](SpecialType.Object, "System.Object"),
             KeyValuePair[SpecialType, string](SpecialType.Void, "System.Void"),
             KeyValuePair[SpecialType, string](SpecialType.Boolean, "System.Boolean"),
@@ -112,7 +112,7 @@ internal class WellKnownTypes {
 
         // The async builders and attributes that the emitter writes, the collection shapes that the
         // lowering names, and the exception types of generated checks.
-        private let OtherTypes[]string = []string{
+        private let OtherTypes []string = []string{
             "System.Attribute",
             "System.Type",
             "System.TypedReference",

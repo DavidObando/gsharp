@@ -73,9 +73,9 @@ class FixedArrayAbiTests {
                         []string{"Left:L", "Right:R"}
                     }
                 },
-                fields.OrderBy((field FieldInfo) -> field.MetadataToken).Select(
-                    (field FieldInfo) -> field.Name + ":" + field.FieldType.Name
-                )
+                fields
+                    .OrderBy((field FieldInfo) -> field.MetadataToken)
+                    .Select((field FieldInfo) -> field.Name + ":" + field.FieldType.Name)
             )
         }
         let abi = FixedArrayAbi(assembly)
@@ -146,12 +146,12 @@ public sealed class FixedArrayContract { }
 using System.Reflection;
 [assembly: Opaque]
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]"
-                } else {
-                    ""
-                }
-            ) + "\npublic class Contract { }\n", "OpaqueContract", dependency)
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]"
+                    } else {
+                        ""
+                    }
+                ) + "\npublic class Contract { }\n", "OpaqueContract", dependency)
         File.Delete(dependency)
         let (code, diagnostics) = fixture.TryCompile(
             "package OpaqueConsumer\nfunc Main() { }\n",
@@ -175,14 +175,15 @@ using System.Reflection;
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReference = Path.Combine(fixture.Directory, "runtime.ref.dll")
         let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
-        let source = File.ReadAllText(
-            Path.Combine(IlVerifier.FindRepoRoot(), "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs")
-        )
+        let source = File
+            .ReadAllText(
+                Path.Combine(IlVerifier.FindRepoRoot(), "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs")
+            )
             .Replace(
-            "@assembly: AssemblyMetadata",
-            "@assembly: AssemblyVersion(\"" + expectedVersion.ToString() + "\")\n@assembly: AssemblyMetadata",
-            StringComparison.Ordinal
-        )
+                "@assembly: AssemblyMetadata",
+                "@assembly: AssemblyVersion(\"" + expectedVersion.ToString() + "\")\n@assembly: AssemblyMetadata",
+                StringComparison.Ordinal
+            )
         let runtime = fixture.Compile(
             source,
             "Gsharp.Runtime.Values",
@@ -321,10 +322,10 @@ using System.Reflection;
             newer
                 .GetCustomAttributesData()
                 .Single(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Reflection.AssemblyFileVersionAttribute"
-            )
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Reflection.AssemblyFileVersionAttribute"
+                )
                 .ConstructorArguments[0]
                 .Value
         )
@@ -382,19 +383,19 @@ using System.Collections.Generic;
 using Gsharp.Values.FixedArrays.V1;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public static class FalseFixedShape` + (
-                if actual.StartsWith("Branch<T", StringComparison.Ordinal) {
-                    "<T>"
-                } else {
-                    ""
-                }
-            ) + ` {
+                    if actual.StartsWith("Branch<T", StringComparison.Ordinal) {
+                        "<T>"
+                    } else {
+                        ""
+                    }
+                ) + ` {
 ` + (
-                if actual.StartsWith("ref ", StringComparison.Ordinal) {
-                    "public static void Consume(" + actual + " value) { }"
-                } else {
-                    "public static " + actual + " Value;"
-                }
-            ) + `
+                    if actual.StartsWith("ref ", StringComparison.Ordinal) {
+                        "public static void Consume(" + actual + " value) { }"
+                    } else {
+                        "public static " + actual + " Value;"
+                    }
+                ) + `
 }`, "FalseFixedShape")
         let (code, diagnostics) = fixture.TryCompile(
             "package ShapeRejected\nfunc Main() { }\n",
@@ -537,12 +538,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public class Claim { }
 `, "Claim")
         let first = if conflictingFirst {
@@ -592,12 +593,12 @@ public class Claim { }
         let contract = CompileClient(fixture, `
 using System.Reflection;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public class MissingOwnerClaim { }
 `, "MissingOwnerClaim")
         let loaded = EmittedFixture.Load(contract)
@@ -612,14 +613,14 @@ public class MissingOwnerClaim { }
             .CodeAnalysis
             .Compilation
             .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(SourceText.From("package MissingOwnerConsumer\nfunc Main() { }\n"))
-        )
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package MissingOwnerConsumer\nfunc Main() { }\n"))
+            )
         using let image = MemoryStream()
         let result = compilation.Emit(image)
         if marked {
@@ -683,12 +684,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public class RuntimeClaim { }
 `, "RuntimeClaim")
         let first = if conflictingFirst {
@@ -1158,12 +1159,12 @@ public static class InMemTargetApi {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 [assembly: TypeForwardedTo(typeof(InMemTargetApi))]
 `, "InMemFacade", targetPath)
         let targetBytes = File.ReadAllBytes(targetPath)
@@ -1184,14 +1185,14 @@ using System.Runtime.CompilerServices;
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package InMemConsumer\nfunc Main() { }\n"))
-            )
+                    resolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(SourceText.From("package InMemConsumer\nfunc Main() { }\n"))
+                )
             using let image = MemoryStream()
             let result = compilation.Emit(image)
             if marked && scenario == "malformed" {
@@ -1235,14 +1236,14 @@ using System.Runtime.CompilerServices;
             .CodeAnalysis
             .Compilation
             .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(SourceText.From("package NoMetaConsumer\nfunc Main() { }\n"))
-        )
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package NoMetaConsumer\nfunc Main() { }\n"))
+            )
         using let image = MemoryStream()
         let result = compilation.Emit(image)
         Assert.False(result.Success)
@@ -1295,12 +1296,12 @@ public static class VersionedApi {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+                        if marked {
+                            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                        } else {
+                            ""
+                        }
+                    ) + `
 [assembly: TypeForwardedTo(typeof(VersionedApi))]
 `, "VersionedFacade", v2Path), facadePath)
         let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
@@ -1350,12 +1351,12 @@ namespace BesideNs {
 using System.Reflection;
 using System.Runtime.CompilerServices;
 ` + (
-                    if marked {
-                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                    } else {
-                        ""
-                    }
-                ) + `
+                        if marked {
+                            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                        } else {
+                            ""
+                        }
+                    ) + `
 [assembly: TypeForwardedTo(typeof(BesideApi))]
 [assembly: TypeForwardedTo(typeof(BesideNs.BesideNamespacedApi))]
 `, "BesideFacade", targetPath), facadePath)
@@ -1476,14 +1477,14 @@ using System.Runtime.CompilerServices;
             .CodeAnalysis
             .Compilation
             .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(SourceText.From("package DowngradeConsumer\nfunc Main() { }\n"))
-        )
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package DowngradeConsumer\nfunc Main() { }\n"))
+            )
         using let image = MemoryStream()
         let result = compilation.Emit(image)
         if isRollForward {
@@ -1725,14 +1726,14 @@ using System.Runtime.CompilerServices;
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package CustomOnlyConsumer\nfunc Main() { }\n"))
-            )
+                    resolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(SourceText.From("package CustomOnlyConsumer\nfunc Main() { }\n"))
+                )
             using let image = MemoryStream()
             let result = compilation.Emit(image)
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
@@ -2380,11 +2381,9 @@ namespace ValidTypeAttrNs {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let flowCtorSig = BlobBuilder()
-        BlobEncoder(flowCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(flowCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let flowCtorHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
             MethodAttributes.RTSpecialName,
@@ -2404,11 +2403,13 @@ namespace ValidTypeAttrNs {
         )
         let paramHandle = metadata.AddParameter(ParameterAttributes.Out, metadata.GetOrAddString("value"), 1)
         let methodSig = BlobBuilder()
-        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
-        )
+        BlobEncoder(methodSig)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
+            )
         let methodHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.Static,
             MethodImplAttributes.IL,
@@ -2522,11 +2523,9 @@ namespace ValidTypeAttrNs {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let flowCtorSig = BlobBuilder()
-        BlobEncoder(flowCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(flowCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let flowCtorHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
             MethodAttributes.RTSpecialName,
@@ -2546,11 +2545,13 @@ namespace ValidTypeAttrNs {
         )
         let paramHandle = metadata.AddParameter(ParameterAttributes.Out, metadata.GetOrAddString("value"), 1)
         let methodSig = BlobBuilder()
-        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Boolean(),
-            (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
-        )
+        BlobEncoder(methodSig)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
+            )
         let methodHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.Static,
             MethodImplAttributes.IL,
@@ -2587,10 +2588,10 @@ namespace ValidTypeAttrNs {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -3227,10 +3228,10 @@ namespace ValidTypeAttrNs {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -3285,21 +3286,21 @@ public static class ValidDecimalOptionalApi {
             .CodeAnalysis
             .Compilation
             .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From("package DynamicHostConsumer\nfunc Main() { }\n"))
-        )
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(
+                        GSharp.Core.CodeAnalysis.Text.SourceText.From("package DynamicHostConsumer\nfunc Main() { }\n")
+                    )
+            )
         let diagnostics = compilation.GetDiagnostics()
         Assert.Contains(
             diagnostics,
-            (diag GSharp.Core.CodeAnalysis.Diagnostic) -> diag.Id == "GS0630" && diag.Message.Contains(
-                "metadata image is unavailable",
-                StringComparison.Ordinal
-            )
+            (diag GSharp.Core.CodeAnalysis.Diagnostic) -> diag.Id == "GS0630" &&
+                diag.Message.Contains("metadata image is unavailable", StringComparison.Ordinal)
         )
     }
 
@@ -3375,11 +3376,9 @@ public static class ValidDecimalOptionalApi {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let decCtorSig = BlobBuilder()
-        BlobEncoder(decCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(decCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let decCtorHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
             MethodAttributes.RTSpecialName,
@@ -3404,11 +3403,9 @@ public static class ValidDecimalOptionalApi {
         )
         metadata.AddConstant(paramHandle, nil)
         let methodSig = BlobBuilder()
-        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(methodSig)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let methodHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.Static,
             MethodImplAttributes.IL,
@@ -3441,10 +3438,10 @@ public static class ValidDecimalOptionalApi {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -3525,11 +3522,9 @@ public static class ValidDecimalOptionalApi {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let nullableCtorSig = BlobBuilder()
-        BlobEncoder(nullableCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(nullableCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let nullableCtorHandle = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
             MethodAttributes.RTSpecialName,
@@ -3798,10 +3793,10 @@ public static class ValidDecimalOptionalApi {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -3856,10 +3851,15 @@ using System.Runtime.CompilerServices;
         sb.AppendLine("public class PWrap<T> { }")
         sb.AppendLine("public class PBase<A, B> { }")
         sb.AppendLine("public class PC<T, U> : PBase<PPair<T, T>, PPair<U, U>> { }")
-        let emitInflator = func (prefix string, targetBase string) {
+        let emitInflator = func(prefix string, targetBase string) {
             for var i = 0; i < 11; i++ {
                 sb.AppendLine(
-                    "public class " + prefix + i.ToString() + "<X> : " + prefix + (i + 1).ToString() +
+                    "public class " +
+                        prefix +
+                        i.ToString() +
+                        "<X> : " +
+                        prefix +
+                        (i + 1).ToString() +
                         "<PPair<X, X>> { }"
                 )
             }
@@ -4199,7 +4199,8 @@ using System.Runtime.CompilerServices;
         let facadeName = "SerializedAliasFacade_" + tag
         let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-probe")).FullName
         let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
-        let compileTargetDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-compile"))
+        let compileTargetDir = Directory
+            .CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-compile"))
             .FullName
         let compileTargetPath = if rollForward {
             let v2Path = Path.Combine(compileTargetDir, targetName + ".dll")
@@ -4593,10 +4594,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -4756,10 +4757,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -4913,10 +4914,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -4974,10 +4975,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -5124,10 +5125,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -5265,10 +5266,10 @@ if (implicitLoad) {
             .Reflection
             .PortableExecutable
             .ManagedPEBuilder(
-            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
-            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
-            BlobBuilder()
-        )
+                System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+                System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)
         using let stream = File.Create(outputPath)
@@ -5479,14 +5480,14 @@ public static class InMemTsTargetApi {
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package InMemTsMarkerConsumer\nfunc Main() { }\n"))
-            )
+                    resolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(SourceText.From("package InMemTsMarkerConsumer\nfunc Main() { }\n"))
+                )
             using let image = MemoryStream()
             let result = compilation.Emit(image)
             Assert.False(result.Success)
@@ -5503,7 +5504,7 @@ public static class InMemTsTargetApi {
         assemblyName string,
         targetAssemblyName string,
         forwardedTypeName string
-    )[]uint8 {
+    ) []uint8 {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
             0,
@@ -6365,10 +6366,9 @@ using System.Runtime.CompilerServices;
             Assert.True(resolver.TryResolveForwarderTarget(facade, targetId, out var resolved, out var missingImage))
             Assert.False(missingImage)
             let alc = AssemblyLoadContext.GetLoadContext(facade)!!
-            let loadCaptured = alc.GetType().GetMethod(
-                "LoadFromCapturedBytes",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            )!!
+            let loadCaptured = alc
+                .GetType()
+                .GetMethod("LoadFromCapturedBytes", BindingFlags.Instance | BindingFlags.NonPublic)!!
             using let start = Barrier(2)
             var preloaded Assembly? = nil
             let jitter = attempt % 25
@@ -7015,7 +7015,7 @@ using System.Runtime.CompilerServices;
         }
     }
 
-    private func ReadPeModuleVersionId(peBytes[]uint8) Guid {
+    private func ReadPeModuleVersionId(peBytes []uint8) Guid {
         using let pe = PEReader(MemoryStream(peBytes, writable: false))
         let reader = pe.GetMetadataReader()
         return reader.GetGuid(reader.GetModuleDefinition().Mvid)
@@ -7123,12 +7123,12 @@ return 1;
             }
         ) +
             (
-            if escapedBeforeCycle {
-                "EscapedCyclicNested5236"
-            } else {
-                "CyclicNested5236"
-            }
-        )
+                if escapedBeforeCycle {
+                    "EscapedCyclicNested5236"
+                } else {
+                    "CyclicNested5236"
+                }
+            )
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitCyclicNestedTypeAssembly(dllPath, asmName, marked, escapedBeforeCycle)
         let sourcePath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.gs")
@@ -7246,20 +7246,20 @@ public static class ValidExternalApi {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let asmName = "ExternalMlcCyclicAttr_" +
             (
-            if marked {
-                "Marked"
-            } else {
-                "Unmarked"
-            }
-        ) +
+                if marked {
+                    "Marked"
+                } else {
+                    "Unmarked"
+                }
+            ) +
             "_" +
             (
-            if loadFromStream {
-                "Stream"
-            } else {
-                "Path"
-            }
-        )
+                if loadFromStream {
+                    "Stream"
+                } else {
+                    "Path"
+                }
+            )
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitCyclicNestedAssemblyAttributeAssembly(dllPath, asmName, marked)
         let runnerPath = fixture.CompileCSharpExecutable(`
@@ -7580,14 +7580,14 @@ using System.Runtime.CompilerServices;
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package UnreadableBesideConsumer\nfunc Main() { }\n"))
-            )
+                    resolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(SourceText.From("package UnreadableBesideConsumer\nfunc Main() { }\n"))
+                )
             using let image = MemoryStream()
             let result = compilation.Emit(image)
             Assert.False(result.Success)
@@ -8061,7 +8061,8 @@ return exitCode;
     func UnmarkedExternalMlcFacadeForwardingCustomTargetResolvesTypes(mode string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let extDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-fwd-" + mode)).FullName
-        let customOnlyDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-custom-" + mode))
+        let customOnlyDir = Directory
+            .CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-custom-" + mode))
             .FullName
         let targetName = "ExtMlcFwdTarget_" + mode.Replace("-", "_")
         let targetPath = Path.Combine(
@@ -8961,18 +8962,18 @@ try {
                 .CodeAnalysis
                 .Compilation
                 .Compilation(
-                producerResolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(
-                    SourceText.From(
-                        "package RefPackProto\npublic protocol IRefPackReader { func Read() int32; }\npublic struct RefPackValue { public func Read() int32 -> 42 }\npublic func Observe(value IRefPackReader) int32 -> value.Read()\n"
-                    )
+                    producerResolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(
+                            SourceText.From(
+                                "package RefPackProto\npublic protocol IRefPackReader { func Read() int32; }\npublic struct RefPackValue { public func Read() int32 -> 42 }\npublic func Observe(value IRefPackReader) int32 -> value.Read()\n"
+                            )
+                        )
                 )
-            )
             using let producerStream = File.Create(producerPath)
             let producerEmit = producerComp.Emit(producerStream, nil, nil, assemblyName: "RefPackProtoProducer")
             Assert.True(
@@ -9002,18 +9003,18 @@ try {
             .CodeAnalysis
             .Compilation
             .Compilation(
-            consumerResolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(
-                SourceText.From(
-                    "package RefPackConsumer\nimport RefPackProto\npublic struct ConsumerValue { public func Read() int32 -> 99 }\nfunc Main() {\n    let a IRefPackReader = RefPackValue{}\n    let b IRefPackReader = ConsumerValue{}\n    let _ = Observe(a) + Observe(b)\n}\n"
-                )
+                consumerResolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(
+                        SourceText.From(
+                            "package RefPackConsumer\nimport RefPackProto\npublic struct ConsumerValue { public func Read() int32 -> 99 }\nfunc Main() {\n    let a IRefPackReader = RefPackValue{}\n    let b IRefPackReader = ConsumerValue{}\n    let _ = Observe(a) + Observe(b)\n}\n"
+                        )
+                    )
             )
-        )
         using let consumerStream = MemoryStream()
         let consumerEmit = consumerComp.Emit(consumerStream, nil, nil, assemblyName: "RefPackConsumer")
         Assert.True(
@@ -9106,11 +9107,9 @@ try {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let deepAttrCtorSig = BlobBuilder()
-        BlobEncoder(deepAttrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(deepAttrCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let deepAttrCtor = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
@@ -9234,11 +9233,9 @@ try {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let deepAttrCtorSig = BlobBuilder()
-        BlobEncoder(deepAttrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(deepAttrCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let deepAttrCtor = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
@@ -9551,11 +9548,9 @@ try {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let deepAttrCtorSig = BlobBuilder()
-        BlobEncoder(deepAttrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Object()
-        )
+        BlobEncoder(deepAttrCtorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let deepAttrCtor = metadata.AddMethodDefinition(
             MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
@@ -10104,7 +10099,7 @@ try {
         assemblyName string,
         depAssemblyName string,
         depTypeName string,
-        depPublicKeyToken[]?uint8 = nil,
+        depPublicKeyToken []?uint8 = nil,
         emitField bool = true
     ) {
         let metadata = MetadataBuilder()
@@ -10834,12 +10829,12 @@ func Main() { Needs(Exports.Text().Left.Item) }
         let foreign = fixture.CompileCSharp(`
 using System.Reflection;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 namespace Gsharp.Values.FixedArrays.V1 {
     public struct Leaf<T> { public T Item; }
     public static class Lookalike { public static Leaf<int> Value; }
@@ -10885,12 +10880,12 @@ public class Child: Parent<` + shape + `> { }
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         Assert.NotEqual(0, code)
         Assert.Contains("GS0630", diagnostics, StringComparison.Ordinal)
@@ -10941,12 +10936,12 @@ namespace Gsharp.Values.FixedArrays.V1 {
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public interface Parent<T> { }
 public interface Child: Parent<` + shape + `> { }
 `, "InterfaceShape", reference)
@@ -10956,12 +10951,12 @@ public interface Child: Parent<` + shape + `> { }
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         if marked && shapeCase != "valid" {
             Assert.NotEqual(0, code)
@@ -11003,32 +10998,32 @@ public interface Child: Parent<` + shape + `> { }
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public interface Parent<T> { }
 ` + (
-                if method {
-                    "public class Api { public static void Consume<T>() where T: Parent<" + shape + "> { } }"
-                } else {
-                    "public class Api<T> where T: Parent<" + shape + "> { }"
-                }
-            ), "ConstraintShape", reference)
+                    if method {
+                        "public class Api { public static void Consume<T>() where T: Parent<" + shape + "> { } }"
+                    } else {
+                        "public class Api<T> where T: Parent<" + shape + "> { }"
+                    }
+                ), "ConstraintShape", reference)
         let (code, diagnostics) = fixture.TryCompile(
             "package ConstraintConsumer\nfunc Main() { }\n",
             "constraint-shape",
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         if marked && !valid {
             Assert.NotEqual(0, code)
@@ -11064,12 +11059,12 @@ func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
 `, "interface-null-rejected", true, "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ))
         Assert.NotEqual(0, code)
         Assert.Contains("interface-null-rejected.gs(5,21,5,46): error GS0154:", diagnostics, StringComparison.Ordinal)
     }
@@ -11100,12 +11095,12 @@ public class Api<T> {
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public class ClosedApi: Api<` + (
-                if valid {
-                    "string?"
-                } else {
-                    "string"
-                }
-            ) + `> { }
+                    if valid {
+                        "string?"
+                    } else {
+                        "string"
+                    }
+                ) + `> { }
 `, "InheritedConstraint", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package ConstraintConsumer\nfunc Main() { }\n",
@@ -11113,12 +11108,12 @@ public class ClosedApi: Api<` + (
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ),
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ),
             "/reference:" + baseImport
         )
         if valid {
@@ -11167,12 +11162,12 @@ public ` + kind + ` Middle<T>: Parent<Branch<T,Leaf<T?>,Leaf<T?>>> { }
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public ` + kind + ` Child: Middle<` + (
-                if valid {
-                    "string?"
-                } else {
-                    "string"
-                }
-            ) + `> { }
+                    if valid {
+                        "string?"
+                    } else {
+                        "string"
+                    }
+                ) + `> { }
 `, "TransitiveRelationship", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package TransitiveConsumer\nfunc Main() { }\n",
@@ -11180,12 +11175,12 @@ public ` + kind + ` Child: Middle<` + (
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ),
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ),
             "/reference:" + baseImport
         )
         if valid {
@@ -11222,12 +11217,12 @@ public class Parent<T> {
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public class Child: Parent<` + (
-                if valid {
-                    "string?"
-                } else {
-                    "string"
-                }
-            ) + `> {
+                    if valid {
+                        "string?"
+                    } else {
+                        "string"
+                    }
+                ) + `> {
     public Child(): base(default) { }
 }
 `, "ConstructorNullable", reference, baseImport)
@@ -11237,12 +11232,12 @@ public class Child: Parent<` + (
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ),
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ),
             "/reference:" + baseImport
         )
         if valid {
@@ -11274,26 +11269,26 @@ public class Child: Parent<` + (
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + (
-                if memberCarrier {
-                    `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + (
+                    if memberCarrier {
+                        `
 public interface Parent<T> { Leaf<T> Item { get; } }
 public interface Left: Parent<string> { }
 public interface Right: Parent<string?> { }
 `
-                } else {
-                    `
+                    } else {
+                        `
 public interface Parent<T> { }
 public interface Left: Parent<Leaf<string>> { }
 public interface Right: Parent<Leaf<string?>> { }
 `
-                }
-            ) + `
+                    }
+                ) + `
 public interface Child: Left,Right { }
 `, "AmbiguousInterface", reference)
         let (code, diagnostics) = fixture.TryCompile(
@@ -11302,12 +11297,12 @@ public interface Child: Left,Right { }
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         if marked {
             Assert.NotEqual(0, code)
@@ -11330,12 +11325,12 @@ public interface Child: Left,Right { }
 namespace MultipleInterfaces {
     public interface Parent<T> { T Echo(T value); }
     public interface Child: ` + (
-                if reverse {
-                    "Parent<string>,Parent<int>"
-                } else {
-                    "Parent<int>,Parent<string>"
-                }
-            ) + ` { }
+                    if reverse {
+                        "Parent<string>,Parent<int>"
+                    } else {
+                        "Parent<int>,Parent<string>"
+                    }
+                ) + ` { }
     public sealed class Implementation: Child {
         public int Echo(int value) => value + 1;
         public string Echo(string value) => "typed:" + value;
@@ -11351,12 +11346,12 @@ func Main() {
 }
 `, "interface-overloads", true, "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ))
         IlVerifier.Verify(foreign)
         IlVerifier.Verify(reference)
         IlVerifier.Verify(consumer, []string{foreign})
@@ -11413,12 +11408,12 @@ namespace RightIdentity { public interface Side: IdentityContracts.Parent<Contra
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 namespace IdentityBridge { public interface Child: ` + (
-                if reverse {
-                    "RightIdentity.Side,LeftIdentity.Side"
-                } else {
-                    "LeftIdentity.Side,RightIdentity.Side"
-                }
-            ) + ` { } }
+                    if reverse {
+                        "RightIdentity.Side,LeftIdentity.Side"
+                    } else {
+                        "LeftIdentity.Side,RightIdentity.Side"
+                    }
+                ) + ` { } }
 `, "IdentityBridge", reference, common, left, right)
         let selectedLeft = if referenceAssembly {
             leftReference
@@ -11451,9 +11446,9 @@ namespace IdentityBridge { public interface Child: ` + (
         let parents = child
             .GetInterfaces()
             .Where(
-            (type Type) -> type.IsGenericType && type.GetGenericTypeDefinition()
-                .FullName == "IdentityContracts.Parent`1"
-        )
+                (type Type) -> type.IsGenericType &&
+                    type.GetGenericTypeDefinition().FullName == "IdentityContracts.Parent`1"
+            )
             .ToArray()
         Assert.Equal(2, parents.Length)
         Assert.NotEqual(
@@ -11494,12 +11489,12 @@ namespace IdentityBridge { public interface Child: ` + (
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-                if marked {
-                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-                } else {
-                    ""
-                }
-            ) + `
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
 public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?>> Value; }
 `, "UnreadableAnnotations", reference)
         let targetPath = if referenceAssembly {
@@ -11518,12 +11513,12 @@ public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?
             original
                 .Assemblies
                 .Select(
-                (candidate Assembly) -> if object.ReferenceEquals(candidate, assembly) {
-                    cast[Assembly](fault)
-                } else {
-                    candidate
-                }
-            )
+                    (candidate Assembly) -> if object.ReferenceEquals(candidate, assembly) {
+                        cast[Assembly](fault)
+                    } else {
+                        candidate
+                    }
+                )
                 .ToImmutableArray()
         )
         if !marked {
@@ -11538,14 +11533,14 @@ public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?
             .CodeAnalysis
             .Compilation
             .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(SourceText.From("package UnreadableConsumer\nfunc Main() { }\n"))
-        )
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package UnreadableConsumer\nfunc Main() { }\n"))
+            )
         using let image = MemoryStream()
         let result = compilation.Emit(image)
         Assert.True(fault.ReadFailures > 0, "the canonical annotation reader must encounter the injected failure")
@@ -11585,12 +11580,12 @@ func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Item) }
 `, "member-diamond-rejected", true, "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ))
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0154:", diagnostics, StringComparison.Ordinal)
         Assert.DoesNotContain("error GS0630:", diagnostics, StringComparison.Ordinal)
@@ -11629,12 +11624,12 @@ import SharedDiamonds
 func Main() { Console.WriteLine(Api.Make().Echo("bounded")) }
 `, "shared-diamonds", true, "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ))
         IlVerifier.Verify(consumer, []string{foreign})
         Assert.Equal("bounded\n", fixture.Run(consumer))
         using let resolver = ReferenceResolver.WithReferences(
@@ -11688,12 +11683,12 @@ public interface Child: Box<Leaf<Outer.Element>> { }
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ),
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ),
             "/reference:" + facade,
             "/reference:" + target
         )
@@ -11728,12 +11723,12 @@ public interface Child: System.Collections.Generic.IEnumerable<` + shape + `> { 
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         if valid {
             Assert.True(code == 0, diagnostics)
@@ -11766,12 +11761,12 @@ public interface Child: System.Collections.Generic.IEnumerable<` + shape + `> { 
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+                if marked {
+                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                } else {
+                    ""
+                }
+            ) + `
 public static unsafe class Api { public static ` + signature + ` Value; }
 `
         let paths = ReferenceResolver
@@ -11806,12 +11801,12 @@ public static unsafe class Api { public static ` + signature + ` Value; }
             true,
             "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            )
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                )
         )
         if marked {
             Assert.NotEqual(0, code)
@@ -11844,12 +11839,12 @@ func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
 `, "inherited-null-rejected", true, "/reference:" +
                 (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+                    if referenceAssembly {
+                        reference
+                    } else {
+                        foreign
+                    }
+                ))
         Assert.NotEqual(0, code)
         Assert.Contains("GS0154", diagnostics, StringComparison.Ordinal)
         Assert.Contains("inherited-null-rejected.gs(5,21,5,46)", diagnostics, StringComparison.Ordinal)
@@ -11857,10 +11852,10 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
     private class CustomOnDemandTargetLoadContext : AssemblyLoadContext {
         private let targetName string
-        private let targetBytes[]uint8
+        private let targetBytes []uint8
         internal var LoadCalls int32 = 0
 
-        internal init(targetName string, targetBytes[]uint8) : base(true) {
+        internal init(targetName string, targetBytes []uint8) : base(true) {
             this.targetName = targetName
             this.targetBytes = targetBytes
         }
@@ -11888,13 +11883,13 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
         override func GetName(copiedName bool) AssemblyName -> assembly.GetName(copiedName)
 
-        override func GetReferencedAssemblies()[]AssemblyName -> assembly.GetReferencedAssemblies()
+        override func GetReferencedAssemblies() []AssemblyName -> assembly.GetReferencedAssemblies()
 
         override func GetCustomAttributesData() IList[CustomAttributeData] -> assembly.GetCustomAttributesData()
 
-        override func GetTypes()[]Type -> Array.Empty[Type]()
+        override func GetTypes() []Type -> Array.Empty[Type]()
 
-        override func GetExportedTypes()[]Type -> Array.Empty[Type]()
+        override func GetExportedTypes() []Type -> Array.Empty[Type]()
     }
 
     private class UnreadableAnnotationAssembly : Assembly {
@@ -11912,15 +11907,15 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
         override func GetName(copiedName bool) AssemblyName -> assembly.GetName(copiedName)
 
-        override func GetReferencedAssemblies()[]AssemblyName -> assembly.GetReferencedAssemblies()
+        override func GetReferencedAssemblies() []AssemblyName -> assembly.GetReferencedAssemblies()
 
         override func GetCustomAttributesData() IList[CustomAttributeData] -> assembly.GetCustomAttributesData()
 
-        override func GetTypes()[]Type -> GetExportedTypes()
+        override func GetTypes() []Type -> GetExportedTypes()
 
-        override func GetExportedTypes()[]Type -> []Type{UnreadableAnnotationType(assembly.GetType("Api")!!, this)}
+        override func GetExportedTypes() []Type -> []Type{UnreadableAnnotationType(assembly.GetType("Api")!!, this)}
 
-        override func GetForwardedTypes()[]Type -> assembly.GetForwardedTypes()
+        override func GetForwardedTypes() []Type -> assembly.GetForwardedTypes()
 
         override func GetType(name string, throwOnError bool, ignoreCase bool) Type? -> assembly.GetType(
             name,
@@ -11938,11 +11933,11 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
             this.owner = owner
         }
 
-        override func GetGenericArguments()[]Type -> source.GetGenericArguments()
+        override func GetGenericArguments() []Type -> source.GetGenericArguments()
 
         override func GetCustomAttributesData() IList[CustomAttributeData] -> source.GetCustomAttributesData()
 
-        override func GetFields(flags BindingFlags)[]FieldInfo -> source
+        override func GetFields(flags BindingFlags) []FieldInfo -> source
             .GetFields(flags)
             .Select((field FieldInfo) -> cast[FieldInfo](UnreadableAnnotationField(field, owner, this)))
             .ToArray()
@@ -11984,9 +11979,9 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
         override func GetValue(obj object?) object? -> field.GetValue(obj)
 
-        override func GetCustomAttributes(inherit bool)[]object -> field.GetCustomAttributes(inherit)
+        override func GetCustomAttributes(inherit bool) []object -> field.GetCustomAttributes(inherit)
 
-        override func GetCustomAttributes(attributeType Type, inherit bool)[]object -> field.GetCustomAttributes(
+        override func GetCustomAttributes(attributeType Type, inherit bool) []object -> field.GetCustomAttributes(
             attributeType,
             inherit
         )
@@ -12066,7 +12061,10 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
                     text.AppendLine("if values.Count != 1 { return -1 }\nvar value = values[0]")
                     for var index = 0; index < length; index++ {
                         text.AppendLine(
-                            "if value" + ElementPath(length, index) + " != " + (length * 100 + index).ToString() +
+                            "if value" +
+                                ElementPath(length, index) +
+                                " != " +
+                                (length * 100 + index).ToString() +
                                 " { return -2 }"
                         )
                     }
@@ -12077,7 +12075,8 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
                                 " = -1\nif values[0]" +
                                 ElementPath(length, 0) +
                                 " != " +
-                                (length * 100).ToString() + " { return -3 }"
+                                (length * 100).ToString() +
+                                " { return -3 }"
                         )
                     }
                     text.AppendLine("return 1\n}")
@@ -12105,9 +12104,11 @@ public static class FixedClient {
 `)
             for var length = 0; length <= 32; length++ {
                 text.AppendLine(
-                    "count += FixedConsumer.Consumer.Take" + length.ToString() +
+                    "count += FixedConsumer.Consumer.Take" +
+                        length.ToString() +
                         "(FixedProducer.Producer.Make" +
-                        length.ToString() + "());"
+                        length.ToString() +
+                        "());"
                 )
             }
             return text.AppendLine(`
@@ -12157,7 +12158,7 @@ public static class FixedClient {
         private func RunWithCollectibleHostPathAssembly(
             alcName string,
             hostAssemblyPath string,
-            explicitReferences[]string,
+            explicitReferences []string,
             packageName string
         )(
             Success bool,
@@ -12176,14 +12177,14 @@ public static class FixedClient {
                     .CodeAnalysis
                     .Compilation
                     .Compilation(
-                    resolver,
-                    GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Syntax
-                        .SyntaxTree
-                        .Parse(SourceText.From("package " + packageName + "\nfunc Main() { }\n"))
-                )
+                        resolver,
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxTree
+                            .Parse(SourceText.From("package " + packageName + "\nfunc Main() { }\n"))
+                    )
                 using let image = MemoryStream()
                 let result = compilation.Emit(image)
                 let fixedDiagnostics = result
@@ -12209,7 +12210,7 @@ public static class FixedClient {
             )
         }
 
-        private func RunIsolatedDotnetExecChild(workingDirectory string, runnerDll string, childArgs[]string)(
+        private func RunIsolatedDotnetExecChild(workingDirectory string, runnerDll string, childArgs []string)(
             Code int32,
             Output string
         ) {
@@ -12245,7 +12246,7 @@ public static class FixedClient {
             return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())
         }
 
-        private func RunIsolatedCompilerChild(workingDirectory string, gscArgs[]string)(Code int32, Output string) {
+        private func RunIsolatedCompilerChild(workingDirectory string, gscArgs []string)(Code int32, Output string) {
             let gscDll = typeof(GSharp.Compiler.Program).Assembly.Location
             let dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet"
             let psi = ProcessStartInfo(dotnet){

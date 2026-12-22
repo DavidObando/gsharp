@@ -206,7 +206,7 @@ public static class Read {
         return contract
     }
 
-    private func ConsoleBytes(value string)[]uint8 -> Encoding.UTF8.GetBytes(
+    private func ConsoleBytes(value string) []uint8 -> Encoding.UTF8.GetBytes(
         value.Replace("\n", Environment.NewLine, StringComparison.Ordinal)
     )
 }

@@ -33,12 +33,12 @@ open class SequenceExtensionsTests {
     @Fact
     func Windowed_NonPositiveSize_Throws() {
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return []int32{1}.Windowed(0).ToArray()
             }
         )
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return []int32{1}.Windowed(-1).ToArray()
             }
         )
@@ -70,7 +70,7 @@ open class SequenceExtensionsTests {
     @Fact
     func Chunked_NonPositiveSize_Throws() {
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return []int32{1}.Chunked(0).ToArray()
             }
         )
@@ -211,7 +211,7 @@ open class SequenceExtensionsTests {
     @Fact
     func ToMap_DuplicateKeys_Throws() {
         Assert.Throws[ArgumentException](
-            func () object? {
+            func() object? {
                 return [](string, int32){("a", 1), ("a", 2)}.ToMap()
             }
         )
@@ -221,7 +221,7 @@ open class SequenceExtensionsTests {
     func ToMap_WithKeyAndValueSelectors_ProducesDictionary() {
         let words = []string{"alpha", "beta"}
         let d = words.ToMap(
-            func (s string) string {
+            func(s string) string {
                 return s[0 .. 1]
             },
             (s string) -> s.Length

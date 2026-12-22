@@ -22,7 +22,8 @@ class Issue4300NestedDeconstructionPipelineTests {
         let compiler string? = FindCompiler()
         let repoRoot string? = GsharpTestProjectRunner.FindRepoRoot()
         Assert.True(compiler != nil, "The Release/Debug gsc.dll test dependency must exist.")
-        if repoRoot == nil || GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot, "Release") == nil ||
+        if repoRoot == nil ||
+            GsharpTestProjectRunner.ResolveLocalSdkPackage(repoRoot, "Release") == nil ||
             !IlVerifyToolAvailable() {
             return
         }

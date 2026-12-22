@@ -14,7 +14,7 @@ public class Counter {
     }
 }
 
-func indexOf[T comparable](items[]T, want T) int32 {
+func indexOf[T comparable](items []T, want T) int32 {
     for i in 0 ... items.Length {
         if items[i] == want {
             return i

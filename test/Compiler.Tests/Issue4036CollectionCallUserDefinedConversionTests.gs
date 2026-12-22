@@ -108,7 +108,7 @@ open class Issue4036CollectionCallUserDefinedConversionTests {
     func AUserDefinedConversionIsAppliedAtACollectionCall(
         name string,
         body string,
-        expectedLines[]string
+        expectedLines []string
     ) -> RunAndExpect(name, body, expectedLines)
 
     /// The neighbours are untouched.
@@ -117,7 +117,7 @@ open class Issue4036CollectionCallUserDefinedConversionTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("UnchangedNeighbours")
-    func ANeighbouringShapeIsUnchanged(name string, body string, expectedLines[]string) -> RunAndExpect(
+    func ANeighbouringShapeIsUnchanged(name string, body string, expectedLines []string) -> RunAndExpect(
         name,
         body,
         expectedLines
@@ -352,7 +352,7 @@ lookup.Add(value: Celsius{ Degrees: 2.5 }, key: "a")
 Console.WriteLine(lookup.Count)`, "GS0159"}
         }
 
-        private func RunAndExpect(name string, body string, expectedLines[]string) {
+        private func RunAndExpect(name string, body string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4036_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -424,15 +424,14 @@ Console.WriteLine(lookup.Count)`, "GS0159"}
             return names
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4036",
@@ -446,10 +445,11 @@ Console.WriteLine(lookup.Count)`, "GS0159"}
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

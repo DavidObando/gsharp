@@ -80,7 +80,7 @@ open class TimerSelectableTests {
     @Fact
     func Tick_RejectsNonPositivePeriod() {
         Assert.Throws[ArgumentOutOfRangeException](
-            func () object? {
+            func() object? {
                 return Timers.Tick(TimeSpan.Zero)
             }
         )

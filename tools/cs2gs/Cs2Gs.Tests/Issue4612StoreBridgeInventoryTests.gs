@@ -70,9 +70,11 @@ open class Issue4612StoreBridgeInventoryTests {
                 let tree = GSharpSyntaxTree.Parse(File.ReadAllText(file))
                 Assert.Empty(tree.Diagnostics)
                 let nodes = DescendantsGSharp(tree.Root).ToList()
-                for coreCall in nodes.OfType[GSharpCallExpressionSyntax]().Where(
-                    (call GSharpCallExpressionSyntax) -> call.Identifier.Text == "ForgiveNullableReferenceValueCore"
-                ) {
+                for coreCall in nodes
+                    .OfType[GSharpCallExpressionSyntax]()
+                    .Where(
+                        (call GSharpCallExpressionSyntax) -> call.Identifier.Text == "ForgiveNullableReferenceValueCore"
+                    ) {
                     coreCalls++
                     Assert.True(
                         IsGSharpReportStoreBridgeArgument(coreCall),
@@ -96,9 +98,11 @@ open class Issue4612StoreBridgeInventoryTests {
                 }
             }
         } else {
-            for file in Directory.GetFiles(translatorDirectory, "*.cs", SearchOption.AllDirectories).Where(
-                (path string) -> !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
-            ) {
+            for file in Directory
+                .GetFiles(translatorDirectory, "*.cs", SearchOption.AllDirectories)
+                .Where(
+                    (path string) -> !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                ) {
                 let root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot()
                 // ForgiveNullableReferenceValueCore's own `!!` constructions count
                 // as funneled only because its result is handed to the funnel; pin
@@ -107,10 +111,10 @@ open class Issue4612StoreBridgeInventoryTests {
                     .DescendantNodes()
                     .OfType[InvocationExpressionSyntax]()
                     .Where(
-                    (call InvocationExpressionSyntax) -> RightmostName(
-                        call.Expression
-                    ) == "ForgiveNullableReferenceValueCore"
-                ) {
+                        (call InvocationExpressionSyntax) -> RightmostName(
+                            call.Expression
+                        ) == "ForgiveNullableReferenceValueCore"
+                    ) {
                     coreCalls++
                     Assert.True(
                         IsReportStoreBridgeArgument(coreCall),
@@ -138,7 +142,7 @@ open class Issue4612StoreBridgeInventoryTests {
         Assert.True(coreCalls >= 1, "expected ForgiveNullableReferenceValueCore to be called")
         let expected = SortedDictionary[string, int32](
             NotStoreBridges.ToDictionary(
-                func (entry KeyValuePair[string, (Count int32, Reason string)]) string {
+                func(entry KeyValuePair[string, (Count int32, Reason string)]) string {
                     return entry.Key
                 },
                 (entry KeyValuePair[string, (Count int32, Reason string)]) -> entry.Value.Count
@@ -167,8 +171,8 @@ open class Issue4612StoreBridgeInventoryTests {
             let message = StringBuilder()
                 .AppendLine("A `!!` construction in the translator is neither handed to ReportStoreBridge nor listed.")
                 .AppendLine(
-                "Route a store-position bridge through ReportStoreBridge (#4612); list anything else with its reason."
-            )
+                    "Route a store-position bridge through ReportStoreBridge (#4612); list anything else with its reason."
+                )
                 .AppendLine("Actual non-store sites:")
             for entry in actual {
                 message.AppendLine("  [\"${entry.Key}\"] = (${entry.Value}, ...),")
@@ -331,8 +335,9 @@ open class Issue4612StoreBridgeInventoryTests {
             } else {
                 site
             }
-            for var node GSharpSyntaxNode? = expression.Parent; node != nil &&
-                !(node is GSharpStatementSyntax); node = node!!.Parent {
+            for var node GSharpSyntaxNode? = expression.Parent;
+                node != nil && !(node is GSharpStatementSyntax);
+                node = node!!.Parent {
                 if node is GSharpCallExpressionSyntax invocation &&
                     (invocation.Identifier.Text is "ReportStoreBridge" or "ReportForgivenStoreBridge") {
                     return invocation.Arguments.Count > 2 && invocation.Arguments[2] == expression

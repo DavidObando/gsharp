@@ -85,9 +85,8 @@ open class Issue6177LookupMembersCacheTests {
     }
 
     shared {
-        private func Describe(members System.Collections.Immutable.ImmutableArray[Symbol])[]string -> members.Select(
-            (m Symbol) -> m.Name
-        )
+        private func Describe(members System.Collections.Immutable.ImmutableArray[Symbol]) []string -> members
+            .Select((m Symbol) -> m.Name)
             .ToArray()
     }
 }

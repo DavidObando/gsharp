@@ -340,13 +340,13 @@ Run(false, "s", "t")`.Replace(
             }
         )
             .Replace(
-            "MUTATE",
-            if initiallyNonNull {
-                "text = nil"
-            } else {
-                ""
-            }
-        )
+                "MUTATE",
+                if initiallyNonNull {
+                    "text = nil"
+                } else {
+                    ""
+                }
+            )
         let result = EmittedOracle.Evaluate(source)
         Assert.Equal([]string{"GS0158@6:17"}, Ids(result))
     }
@@ -550,7 +550,7 @@ Run(func() { }, nil)`)
     }
 
     shared {
-        private func Ids(result EmittedOracleResult)[]string {
+        private func Ids(result EmittedOracleResult) []string {
             return result
                 .Diagnostics
                 .Select((d Diagnostic) -> "${d.Id}@${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1}")

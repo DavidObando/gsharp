@@ -127,10 +127,8 @@ namespace Corpus
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "Inline C# source should bind with no errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "Inline C# source should bind with no errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

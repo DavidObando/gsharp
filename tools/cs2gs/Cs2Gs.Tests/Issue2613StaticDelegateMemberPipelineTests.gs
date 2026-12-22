@@ -31,10 +31,8 @@ class Issue2613StaticDelegateMemberPipelineTests {
         let app = Assert.Single(result.Apps)
         Assert.True(
             app.Succeeded,
-            "Expected translated static delegates to compile. Stages: " + string.Join(
-                "; ",
-                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-            )
+            "Expected translated static delegates to compile. Stages: " +
+                string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
         )
         let runDirectory = Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId))
         let emitted = string.Join(
@@ -46,17 +44,14 @@ class Issue2613StaticDelegateMemberPipelineTests {
         Assert.Contains("var Field(int32) -> int32", emitted, StringComparison.Ordinal)
         Assert.Contains("Factory.Property(2)", emitted, StringComparison.Ordinal)
         Assert.Contains("Factory.Field(2)", emitted, StringComparison.Ordinal)
-        let assembly = Directory.GetFiles(
-            Path.Combine(runDirectory, "bin"),
-            "Issue2613.dll",
-            SearchOption.AllDirectories
-        )
+        let assembly = Directory
+            .GetFiles(Path.Combine(runDirectory, "bin"), "Issue2613.dll", SearchOption.AllDirectories)
             .Single(
-            (path string) -> !path.Contains(
-                Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal
+                (path string) -> !path.Contains(
+                    Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal
+                )
             )
-        )
         let startInfo = ProcessStartInfo("dotnet", "\"" + assembly + "\""){
             RedirectStandardOutput = true,
             RedirectStandardError = true,

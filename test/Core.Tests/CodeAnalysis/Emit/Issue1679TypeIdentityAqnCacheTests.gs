@@ -129,7 +129,7 @@ open class Issue1679TypeIdentityAqnCacheTests {
         Assert.False(TypeIdentityComparer.Instance.Equals(nil, typeof(int32)))
         Assert.False(TypeIdentityComparer.Instance.Equals(typeof(int32), nil))
         Assert.Throws[ArgumentNullException](
-            func () object? {
+            func() object? {
                 return TypeIdentityComparer.Instance.GetHashCode(nil)
             }
         )

@@ -296,10 +296,10 @@ partial class Binder {
             }
             let canRelocateUnchangedDiagnostics = newCut == nil ||
                 (
-                newCut.Remainder == PrefixRemainder.KeepDeclarations &&
-                    !newCut.LaterDeclarationsPossible &&
-                    !newCut.LaterOverloadsPossible
-            )
+                    newCut.Remainder == PrefixRemainder.KeepDeclarations &&
+                        !newCut.LaterDeclarationsPossible &&
+                        !newCut.LaterOverloadsPossible
+                )
             let dirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
             var relocatedBuilder ImmutableArray[RelocatedMemberDiagnostics].Builder? = nil
 
@@ -335,15 +335,15 @@ partial class Binder {
                 if !sameTextAndSpan && prevDelta.MemberHasAnyDiagnostic(member) {
                     if canRelocateUnchangedDiagnostics &&
                         TryBuildRelocatedMemberDiagnostics(
-                        member,
-                        descriptor,
-                        prevDelta,
-                        previousTree.Text,
-                        newTree.Text,
-                        prevSpan,
-                        newBody.Span,
-                        out var relocated
-                    ) &&
+                            member,
+                            descriptor,
+                            prevDelta,
+                            previousTree.Text,
+                            newTree.Text,
+                            prevSpan,
+                            newBody.Span,
+                            out var relocated
+                        ) &&
                         relocated != nil {
                         relocatedBuilder ??= ImmutableArray.CreateBuilder[RelocatedMemberDiagnostics]()
                         relocatedBuilder.Add(relocated)
@@ -790,16 +790,16 @@ partial class Binder {
                 // Declaration-initializer diagnostics may have been seeded from a body that is now edited.
                 if baseDelta.BodyDiagnosticsByOrder.TryGetValue(descriptor.OrderIndex, out var previousDiagnostics) &&
                     previousDiagnostics.Any(
-                    (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
-                ) {
+                        (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
+                    ) {
                     return nil
                 }
-                if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
-                    descriptor.Function
-                ) ||
+                if descriptor.IsInferredRichAnonymousReturn ||
+                    baseDelta.SynthesisMembers.Contains(descriptor.Function) ||
                     (
-                    baseDelta.HasRequiredConstructorPathCheck && descriptor.Kind == MemberBindKind.ExplicitConstructor
-                ) {
+                        baseDelta.HasRequiredConstructorPathCheck &&
+                            descriptor.Kind == MemberBindKind.ExplicitConstructor
+                    ) {
                     return nil
                 }
             }
@@ -1322,9 +1322,8 @@ partial class Binder {
                         binder.$scope.ConditionalCompilation
                     )
                 )
-                let staticInitBodies = initBlocks.Select(
-                    (b StaticInitializerBlockSyntax) -> cast[StatementSyntax](b.Body)
-                )
+                let staticInitBodies = initBlocks
+                    .Select((b StaticInitializerBlockSyntax) -> cast[StatementSyntax](b.Body))
                     .ToImmutableArray()
                 let boundBlocks = binder.statements.BindStatementList(
                     staticInitBodies,
@@ -1364,18 +1363,15 @@ partial class Binder {
                 activeTrees.Add(st)
                 packageByTree[st] = PackageNameOfTree(st, defaultPackageName)
             }
-            let orderedTrees = syntaxTrees.OrderBy(
-                (st SyntaxTree) -> st.Text?.FileName ?? string.Empty,
-                StringComparer.Ordinal
-            )
+            let orderedTrees = syntaxTrees
+                .OrderBy((st SyntaxTree) -> st.Text?.FileName ?? string.Empty, StringComparer.Ordinal)
                 .ToArray()
             let topLevelStatements = ImmutableArray.CreateBuilder[StatementSyntax]()
             var hasTargetGlobal = false
             for st in orderedTrees {
                 for member in st.Root.Members {
-                    if member is GlobalStatementSyntax global && globalScope.ConditionalCompilation?.IsActive(
-                        member
-                    ) != false {
+                    if member is GlobalStatementSyntax global &&
+                        globalScope.ConditionalCompilation?.IsActive(member) != false {
                         topLevelStatements.Add(global.Statement)
                         if object.ReferenceEquals(st, targetTree) {
                             hasTargetGlobal = true
@@ -1497,11 +1493,10 @@ partial class Binder {
                 return false
             }
             for (function, body) in program.Functions {
-                if body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(function, out var descriptor) &&
-                    descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
-                    bodySyntax.SyntaxTree,
-                    currentBody.SyntaxTree
-                ) {
+                if body.Syntax is {} bodySyntax &&
+                    delta.Descriptors.TryGetValue(function, out var descriptor) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody &&
+                    !object.ReferenceEquals(bodySyntax.SyntaxTree, currentBody.SyntaxTree) {
                     return true
                 }
             }
@@ -1662,10 +1657,8 @@ partial class Binder {
                     }
                 }
 
-                if descriptor.Owner is {} ownerStruct && callEffects.StructRefDependents.TryGetValue(
-                    ownerStruct,
-                    out var structDeps
-                ) &&
+                if descriptor.Owner is {} ownerStruct &&
+                    callEffects.StructRefDependents.TryGetValue(ownerStruct, out var structDeps) &&
                     descriptor.GetCurrentBodySyntax() is {} currentBody {
                     let probe = Binder(parentScope, member)
                     let returnsByRef = member.ReturnRefKind != RefKind.None

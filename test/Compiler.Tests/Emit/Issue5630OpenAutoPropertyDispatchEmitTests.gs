@@ -30,7 +30,7 @@ open class Issue5630OpenAutoPropertyDispatchEmitTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func EveryAccessShape_MatchesCSharp(name string, source string, expectedLines[]string) {
+    func EveryAccessShape_MatchesCSharp(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_5630_").FullName
         try {
             let dllPath = Compile(tempDir, source)
@@ -379,7 +379,7 @@ func Main() {
             Assert.DoesNotContain(body, (i IlInstruction) -> CalleeName(reader, i) == accessorName)
         }
 
-        private func Body(pe PEReader, reader MetadataReader, typeName string, methodName string)[]IlInstruction {
+        private func Body(pe PEReader, reader MetadataReader, typeName string, methodName string) []IlInstruction {
             for typeHandle in reader.TypeDefinitions {
                 let type = reader.GetTypeDefinition(typeHandle)
                 if reader.GetString(type.Name) != typeName {

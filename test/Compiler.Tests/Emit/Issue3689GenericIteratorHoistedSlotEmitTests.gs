@@ -97,8 +97,8 @@ for value in Values(Box()) {
                 let names = typeDefinition
                     .GetFields()
                     .Select(
-                    (field FieldDefinitionHandle) -> metadata.GetString(metadata.GetFieldDefinition(field).Name)
-                )
+                        (field FieldDefinitionHandle) -> metadata.GetString(metadata.GetFieldDefinition(field).Name)
+                    )
                     .ToArray()
                 Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count())
             }
@@ -201,9 +201,10 @@ stderr:
             return stdout
         }
 
-        private func CreateDirectory(name string) string -> Directory.CreateDirectory(
-            Path.Combine(AppContext.BaseDirectory, "issue3689", name + "-" + Guid.NewGuid().ToString("N"))
-        )
+        private func CreateDirectory(name string) string -> Directory
+            .CreateDirectory(
+                Path.Combine(AppContext.BaseDirectory, "issue3689", name + "-" + Guid.NewGuid().ToString("N"))
+            )
             .FullName
 
         private func DeleteDirectory(directory string) {

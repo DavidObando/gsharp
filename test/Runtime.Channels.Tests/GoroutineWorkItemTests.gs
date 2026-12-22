@@ -96,7 +96,7 @@ open class GoroutineWorkItemTests {
         for var i = 0; i < 100; i++ {
             GoroutineWorkItemTests.DelegateWorkItem(
                 sink,
-                async func () ValueTask {
+                async func() ValueTask {
                     await Task.Yield()
                 }
             )

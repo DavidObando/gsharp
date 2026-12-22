@@ -40,7 +40,7 @@ open class Issue4481CovariantPropertyOverrideTests {
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("Cases")
-    func CovariantPropertyOverride_CompilesVerifiesLoadsAndRuns(name string, body string, expectedLines[]string) {
+    func CovariantPropertyOverride_CompilesVerifiesLoadsAndRuns(name string, body string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4481_").FullName
         try {
             let (exitCode, diagnostics, outPath) = Compile(tempDir, name, body)
@@ -533,11 +533,11 @@ Console.WriteLine(n.Property!!.Name)
                         .GetCustomAttributes()
                         .Select(reader.GetCustomAttribute)
                         .Count(
-                        (attribute CustomAttribute) -> AttributeTypeName(
-                            reader,
-                            attribute
-                        ) == "PreserveBaseOverridesAttribute"
-                    )
+                            (attribute CustomAttribute) -> AttributeTypeName(
+                                reader,
+                                attribute
+                            ) == "PreserveBaseOverridesAttribute"
+                        )
                     return (method.Attributes, methodImplCount, preserveCount)
                 }
             }
@@ -556,7 +556,7 @@ Console.WriteLine(n.Property!!.Name)
             }
         }
 
-        private func RunGsc(args[]string)(ExitCode int32, Diagnostics string) {
+        private func RunGsc(args []string)(ExitCode int32, Diagnostics string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out

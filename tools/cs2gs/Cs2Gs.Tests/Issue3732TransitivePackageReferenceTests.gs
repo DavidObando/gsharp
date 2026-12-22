@@ -120,9 +120,8 @@ class Issue3732TransitivePackageReferenceTests {
                 "Microsoft.CodeAnalysis.Workspaces.MSBuild",
                 "Microsoft.Build.Locator"
             },
-            Named(transformed, "PackageReference").Select(
-                (reference XElement) -> reference.Attribute(XName?("Include")!!)?.Value
-            )
+            Named(transformed, "PackageReference")
+                .Select((reference XElement) -> reference.Attribute(XName?("Include")!!)?.Value)
                 .ToArray()
         )
     }
@@ -185,9 +184,9 @@ class Issue3732TransitivePackageReferenceTests {
     }
 
     shared {
-        private func Named(document XDocument, localName string) IEnumerable[XElement] -> document.Descendants().Where(
-            (element XElement) -> element.Name.LocalName == localName
-        )
+        private func Named(document XDocument, localName string) IEnumerable[XElement] -> document
+            .Descendants()
+            .Where((element XElement) -> element.Name.LocalName == localName)
 
         private func Single(document XDocument, localName string) XElement -> Assert.Single(Named(document, localName))
     }

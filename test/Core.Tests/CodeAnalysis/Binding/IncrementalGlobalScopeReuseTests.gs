@@ -823,7 +823,7 @@ func (r TrackInfo) Describe(suffix string) string {
             SourceText.From(source, fileName)
         )
 
-        private func EmitToBytes(program BoundProgram)[]uint8 {
+        private func EmitToBytes(program BoundProgram) []uint8 {
             using let stream = MemoryStream()
             ReflectionMetadataEmitter.Emit(program, stream, references: nil, assemblyName: "Phase2Determinism")
             return stream.ToArray()

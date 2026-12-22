@@ -38,10 +38,9 @@ class Issue2509ConstraintTypeQualificationPipelineTests {
             result.Apps,
             (app AppResult) -> Assert.True(
                 app.Succeeded,
-                app.AppId + " should compile through default --via-sdk/gsc. Stages: " + string.Join(
-                    "; ",
-                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                )
+                app.AppId +
+                    " should compile through default --via-sdk/gsc. Stages: " +
+                    string.Join("; ", app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status))
             )
         )
         let consumer = result.Apps.Single((app AppResult) -> app.AppId == "test/Consumer")

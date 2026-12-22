@@ -127,7 +127,7 @@ open class Issue4073GenericAttributeTypeArgumentTests {
     /// @param expected The expected reified arguments, in order.
     @Theory
     @MemberData("TypeArguments")
-    func AnAttributeTypeArgument_ReifiesToTheTypeTheSourceNames(name string, declaration string, expected[]string) {
+    func AnAttributeTypeArgument_ReifiesToTheTypeTheSourceNames(name string, declaration string, expected []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4073_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -474,7 +474,7 @@ class Target {
         /// @param libPath The referenced helper library.
         /// @param typeName The annotated type's simple name.
         /// @returns The helper attribute type names, in metadata order.
-        private func HelperAttributeNames(assemblyPath string, libPath string, typeName string)[]string {
+        private func HelperAttributeNames(assemblyPath string, libPath string, typeName string) []string {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
@@ -482,16 +482,16 @@ class Target {
             return target
                 .GetCustomAttributesData()
                 .Where(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .Namespace
-                    ?.StartsWith("HelperLib4073", StringComparison.Ordinal) == true
-            )
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .Namespace
+                        ?.StartsWith("HelperLib4073", StringComparison.Ordinal) == true
+                )
                 .Select((attribute CustomAttributeData) -> attribute.AttributeType.Name)
                 .ToArray()
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
@@ -507,8 +507,8 @@ class Target {
         /// @param libPath The referenced helper library.
         /// @param typeName The annotated type's simple name.
         /// @returns The reified argument descriptions, in order.
-        private func ReifiedAttributeArguments(assemblyPath string, libPath string, typeName string)[]string {
-            let Flatten = func (argument CustomAttributeTypedArgument, into List[string]) {
+        private func ReifiedAttributeArguments(assemblyPath string, libPath string, typeName string) []string {
+            let Flatten = func(argument CustomAttributeTypedArgument, into List[string]) {
                 if argument.Value is IReadOnlyCollection[CustomAttributeTypedArgument]elements {
                     for element in elements {
                         Flatten(element, into)
@@ -560,9 +560,8 @@ class Target {
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4073",
@@ -576,10 +575,11 @@ class Target {
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

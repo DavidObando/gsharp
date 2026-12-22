@@ -150,10 +150,8 @@ public var result = Point{X: 3, Y: 4}.Twice()`
     shared {
         private func AssertNoDiagnostics(diagnostics string) {
             Assert.True(
-                !diagnostics.Contains("warning", StringComparison.OrdinalIgnoreCase) && !diagnostics.Contains(
-                    "error",
-                    StringComparison.OrdinalIgnoreCase
-                ),
+                !diagnostics.Contains("warning", StringComparison.OrdinalIgnoreCase) &&
+                    !diagnostics.Contains("error", StringComparison.OrdinalIgnoreCase),
                 (`Expected a clean compile with zero diagnostics, but got:
 ` + "$diagnostics")
             )

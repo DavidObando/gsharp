@@ -55,7 +55,7 @@ open class RefStructGenericFieldEmitTests {
             BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
         )
         Assert.NotNull(firstLen)
-        let il[]?uint8 = firstLen!!.GetMethodBody()!!.GetILAsByteArray()
+        let il []?uint8 = firstLen!!.GetMethodBody()!!.GetILAsByteArray()
         Assert.NotNull(il)
         // The first field opcode in firstLen must be ldflda (0x7C, load field
         // address), not ldfld (0x7B, load field value): the value-type field is
@@ -113,10 +113,8 @@ func Main() {
             let result = compilation.Emit(peStream)
             Assert.True(
                 result.Success,
-                "compilation should succeed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "compilation should succeed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             peStream.Position = 0
             let loadContext = AssemblyLoadContext(contextName, isCollectible: false)

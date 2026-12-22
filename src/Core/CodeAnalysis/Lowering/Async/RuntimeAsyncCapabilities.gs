@@ -222,8 +222,8 @@ internal class RuntimeAsyncCapabilities {
                         if arity == 0 {
                             if paramType.FullName == "System.Threading.Tasks.Task" && IsVoid(method.ReturnType) {
                                 handleEntryPointTask = method
-                            } else if paramType.IsGenericType && paramType.GetGenericTypeDefinition()
-                                .FullName == "System.Threading.Tasks.Task`1" &&
+                            } else if paramType.IsGenericType &&
+                                paramType.GetGenericTypeDefinition().FullName == "System.Threading.Tasks.Task`1" &&
                                 paramType.GetGenericArguments().Length == 1 &&
                                 paramType.GetGenericArguments()[0].FullName == "System.Int32" &&
                                 method.ReturnType.FullName == "System.Int32" {
@@ -366,9 +366,8 @@ internal class RuntimeAsyncCapabilities {
                 return false
             }
             let coreModule = objectRef.Module!!
-            if references.IsHostFallbackName(coreModule.Identity.Name) || !coreModule.IsExternallyVisible(
-                objectRef.Handle
-            ) {
+            if references.IsHostFallbackName(coreModule.Identity.Name) ||
+                !coreModule.IsExternallyVisible(objectRef.Handle) {
                 return false
             }
             let helpersRef = imageSet.TryResolveVisibleName(AsyncHelpersFullName, requireCoreLibrary: true)
@@ -376,9 +375,8 @@ internal class RuntimeAsyncCapabilities {
                 return false
             }
             let helpersModule = helpersRef.Module!!
-            if !object.ReferenceEquals(helpersModule, coreModule) || references.IsHostFallbackName(
-                helpersModule.Identity.Name
-            ) ||
+            if !object.ReferenceEquals(helpersModule, coreModule) ||
+                references.IsHostFallbackName(helpersModule.Identity.Name) ||
                 !helpersModule.IsExternallyVisible(helpersRef.Handle) {
                 return false
             }
@@ -415,9 +413,8 @@ internal class RuntimeAsyncCapabilities {
                 return false
             }
             let mioModule = mioRef.Module!!
-            if !object.ReferenceEquals(mioModule, coreModule) || references.IsHostFallbackName(
-                mioModule.Identity.Name
-            ) ||
+            if !object.ReferenceEquals(mioModule, coreModule) ||
+                references.IsHostFallbackName(mioModule.Identity.Name) ||
                 !mioModule.IsExternallyVisible(mioRef.Handle) {
                 return false
             }

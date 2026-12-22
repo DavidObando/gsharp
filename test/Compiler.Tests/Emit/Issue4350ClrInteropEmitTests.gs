@@ -181,16 +181,16 @@ run()`
     shared {
         private func CompileCSharpLibrary(source string, name string, directory string) string {
             let path = Path.Combine(directory, name + ".dll")
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((p string) -> MetadataReference.CreateFromFile(p))
-            let result = CSharpCompilation.Create(
-                name,
-                []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest))},
-                references,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-            )
+            let result = CSharpCompilation
+                .Create(
+                    name,
+                    []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest))},
+                    references,
+                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                )
                 .Emit(path)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             return path

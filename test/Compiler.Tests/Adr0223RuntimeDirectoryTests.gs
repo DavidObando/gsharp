@@ -84,7 +84,7 @@ open class Adr0223RuntimeDirectoryTests {
                     File.Copy(path, Path.Combine(folder, Path.GetFileName(path)))
                 }
             }
-            let Folders = func (paths IReadOnlyList[string]) List[string] {
+            let Folders = func(paths IReadOnlyList[string]) List[string] {
                 return paths.Select((path string) -> Path.GetDirectoryName(path)!!).Distinct().ToList()
             }
             Assert.Equal(
@@ -178,7 +178,7 @@ open class Adr0223RuntimeDirectoryTests {
 
     shared {
         private const Variable string = "GSHARP_SDK_TOOLS_DIR"
-        private let RuntimeFiles[]string = []string{
+        private let RuntimeFiles []string = []string{
             "Gsharp.Extensions.dll",
             "Gsharp.Runtime.Channels.dll",
             "Gsharp.Runtime.Values.dll"

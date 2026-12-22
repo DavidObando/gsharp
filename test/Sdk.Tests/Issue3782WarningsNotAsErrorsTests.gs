@@ -70,7 +70,7 @@ class Issue3782WarningsNotAsErrorsTests : IDisposable {
         }
     }
 
-    private func Arguments(warningsNotAsErrors string?)[]string? {
+    private func Arguments(warningsNotAsErrors string?) []string? {
         let task = BuildTask{
             GsharpCompilerFullPath: "missing-gsc.dll",
             OutputPath: ".",

@@ -408,7 +408,7 @@ unsafe func Run() {
     }
 
     shared {
-        private func GetErrors(source string)[]Diagnostic {
+        private func GetErrors(source string) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
             using let peStream = MemoryStream()

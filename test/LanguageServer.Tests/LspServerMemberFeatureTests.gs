@@ -104,10 +104,10 @@ class Rect {
     shared {
         private func ChangeAsync(server LspServer, uri DocumentUri, text string, version int32) Task -> server
             .DidChangeAsync(
-            DidChangeTextDocumentParams{
-                TextDocument: VersionedTextDocumentIdentifier{Uri: uri, Version: version},
-                ContentChanges: List[TextDocumentContentChangeEvent]{TextDocumentContentChangeEvent{Text: text}}
-            }
-        )
+                DidChangeTextDocumentParams{
+                    TextDocument: VersionedTextDocumentIdentifier{Uri: uri, Version: version},
+                    ContentChanges: List[TextDocumentContentChangeEvent]{TextDocumentContentChangeEvent{Text: text}}
+                }
+            )
     }
 }

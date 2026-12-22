@@ -138,7 +138,7 @@ open class ArrayValueFeasibilityTests {
             throw InvalidOperationException("Could not locate repository root.")
         }
 
-        private func Invoke(assembly Assembly, type string, method string, arguments[]object? = nil) object? {
+        private func Invoke(assembly Assembly, type string, method string, arguments []object? = nil) object? {
             try {
                 return assembly.GetType(type, throwOnError: true)!!.GetMethod(method)!!.Invoke(nil, arguments)
             } catch (ex TargetInvocationException) {

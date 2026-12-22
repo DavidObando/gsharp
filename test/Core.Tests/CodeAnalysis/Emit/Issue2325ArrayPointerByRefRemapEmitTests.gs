@@ -318,8 +318,8 @@ open class Issue2325ArrayPointerByRefRemapEmitTests {
                 modifiers: nil
             ) ??
                 throw InvalidOperationException(
-                "ReflectionMetadataEmitter's private constructor signature changed; update this test's reflection probe."
-            )
+                    "ReflectionMetadataEmitter's private constructor signature changed; update this test's reflection probe."
+                )
             return cast[ReflectionMetadataEmitter](ctor.Invoke([]object? {program, references, nil, false, nil}))
         }
 
@@ -334,7 +334,7 @@ open class Issue2325ArrayPointerByRefRemapEmitTests {
         /// assertion trivially true. Throws when the ref-pack is absent so a CI
         /// environment missing it surfaces a clear diagnostic instead of a false
         /// pass.
-        private func RefPackReferences()[]string {
+        private func RefPackReferences() []string {
             let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
             if string.IsNullOrEmpty(runtimeDir) {
                 throw InvalidOperationException("host runtime directory not resolvable")

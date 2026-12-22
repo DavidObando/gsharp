@@ -246,7 +246,7 @@ func Use() int32 {
             samples List[KeyValuePair[string, string]],
             jobs List[int32],
             workerCount int32
-        )[]string {
+        ) []string {
             let results = [jobs.Count]string
             // Disposed only after every worker stops (ADR-0223 D5 item 2).
             using let shared = SampleReferences.CreateResolver()
@@ -278,7 +278,7 @@ func Use() int32 {
             return results
         }
 
-        private func RunSerial(samples List[KeyValuePair[string, string]])[]string {
+        private func RunSerial(samples List[KeyValuePair[string, string]]) []string {
             let results = [samples.Count]string
             using let serial = SampleReferences.CreateResolver()
             for var index = 0; index < samples.Count; index++ {
@@ -294,10 +294,9 @@ func Use() int32 {
                 Path.Combine(repoRoot, "samples"),
                 Path.Combine(repoRoot, "samples", "refactoring-baseline")
             } {
-                for file in Directory.EnumerateFiles(folder, "*.gs", SearchOption.TopDirectoryOnly).OrderBy(
-                    (p string) -> p,
-                    StringComparer.Ordinal
-                ) {
+                for file in Directory
+                    .EnumerateFiles(folder, "*.gs", SearchOption.TopDirectoryOnly)
+                    .OrderBy((p string) -> p, StringComparer.Ordinal) {
                     let name = Path.GetRelativePath(repoRoot, file).Replace(Path.DirectorySeparatorChar, '/')
                     samples.Add(KeyValuePair[string, string](name, File.ReadAllText(file)))
                 }
@@ -359,7 +358,7 @@ func Use() int32 {
 
         // Hashes the complete image with each copy of the MVID set to zero. The MVID is the only
         // part of a deterministic image that changes between two emits of the same input.
-        private func HashImage(image[]uint8) string {
+        private func HashImage(image []uint8) string {
             let bytes = image.ToArray()
             using let pe = PEReader(MemoryStream(image, writable: false))
             let reader = pe.GetMetadataReader()

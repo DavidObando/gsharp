@@ -1029,10 +1029,8 @@ public data class DerivedRec(Z int32) : ImportedRec(Z, "hi") {}
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "Expected clean emit in handles mode, got: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString())
-            )
+            "Expected clean emit in handles mode, got: " +
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString()))
         )
         Assert.True(peStream.Length > 0)
     }
@@ -1155,7 +1153,7 @@ public data class DerivedRec(Z int32) : ImportedRec(Z, "hi") {}
             TypeSymbol.Int32,
             ImmutableArray.Create(MetadataCustomModifier(markerOfTp, isRequired: false))
         )
-        let substCallback = func (nested TypeSymbol) TypeSymbol {
+        let substCallback = func(nested TypeSymbol) TypeSymbol {
             if object.ReferenceEquals(nested, tp) {
                 return sourceStruct
             }
@@ -1326,10 +1324,8 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
         let emitResult = compilation.Emit(peStream)
         Assert.True(
             emitResult.Success,
-            "Expected clean emit for reused handle-backed positional property + Deconstruct, got: " + string.Join(
-                "; ",
-                emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString())
-            )
+            "Expected clean emit for reused handle-backed positional property + Deconstruct, got: " +
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString()))
         )
         Assert.True(peStream.Length > 0)
     }
@@ -2375,11 +2371,9 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             }
         )
         let cfrSig = BlobBuilder()
-        BlobEncoder(cfrSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(cfrSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
 
         let _ = mb.AddTypeDefinition(
             default(TypeAttributes),
@@ -2440,7 +2434,7 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             MetadataTokens.MethodDefinitionHandle(3)
         )
 
-        let BuildPairAttr = func (k string, v string) BlobHandle {
+        let BuildPairAttr = func(k string, v string) BlobHandle {
             let b = BlobBuilder()
             b.WriteUInt16(1)
             b.WriteSerializedString(k)
@@ -2448,7 +2442,7 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             b.WriteUInt16(0)
             return mb.GetOrAddBlob(b)
         }
-        let BuildSingleAttr = func (v string) BlobHandle {
+        let BuildSingleAttr = func(v string) BlobHandle {
             let b = BlobBuilder()
             b.WriteUInt16(1)
             b.WriteSerializedString(v)
@@ -2577,11 +2571,9 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             mb.GetOrAddString("CompilerFeatureRequiredAttribute")
         )
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         let cfrCtor = mb.AddMemberReference(
             cast[EntityHandle](cfrRef),
             mb.GetOrAddString(".ctor"),
@@ -2613,7 +2605,7 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             MetadataTokens.MethodDefinitionHandle(1)
         )
 
-        let BuildStringAttr = func (value string) BlobHandle {
+        let BuildStringAttr = func(value string) BlobHandle {
             let b = BlobBuilder()
             b.WriteUInt16(1)
             b.WriteSerializedString(value)

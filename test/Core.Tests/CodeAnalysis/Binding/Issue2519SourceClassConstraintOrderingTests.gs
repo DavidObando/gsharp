@@ -99,9 +99,8 @@ open class FrameFinalBase2519[T] {
         Assert.Empty(EmittedOracle.CompileDiagnostics(compilation))
         Assert.DoesNotContain(
             EmittedOracle.CompileDiagnostics(compilation),
-            (diagnostic Diagnostic) -> diagnostic.Message.Contains("FrameEntry2519") || diagnostic.Message.Contains(
-                "Chunk"
-            ) ||
+            (diagnostic Diagnostic) -> diagnostic.Message.Contains("FrameEntry2519") ||
+                diagnostic.Message.Contains("Chunk") ||
                 diagnostic.Message.Contains("SamplesInFrame")
         )
     }

@@ -10,7 +10,7 @@ import Microsoft.CodeAnalysis.CSharp
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         shared {
-            private func CreateNullableFailureArray(length int32)[]string? -> [length]string?
+            private func CreateNullableFailureArray(length int32) []string? -> [length]string?
         }
     }
 }

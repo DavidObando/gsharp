@@ -90,7 +90,7 @@ open class Issue3989ErasedArgumentApplicabilityTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func ALegitimateErasedBind_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateErasedBind_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3989_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -590,9 +590,8 @@ Console.WriteLine(SlotHolder[int32](items).Tag)`, []string{"objlist:1", "objseq:
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",
@@ -606,10 +605,11 @@ Console.WriteLine(SlotHolder[int32](items).Tag)`, []string{"objlist:1", "objseq:
             let result = compilation.Emit(libPath)
             Assert.True(
                 result.Success,
-                "the C# library must compile:\n" + string.Join(
-                    "\n",
-                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-                )
+                "the C# library must compile:\n" +
+                    string.Join(
+                        "\n",
+                        result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                    )
             )
             return libPath
         }

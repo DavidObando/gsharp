@@ -141,7 +141,7 @@ open class AsyncLetCellTests {
 
     @Fact
     func Start_WithoutAFrame_Throws() -> Assert.Throws[ArgumentNullException](
-        func () object? {
+        func() object? {
             return AsyncLetCell.Start(nil)
         }
     )

@@ -42,11 +42,13 @@ open class Issue5025IncrementalImportsTests {
             let canonicalUri = DocumentUri.FromFileSystemPath(path)!!
             let uri = if vscodeUri {
                 DocumentUri.From(
-                    canonicalUri.ToString().Replace(
-                        path.Substring(0, 2),
-                        path.Substring(0, 1).ToLowerInvariant() + "%3A",
-                        StringComparison.OrdinalIgnoreCase
-                    )
+                    canonicalUri
+                        .ToString()
+                        .Replace(
+                            path.Substring(0, 2),
+                            path.Substring(0, 1).ToLowerInvariant() + "%3A",
+                            StringComparison.OrdinalIgnoreCase
+                        )
                 )!!
             } else {
                 canonicalUri
@@ -63,10 +65,9 @@ open class Issue5025IncrementalImportsTests {
             var version = 1
             for source in[]string{
                 Source.Replace("return builder.Length", "return builder.Length + 0"),
-                Source.Replace("let builder =", "let builder = ").Replace(
-                    "return builder.Length",
-                    "\nreturn builder.Length"
-                ),
+                Source
+                    .Replace("let builder =", "let builder = ")
+                    .Replace("return builder.Length", "\nreturn builder.Length"),
                 Source
             } {
                 await server.DidChangeAsync(

@@ -37,9 +37,9 @@ open class AssemblyDocumentationProviderTests {
             return
         }
         Assert.True(resolver.TryResolveType("System.String", out var stringType))
-        let method = stringType.GetMethods().First(
-            (m MethodInfo) -> m.Name == "Substring" && m.GetParameters().Length == 1
-        )
+        let method = stringType
+            .GetMethods()
+            .First((m MethodInfo) -> m.Name == "Substring" && m.GetParameters().Length == 1)
         let documentation DocumentationComment? = AssemblyDocumentationProvider.Resolve(method)
         Assert.NotNull(documentation)
         Assert.NotEmpty(documentation!!.Summary)

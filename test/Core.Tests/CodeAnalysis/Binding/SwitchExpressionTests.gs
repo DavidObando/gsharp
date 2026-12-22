@@ -261,10 +261,8 @@ let label = switch v { case > 0 when v: "x" default: "y" }
 `)
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.Message.Contains("Cannot convert type", StringComparison.Ordinal) && d.Message.Contains(
-                "'bool'",
-                StringComparison.Ordinal
-            )
+            (d Diagnostic) -> d.Message.Contains("Cannot convert type", StringComparison.Ordinal) &&
+                d.Message.Contains("'bool'", StringComparison.Ordinal)
         )
     }
 

@@ -292,10 +292,9 @@ Console.WriteLine(FirstChar("gsharp"))
         private func Required[T class](value T?, what string) T -> value ??
             throw XunitException("expected $what, but it was null")
 
-        private func Signature(method MethodInfo) string -> Name(method.ReturnType) + "(" + string.Join(
-            ", ",
-            method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))
-        ) +
+        private func Signature(method MethodInfo) string -> Name(method.ReturnType) +
+            "(" +
+            string.Join(", ", method.GetParameters().Select((p ParameterInfo) -> Name(p.ParameterType))) +
             ")"
 
         private func Name(type Type) string -> type.FullName ?? type.Name
@@ -323,10 +322,8 @@ Console.WriteLine(FirstChar("gsharp"))
             let (diagnostics, image) = Compile(resolver, source)
             Assert.True(
                 image != nil,
-                "emit diagnostics:\n  " + string.Join(
-                    "\n  ",
-                    diagnostics.Select((d Diagnostic) -> d.Id + ": " + d.Message)
-                )
+                "emit diagnostics:\n  " +
+                    string.Join("\n  ", diagnostics.Select((d Diagnostic) -> d.Id + ": " + d.Message))
             )
             let loadContext = AssemblyLoadContext(contextName + "-3755", isCollectible: true)
             try {
@@ -364,7 +361,7 @@ Console.WriteLine(FirstChar("gsharp"))
             }
         }
 
-        private func ReadUnsafeReferences(image[]uint8)(
+        private func ReadUnsafeReferences(image []uint8)(
             AssemblyRefs IReadOnlyList[string],
             UnsafeScopes IReadOnlyList[string]
         ) {
@@ -373,8 +370,8 @@ Console.WriteLine(FirstChar("gsharp"))
             let assemblyRefs = metadata
                 .AssemblyReferences
                 .Select(
-                (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
-            )
+                    (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
+                )
                 .ToList()
             let unsafeScopes = List[string]()
             for handle in metadata.TypeReferences {
@@ -408,10 +405,9 @@ Console.WriteLine(FirstChar("gsharp"))
             if !Directory.Exists(packsRoot) {
                 yield break
             }
-            for versionDirectory in Directory.EnumerateDirectories(packsRoot).OrderBy(
-                (d string) -> d,
-                StringComparer.Ordinal
-            ) {
+            for versionDirectory in Directory
+                .EnumerateDirectories(packsRoot)
+                .OrderBy((d string) -> d, StringComparer.Ordinal) {
                 let refDirectory string? = Directory
                     .EnumerateDirectories(Path.Combine(versionDirectory, "ref"))
                     .OrderBy((d string) -> d, StringComparer.Ordinal)
@@ -437,11 +433,11 @@ Console.WriteLine(FirstChar("gsharp"))
                     .EnumerateDirectories(packRoot)
                     .OrderBy((d string) -> d, StringComparer.Ordinal)
                     .Select(
-                    (version string) -> Directory
-                        .EnumerateDirectories(Path.Combine(version, "ref"))
-                        .OrderBy((d string) -> d, StringComparer.Ordinal)
-                        .LastOrDefault()
-                )
+                        (version string) -> Directory
+                            .EnumerateDirectories(Path.Combine(version, "ref"))
+                            .OrderBy((d string) -> d, StringComparer.Ordinal)
+                            .LastOrDefault()
+                    )
                     .LastOrDefault((d string?) -> d != nil)
             } else {
                 default(string?)

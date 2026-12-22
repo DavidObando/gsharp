@@ -351,7 +351,7 @@ func (source IEnumerable[T]) SingleOrNil[T struct]() T? {
 /// See also [ToMap](cref:Gsharp.Extensions.Sequences.ToMap).
 ///
 /// @returns a new `[]T` containing every element of `source` in iteration order.
-func (source IEnumerable[T]) ToSlice[T]()[]T {
+func (source IEnumerable[T]) ToSlice[T]() []T {
     // Materialize via List[T] because the open-generic
     // `IEnumerable[T].ToArray()` extension currently binds to
     // `Object[]` in the G# binder. List[T].ToArray() does the right

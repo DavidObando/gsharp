@@ -84,13 +84,14 @@ public sealed class StepTask : System.Threading.Tasks.Task<int>
                 Assert.Equal("Counter.cs", d.Location!!.GetLineSpan().Path)
             }
         )
-        let actual = unsupported.Select(
-            (d TranslationDiagnostic) -> (
-                Line: d.Location!!.GetLineSpan().StartLinePosition.Line + 1,
-                Column: d.Location!!.GetLineSpan().StartLinePosition.Character + 1,
-                Message: d.Message!!
+        let actual = unsupported
+            .Select(
+                (d TranslationDiagnostic) -> (
+                    Line: d.Location!!.GetLineSpan().StartLinePosition.Line + 1,
+                    Column: d.Location!!.GetLineSpan().StartLinePosition.Character + 1,
+                    Message: d.Message!!
+                )
             )
-        )
             .ToList()
         Assert.Equal(7, actual[0].Line)
         Assert.Equal(9, actual[0].Column)
@@ -159,9 +160,8 @@ namespace Demo
                 Assert.Equal("InstanceAndInterface.cs", d.Location!!.GetLineSpan().Path)
             }
         )
-        let lines = unsupported.Select(
-            (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
-        )
+        let lines = unsupported
+            .Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1)
             .ToArray()
         Assert.Equal([]int32{7, 8, 9, 10, 17, 18, 19, 20, 26, 27}, lines)
         Assert.Contains("operator +=", printed, StringComparison.Ordinal)
@@ -410,13 +410,13 @@ public static class Program
             Path.Combine(AppContext.BaseDirectory, "..", project, file)
         )
 
-        private func Run(executable string, arguments[]string, directory string) {
+        private func Run(executable string, arguments []string, directory string) {
             let result = ProcessRunner.Run(executable, arguments, directory)
             Assert.False(result.TimedOut, result.Output)
             Assert.True(result.ExitCode == 0, result.Output)
         }
 
-        private func RunProgram(assembly string)[]uint8 {
+        private func RunProgram(assembly string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

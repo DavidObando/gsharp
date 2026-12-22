@@ -256,9 +256,8 @@ stderr:
             outputKind OutputKind,
             additionalReferences ...string
         ) {
-            let references = TrustedPlatformReferences().Concat(
-                additionalReferences.Select((path string) -> MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformReferences()
+                .Concat(additionalReferences.Select((path string) -> MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 assemblyName,
@@ -314,6 +313,7 @@ stderr:
             (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                 Array.Empty[string]()
         )
-            .Where(File.Exists).Select((path string) -> MetadataReference.CreateFromFile(path))
+            .Where(File.Exists)
+            .Select((path string) -> MetadataReference.CreateFromFile(path))
     }
 }

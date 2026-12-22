@@ -160,10 +160,11 @@ func Main() {
                 let stackallocRead = AssertReadSpanOverload(stackallocCalls, typeof(FileStream))
                 Assert.True(localloc.Offset < stackallocRead.Instruction.Offset)
                 Assert.DoesNotContain(stackallocCalls, (call ResolvedCall) -> call.Method!!.Name == "op_Implicit")
-                let spanIndexers = stackallocCalls.Where(
-                    (call ResolvedCall) -> call.Method!!.Name == "get_Item" &&
-                        call.Method!!.DeclaringType == typeof(Span[uint8])
-                )
+                let spanIndexers = stackallocCalls
+                    .Where(
+                        (call ResolvedCall) -> call.Method!!.Name == "get_Item" &&
+                            call.Method!!.DeclaringType == typeof(Span[uint8])
+                    )
                     .ToArray()
                 Assert.Equal(4, spanIndexers.Length)
                 AssertManagedPointerLoads(stackallocInstructions, spanIndexers, isReadOnly: false)
@@ -193,9 +194,9 @@ func Main() {
                         call.Method is MethodInfo method &&
                         method.ReturnType == typeof(Span[uint8]) &&
                         method
-                        .GetParameters()
-                        .Select((parameter ParameterInfo) -> parameter.ParameterType)
-                        .SequenceEqual([]Type{typeof([]uint8)})
+                            .GetParameters()
+                            .Select((parameter ParameterInfo) -> parameter.ParameterType)
+                            .SequenceEqual([]Type{typeof([]uint8)})
                 )
                 Assert.True(arrayToSpan.Instruction.Offset < heapRead.Instruction.Offset)
                 Assert.Equal(
@@ -218,7 +219,7 @@ func Main() {
             }
         }
 
-        private func AssertReadSpanOverload(calls[]ResolvedCall, declaringType Type) ResolvedCall {
+        private func AssertReadSpanOverload(calls []ResolvedCall, declaringType Type) ResolvedCall {
             let read = Assert.Single(
                 calls,
                 (call ResolvedCall) -> call.Method!!.Name == "Read" &&
@@ -229,7 +230,7 @@ func Main() {
             return read
         }
 
-        private func AssertManagedPointerLoads(instructions[]IlInstruction, indexers[]ResolvedCall, isReadOnly bool) {
+        private func AssertManagedPointerLoads(instructions []IlInstruction, indexers []ResolvedCall, isReadOnly bool) {
             for indexer in indexers {
                 let method = Assert.IsAssignableFrom[MethodInfo](indexer.Method)
                 Assert.True(method.ReturnType.IsByRef)
@@ -249,19 +250,19 @@ func Main() {
             }
         }
 
-        private func ResolveCalls(method MethodInfo, instructions[]IlInstruction)[]ResolvedCall -> instructions
+        private func ResolveCalls(method MethodInfo, instructions []IlInstruction) []ResolvedCall -> instructions
             .Where(
-            (instruction IlInstruction) -> (
-                instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt
-            ) &&
-                (instruction.MetadataToken != nil)
-        )
-            .Select(
-            (instruction IlInstruction) -> ResolvedCall(
-                instruction,
-                method.Module.ResolveMethod(instruction.MetadataToken!!)!!
+                (instruction IlInstruction) -> (
+                    instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt
+                ) &&
+                    (instruction.MetadataToken != nil)
             )
-        )
+            .Select(
+                (instruction IlInstruction) -> ResolvedCall(
+                    instruction,
+                    method.Module.ResolveMethod(instruction.MetadataToken!!)!!
+                )
+            )
             .ToArray()
 
         private func GetMethod(programType Type, name string) MethodInfo -> programType.GetMethod(

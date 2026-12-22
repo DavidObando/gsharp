@@ -93,15 +93,13 @@ open class EmitDeterminismRegressionTests {
             )
             Assert.True(
                 result.Success,
-                "Compilation of '$fileName' failed: " + string.Join(
-                    "; ",
-                    result.Diagnostics.Select((d Diagnostic) -> d.Message)
-                )
+                "Compilation of '$fileName' failed: " +
+                    string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message))
             )
             return HashEmittedContent(peStream.ToArray())
         }
 
-        private func HashEmittedContent(bytes[]uint8) string {
+        private func HashEmittedContent(bytes []uint8) string {
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let mdReader = pe.GetMetadataReader()
             using let sha = SHA256.Create()
@@ -143,7 +141,7 @@ open class EmitDeterminismRegressionTests {
             return Convert.ToHexString(sha.Hash!!)
         }
 
-        private func IndexOf(haystack[]uint8, needle[]uint8, start int32) int32 {
+        private func IndexOf(haystack []uint8, needle []uint8, start int32) int32 {
             let last = haystack.Length - needle.Length
             for var i = start; i <= last; i++ {
                 var match = true

@@ -75,7 +75,7 @@ open class Adr0186PlatformTypeSymbolTests {
     @InlineData([]uint8{2, 0, 1}, int32(2), int32(1))
     @InlineData([]uint8{1, 1}, int32(2), int32(0))
     @InlineData([]uint8{2, 2}, int32(9), int32(0))
-    func ClassifyPosition_Matches_The_Adr0186_Table(flags[]uint8, index int32, expected int32) {
+    func ClassifyPosition_Matches_The_Adr0186_Table(flags []uint8, index int32, expected int32) {
         Assert.Equal(
             ClrNullabilityState(expected),
             ClrNullability.ClassifyPosition(ImmutableArray.Create(flags), index)

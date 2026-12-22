@@ -122,7 +122,7 @@ class SemanticTokensBuilder {
         this.legend = legend
     }
 
-    func Push(line int32, character int32, length int32, type SemanticTokenType, modifiers[]?SemanticTokenModifier) {
+    func Push(line int32, character int32, length int32, type SemanticTokenType, modifiers []?SemanticTokenModifier) {
         var typeIndex = -1
         for var i = 0; i < this.legend.TokenTypes.Count; i++ {
             if this.legend.TokenTypes[i] == type {

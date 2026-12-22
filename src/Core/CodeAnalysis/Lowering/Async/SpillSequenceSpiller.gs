@@ -92,12 +92,12 @@ shared class SpillSequenceSpiller {
             }
             if blockExpressionDepth > 0 &&
                 (
-                node.Kind is BoundNodeKind.GotoStatement or
-                    BoundNodeKind.ConditionalGotoStatement or
-                    BoundNodeKind.ReturnStatement or
-                    BoundNodeKind.ThrowStatement or
-                    BoundNodeKind.YieldStatement
-            ) {
+                    node.Kind is BoundNodeKind.GotoStatement or
+                        BoundNodeKind.ConditionalGotoStatement or
+                        BoundNodeKind.ReturnStatement or
+                        BoundNodeKind.ThrowStatement or
+                        BoundNodeKind.YieldStatement
+                ) {
                 Found = true
             }
             base.VisitStatement(node)
@@ -387,9 +387,11 @@ shared class SpillSequenceSpiller {
             let anyPatternHasAwait = switchStatement.Arms.Any(
                 (arm BoundPatternSwitchArm) -> arm.Pattern != nil && HasAwait(arm.Pattern)
             )
-            if !anyPatternHasAwait && switchStatement.Arms.Any(
-                (arm BoundPatternSwitchArm) -> arm.Guard != nil && AsyncBoundTreeQueries.HasAwait(arm.Guard, awaitMemo)
-            ) {
+            if !anyPatternHasAwait &&
+                switchStatement.Arms.Any(
+                    (arm BoundPatternSwitchArm) -> arm.Guard != nil &&
+                        AsyncBoundTreeQueries.HasAwait(arm.Guard, awaitMemo)
+                ) {
                 RewritePatternSwitchStatementWithGuardedAwait(switchStatement, discriminant, builder)
                 return true
             }
@@ -898,7 +900,7 @@ shared class SpillSequenceSpiller {
                         return SpillOneOperand(
                             clrPropAssign,
                             clrPropAssign.Value,
-                            func (value BoundExpression) BoundExpression {
+                            func(value BoundExpression) BoundExpression {
                                 return BoundClrPropertyAssignmentExpression(
                                     nil,
                                     nil,
@@ -916,7 +918,7 @@ shared class SpillSequenceSpiller {
                         clrPropAssign,
                         propertyReceiver,
                         clrPropAssign.Value,
-                        func (recv BoundExpression, val BoundExpression) BoundExpression {
+                        func(recv BoundExpression, val BoundExpression) BoundExpression {
                             return BoundClrPropertyAssignmentExpression(
                                 nil,
                                 recv,
@@ -939,7 +941,7 @@ shared class SpillSequenceSpiller {
                         clrBinary,
                         clrBinary.Left,
                         clrBinary.Right,
-                        func (l BoundExpression, r BoundExpression) BoundExpression {
+                        func(l BoundExpression, r BoundExpression) BoundExpression {
                             return if clrBinary.Function != nil {
                                 BoundClrBinaryOperatorExpression(
                                     nil,
@@ -967,7 +969,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         clrUnary,
                         clrUnary.Operand,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return BoundClrUnaryOperatorExpression(
                                 nil,
                                 clrUnary.OperatorKind,
@@ -982,7 +984,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         clrConv,
                         clrConv.Source,
-                        func (src BoundExpression) BoundExpression {
+                        func(src BoundExpression) BoundExpression {
                             return clrConv.WithSource(src)
                         }
                     )
@@ -992,7 +994,7 @@ shared class SpillSequenceSpiller {
                         return SpillOneOperand(
                             clrEventSub,
                             clrEventSub.Handler,
-                            func (handler BoundExpression) BoundExpression {
+                            func(handler BoundExpression) BoundExpression {
                                 return BoundClrEventSubscriptionExpression(
                                     nil,
                                     receiver: clrEventSub.Receiver,
@@ -1010,7 +1012,7 @@ shared class SpillSequenceSpiller {
                         clrEventSub,
                         clrEventSub.Receiver,
                         clrEventSub.Handler,
-                        func (recv BoundExpression, handler BoundExpression) BoundExpression {
+                        func(recv BoundExpression, handler BoundExpression) BoundExpression {
                             return BoundClrEventSubscriptionExpression(
                                 nil,
                                 recv,
@@ -1029,7 +1031,7 @@ shared class SpillSequenceSpiller {
                         return SpillOneOperand(
                             eventSub,
                             eventSub.Handler,
-                            func (handler BoundExpression) BoundExpression {
+                            func(handler BoundExpression) BoundExpression {
                                 return BoundEventSubscriptionExpression(
                                     nil,
                                     receiver: eventSub.Receiver,
@@ -1046,7 +1048,7 @@ shared class SpillSequenceSpiller {
                         eventSub,
                         eventSub.Receiver,
                         eventSub.Handler,
-                        func (recv BoundExpression, handler BoundExpression) BoundExpression {
+                        func(recv BoundExpression, handler BoundExpression) BoundExpression {
                             return BoundEventSubscriptionExpression(
                                 nil,
                                 recv,
@@ -1067,7 +1069,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         fieldKey,
                         fieldKey.Parent,
-                        func (parent BoundExpression) BoundExpression {
+                        func(parent BoundExpression) BoundExpression {
                             return BoundManagedFieldKeyExpression(parent, fieldKey.Field)
                         }
                     )
@@ -1079,7 +1081,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         propAccess,
                         propAccess.Receiver,
-                        func (receiver BoundExpression) BoundExpression {
+                        func(receiver BoundExpression) BoundExpression {
                             return BoundPropertyAccessExpression(
                                 nil,
                                 receiver,
@@ -1097,7 +1099,7 @@ shared class SpillSequenceSpiller {
                         return SpillOneOperand(
                             propAssign,
                             propAssign.Value,
-                            func (value BoundExpression) BoundExpression {
+                            func(value BoundExpression) BoundExpression {
                                 return BoundPropertyAssignmentExpression(
                                     nil,
                                     receiver: nil,
@@ -1114,7 +1116,7 @@ shared class SpillSequenceSpiller {
                         propAssign,
                         propAssign.Receiver,
                         propAssign.Value,
-                        func (recv BoundExpression, val BoundExpression) BoundExpression {
+                        func(recv BoundExpression, val BoundExpression) BoundExpression {
                             return BoundPropertyAssignmentExpression(
                                 nil,
                                 recv,
@@ -1135,7 +1137,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         tupleAccess,
                         tupleAccess.Receiver,
-                        func (recv BoundExpression) BoundExpression {
+                        func(recv BoundExpression) BoundExpression {
                             return BoundTupleElementAccessExpression(
                                 nil,
                                 recv,
@@ -1158,7 +1160,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         len,
                         len.Operand,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return BoundLenExpression(nil, operand)
                         }
                     )
@@ -1176,7 +1178,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         asExpr,
                         asExpr.Expression,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return BoundAsExpression(nil, operand, asExpr.TargetType)
                         }
                     )
@@ -1185,7 +1187,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         throwExpr,
                         throwExpr.Expression,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return BoundThrowExpression(nil, operand)
                         }
                     )
@@ -1194,7 +1196,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         addressOf,
                         addressOf.Operand,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return addressOf.Update(operand)
                         }
                     )
@@ -1206,7 +1208,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         managedReference,
                         managedReference.Location,
-                        func (location BoundExpression) BoundExpression {
+                        func(location BoundExpression) BoundExpression {
                             return BoundManagedReferenceExpression(
                                 managedReference.Syntax,
                                 location,
@@ -1221,7 +1223,7 @@ shared class SpillSequenceSpiller {
                     return SpillOneOperand(
                         dereference,
                         dereference.Operand,
-                        func (operand BoundExpression) BoundExpression {
+                        func(operand BoundExpression) BoundExpression {
                             return BoundDereferenceExpression(nil, operand)
                         }
                     )
@@ -1236,7 +1238,7 @@ shared class SpillSequenceSpiller {
                             indirectAssign,
                             tuple.Receiver,
                             indirectAssign.Value,
-                            func (recv BoundExpression, val BoundExpression) BoundExpression {
+                            func(recv BoundExpression, val BoundExpression) BoundExpression {
                                 return BoundIndirectAssignmentExpression(
                                     nil,
                                     address.Update(
@@ -1257,7 +1259,7 @@ shared class SpillSequenceSpiller {
                         indirectAssign,
                         indirectAssign.Pointer,
                         indirectAssign.Value,
-                        func (ptr BoundExpression, val BoundExpression) BoundExpression {
+                        func(ptr BoundExpression, val BoundExpression) BoundExpression {
                             return BoundIndirectAssignmentExpression(nil, ptr, val)
                         }
                     )
@@ -1828,7 +1830,7 @@ shared class SpillSequenceSpiller {
                     assign,
                     assign.ReceiverExpression,
                     assign.Value,
-                    func (recv BoundExpression, val BoundExpression) BoundExpression {
+                    func(recv BoundExpression, val BoundExpression) BoundExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
                             nil,
                             recv,
@@ -2589,9 +2591,9 @@ shared class SpillSequenceSpiller {
                             matchedCaseType
                         ) ||
                             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                            matchedCaseType,
-                            cp.Value.Type
-                        ) {
+                                matchedCaseType,
+                                cp.Value.Type
+                            ) {
                             TypeSymbol.Object
                         } else {
                             matchedCaseType
@@ -2898,7 +2900,7 @@ shared class SpillSequenceSpiller {
                 )
                 sideEffects.Add(BoundConditionalGotoStatement(lp.Syntax, failLabel, isTooShort, jumpIfTrue: true))
             }
-            let EmitElementAt = func (element BoundPattern, indexExpr BoundExpression) {
+            let EmitElementAt = func(element BoundPattern, indexExpr BoundExpression) {
                 if element is BoundDiscardPattern{Variable: nil} {
                     return
                 }
@@ -2908,10 +2910,10 @@ shared class SpillSequenceSpiller {
                         wantSetter: false
                     ) ??
                         ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                        indexerProperty,
-                        wantSetter: false,
-                        nonPublic: true
-                    ) ??
+                            indexerProperty,
+                            wantSetter: false,
+                            nonPublic: true
+                        ) ??
                         throw InvalidOperationException("Indexable list pattern indexer has no public getter.")
                     if itemGetter.ReturnType.IsByRef {
                         BoundDereferenceExpression(
@@ -2951,7 +2953,7 @@ shared class SpillSequenceSpiller {
                 locals.Add(value)
                 locals.Add(loaded)
                 sideEffects.Add(BoundVariableDeclaration(nil, loaded, BoundLiteralExpression(nil, false)))
-                let loadElement = func () BoundExpression {
+                let loadElement = func() BoundExpression {
                     let ready = MakeLabel()
                     sideEffects.Add(
                         BoundConditionalGotoStatement(
@@ -3461,7 +3463,7 @@ shared class SpillSequenceSpiller {
                 call,
                 call.Target,
                 call.Arguments,
-                func (target BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
+                func(target BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
                     return BoundIndirectCallExpression(nil, target, call.FunctionType, arguments, call.ArgumentRefKinds)
                 }
             )
@@ -3474,7 +3476,7 @@ shared class SpillSequenceSpiller {
                 call,
                 call.Pointer,
                 call.Arguments,
-                func (pointer BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
+                func(pointer BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
                     return BoundFunctionPointerInvocationExpression(nil, pointer, arguments, call.FunctionPointerType)
                 }
             )
@@ -3485,7 +3487,7 @@ shared class SpillSequenceSpiller {
                 index,
                 index.Target,
                 index.Arguments,
-                func (target BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
+                func(target BoundExpression, arguments ImmutableArray[BoundExpression]) BoundExpression {
                     return BoundClrIndexExpression(
                         nil,
                         target,
@@ -3548,7 +3550,7 @@ shared class SpillSequenceSpiller {
             return SpillOneOperand(
                 access,
                 access.Receiver,
-                func (recv BoundExpression) BoundExpression {
+                func(recv BoundExpression) BoundExpression {
                     return access.WithSyntaxAndReceiver(nil, recv)
                 }
             )
@@ -3562,7 +3564,7 @@ shared class SpillSequenceSpiller {
             return SpillOneOperand(
                 fieldAccess,
                 fieldAccess.Receiver,
-                func (recv BoundExpression) BoundExpression {
+                func(recv BoundExpression) BoundExpression {
                     return BoundFieldAccessExpression(
                         nil,
                         recv,
@@ -3717,7 +3719,7 @@ shared class SpillSequenceSpiller {
                 return SpillOneOperand(
                     arrayCreation,
                     arrayCreation.LengthExpression,
-                    func (length BoundExpression) BoundExpression {
+                    func(length BoundExpression) BoundExpression {
                         return BoundArrayCreationExpression(nil, arrayCreation.ContainerType, length)
                     }
                 )
@@ -3759,7 +3761,7 @@ shared class SpillSequenceSpiller {
                 return SpillOneOperand(
                     structLiteral,
                     structLiteral.CopySource,
-                    func (source BoundExpression) BoundExpression {
+                    func(source BoundExpression) BoundExpression {
                         return structLiteral.Rebuild(
                             nil,
                             structLiteral.StructType,
@@ -3771,9 +3773,8 @@ shared class SpillSequenceSpiller {
                     }
                 )
             }
-            if structLiteral.CallsDataConstructor && structLiteral.Initializers.Any(
-                (initializer BoundFieldInitializer) -> HasAwait(initializer.Value)
-            ) {
+            if structLiteral.CallsDataConstructor &&
+                structLiteral.Initializers.Any((initializer BoundFieldInitializer) -> HasAwait(initializer.Value)) {
                 let primary = HashSet[BoundFieldInitializer]()
                 if structLiteral.CallsPrimaryConstructor {
                     for parameter in structLiteral.StructType.PrimaryConstructorParameters {
@@ -3879,7 +3880,7 @@ shared class SpillSequenceSpiller {
             let initializers = ImmutableArray.CreateBuilder[BoundFieldInitializer](structLiteral.Initializers.Length)
             for var i = 0; i < structLiteral.Initializers.Length; i++ {
                 let original = structLiteral.Initializers[i]
-                initializers.Add(original with{Value = spilledValues[i]})
+                initializers.Add(original with { Value = spilledValues[i] })
             }
             let value = structLiteral.Rebuild(
                 nil,
@@ -4056,21 +4057,20 @@ shared class SpillSequenceSpiller {
                 tuple.TupleType,
                 tuple.Index
             )
-            case field is BoundFieldAccessExpression when field.Receiver != nil && !Binder.IsReferenceTypeForConstraint(
-                field.Receiver.Type
-            ): BoundFieldAccessExpression(
-                field.Syntax,
-                PreserveStorageReceiver(field.Receiver),
-                BoundNodeForm.DeclaringType(field),
-                field.Field,
-                field.SubstitutedType,
-                field.NarrowedType
-            )
+            case field is BoundFieldAccessExpression when field.Receiver != nil &&
+                !Binder.IsReferenceTypeForConstraint(field.Receiver.Type): BoundFieldAccessExpression(
+                    field.Syntax,
+                    PreserveStorageReceiver(field.Receiver),
+                    BoundNodeForm.DeclaringType(field),
+                    field.Field,
+                    field.SubstitutedType,
+                    field.NarrowedType
+                )
             case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
                 clrField.Receiver != nil &&
                 !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type): clrField.WithReceiver(
-                PreserveStorageReceiver(clrField.Receiver)
-            )
+                    PreserveStorageReceiver(clrField.Receiver)
+                )
             default: receiver
         }
 
@@ -4220,45 +4220,36 @@ shared class SpillSequenceSpiller {
 
         private func HasAwait(statement BoundStatement) bool -> AsyncBoundTreeQueries.HasAwait(statement, awaitMemo) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
-                statement,
-                yieldInBlockMemo
-            )
-        ) ||
+                includeYieldInBlockExpressions &&
+                    SpillSequenceSpiller.HasYieldInBlockExpression(statement, yieldInBlockMemo)
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                statement,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions &&
+                    SpillSequenceSpiller.HasControlFlowInBlockExpression(statement, controlFlowInBlockMemo)
             )
-        )
 
         private func HasAwait(expression BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
             expression,
             awaitMemo
         ) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
-                expression,
-                yieldInBlockMemo
-            )
-        ) ||
+                includeYieldInBlockExpressions &&
+                    SpillSequenceSpiller.HasYieldInBlockExpression(expression, yieldInBlockMemo)
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                expression,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions &&
+                    SpillSequenceSpiller.HasControlFlowInBlockExpression(expression, controlFlowInBlockMemo)
             )
-        )
 
         private func HasAwait(pattern BoundPattern) bool -> AsyncBoundTreeQueries.HasAwait(pattern, awaitMemo) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(pattern, yieldInBlockMemo)
-        ) ||
+                includeYieldInBlockExpressions &&
+                    SpillSequenceSpiller.HasYieldInBlockExpression(pattern, yieldInBlockMemo)
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                pattern,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions &&
+                    SpillSequenceSpiller.HasControlFlowInBlockExpression(pattern, controlFlowInBlockMemo)
             )
-        )
 
         shared {
             private func MarkTypePatternBinding(
@@ -4300,8 +4291,8 @@ shared class SpillSequenceSpiller {
                     return BoundTupleElementAccessExpression(field.Syntax, receiver, tupleType, index)
                 }
                 if field.ClrMember is {} clrMember {
-                    if clrMember is PropertyInfo clrProperty && RefCapabilities.GetReturnRefKind(clrProperty) != RefKind
-                        .None {
+                    if clrMember is PropertyInfo clrProperty &&
+                        RefCapabilities.GetReturnRefKind(clrProperty) != RefKind.None {
                         let byRefAccess = BoundClrPropertyAccessExpression(
                             field.Syntax,
                             receiver,
@@ -4323,12 +4314,12 @@ shared class SpillSequenceSpiller {
                     let structOwner = (field.DeclaringType as StructSymbol) ?? (receiverType as StructSymbol)
                     let interfaceOwner = (field.DeclaringType as InterfaceSymbol) ??
                         (
-                        if structOwner == nil {
-                            receiverType as InterfaceSymbol
-                        } else {
-                            default(InterfaceSymbol?)
-                        }
-                    )
+                            if structOwner == nil {
+                                receiverType as InterfaceSymbol
+                            } else {
+                                default(InterfaceSymbol?)
+                            }
+                        )
                     return BoundPropertyAccessExpression(
                         field.Syntax,
                         receiver,
@@ -4344,11 +4335,12 @@ shared class SpillSequenceSpiller {
                     "a property pattern field has one bound member",
                     expression: "field.Field"
                 )
-                let declaringStruct = (field.DeclaringType as StructSymbol) ?? Invariant.Required(
-                    receiverType as StructSymbol,
-                    "a field-backed property pattern member has a struct receiver",
-                    expression: "receiverType as StructSymbol"
-                )
+                let declaringStruct = (field.DeclaringType as StructSymbol) ??
+                    Invariant.Required(
+                        receiverType as StructSymbol,
+                        "a field-backed property pattern member has a struct receiver",
+                        expression: "receiverType as StructSymbol"
+                    )
                 return BoundFieldAccessExpression(field.Syntax, receiver, declaringStruct, memberField, field.Type)
             }
 
@@ -4542,8 +4534,9 @@ shared class SpillSequenceSpiller {
             addressOf.FixedBufferSyntax != nil && addressOf.FixedBufferEscapeSyntax == nil
         ) ||
             (
-            addressOf.Operand is BoundDereferenceExpression deref && ContainsUnmarkedFixedBufferAddressOf(deref.Operand)
-        )
+                addressOf.Operand is BoundDereferenceExpression deref &&
+                    ContainsUnmarkedFixedBufferAddressOf(deref.Operand)
+            )
         case conversion is BoundConversionExpression: ContainsUnmarkedFixedBufferAddressOf(conversion.Expression)
         case binary is BoundBinaryExpression: ContainsUnmarkedFixedBufferAddressOf(binary.Left) ||
             ContainsUnmarkedFixedBufferAddressOf(binary.Right)

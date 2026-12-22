@@ -150,9 +150,9 @@ open class Adr0195AbstractAndSharedClassTranslationTests {
         let diagnostics = context
             .Diagnostics
             .Where(
-            (diagnostic TranslationDiagnostic) -> diagnostic.ConstructKind == "ClassDeclaration" &&
-                diagnostic.Message!!.Contains("static class Holder", StringComparison.Ordinal)
-        )
+                (diagnostic TranslationDiagnostic) -> diagnostic.ConstructKind == "ClassDeclaration" &&
+                    diagnostic.Message!!.Contains("static class Holder", StringComparison.Ordinal)
+            )
             .ToArray()
         let holder = Assert.Single(holders)
         Assert.True(holder.IsShared)
@@ -275,10 +275,8 @@ namespace Corpus.Adr0195
             let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Adr0195.cs", Source)})
             Assert.True(
                 project.BoundWithoutErrors,
-                "inline source should bind with no C# errors: " + string.Join(
-                    Environment.NewLine,
-                    project.ErrorDiagnostics
-                )
+                "inline source should bind with no C# errors: " +
+                    string.Join(Environment.NewLine, project.ErrorDiagnostics)
             )
             let document = Assert.Single(project.Documents)
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)

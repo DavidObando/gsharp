@@ -282,8 +282,8 @@ class BoundErrorExpression : BoundExpression {
                         branch is BoundErrorExpression nested &&
                         !nested.DeferredBranches.IsDefaultOrEmpty &&
                         nested.Syntax is not BinaryExpressionSyntax{
-                        OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
-                    } {
+                            OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
+                        } {
                         builder.AddRange(nested.DeferredBranches)
                     } else {
                         builder.Add(branch)

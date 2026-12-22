@@ -471,17 +471,15 @@ internal shared class CallBindingHandleQueries {
     private func TryMakeGenericFromName(
         fullName string,
         hostFallback Type,
-        args[]Type,
+        args []Type,
         references ReferenceResolver?,
         @NotNullWhen(true) out result Type?
     ) bool {
         result = nil
         var openType Type? = nil
-        if references != nil && !string.IsNullOrEmpty(fullName) && references.TryResolveType(
-            fullName,
-            requireExternalVisibility: false,
-            out var resolvedOpen
-        ) {
+        if references != nil &&
+            !string.IsNullOrEmpty(fullName) &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out var resolvedOpen) {
             openType = resolvedOpen
         }
         openType ??= hostFallback
@@ -511,11 +509,8 @@ internal shared class CallBindingHandleQueries {
             return false
         }
         if isVoid && paramCount == 0 {
-            if references != nil && references.TryResolveType(
-                "System.Action",
-                requireExternalVisibility: false,
-                out var actionClr
-            ) {
+            if references != nil &&
+                references.TryResolveType("System.Action", requireExternalVisibility: false, out var actionClr) {
                 clrType = actionClr
                 return true
             }
@@ -533,11 +528,8 @@ internal shared class CallBindingHandleQueries {
             "System.Func`$totalArgs"
         }
         var openDef Type? = nil
-        if references != nil && references.TryResolveType(
-            openName,
-            requireExternalVisibility: false,
-            out var resolved
-        ) {
+        if references != nil &&
+            references.TryResolveType(openName, requireExternalVisibility: false, out var resolved) {
             openDef = resolved
         } else {
             openDef = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
@@ -630,26 +622,23 @@ internal shared class CallBindingHandleQueries {
             }
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        if bare is MetadataTypeSymbol md && MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-            md,
-            references,
-            out var mdClr
-        ) {
+        if bare is MetadataTypeSymbol md &&
+            MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(md, references, out var mdClr) {
             clrType = mdClr
             return true
         }
         if bare is ConstructedMetadataTypeSymbol con &&
             MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-            con.Definition,
-            references,
-            out var conOpenClr
-        ) &&
+                con.Definition,
+                references,
+                out var conOpenClr
+            ) &&
             MemberLookupHandleQueries.TryGetReflectionType(
-            con,
-            references,
-            out var conClosedClr,
-            allowSymbolicErasure: true
-        ) {
+                con,
+                references,
+                out var conClosedClr,
+                allowSymbolicErasure: true
+            ) {
             clrType = conClosedClr
             openDefinition = conOpenClr
             symbolicArgs = con.TypeArguments
@@ -680,8 +669,9 @@ internal shared class CallBindingHandleQueries {
         }
         return MemberLookupHandleQueries.TryGetLegacyClrType(bare, out var clr) &&
             (
-            clr.IsSameAs(typeof(System.Threading.Tasks.Task)) || clr.IsSameAs(typeof(System.Threading.Tasks.ValueTask))
-        )
+                clr.IsSameAs(typeof(System.Threading.Tasks.Task)) ||
+                    clr.IsSameAs(typeof(System.Threading.Tasks.ValueTask))
+            )
     }
 
     /// Tells whether [`type`](paramref) is core-library `System.FormattableString` or `System.IFormattable`.
@@ -721,18 +711,14 @@ internal shared class CallBindingHandleQueries {
             return IsCanonicalCoreLibDelegateDefinition(con.Definition)
         }
         if bare is ImportedTypeSymbol imported {
-            var definition Type? = imported.OpenDefinition ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                imported
-            )
+            var definition Type? = imported.OpenDefinition ??
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(imported)
             if definition?.IsGenericType == true && !definition.IsGenericTypeDefinition {
                 definition = definition.GetGenericTypeDefinition()
             }
             let coreLibrary Assembly? = definition?.BaseType?.Assembly
-            if definition != nil && string.Equals(
-                definition.BaseType?.FullName,
-                "System.MulticastDelegate",
-                StringComparison.Ordinal
-            ) &&
+            if definition != nil &&
+                string.Equals(definition.BaseType?.FullName, "System.MulticastDelegate", StringComparison.Ordinal) &&
                 coreLibrary != nil {
                 let arity = if definition.IsGenericTypeDefinition {
                     definition.GetGenericArguments().Length
@@ -743,15 +729,12 @@ internal shared class CallBindingHandleQueries {
                 if (
                     string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
                         (
-                        arity > 0 &&
-                            (
-                            string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) || string.Equals(
-                                fullName,
-                                "System.Func`$arity",
-                                StringComparison.Ordinal
-                            )
+                            arity > 0 &&
+                                (
+                                    string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) ||
+                                        string.Equals(fullName, "System.Func`$arity", StringComparison.Ordinal)
+                                )
                         )
-                    )
                 ) &&
                     TypeIdentityComparer.Instance.Equals(definition, coreLibrary.GetType(fullName!!)) {
                     return true
@@ -769,15 +752,12 @@ internal shared class CallBindingHandleQueries {
         let fullName = def.FullName
         return string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
             (
-            arity > 0 &&
-                (
-                string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) || string.Equals(
-                    fullName,
-                    "System.Func`$arity",
-                    StringComparison.Ordinal
-                )
+                arity > 0 &&
+                    (
+                        string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) ||
+                            string.Equals(fullName, "System.Func`$arity", StringComparison.Ordinal)
+                    )
             )
-        )
     }
 
     /// Tells whether [`type`](paramref) is a `FunctionTypeSymbol` or canonical `System.Func` / `System.Action`.
@@ -803,11 +783,10 @@ internal shared class CallBindingHandleQueries {
             }
             return def.Namespace == "System" &&
                 (
-                def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) || def.Name.StartsWith(
-                    "Func`",
-                    StringComparison.Ordinal
+                    def.Name == "Action" ||
+                        def.Name.StartsWith("Action`", StringComparison.Ordinal) ||
+                        def.Name.StartsWith("Func`", StringComparison.Ordinal)
                 )
-            )
         }
         return false
     }
@@ -876,12 +855,10 @@ internal shared class CallBindingHandleQueries {
         if l is not ImportedTypeSymbol leftImported || r is not ImportedTypeSymbol rightImported {
             return object.Equals(l, r)
         }
-        let leftDefinition = leftImported.OpenDefinition ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
-            leftImported
-        )
-        let rightDefinition = rightImported.OpenDefinition ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
-            rightImported
-        )
+        let leftDefinition = leftImported.OpenDefinition ??
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(leftImported)
+        let rightDefinition = rightImported.OpenDefinition ??
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(rightImported)
         if !TypeIdentityComparer.Instance.Equals(leftDefinition, rightDefinition) ||
             leftImported.TypeArguments.Length != rightImported.TypeArguments.Length {
             return false
@@ -1024,10 +1001,8 @@ internal shared class CallBindingHandleQueries {
         if symbol == TypeSymbol.Void {
             return reflectionType.IsSameAs(typeof(Void))
         }
-        if !ContainsHandleBackedSymbolExtended(symbol) && MemberLookupHandleQueries.TryGetLegacyClrType(
-            symbol,
-            out var legacyClr
-        ) {
+        if !ContainsHandleBackedSymbolExtended(symbol) &&
+            MemberLookupHandleQueries.TryGetLegacyClrType(symbol, out var legacyClr) {
             return legacyClr.IsSameAs(reflectionType)
         }
         return ConversionMetadataHelpers.SymbolMatchesReflectionType(symbol, reflectionType)
@@ -1038,7 +1013,7 @@ internal shared class CallBindingHandleQueries {
     internal func IsExactDelegateMethodSignature(
         targetFunctionType FunctionTypeSymbol,
         method MethodInfo,
-        methodParameters[]ParameterInfo,
+        methodParameters []ParameterInfo,
         parameterOffset int32,
         references ReferenceResolver?
     ) bool {
@@ -1061,17 +1036,19 @@ internal shared class CallBindingHandleQueries {
             }
             return true
         }
-        if delegateClr != nil && ClrLoadContext.TryGetDelegateSignature(
-            delegateClr,
-            out var crossContextParams,
-            out var crossContextReturn
-        ) {
+        if delegateClr != nil &&
+            ClrLoadContext.TryGetDelegateSignature(
+                delegateClr,
+                out var crossContextParams,
+                out var crossContextReturn
+            ) {
             let crossContextRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
                 delegateClr,
                 crossContextParams.Length,
                 out _
             )
-            if method.ReturnType.IsByRef || !crossContextReturn.IsSameAs(method.ReturnType) ||
+            if method.ReturnType.IsByRef ||
+                !crossContextReturn.IsSameAs(method.ReturnType) ||
                 crossContextParams.Length != targetFunctionType.ParameterTypes.Length {
                 return false
             }
@@ -1135,22 +1112,14 @@ internal shared class CallBindingHandleQueries {
         }
         let targetA = UnwrapByRefForNumericTarget(paramA)
         let targetB = UnwrapByRefForNumericTarget(paramB)
-        let isValueNullableA = targetA != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-            targetA,
-            out var underlyingA
-        )
-        let isValueNullableB = targetB != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-            targetB,
-            out var underlyingB
-        )
-        let nonNullNumericA = !isValueNullableA && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
-            targetA,
-            out var nameA
-        )
-        let nonNullNumericB = !isValueNullableB && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
-            targetB,
-            out var nameB
-        )
+        let isValueNullableA = targetA != nil &&
+            ConversionMetadataHelpers.TryGetValueNullableUnderlying(targetA, out var underlyingA)
+        let isValueNullableB = targetB != nil &&
+            ConversionMetadataHelpers.TryGetValueNullableUnderlying(targetB, out var underlyingB)
+        let nonNullNumericA = !isValueNullableA &&
+            ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetA, out var nameA)
+        let nonNullNumericB = !isValueNullableB &&
+            ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetB, out var nameB)
         // Preserve actual identity conversions, not matches against a nullable target's underlying type.
         if (nonNullNumericA && string.Equals(nameA, sourceName, StringComparison.Ordinal)) ||
             (nonNullNumericB && string.Equals(nameB, sourceName, StringComparison.Ordinal)) {
@@ -1159,14 +1128,10 @@ internal shared class CallBindingHandleQueries {
         if nonNullNumericA && nonNullNumericB {
             return CompareNumericTargetFullNames(nameA!!, nameB!!)
         }
-        let numericA = isValueNullableA && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
-            underlyingA,
-            out var underlyingNameA
-        )
-        let numericB = isValueNullableB && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
-            underlyingB,
-            out var underlyingNameB
-        )
+        let numericA = isValueNullableA &&
+            ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(underlyingA, out var underlyingNameA)
+        let numericB = isValueNullableB &&
+            ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(underlyingB, out var underlyingNameB)
         if numericA && numericB {
             return CompareNumericTargetFullNames(underlyingNameA!!, underlyingNameB!!)
         }
@@ -1194,9 +1159,8 @@ internal shared class CallBindingHandleQueries {
     /// Tells whether `System.MulticastDelegate` is assignable to handle-backed [`target`](paramref)
     /// (covering `object`, `Delegate`, `MulticastDelegate`, and interfaces such as `ICloneable` / `ISerializable`).
     internal func IsMulticastDelegateAssignableTo(target TypeSymbol) bool {
-        if ConversionMetadataHelpers.IsObjectType(target) || ConversionMetadataHelpers.IsSystemDelegateBaseType(
-            target
-        ) {
+        if ConversionMetadataHelpers.IsObjectType(target) ||
+            ConversionMetadataHelpers.IsSystemDelegateBaseType(target) {
             return true
         }
         if !ConversionMetadataHelpers.TryGetOwnerImageSet(target, out var set) {
@@ -1263,15 +1227,11 @@ internal shared class CallBindingHandleQueries {
         if symbol == nil {
             return false
         }
-        if !ContainsHandleBackedSymbolExtended(symbol) && MemberLookupHandleQueries.TryGetLegacyClrType(
-            symbol,
-            out var legacyClr
-        ) {
+        if !ContainsHandleBackedSymbolExtended(symbol) &&
+            MemberLookupHandleQueries.TryGetLegacyClrType(symbol, out var legacyClr) {
             try {
-                return ClrTypeUtilities.AreSame(legacyClr, constraint) || ClrTypeUtilities.IsAssignableByName(
-                    constraint,
-                    legacyClr
-                )
+                return ClrTypeUtilities.AreSame(legacyClr, constraint) ||
+                    ClrTypeUtilities.IsAssignableByName(constraint, legacyClr)
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return true
             }
@@ -1403,15 +1363,15 @@ internal shared class CallBindingHandleQueries {
         if reflectionType.IsArray {
             if reflectionType.GetElementType() is not{} elemClr ||
                 !TryResolveReflectionConstraintToMetadataSymbolCore(
-                set,
-                ctx,
-                elemClr,
-                depth + 1,
-                &visits,
-                &memo,
-                &hitDepthLimit,
-                out var elemSym
-            ) {
+                    set,
+                    ctx,
+                    elemClr,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var elemSym
+                ) {
                 return false
             }
             if reflectionType.IsSZArray {
@@ -1554,9 +1514,8 @@ internal shared class CallBindingHandleQueries {
         if candidate == nil {
             return false
         }
-        if ConversionMetadataHelpers.IsHandleBackedType(candidate) || ConversionMetadataHelpers.IsHandleBackedType(
-            exceptionType
-        ) {
+        if ConversionMetadataHelpers.IsHandleBackedType(candidate) ||
+            ConversionMetadataHelpers.IsHandleBackedType(exceptionType) {
             return ConversionMetadataHelpers.IsMetadataAssignableTo(candidate, exceptionType)
         }
         if MemberLookupHandleQueries.TryGetReflectionType(exceptionType, references, out var exClr) &&
@@ -1641,10 +1600,8 @@ internal shared class CallBindingHandleQueries {
         expectedClr Type,
         variance GenericParameterAttributes
     ) bool {
-        if !ContainsHandleBackedSymbolExtended(actualArg) && MemberLookupHandleQueries.TryGetLegacyClrType(
-            actualArg,
-            out var actualClr
-        ) {
+        if !ContainsHandleBackedSymbolExtended(actualArg) &&
+            MemberLookupHandleQueries.TryGetLegacyClrType(actualArg, out var actualClr) {
             if variance == GenericParameterAttributes.Covariant && !actualClr.IsValueType && !expectedClr.IsValueType {
                 return ClrTypeUtilities.IsAssignableByName(expectedClr, actualClr)
             }
@@ -1656,14 +1613,14 @@ internal shared class CallBindingHandleQueries {
             return ClrTypeUtilities.AreSame(expectedClr, actualClr)
         }
         if ConversionMetadataHelpers.IsHandleBackedType(actualArg) || ContainsHandleBackedSymbolExtended(actualArg) {
-            if variance == GenericParameterAttributes.Covariant && ConversionMetadataHelpers.IsReferenceTypeForVariance(
-                actualArg
-            ) &&
+            if variance == GenericParameterAttributes.Covariant &&
+                ConversionMetadataHelpers.IsReferenceTypeForVariance(actualArg) &&
                 !expectedClr.IsValueType {
                 return ImportedSymbolSatisfiesReflectionConstraint(actualArg, expectedClr)
             }
             if variance == GenericParameterAttributes.Contravariant &&
-                ConversionMetadataHelpers.IsReferenceTypeForVariance(actualArg) && !expectedClr.IsValueType {
+                ConversionMetadataHelpers.IsReferenceTypeForVariance(actualArg) &&
+                !expectedClr.IsValueType {
                 if ConversionMetadataHelpers.SymbolMatchesReflectionType(actualArg, expectedClr) {
                     return true
                 }
@@ -2024,10 +1981,8 @@ internal shared class CallBindingHandleQueries {
                 }
                 let sig = MetadataNullability.ApplyMethodSignature(method, currentArgs, ctx)
                 let paramType = sig.Parameters[0].Type
-                if uniqueElement != nil && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    uniqueElement,
-                    paramType
-                ) {
+                if uniqueElement != nil &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(uniqueElement, paramType) {
                     return false
                 }
                 uniqueElement = paramType
