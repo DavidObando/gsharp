@@ -244,6 +244,159 @@ shared class Program {
         }
     }
 
+    /// Every projected witness must resolve, in Roslyn, to the method that G# bound; otherwise
+    /// a semantic generator intercepts a different method (or none) than the one G# calls.
+    @Theory
+    @InlineData("concat", false)
+    @InlineData("concat", true)
+    @InlineData("abs", false)
+    @InlineData("risky", false)
+    @InlineData("route", false)
+    @InlineData("route", true)
+    @InlineData("keyword", false)
+    @InlineData("always", false)
+    @InlineData("configure", false)
+    @InlineData("configure", true)
+    @InlineData("add-openapi", false)
+    @InlineData("add-openapi", true)
+    @InlineData("add-openapi-class-receiver", false)
+    @InlineData("typed-lambda", false)
+    @InlineData("typed-lambda", true)
+    @InlineData("lambda-return", false)
+    @InlineData("lambda-receiver", false)
+    @InlineData("lambda-receiver", true)
+    @InlineData("explicit-interface", false)
+    @InlineData("explicit-interface", true)
+    @InlineData("cast-receiver", false)
+    @InlineData("cast-receiver", true)
+    func ProjectedWitnesses_ResolveToTheBoundMethod(shape string, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        let body = switch shape {
+            case "concat": "func Run() string -> string.Concat(\"a\", \"b\")"
+            case "abs": "func Run() int32 -> System.Math.Abs(-2)"
+            case "risky": "func Run() int32 -> InvocationOverloads.Risky(2)"
+            case "route": "func Run() {\n    let handler Func[string] = () -> \"ok\"\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
+            case "keyword": `func Run() string -> $event.$class("ok")`
+            case "always": "func Run() { ScopedApi.Always() }"
+            case "configure": "class Holder { prop Builder StringBuilder -> StringBuilder() }\nfunc Run() int32 -> Holder().Builder.Configure((builder StringBuilder) -> { let _ = builder.Append(\"x\") })"
+            case "add-openapi": "func Run() int32 {\n    let services IServices = Services()\n    return services.AddOpenApi((options OpenApiOptions) -> { })\n}"
+            case "add-openapi-class-receiver": "func Run() int32 -> Services().AddOpenApi(\"v1\", (options OpenApiOptions) -> { })"
+            case "typed-lambda": "func Run() int32 -> Overloads.Use((value int32) -> { })"
+            case "lambda-return": "func Run() int32 -> Overloads.Make(() -> \"ok\")"
+            case "lambda-receiver": "func Run() int32 -> ((value int32) -> { }).Tap()"
+            case "explicit-interface": "func Run() int32 -> Pinger().Ping()"
+            case "cast-receiver": "func Run() int32 -> cast[System.Collections.Generic.IEnumerable[int32]](System.Collections.Generic.List[int32]()).Measure()"
+            default: throw ArgumentOutOfRangeException(nameof(shape))
+        }
+        let source = "package App\nimport System\nimport System.Text\nimport Fixture\nimport GSharp.GeneratorHost.Tests\n" +
+            body
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let checked_ = AssertWitnessesResolveToBoundMethods(
+            compilation,
+            []MetadataReference{
+                MetadataReference.CreateFromFile(fixture.Path),
+                MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location)
+            }
+        )
+        Assert.Equal(1, checked_)
+    }
+
+    private func AssertWitnessesResolveToBoundMethods(
+        compilation GsCompilation,
+        extraReferences IEnumerable[MetadataReference]
+    ) int32 {
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        let type = typeof(GsToCSharpProjection).Assembly.GetType("GSharp.GeneratorHost.InvocationProjection")!!
+        let targetsMethod = type.GetMethod(
+            "BoundTargets",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+        )!!
+        let targets = cast[Dictionary[string, MethodInfo]](targetsMethod.Invoke(nil, []object? {compilation}))
+        let tree = CSharpSyntaxTree.ParseText(projection, CSharpParseOptions(LanguageVersion.Latest))
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(extraReferences)
+        let model = roslyn.GetSemanticModel(tree)
+        var count = 0
+        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+            let comment = invocation
+                .Expression
+                .GetLastToken()
+                .TrailingTrivia
+                .FirstOrDefault((trivia SyntaxTrivia) -> trivia.IsKind(SyntaxKind.MultiLineCommentTrivia))
+            let text = comment.ToString()
+            if text.Length < 4 {
+                continue
+            }
+            let key = text.Substring(2, text.Length - 4)
+            Assert.True(targets.TryGetValue(key, out var expected), "No bound call for witness key " + key)
+            if model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol resolved {
+                Assert.Fail("Witness did not resolve: " + invocation.ToString())
+                continue
+            }
+            let target IMethodSymbol = if resolved.ReducedFrom is {} from {
+                from
+            } else {
+                resolved
+            }
+            let actual = target.OriginalDefinition.GetDocumentationCommentId()
+            Assert.True(
+                DocumentationId(expected) == actual,
+                invocation.ToString() + " resolved to " + actual + ", but G# bound " + DocumentationId(expected)
+            )
+            count++
+        }
+        return count
+    }
+
+    private func DocumentationId(method MethodInfo) string {
+        let parameters = method.GetParameters()
+        let signature = if parameters.Length == 0 {
+            ""
+        } else {
+            "(" + string.Join(
+                ",",
+                parameters.Select((parameter ParameterInfo) -> DocumentationTypeId(parameter.ParameterType))
+            ) +
+                ")"
+        }
+        return "M:" + DocumentationTypeId(method.DeclaringType!!) + "." + method.Name + signature
+    }
+
+    private func DocumentationTypeId(type Type) string {
+        if type.IsByRef {
+            return DocumentationTypeId(type.GetElementType()!!) + "@"
+        }
+        if type.IsArray {
+            return DocumentationTypeId(type.GetElementType()!!) + "[]"
+        }
+        if type.IsGenericType && !type.IsGenericTypeDefinition {
+            let definition = type.GetGenericTypeDefinition().FullName!!.Replace('+', '.')
+            let name = definition.Substring(0, definition.IndexOf('`'))
+            return name + "{" + string.Join(",", type.GetGenericArguments().Select(DocumentationTypeId)) + "}"
+        }
+        return type.FullName!!.Replace('+', '.')
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)
@@ -1966,7 +2119,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } }"
+                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",

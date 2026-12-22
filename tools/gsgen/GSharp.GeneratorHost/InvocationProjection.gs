@@ -87,9 +87,33 @@ internal class InvocationProjection : BoundTreeWalker {
             return current.Syntax
         }
 
-        /// Projects a G# function literal as a C# lambda, so generators that classify
-        /// arguments by syntax (for example the OpenAPI generator) see the shape the user wrote.
-        private func LambdaWitness(argument BoundExpression, parameterType Type) string? {
+        /// Strips the conversions the binder inserted around an argument (which carry no syntax,
+        /// the operand's syntax, or the call's syntax), leaving the expression the user wrote; a
+        /// user-written cast keeps its own syntax node.
+        private func Written(
+            argument BoundExpression,
+            callSyntax GSharp.Core.CodeAnalysis.Syntax.SyntaxNode?
+        ) BoundExpression {
+            var current = argument
+            while current is BoundConversionExpression conversion &&
+                (
+                conversion.Syntax == nil || object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) ||
+                    object.ReferenceEquals(conversion.Syntax, callSyntax)
+            ) {
+                current = conversion.Expression
+            }
+            return current
+        }
+
+        /// Projects a G# function literal as an explicitly typed C# lambda with an explicit return
+        /// type taken from the bound delegate's `Invoke`. Generators that classify arguments by
+        /// syntax (for example the OpenAPI generator) still see a lambda, and the parameter and
+        /// return types pin the overload that G# bound.
+        private func LambdaWitness(
+            argument BoundExpression,
+            parameterType Type,
+            speller GsToCSharpTypeSpeller
+        ) string? {
             var current = argument
             while current is BoundConversionExpression conversion {
                 current = conversion.Expression
@@ -98,25 +122,42 @@ internal class InvocationProjection : BoundTreeWalker {
                 return nil
             }
             let invoke = parameterType.GetMethod("Invoke")
-            if invoke == nil || invoke.GetParameters().Length != literal.Function.Parameters.Length ||
-                literal
+            if invoke == nil || invoke.ReturnType.IsByRef || invoke.GetParameters()
+                .Length != literal
                 .Function
                 .Parameters
-                .Any(
-                (parameter ParameterSymbol) -> parameter.RefKind != RefKind.None || !IsIdentifier(parameter.Name)
-            ) {
+                .Length ||
+                literal.Function.Parameters.Any((parameter ParameterSymbol) -> !IsIdentifier(parameter.Name)) {
                 return nil
             }
-            let parameters = string.Join(
-                ", ",
-                literal.Function.Parameters.Select((parameter ParameterSymbol) -> EscapeIdentifier(parameter.Name))
-            )
-            let body = if invoke.ReturnType.FullName == "System.Void" {
-                "{ }"
-            } else {
-                "throw null!"
+            let parts = List[string]()
+            let invokeParameters = invoke.GetParameters()
+            for var i = 0; i < invokeParameters.Length; i++ {
+                let parameter = invokeParameters[i]
+                let type = ClrNullability.GetParameterTypeSymbol(parameter)
+                if !IsWitnessTypeAccessible(type) {
+                    return nil
+                }
+                let modifier = if !parameter.ParameterType.IsByRef {
+                    ""
+                } else if parameter.IsOut {
+                    "out "
+                } else if parameter.IsIn {
+                    "in "
+                } else {
+                    "ref "
+                }
+                parts.Add(modifier + speller.Spell(type) + " " + EscapeIdentifier(literal.Function.Parameters[i].Name))
             }
-            return "(" + parameters + ") => " + body
+            var returnType = "void"
+            if invoke.ReturnType.FullName != "System.Void" {
+                let symbol = ClrNullability.GetReturnTypeSymbol(invoke)
+                if !IsWitnessTypeAccessible(symbol) {
+                    return nil
+                }
+                returnType = speller.Spell(symbol)
+            }
+            return returnType + " (" + string.Join(", ", parts) + ") => throw null!"
         }
 
         private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
@@ -182,12 +223,27 @@ internal class InvocationProjection : BoundTreeWalker {
             return true
         }
 
-        func Append(compilation Compilation, stub string) string {
+        private func Walk(compilation Compilation) InvocationProjection {
             let walker = InvocationProjection()
             for pair in BoundProgramOrder.Functions(compilation.BoundProgram) {
                 walker.VisitStatement(pair.Value)
             }
             walker.VisitStatement(compilation.BoundProgram.Statement)
+            return walker
+        }
+
+        /// Maps each call key to the method G# bound, so tests can check that Roslyn resolves
+        /// every witness to the same method.
+        internal func BoundTargets(compilation Compilation) Dictionary[string, MethodInfo] {
+            let targets = Dictionary[string, MethodInfo](StringComparer.Ordinal)
+            for call in Walk(compilation).calls {
+                targets.TryAdd(InvocationInterception.Key(call.Syntax)!!, call.Function.Method)
+            }
+            return targets
+        }
+
+        func Append(compilation Compilation, stub string) string {
+            let walker = Walk(compilation)
             let builder = StringBuilder(stub)
             let seen = HashSet[string](StringComparer.Ordinal)
             var index = 0
@@ -237,6 +293,14 @@ internal class InvocationProjection : BoundTreeWalker {
                     call.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None) {
                     continue
                 }
+                // Keep the reduced form of an extension call: generators match `receiver.Name(...)`
+                // and classify by the remaining argument count.
+                let reduced = call.Arguments.Length > 0 &&
+                    IsExtensionMethod(method) &&
+                    !method.GetParameters()[0].ParameterType.IsByRef &&
+                    call.Syntax is GSharp.Core.CodeAnalysis.Syntax.CallExpressionSyntax callSyntax &&
+                    ReceiverSyntax(call.Arguments[0]) is {} receiver &&
+                    receiver.Span.Start < callSyntax.OpenParenthesisToken.Span.Start
                 let speller = GsToCSharpTypeSpeller()
                 let parameters = List[string]()
                 let arguments = List[string]()
@@ -325,9 +389,26 @@ internal class InvocationProjection : BoundTreeWalker {
                     } else {
                         parameters.Add(speller.Spell(argument.Type) + " " + name)
                     }
-                    if LambdaWitness(argument, method.GetParameters()[i].ParameterType) is {} lambda {
+                    if LambdaWitness(argument, method.GetParameters()[i].ParameterType, speller) is {} lambda {
                         parameters.RemoveAt(parameters.Count - 1)
-                        arguments.Add(lambda)
+                        arguments.Add(
+                            if i == 0 && reduced {
+                                "((" + parameterType + ")(" + lambda + "))"
+                            } else {
+                                lambda
+                            }
+                        )
+                    } else if i == 0 && reduced {
+                        // The receiver keeps its own static type so reduced lookup sees the
+                        // members G# saw (a cast could expose an explicit interface member).
+                        let written = Written(argument, call.Syntax)
+                        if written.Type is FunctionTypeSymbol || TypeSymbol.ContainsTypeParameter(written.Type) ||
+                            !IsWitnessTypeAccessible(written.Type) {
+                            parameters[parameters.Count - 1] = speller.Spell(argument.Type) + " " + name
+                        } else {
+                            parameters[parameters.Count - 1] = speller.Spell(written.Type) + " " + name
+                        }
+                        arguments.Add(name)
                     } else if argument is BoundLiteralExpression literal && literal.Value is string value {
                         arguments.Add("(" + parameterType + ")" + SymbolDisplay.FormatLiteral(value, true))
                     } else {
@@ -342,13 +423,6 @@ internal class InvocationProjection : BoundTreeWalker {
                     continue
                 }
                 let owner = string.Join(".", ownerParts.Select(EscapeIdentifier))
-                // Keep the reduced form of an extension call: generators match `receiver.Name(...)`
-                // and classify by the remaining argument count.
-                let reduced = IsExtensionMethod(method) &&
-                    !method.GetParameters()[0].ParameterType.IsByRef &&
-                    call.Syntax is GSharp.Core.CodeAnalysis.Syntax.CallExpressionSyntax callSyntax &&
-                    ReceiverSyntax(call.Arguments[0]) is {} receiver &&
-                    receiver.Span.Start < callSyntax.OpenParenthesisToken.Span.Start
                 let witness = StringBuilder()
                 witness
                     .Append("namespace ")
