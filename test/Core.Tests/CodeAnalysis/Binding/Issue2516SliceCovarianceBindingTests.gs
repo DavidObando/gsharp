@@ -7,12 +7,11 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
-import System.IO
 import System.Reflection
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #2516 conversion-matrix guards for source slices, imported CLR
@@ -159,8 +158,7 @@ open class Issue2516SliceCovarianceBindingTests {
         Assert.False(ClrTypeUtilities.IsAssignableByName(typeof(object), intPointer))
         Assert.False(ClrTypeUtilities.IsAssignableByName(typeof([]object), intPointerArray))
 
-        let runtimePaths = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")
-        let paths = List[string](runtimePaths)
+        let paths = List[string](HostRuntime.Assemblies())
         paths.Add(typeof(Issue2516SliceCovarianceBindingTests).Assembly.Location)
         using let mlc = MetadataLoadContext(PathAssemblyResolver(paths))
         let mlcAssembly = mlc.LoadFromAssemblyPath(typeof(Issue2516SliceCovarianceBindingTests).Assembly.Location)

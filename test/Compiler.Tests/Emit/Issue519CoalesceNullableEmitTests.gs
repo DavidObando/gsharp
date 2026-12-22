@@ -6,11 +6,11 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
-import System.Linq
 import System.Reflection
 import System.Reflection.Emit
 import Xunit
@@ -346,7 +346,7 @@ stderr:
                 if probeDllPath != nil {
                     args.Add("/r:" + probeDllPath)
                 }
-                for bcl in BclReferences.Value {
+                for bcl in HostRuntime.SystemAssemblies() {
                     args.Add("/r:" + bcl)
                 }
                 args.Add(srcPath)
@@ -448,28 +448,5 @@ stderr:
             property.SetGetMethod(getter)
             property.SetSetMethod(setter)
         }
-
-        private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
-                let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-                    return Array.Empty[string]()
-                }
-                return Directory
-                    .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-                    .Where(
-                    (p string) -> {
-                        let name = Path.GetFileName(p)
-                        return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                            name,
-                            "mscorlib.dll",
-                            StringComparison.OrdinalIgnoreCase
-                        ) ||
-                            string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase)
-                    }
-                )
-                    .ToList()
-            }
-        )
     }
 }

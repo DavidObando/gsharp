@@ -29,10 +29,7 @@ class Issue4776CopyProvenanceEmitTests {
     @InlineData(true)
     func ImportedPlatformValueContainer_WidensOnlyToNullableContracts(useReference bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Platform.ref.dll")
         let contract = fixture.CompileCSharpWithReference(`#nullable disable
 using System.Collections.Generic;
@@ -222,10 +219,7 @@ public static class Probe {
     @Fact
     func DeepPlatformCovariantViews_RelateEachArgumentPairOnce() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         const depth = 24
         let csharpView = Nest("System.Collections.Generic.IReadOnlyList<", depth, "string", ">")
         let csharpInner = Nest("System.Collections.Generic.IReadOnlyList<", depth - 1, "string", ">")
@@ -375,10 +369,7 @@ public static class Api {
     @InlineData(true, "S[List[string?]?]", "Api.Nested()")
     func ImportedPlatformValueContainer_RejectsContractChanges(useReference bool, target string, expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(ReviewContract5413, "Contracts", reference)
         let selected = if useReference {
@@ -418,10 +409,7 @@ public static class Api {
     @InlineData(true, true)
     func ImportedGenericStorage_PreservesClrTupleFamilies(useReference bool, isOut bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(ReviewContract5413, "Contracts", reference)
         let selected = if useReference {
@@ -505,10 +493,7 @@ public static class Probe {
     @Fact
     func NullableValueTupleSpelling_LiftsGenericAndClosedValues() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Lifts.ref.dll")
         let api = fixture.Compile(`package TupleLifts5413
 public class Exports {
@@ -633,10 +618,7 @@ public static class Api {
     @InlineData(true, "C[string?, List[(int32, int32)]]", "Api.Storage()")
     func ImportedPlatformReferenceContainer_RejectsMixedContracts(useReference bool, target string, expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(MixedReferenceContract5413, "Contracts", reference)
         let selected = if useReference {
@@ -674,10 +656,7 @@ public static class Api {
     @InlineData(true)
     func ImportedPlatformReferenceContainer_RejectsMixedClrArguments(useReference bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(MixedReferenceContract5413, "Contracts", reference)
         let selected = if useReference {
@@ -782,10 +761,7 @@ public static class Api {
     @InlineData(true, "sink")
     func ImportedPlatformValueConversion_UsesStructuralAndVariantContexts(useReference bool, context string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contexts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformContextContract5413, "Contexts", reference)
         let selected = if useReference {
@@ -911,10 +887,7 @@ return $"{Api.Writes}|{Api.Calls}";`
     @InlineData(true, true)
     func ImportedPlatformValueContainer_RejectsNullableNodesWithPlatformDescendants(useReference bool, nested bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contexts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformContextContract5413, "Contexts", reference)
         let selected = if useReference {
@@ -1005,10 +978,7 @@ public static class Api {
     @InlineData(true, "nullable-tuple")
     func ImportedPlatformViewContext_PreservesOuterChecksAndSymbolicReferences(useReference bool, context string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Outer.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformOuterContract5413, "Outer", reference)
         let selected = if useReference {
@@ -1199,10 +1169,7 @@ public static class Api {
     @InlineData(true, true)
     func ImportedPlatformVariance_PreservesKnownArrayShapes(useReference bool, contravariant bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Arrays.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformArrayContract5413, "Arrays", reference)
         let selected = if useReference {
@@ -1356,10 +1323,7 @@ if (matched.First != null || sliced.First != null || metadata.First != null || s
     @InlineData(true)
     func ImportedPlatformVariance_PreservesUnchangedSymbolicValueArguments(useReference bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "TupleContract.ref.dll")
         let contract = fixture.CompileCSharpWithReference(`#nullable enable
 namespace TupleContract5413;
@@ -1493,10 +1457,7 @@ public static class Probe {
     @InlineData(true, true)
     func ImportedPlatformMap_PreservesStatedArgumentContracts(useReference bool, platformKey bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
+        let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "MapContract.ref.dll")
         let contract = fixture.CompileCSharpWithReference(`#nullable disable
 namespace MapContract5413;

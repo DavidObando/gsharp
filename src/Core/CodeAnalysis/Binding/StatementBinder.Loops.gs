@@ -187,6 +187,12 @@ internal partial class StatementBinder {
         ) {
             return BindForInChannelStatement(syntax, collection, labelName, originatingSyntax, bindLoopPrelude)
         }
+        // A class that declares no enumerator of its own but derives from an imported collection, such as
+        // `class Items : ReadOnlyCollection[int32](list)`, iterates as that base: the conversion is an
+        // implicit reference conversion, and the imported arms below then decide the shape and the lowering.
+        if ImportedIterationBase(collection.Type) is {} importedBase {
+            collection = BoundConversionExpression(syntax.Collection, importedBase, collection)
+        }
         if StatementBinderHandleQueries.IsGetEnumeratorAmbiguous(collection.Type) {
             Diagnostics.ReportAmbiguousImportedMember(syntax.Collection.Location, collection.Type, "GetEnumerator")
             return BindForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, bindLoopPrelude, collection)
@@ -1441,5 +1447,45 @@ internal partial class StatementBinder {
                 default: false
             }
         }
+    }
+
+    /// ImportedIterationBase returns the imported collection that a G# class iterates as: the imported base of its
+    /// hierarchy when the class declares no enumerator of its own and the base is iterable, otherwise nil. A base
+    /// that is not iterable is not returned, so GS0116 still names the class. O(h + i) time, h the hierarchy depth
+    /// and i the size of the base's interface closure.
+    private func ImportedIterationBase(type TypeSymbol) TypeSymbol? {
+        if type !is StructSymbol declared || DeclaresParameterlessGetEnumerator(declared) {
+            return nil
+        }
+        if declared.GetHierarchy().Last().ImportedBaseType is ImportedTypeSymbol imported && IsIterable(imported) {
+            return imported
+        }
+        return nil
+    }
+
+    /// DeclaresParameterlessGetEnumerator reports whether the class or one of its G# bases declares a parameterless
+    /// `GetEnumerator`, whatever it returns: such a class iterates by its own pattern or reports GS0116, never as its
+    /// imported base. Every overload counts, whatever its declaration order, except an explicit-interface
+    /// implementation, which only its interface reaches. O(h + m²) time, h the hierarchy depth
+    /// and m the `GetEnumerator` overloads that the merge of the hierarchy compares.
+    private func DeclaresParameterlessGetEnumerator(declared StructSymbol) bool {
+        return declared.GetMethodsIncludingInherited("GetEnumerator").Any(
+            (method FunctionSymbol) -> !method.HasExplicitInterfaceClause && method.Parameters.Length == 0
+        )
+    }
+
+    /// IsIterable reports whether an imported type has an enumerator: an `IEnumerable[T]` (which a dictionary also
+    /// implements) or a public `GetEnumerator` pattern. A constructed generic is checked by its open definition, as
+    /// the `openImp` arm of the loop binder does. O(i) time, i the size of the interface closure.
+    private func IsIterable(imported ImportedTypeSymbol) bool {
+        if imported.OpenDefinition is {} definition {
+            return IsClrIterable(definition)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var closed) && IsClrIterable(closed)
+    }
+
+    private func IsClrIterable(clrType Type) bool {
+        return MemberLookup.TryGetClrEnumerableElementType(clrType, out _) ||
+            MemberLookup.TryGetClrPatternEnumerableCurrentMember(clrType, out _)
     }
 }

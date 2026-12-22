@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Core.Tests
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
@@ -14,6 +15,7 @@ import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Text.RegularExpressions
 import Xunit
 
 open class ImportedMemberMatrixTests {
@@ -29,9 +31,7 @@ open class ImportedMemberMatrixTests {
 Console.WriteLine(throughInterface[DisposableBase](DisposableBase()))
 Console.WriteLine(throughObject(DisposableBase()))`
         Assert.Equal(
-            "generic-disposable${Environment.NewLine}" +
-                "generic-disposable${Environment.NewLine}" +
-                "object${Environment.NewLine}",
+            "generic-disposable\n" + "generic-disposable\n" + "object\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -55,11 +55,7 @@ Console.WriteLine(throughExpandedMixedInference[DisposableBase](
     DisposableBase(),
     DisposableBase()))`
         Assert.Equal(
-            "object${Environment.NewLine}" +
-                "Object${Environment.NewLine}" +
-                "DisposableBase${Environment.NewLine}" +
-                "object-nested${Environment.NewLine}" +
-                "Object${Environment.NewLine}",
+            "object\n" + "Object\n" + "DisposableBase\n" + "object-nested\n" + "Object\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -91,10 +87,7 @@ Console.WriteLine(throughDelegateUpperBoundWinner[DisposableBase](DisposableBase
 Console.WriteLine(throughInterfaceUpperBoundType[DisposableBase](DisposableBase()))
 Console.WriteLine(throughInterfaceUpperBoundWinner[DisposableBase](DisposableBase()))`
         Assert.Equal(
-            "Object${Environment.NewLine}" +
-                "generic-delegate:Object${Environment.NewLine}" +
-                "Object${Environment.NewLine}" +
-                "generic-interface:Object${Environment.NewLine}",
+            "Object\n" + "generic-delegate:Object\n" + "Object\n" + "generic-interface:Object\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -127,7 +120,7 @@ let ys = xs.Select((s (Id int32, Text string?)) -> s.Text).ToList()
 Console.WriteLine(ys.Count)
 Console.WriteLine(ys[0])
 Console.WriteLine(ys[1])`
-        Assert.Equal("2${Environment.NewLine}a${Environment.NewLine}b${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("2\na\nb\n", CompileAndRun(source))
     }
 
     /// Issue #4133 follow-up, the REVERSE direction of the sibling test
@@ -171,7 +164,7 @@ let ys = xs.Select((s (Id int32, Value Item)) -> s.Value).ToList()
 Console.WriteLine(ys.Count)
 Console.WriteLine(ys[0].Name)
 Console.WriteLine(ys[1].Name)`
-        Assert.Equal("2${Environment.NewLine}a${Environment.NewLine}b${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("2\na\nb\n", CompileAndRun(source))
     }
 
     /// Issue #4160, found while measuring #4133's blast radius.
@@ -236,13 +229,7 @@ let nestedSummaries = List[((Id int32, Text string), int32)]()
 nestedSummaries.Add(((4, "nested-world"), 0))
 let nestedSummariesResult = handleNestedSummaries(nestedSummaries)
 Console.WriteLine(nestedSummariesResult[0])`
-        Assert.Equal(
-            "hello${Environment.NewLine}" +
-                "world${Environment.NewLine}" +
-                "nested-hello${Environment.NewLine}" +
-                "nested-world${Environment.NewLine}",
-            CompileAndRun(source)
-        )
+        Assert.Equal("hello\n" + "world\n" + "nested-hello\n" + "nested-world\n", CompileAndRun(source))
     }
 
     /// Issue #4133 follow-up (hot-core translation guard finding #1,
@@ -296,7 +283,7 @@ let result = run(xs)
 Console.WriteLine(result.Count)
 Console.WriteLine(result[0])
 Console.WriteLine(result[1])`
-        Assert.Equal("2${Environment.NewLine}a${Environment.NewLine}b${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("2\na\nb\n", CompileAndRun(source))
     }
 
     /// Issue #4133 follow-up (hot-core translation guard finding #2,
@@ -366,7 +353,7 @@ Console.WriteLine("ok")`
         )
         let workDir = CreateWorkDir("imported_member_matrix_roslyn_")
         try {
-            Assert.Equal("ok${Environment.NewLine}", CompileAndRun(source, []string{codeAnalysisReference}, workDir))
+            Assert.Equal("ok\n", CompileAndRun(source, []string{codeAnalysisReference}, workDir))
         } finally {
             TryDelete(workDir)
         }
@@ -451,10 +438,7 @@ Console.WriteLine(VarianceOverloads.UpperParams(
     VarianceOverloads.InferenceDerivedAction(),
     VarianceOverloads.InferenceBaseAction()))`
         Assert.Equal(
-            "DerivedDisposable${Environment.NewLine}" +
-                "DerivedDisposable${Environment.NewLine}" +
-                "Derived${Environment.NewLine}" +
-                "Derived${Environment.NewLine}",
+            "DerivedDisposable\n" + "DerivedDisposable\n" + "Derived\n" + "Derived\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -550,10 +534,7 @@ async func run(store Store) {
 }
 
 run(Store()).GetAwaiter().GetResult()`
-        Assert.Equal(
-            "v${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159Control.CSharp")
-        )
+        Assert.Equal("v\n", CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159Control.CSharp"))
     }
 
     /// Issue #4159, scope witness: the underlying defect (`TryGetTaskElementType`'s
@@ -640,10 +621,7 @@ async func run(store Store) {
 }
 
 run(Store()).GetAwaiter().GetResult()`
-        Assert.Equal(
-            "v${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159NullableList.CSharp")
-        )
+        Assert.Equal("v\n", CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159NullableList.CSharp"))
     }
 
     /// Issue #4159, Copilot review finding on this PR:
@@ -742,10 +720,7 @@ async func run() {
 }
 
 run().GetAwaiter().GetResult()`
-        Assert.Equal(
-            "nil${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159Ambiguous.CSharp")
-        )
+        Assert.Equal("nil\n", CompileAndRunWithSiblingCs(csSource, gSource, "Issue4159Ambiguous.CSharp"))
     }
 
     /// Issue #4165: a bare method group whose declared parameter type is a
@@ -810,7 +785,7 @@ let xs = List[Derived]()
 xs.Add(Derived("hello"))
 let result = namesOf(xs)
 Console.WriteLine(result[0])`
-        Assert.Equal("hello${Environment.NewLine}", CompileAndRun(gSource))
+        Assert.Equal("hello\n", CompileAndRun(gSource))
     }
 
     /// Issue #4171: a bare method group passed to a doubly-nested
@@ -921,10 +896,7 @@ strings.Add("a")
 strings.Add("b")
 let result = NestedVariance.Pick(strings, NestedVariance.Handler)
 Console.WriteLine(result)`
-        Assert.Equal(
-            "b${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(csSource, gSource, "Issue4171Control.CSharp")
-        )
+        Assert.Equal("b\n", CompileAndRunWithSiblingCs(csSource, gSource, "Issue4171Control.CSharp"))
     }
 
     /// `List<T>` is invariant, so `List<object>` and
@@ -937,7 +909,7 @@ Console.WriteLine(result)`
         const drivers = `Console.WriteLine(throughInvariantConflict[DisposableBase](List[DisposableBase]()))
 Console.WriteLine(throughInvariantExpandedConflict[DisposableBase](List[DisposableBase]()))`
         Assert.Equal(
-            "object-invariant${Environment.NewLine}" + "object-invariant-params${Environment.NewLine}",
+            "object-invariant\n" + "object-invariant-params\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -971,19 +943,19 @@ Console.WriteLine(throughExpandedSymbolicInstanceMethodGroup(InstanceOverloads()
 Console.WriteLine(throughExpandedInheritedMethodGroup(DerivedInstanceOverloads()))
 Console.WriteLine(throughExpandedExtensionMethodGroup(InstanceOverloads()))`
         Assert.Equal(
-            "DisposableBase${Environment.NewLine}" +
-                "DisposableBase${Environment.NewLine}" +
-                "Derived:Base${Environment.NewLine}" +
-                "Derived:Base${Environment.NewLine}" +
-                "Derived:Base${Environment.NewLine}" +
-                "Derived:Base${Environment.NewLine}" +
-                "same-compilation-Base${Environment.NewLine}" +
-                "same-compilation-Base${Environment.NewLine}" +
-                "same-compilation-Base${Environment.NewLine}" +
-                "Base${Environment.NewLine}" +
-                "Base${Environment.NewLine}" +
-                "Base${Environment.NewLine}" +
-                "Base${Environment.NewLine}",
+            "DisposableBase\n" +
+                "DisposableBase\n" +
+                "Derived:Base\n" +
+                "Derived:Base\n" +
+                "Derived:Base\n" +
+                "Derived:Base\n" +
+                "same-compilation-Base\n" +
+                "same-compilation-Base\n" +
+                "same-compilation-Base\n" +
+                "Base\n" +
+                "Base\n" +
+                "Base\n" +
+                "Base\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, Issue4086GsDeclarations + "\n" + drivers, "Issue4086.CSharp")
         )
     }
@@ -1028,18 +1000,18 @@ Console.WriteLine(throughExpandedConstrainedStaticMethodGroup[StaticOverloads]()
 Console.WriteLine(throughNamedConstrainedStaticMethodGroup[StaticOverloads]())
 Console.WriteLine(throughNamedExpandedConstrainedStaticMethodGroup[StaticOverloads]())`
         Assert.Equal(
-            "DisposableBase${Environment.NewLine}" +
-                "Base${Environment.NewLine}" +
-                "instance-generic${Environment.NewLine}" +
-                "instance-object${Environment.NewLine}" +
-                "static-generic${Environment.NewLine}" +
-                "async-static-generic${Environment.NewLine}" +
-                "static-object${Environment.NewLine}" +
-                "Object${Environment.NewLine}" +
-                "DisposableBase${Environment.NewLine}" +
-                "Base${Environment.NewLine}" +
-                "DisposableBase${Environment.NewLine}" +
-                "Base${Environment.NewLine}",
+            "DisposableBase\n" +
+                "Base\n" +
+                "instance-generic\n" +
+                "instance-object\n" +
+                "static-generic\n" +
+                "async-static-generic\n" +
+                "static-object\n" +
+                "Object\n" +
+                "DisposableBase\n" +
+                "Base\n" +
+                "DisposableBase\n" +
+                "Base\n",
             CompileAndRunWithSiblingCs(
                 Issue4086CsSource,
                 Issue4086GsDeclarations + "\n" + Issue4086GsConstrainedStaticDeclarations + "\n" + drivers,
@@ -1123,9 +1095,7 @@ Console.WriteLine(MethodGroupOutputInference.RefEvaluationOrder(
     value: ref refValues[refIndex()]))
 Console.WriteLine(refValues[0])`
         Assert.Equal(
-            "first|second|2:first${Environment.NewLine}" +
-                "first|ref|12:first${Environment.NewLine}" +
-                "12${Environment.NewLine}",
+            "first|second|2:first\n" + "first|ref|12:first\n" + "12\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, source, "Issue4086.CSharp")
         )
     }
@@ -1159,7 +1129,7 @@ func viaConstrainedStatic[TRecv IStaticOverloads[TRecv]]() string {
 Console.WriteLine(viaConstrainedInstance[InstanceOverloads](InstanceOverloads()))
 Console.WriteLine(viaConstrainedStatic[StaticOverloads]())`
         Assert.Equal(
-            "3:first=7,second=8${Environment.NewLine}" + "3:first=7,second=8${Environment.NewLine}",
+            "3:first=7,second=8\n" + "3:first=7,second=8\n",
             CompileAndRunWithSiblingCs(
                 Issue4086CsSource,
                 source,
@@ -1197,7 +1167,7 @@ Console.WriteLine(MethodGroupOutputInference.HandlerParams(
     handlers: "named=${firstArgument()}",
     value: secondArgument()))`
         Assert.Equal(
-            "3:first=7,second=8${Environment.NewLine}" + "first|second|2:named=first${Environment.NewLine}",
+            "3:first=7,second=8\n" + "first|second|2:named=first\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, source, "Issue4086.CSharp")
         )
     }
@@ -1254,10 +1224,10 @@ Console.WriteLine(receiver().ForwardedHandlerExtension(
     prefix: forwarded(),
     handler: "hole=${hole()}"))`
         Assert.Equal(
-            "first|prefix|handler|1:p:hole=3:tail${Environment.NewLine}" +
-                "first|prefix|handler|1:p:hole=3:tail${Environment.NewLine}" +
-                "first|prefix|handler|1:p:hole=3:tail${Environment.NewLine}" +
-                "receiver|first|prefix|handler|1:p:hole=3:tail${Environment.NewLine}",
+            "first|prefix|handler|1:p:hole=3:tail\n" +
+                "first|prefix|handler|1:p:hole=3:tail\n" +
+                "first|prefix|handler|1:p:hole=3:tail\n" +
+                "receiver|first|prefix|handler|1:p:hole=3:tail\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, source, "Issue4086.CSharp")
         )
     }
@@ -1291,7 +1261,7 @@ Console.WriteLine(MethodGroupOutputInference.FormattableOrder(
     item: "item=${holeArgument()}",
     value: secondArgument()))`
         Assert.Equal(
-            "first|format|second|item={0}:7:2:first${Environment.NewLine}",
+            "first|format|second|item={0}:7:2:first\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, source, "Issue4086.CSharp")
         )
     }
@@ -1372,11 +1342,7 @@ Console.WriteLine(MethodGroupOutputInference.EvaluationOrder(
     items: []object{a(), c()},
     value: b()))`
         Assert.Equal(
-            "a|b|c|a:2:c${Environment.NewLine}" +
-                "a|b|c|a:2:c${Environment.NewLine}" +
-                "c|a|b|a:2:c${Environment.NewLine}" +
-                "b|a|c|2:a,c${Environment.NewLine}" +
-                "a|c|b|2:a,c${Environment.NewLine}",
+            "a|b|c|a:2:c\n" + "a|b|c|a:2:c\n" + "c|a|b|a:2:c\n" + "b|a|c|2:a,c\n" + "a|c|b|2:a,c\n",
             CompileAndRunWithSiblingCs(Issue4086CsSource, source, "Issue4086.CSharp")
         )
     }
@@ -1435,10 +1401,7 @@ Console.WriteLine(Issue3076GenericStaticSlot[int32].Property)
 Console.WriteLine(Issue3076GenericStaticSlot[int32].Field)
 Console.WriteLine(Issue3076GenericStaticSlot[object].Property)
 Console.WriteLine(Issue3076GenericStaticSlot[object].Field)`
-        Assert.Equal(
-            "401${Environment.NewLine}402${Environment.NewLine}121${Environment.NewLine}122${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(Issue3076CsSource, source, "Issue3076.CSharp")
-        )
+        Assert.Equal("401\n402\n121\n122\n", CompileAndRunWithSiblingCs(Issue3076CsSource, source, "Issue3076.CSharp"))
     }
 
     @Fact
@@ -1461,7 +1424,7 @@ Console.WriteLine(Issue3076GenericStaticSlot[int32].TextField)
 Console.WriteLine(Issue3076GenericStaticSlot[object].TextProperty)
 Console.WriteLine(Issue3076GenericStaticSlot[object].TextField)`
         Assert.Equal(
-            "property${Environment.NewLine}field${Environment.NewLine}object-property${Environment.NewLine}object-field${Environment.NewLine}",
+            "property\nfield\nobject-property\nobject-field\n",
             CompileAndRunWithSiblingCs(Issue3076CsSource, source, "Issue3076.CSharp")
         )
     }
@@ -1485,10 +1448,7 @@ Console.WriteLine(Issue3076GenericStaticSlot[int32].Property)
 Console.WriteLine(Issue3076GenericStaticSlot[int32].Field)
 Console.WriteLine(Issue3076GenericStaticSlot[object].Property)
 Console.WriteLine(Issue3076GenericStaticSlot[object].Field)`
-        Assert.Equal(
-            "501${Environment.NewLine}502${Environment.NewLine}121${Environment.NewLine}122${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(Issue3076CsSource, source, "Issue3076.CSharp")
-        )
+        Assert.Equal("501\n502\n121\n122\n", CompileAndRunWithSiblingCs(Issue3076CsSource, source, "Issue3076.CSharp"))
     }
 
     @Theory
@@ -1525,7 +1485,7 @@ Console.WriteLine(Issue3076GenericStaticSlot[object].Field)`
             File.WriteAllText(sourcePath, Issue3076Source("GSharp.Compiler.Tests", throughTypeParameter))
             let (exitCode, output) = RunCompiler([]string{sourcePath})
             Assert.Equal(0, exitCode)
-            Assert.Equal(expected + "Success.${Environment.NewLine}", output.ReplaceLineEndings(Environment.NewLine))
+            Assert.Equal(expected + "Success.\n", ProgramOutput.Text(output))
         } finally {
             TryDelete(workDir)
         }
@@ -1568,7 +1528,7 @@ Console.WriteLine(thing.ToString())
 Console.WriteLine(thing.GetHashCode() == thing.GetHashCode())
 Console.WriteLine(thing.Equals(thing))`
         Assert.Equal(
-            "42${Environment.NewLine}ok${Environment.NewLine}7${Environment.NewLine}thing${Environment.NewLine}True${Environment.NewLine}True${Environment.NewLine}",
+            "42\nok\n7\nthing\nTrue\nTrue\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedMemberMatrix.CSharp")
         )
     }
@@ -1607,7 +1567,7 @@ Console.WriteLine(enumerable.Count())
 Console.WriteLine(enumerable.Where(func(i Item) bool { return i.Rank > 0 }).Count())
 Console.WriteLine(enumerable.OrderBy(func(i Item) int32 { return i.Rank }).Count())`
         Assert.Equal(
-            "False${Environment.NewLine}True${Environment.NewLine}2${Environment.NewLine}2${Environment.NewLine}2${Environment.NewLine}",
+            "False\nTrue\n2\n2\n2\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedMemberMatrix.CSharp")
         )
     }
@@ -1637,7 +1597,7 @@ Console.WriteLine(pt.Y)
 Console.WriteLine(pt2.X)
 Console.WriteLine(pt2.Y)`
         Assert.Equal(
-            "ana${Environment.NewLine}1${Environment.NewLine}ana${Environment.NewLine}2${Environment.NewLine}3${Environment.NewLine}4${Environment.NewLine}3${Environment.NewLine}9${Environment.NewLine}",
+            "ana\n1\nana\n2\n3\n4\n3\n9\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedMemberMatrix.CSharp")
         )
     }
@@ -1662,10 +1622,7 @@ xs.Add(updated)
 Console.WriteLine(xs.FirstOrDefault()?.Name)
 Console.WriteLine(xs.Where(func(i SourceItem) bool { return i.Rank == 1 }).Count())
 Console.WriteLine(xs.OrderBy(func(i SourceItem) string { return i.Name }).Count())`
-        Assert.Equal(
-            "a${Environment.NewLine}b${Environment.NewLine}a${Environment.NewLine}2${Environment.NewLine}2${Environment.NewLine}",
-            CompileAndRun(source)
-        )
+        Assert.Equal("a\nb\na\n2\n2\n", CompileAndRun(source))
     }
 
     @Fact
@@ -1756,7 +1713,7 @@ Console.WriteLine(api[3])
 api[3] = "set"
 Console.WriteLine(api[3])`
         Assert.Equal(
-            "ready${Environment.NewLine}22${Environment.NewLine}ok:2:12.5:False${Environment.NewLine}123${Environment.NewLine}True${Environment.NewLine}2${Environment.NewLine}yes${Environment.NewLine}3:4${Environment.NewLine}3:4:set${Environment.NewLine}",
+            "ready\n22\nok:2:12.5:False\n123\nTrue\n2\nyes\n3:4\n3:4:set\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedOptional.CSharp")
         )
     }
@@ -1814,10 +1771,7 @@ import ImportedInDelegate.CSharp
 import System
 
 Console.WriteLine(Api.Invoke((in value int32) -> value == 100))`
-        Assert.Equal(
-            "True${Environment.NewLine}",
-            CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedInDelegate.CSharp")
-        )
+        Assert.Equal("True\n", CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedInDelegate.CSharp"))
     }
 
     @Fact
@@ -1875,7 +1829,7 @@ Console.WriteLine(Api.Read((out value int32) -> {
 Console.WriteLine(Api.Kind((ref value int32) -> { value = value + 1 }))
 Console.WriteLine(Api.Kind((value int32) -> { }))`
         Assert.Equal(
-            "42${Environment.NewLine}42${Environment.NewLine}ref${Environment.NewLine}value${Environment.NewLine}",
+            "42\n42\nref\nvalue\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedRefOutDelegates.CSharp")
         )
     }
@@ -1931,7 +1885,7 @@ Console.WriteLine(Apply[int32](40, 42))
 Console.WriteLine(Read[int32](42))
 Console.WriteLine(Test[int32](42))`
         Assert.Equal(
-            "42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}",
+            "42\n42\nTrue\n",
             CompileAndRunWithSiblingCs(csSource, gsSource, "ImportedGenericRefDelegates.CSharp")
         )
     }
@@ -2036,7 +1990,7 @@ value = 41
 genericRefAction(ref value)
 genericOutAction(out value)
 Console.WriteLine(genericInPredicate(in value))`
-        Assert.Equal("True${Environment.NewLine}True${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("True\nTrue\n", CompileAndRun(source))
     }
 
     @Fact
@@ -2074,10 +2028,7 @@ Console.WriteLine(value)
 genericOutAction(out value)
 Console.WriteLine(value)
 Console.WriteLine(genericInPredicate(in value))`
-        Assert.Equal(
-            "42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}",
-            CompileAndRun(source)
-        )
+        Assert.Equal("42\n42\nTrue\n42\n42\nTrue\n", CompileAndRun(source))
     }
 
     @Fact
@@ -2120,7 +2071,7 @@ genericRefAction(ref value)
 Console.WriteLine(value)
 Console.WriteLine(Api.Pick(AddOne))`
         Assert.Equal(
-            "42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}42${Environment.NewLine}ref${Environment.NewLine}",
+            "42\n42\nTrue\n42\nref\n",
             CompileAndRunWithSiblingCs(csSource, source, "ImportedDelegateSourceMethodGroups.CSharp")
         )
     }
@@ -2173,7 +2124,7 @@ value = 41
 genericRefAction(ref value)
 Console.WriteLine(value)`
         Assert.Equal(
-            "42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}42${Environment.NewLine}42${Environment.NewLine}True${Environment.NewLine}42${Environment.NewLine}",
+            "42\n42\nTrue\n42\n42\nTrue\n42\n",
             CompileAndRunWithSiblingCs(csSource, source, "ImportedClrMethodGroups.CSharp")
         )
     }
@@ -2202,7 +2153,7 @@ Api.RunOnly(Api.Emit)
 Api.RunOnly(EmitSource)
 Api.Accept(AsyncText)`
         Assert.Equal(
-            "emit0${Environment.NewLine}source0${Environment.NewLine}",
+            "emit0\nsource0\n",
             CompileAndRunWithSiblingCs(csSource, source, "ImportedSingleMethodGroupInference.CSharp")
         )
     }
@@ -2312,6 +2263,21 @@ var genericInCallback GenericInPredicate[int32] = (value int32) -> true`
         }
     }
 
+    /// GetDiagnosticIds reads the ID from the code field of each line:
+    /// a path that contains "GS" must not be read as the ID, and a
+    /// location-less diagnostic such as an internal error must still count.
+    @Fact
+    func GetDiagnosticIds_ReadsTheCodeFieldOfLocatedAndLocationLessDiagnostics() {
+        let diagnostics = []string{
+            `C:\GSharp\GS1234\p.gs(1,1,1,2): error GS0155: m`,
+            "/tmp/a: error GS1234:/p.gs(1,1,1,2): error GS0156: m",
+            "/tmp/x(1,1,1,1): error GS1234:/p.gs(1,1,1,2): error GS0157: m",
+            "error GS9998: internal error",
+            "warning GS0042: w",
+        }
+        Assert.Equal([]string{"GS0155", "GS0156", "GS0157", "GS9998", "GS0042"}, GetDiagnosticIds(diagnostics))
+    }
+
     @Fact
     func NamedDelegate_OmittedOptionalArgument_UsesDeclaredDefault() {
         const source = `package OptionalDelegate.Probe
@@ -2324,7 +2290,7 @@ var callback Toggle = func(enabled bool) string {
 }
 
 Console.WriteLine(callback())`
-        Assert.Equal("yes${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("yes\n", CompileAndRun(source))
     }
 
     shared {
@@ -3224,7 +3190,7 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(stdout)
         }
 
         private func CompileExpectingErrors(source string, references IReadOnlyCollection[string], workDir string) List[
@@ -3241,9 +3207,9 @@ stderr:
         private func GetDiagnosticIds(diagnostics IEnumerable[string]) List[string] {
             let ids = List[string]()
             for diagnostic in diagnostics {
-                let index = diagnostic.IndexOf("GS", StringComparison.Ordinal)
-                if index >= 0 && diagnostic.Length >= index + 6 {
-                    ids.Add(diagnostic.Substring(index, 6))
+                let id = Regex.Match(diagnostic, `^(?:.*\(\d+,\d+,\d+,\d+\): )?(?:error|warning|info) (GS\d+):`)
+                if id.Success {
+                    ids.Add(id.Groups[1].Value)
                 }
             }
             return ids

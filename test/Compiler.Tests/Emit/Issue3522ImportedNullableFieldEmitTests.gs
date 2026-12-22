@@ -8,6 +8,7 @@ import GSharp.Compiler
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
@@ -499,9 +500,8 @@ NestedScalarTuple.Item1!!.Add(nil)`
         let result = Compile(artifacts.Directory, "Issue3522.Reemit", source, target: "exe", artifacts.MetadataPath)
         Assert.True(result.ExitCode == 0, result.Diagnostics)
         IlVerifier.Verify(result.OutputPath, []string{artifacts.MetadataPath})
-        let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
         let metadataResolver = PathAssemblyResolver(
-            Directory.GetFiles(runtimeDirectory, "*.dll").Concat([]string{artifacts.MetadataPath, result.OutputPath})
+            HostRuntime.Assemblies().Concat([]string{artifacts.MetadataPath, result.OutputPath})
         )
         {
             using let metadataContext = MetadataLoadContext(metadataResolver, "System.Private.CoreLib")

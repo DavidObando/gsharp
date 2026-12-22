@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests.Emit
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import GscProgram = GSharp.Compiler.Program
 import Gsharp.Concurrency
 import Microsoft.CodeAnalysis
@@ -668,11 +669,8 @@ class Holder {
         }
 
         private func LoadContext(assemblyPath string) MetadataLoadContext {
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let resolver = PathAssemblyResolver(
-                Directory.GetFiles(runtimeDir, "*.dll").Concat(
-                    []string{assemblyPath, typeof(SuspendingAttribute).Assembly.Location}
-                )
+                HostRuntime.Assemblies().Concat([]string{assemblyPath, typeof(SuspendingAttribute).Assembly.Location})
             )
             return MetadataLoadContext(resolver, "System.Private.CoreLib")
         }

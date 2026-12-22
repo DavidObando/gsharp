@@ -332,7 +332,9 @@ public static class Oracle
             Expression.Assign(b, second.Body), Expression.Assign(a, first.Body),
             Expression.MemberInit(construction, Expression.Bind(typeof(Pair<int>).GetField("Extra"), extra.Body))));
     }
-}`)}, RuntimeReferences().Select(
+}`)}, HostRuntime
+                    .Assemblies()
+                    .Select(
                     (reference string) -> MetadataReference.CreateFromFile(reference)
                 ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             let result = compilation.Emit(path)
@@ -351,7 +353,7 @@ public static class Oracle
                 "/out:" + path,
                 "/targetframework:net10.0"
             }
-                .Concat(RuntimeReferences().Append(reference).Select((item string) -> ("/reference:" + item)))
+                .Concat(HostRuntime.Assemblies().Append(reference).Select((item string) -> ("/reference:" + item)))
                 .Append(sourcePath)
                 .ToArray()
             using let stdout = StringWriter()
@@ -369,11 +371,6 @@ public static class Oracle
             }
             return path
         }
-
-        private func RuntimeReferences()[]string -> Directory.GetFiles(
-            Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-            "*.dll"
-        )
 
         private func InDirectory(test(string) -> void) {
             let directory = Path.Combine(AppContext.BaseDirectory, "Issue4755Tree-" + Guid.NewGuid().ToString("N"))

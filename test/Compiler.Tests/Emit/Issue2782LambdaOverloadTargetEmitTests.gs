@@ -4,6 +4,7 @@
 
 package GSharp.Compiler.Tests.Emit
 
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
@@ -47,7 +48,7 @@ import System.Threading.Tasks
 import Fixture2782
 
 Api.Register(async (value string) -> await Task.FromResult[object](value))`, "Async")
-        Assert.Equal("delegate:System.Threading.Tasks.Task`1[System.Object]${Environment.NewLine}", output)
+        Assert.Equal("delegate:System.Threading.Tasks.Task`1[System.Object]\n", output)
     }
 
     @Fact
@@ -59,7 +60,7 @@ import System.Threading.Tasks
 import Fixture2782
 
 ValueApi.Register((value string) -> ValueTask.FromResult[object](value))`, "ValueTask")
-        Assert.Equal("value:System.Threading.Tasks.ValueTask`1[System.Object]${Environment.NewLine}", output)
+        Assert.Equal("value:System.Threading.Tasks.ValueTask`1[System.Object]\n", output)
     }
 
     @Fact
@@ -195,7 +196,7 @@ public static class AmbiguousApi
                 } finally {
                     Console.SetOut(output)
                 }
-                return captured.ToString().ReplaceLineEndings(Environment.NewLine)
+                return ProgramOutput.Text(captured.ToString())
             } finally {
                 context.Unload()
             }

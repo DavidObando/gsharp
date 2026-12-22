@@ -538,13 +538,13 @@ Console.WriteLine("r=" + F().ToString())`)
         private func Case(name string, expected int32, body string)[]object -> []object{
             name,
             expected,
-            "package Issue2891.Emit$name${Environment.NewLine}$body"
+            "package Issue2891.Emit$name\n$body"
         }
 
         private func OutputCase(name string, expectedOutput string, body string)[]object -> []object{
             name,
             expectedOutput,
-            "package Issue2891.Emit$name${Environment.NewLine}$body"
+            "package Issue2891.Emit$name\n$body"
         }
 
         private func CompileVerifyLoadAndRun(name string, source string) Assembly {
@@ -632,7 +632,7 @@ Console.WriteLine("r=" + F().ToString())`)
                     process.Kill(entireProcessTree: true)
                     Assert.True(process.WaitForExit(5_000), "$name child did not stop after kill")
                 }
-                let stdout = stdoutTask.GetAwaiter().GetResult().ReplaceLineEndings(Environment.NewLine)
+                let stdout = ProgramOutput.Text(stdoutTask.GetAwaiter().GetResult())
                 let stderr = stderrTask.GetAwaiter().GetResult()
                 if expectedOutput == nil {
                     Assert.False(exited, ("$name" + ` unexpectedly completed

@@ -323,7 +323,7 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(stdout)
         }
 
         private func CreateWorkDirectory() string {

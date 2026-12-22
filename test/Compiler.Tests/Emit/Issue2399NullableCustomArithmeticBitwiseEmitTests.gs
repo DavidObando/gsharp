@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -104,9 +105,7 @@ func Add2399(left Word2399Metadata?, right Word2399Metadata?) Word2399Metadata? 
 func And2399(left Word2399Metadata?, right Word2399Metadata?) Word2399Metadata? -> left & right`
         let dllPath = CompileLibrary(source)
         try {
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
-                throw InvalidOperationException("Runtime directory not found.")
-            let resolver = PathAssemblyResolver(Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{dllPath}))
+            let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{dllPath}))
             using let metadataContext = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let assembly = metadataContext.LoadFromAssemblyPath(dllPath)
             let word = assembly.GetType("Issue2399Metadata.Word2399Metadata") ??

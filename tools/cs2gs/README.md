@@ -77,7 +77,8 @@ widening is limited to exact BCL `List<T>`, one-dimensional arrays and
 `IEnumerable<T>`, with source-owned incoming producers. Custom collection runtime
 types and imported container inputs pin the closure, even in nullable-enabled C#.
 Source-only virtual/override/interface hierarchies widen all-or-none through the
-same decision; any imported member pins the connected hierarchy. Guard-dominated
+same decision; any imported member pins the connected hierarchy. Local-function
+parameters participate through their own bodies; opaque captures still pin. Guard-dominated
 reads retain main's non-null forwarding behavior. Imported or fixed contracts,
 and unclassified reads such as enumeration,
 patterns and opaque captures, pin the connected declarations. This may leave an
@@ -86,6 +87,8 @@ substitute for C# null pass-through. Deconstructed collection elements pin until
 their consumers are classified, and initializer conversions must satisfy the
 conversion operator's input contract. Authored expression-tree suppressions
 retain the emitted-member rule rather than the injected-bridge exemption.
+Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
+operand suppressions do not become throwing G# checks at that sink.
 
 ## Build
 

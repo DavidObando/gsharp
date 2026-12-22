@@ -1,5 +1,6 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Tests
 import System.Text
 import System.Text.RegularExpressions
 import Xunit
@@ -104,7 +105,9 @@ unsafe class Native {
 `.Replace("KIND", kind).Replace("BODY", body)
         let (code, log) = fixture.TryCompile(source, "Mismatch", false)
         Assert.NotEqual(0, code)
-        let actual = Assert.Single(Regex.Matches(log, `(?m)^.*\((\d+,\d+,\d+,\d+)\): error (GS\d+): (.*)$`))
+        let actual = Assert.Single(
+            Regex.Matches(ProgramOutput.Text(log), `(?m)^.*\((\d+,\d+,\d+,\d+)\): error (GS\d+): (.*)$`)
+        )
         Assert.Equal("6,21,6,27", actual.Groups[1].Value)
         Assert.Equal("GS0154", actual.Groups[2].Value)
         Assert.Equal(

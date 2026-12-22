@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -205,10 +206,7 @@ stderr:
                 Path.GetFileName(coreDirectory)
             )
             Assert.True(Directory.Exists(aspNetDirectory), "Missing ASP.NET Core runtime: $aspNetDirectory")
-            return Directory
-                .GetFiles(coreDirectory, "*.dll")
-                .Concat(Directory.GetFiles(aspNetDirectory, "*.dll"))
-                .ToArray()
+            return HostRuntime.Assemblies().Concat(HostRuntime.ManagedAssembliesIn(aspNetDirectory)).ToArray()
         }
     }
 }

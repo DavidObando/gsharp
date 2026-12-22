@@ -30,6 +30,9 @@ import Xunit
 /// (cref:Len_OnMap_NamesCount) and (cref:Len_OnChannel_NamesLengthMethod),
 /// whose replacements would then fail to compile in
 /// (cref:EveryReplacement_CompilesClean).
+/// A mutant that gives a `slice[T]` receiver the `[]T` advice breaks
+/// (cref:NativeSliceBuiltins_ReportGS0566_AtTheCall) and
+/// (cref:Append_OnReadOnlySlice_NamesNoMissingMember).
 open class Adr0174RetiredBuiltinsTests {
     @Theory
     @InlineData("len(xs)", "use 'xs.Length' instead.")
@@ -46,6 +49,35 @@ func main() {
         Assert.Equal("GS0566", diagnostic.Id)
         Assert.Contains(guidance, diagnostic.Message)
         Assert.Equal(call, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    @Theory
+    @InlineData("len(s)", "use 's.Length' instead.")
+    @InlineData("cap(s)", "use 's.Capacity' instead.")
+    @InlineData("append(s, 4)", "use 's.Append(4)' instead.")
+    func NativeSliceBuiltins_ReportGS0566_AtTheCall(call string, guidance string) {
+        let source = (`package P
+func main() {
+    var s = slice[int32]{1, 2, 3}
+    let r = ` + "$call" + `
+}`)
+        let (diagnostics, _) = Bind(source)
+        let diagnostic = Assert.Single(diagnostics)
+        Assert.Equal("GS0566", diagnostic.Id)
+        Assert.Contains(guidance, diagnostic.Message)
+        Assert.Equal(call, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    @Fact
+    func Append_OnReadOnlySlice_NamesNoMissingMember() {
+        let (diagnostics, _) = Bind(`package P
+func grow(r readonly slice[int32]) {
+    let g = append(r, 4)
+}`)
+        let diagnostic = Assert.Single(diagnostics)
+        Assert.Equal("GS0566", diagnostic.Id)
+        Assert.Contains("a 'readonly slice[T]' cannot grow", diagnostic.Message)
+        Assert.DoesNotContain("Append(", diagnostic.Message)
     }
 
     @Fact
@@ -108,12 +140,14 @@ let ch = chan[int32](2)
 ch <- 1
 let grown = List[int32]()
 grown.Add(4)
+var s = slice[int32]{1, 2}
+s = s.Append(3)
 m.Remove("a")
-let total = xs.Length * 1000 + m.Count * 100 + ch.Length() * 10 + ch.Capacity + grown[0]
+let total = xs.Length * 1000 + m.Count * 100 + ch.Length() * 10 + ch.Capacity + grown[0] + s.Capacity * 10000 + s.Length * 100000
 ch.Close()
 total`)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal(3116, result.Value)
+        Assert.Equal(343116, result.Value)
     }
 
     @Fact

@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.IO
@@ -17,7 +18,6 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #420 (P3-9): the TypeRef cache previously keyed on reference
@@ -49,7 +49,7 @@ open class TypeRefDeduplicationTests {
         // distinct MetadataLoadContext instances. Reflection returns two
         // different Type instances for the same logical type, but they share
         // an assembly-qualified name and so must compare equal.
-        let coreAssemblies = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll").ToList()
+        let coreAssemblies = HostRuntime.Assemblies()
         using let ctxA = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         using let ctxB = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         let objectFromA Type? = ctxA.CoreAssembly!!.GetType("System.Object")
@@ -76,7 +76,7 @@ open class TypeRefDeduplicationTests {
 
     @Fact
     func TypeIdentityComparer_BackingDictionary_DeduplicatesAcrossLoadContexts() {
-        let coreAssemblies = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll").ToList()
+        let coreAssemblies = HostRuntime.Assemblies()
         using let ctxA = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         using let ctxB = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         let dict = Dictionary[Type, int32](TypeIdentityComparer.Instance)

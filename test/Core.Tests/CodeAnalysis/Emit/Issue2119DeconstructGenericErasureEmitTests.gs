@@ -9,11 +9,11 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
 import System.Reflection
-import System.Runtime.InteropServices
 import System.Runtime.Loader
 import Xunit
 
@@ -200,11 +200,9 @@ Console.WriteLine("ok")`
         /// (cref:System.Reflection.MetadataLoadContext) resolution path —
         /// the same path the cs2gs migration pipeline drives gsc through via
         /// `/reference:`. Mirrors the sibling emit tests.
-        private func MetadataLoadContextResolver() ReferenceResolver {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let paths = Directory.GetFiles(runtimeDir, "*.dll")
-            return ReferenceResolver.WithReferences(paths)
-        }
+        private func MetadataLoadContextResolver() ReferenceResolver -> ReferenceResolver.WithReferences(
+            HostRuntime.Assemblies()
+        )
 
         /// Compiles and emits [`source`](paramref) under
         /// [`references`](paramref), loads the resulting PE, invokes its

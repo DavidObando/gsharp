@@ -6,12 +6,12 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #1506 — a type clause naming a nested type of a <em>constructed</em>
@@ -88,7 +88,7 @@ func Main() {
                 // Pass the shared-framework assemblies as explicit `/reference:`
                 // entries so gsc loads the BCL through a MetadataLoadContext, matching
                 // the corpus harness and exercising the real nested-TypeSpec path.
-                let frameworkReferences = FrameworkReferencePaths()
+                let frameworkReferences = HostRuntime.Assemblies()
                 let args = List[string]{"/out:" + dllPath, "/target:exe", "/targetframework:net10.0"}
                 args.AddRange(frameworkReferences.Select((r string) -> ("/reference:" + r)))
                 args.Add(srcPath)
@@ -145,17 +145,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch { }
             }
-        }
-
-        private func FrameworkReferencePaths() IReadOnlyList[string] {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-                return Array.Empty[string]()
-            }
-            return Directory
-                .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-                .OrderBy((p string) -> p, StringComparer.Ordinal)
-                .ToList()
         }
     }
 }

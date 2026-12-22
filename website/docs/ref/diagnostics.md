@@ -1346,7 +1346,7 @@ Cause/fix:
 
 ## Channel operations and retired spellings
 
-These diagnostics explain channel direction, receive bindings, and migration from retired spellings. See [Go-flavored concurrency](../extensions/go-concurrency.md) for complete examples.
+These diagnostics explain channel direction, receive bindings, and migration from retired spellings. See [Concurrency](../guide/concurrency.md) for complete examples.
 
 **GS0548** warns that `chan[T]()` creates a rendezvous channel: a send waits for a receiver. Pass a capacity for buffering, or use `Chan.Unbounded[T]()` when an unbounded buffer is intended. **GS0549** rejects sending through a receive-only `in chan[T]` handle; **GS0550** rejects receiving through a send-only `out chan[T]` handle.
 

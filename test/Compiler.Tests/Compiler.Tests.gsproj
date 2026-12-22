@@ -37,6 +37,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\Shared\ProgramOutput.gs" Link="ProgramOutput.cs" />
+    <Compile Include="..\Shared\HostRuntime.gs" Link="HostRuntime.cs" />
     <Compile Include="..\Shared\DocCodeBlocks.gs" Link="DocCodeBlocks.cs" />
     <Compile Include="..\Shared\DocumentationOptionTable.gs" Link="DocumentationOptionTable.cs" />
   </ItemGroup>

@@ -43,7 +43,7 @@ public static class Driver
         Console.WriteLine(ada == new Developer("Ada", 2));
     }
 }`
-            let references = Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            let references = HostRuntime.Assemblies()
             let tree = CSharpSyntaxTree.ParseText(nativeSource, path: "NativeWebsiteKotlin.cs", encoding: Encoding.UTF8)
             let native = CSharpCompilation.Create(
                 "NativeWebsiteKotlin",

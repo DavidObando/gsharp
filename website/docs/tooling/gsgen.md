@@ -11,8 +11,20 @@ description: "Run Roslyn source generators and translate generated C# into G# pa
 
 1. `gsgen` discovers Roslyn incremental and source generators in the supplied `/analyzer:` assemblies (loading each in a collectible assembly load context).
 2. If no generators and no `/csfile:` inputs are present, `gsgen` cleans stale orphan files, writes an empty manifest, and exits immediately without parsing G# source or loading references.
-3. Otherwise, `gsgen` binds the supplied `.gs` declarations, projects them into C# stubs, runs the Roslyn generator driver with any `/additionalfile:` and `/globaloption:` inputs, and translates the generated C# sources back to G#.
+3. When generators are present, `gsgen` binds the supplied `.gs` declarations, projects them into C# stubs, runs the Roslyn generator driver with any `/additionalfile:` and `/globaloption:` inputs, and translates the generated C# sources back to G#. When `/csfile:` inputs are present, `gsgen` translates those C# files to G# as a separate step; a run with both inputs does both.
 4. Generated `.g.gs` files are written deterministically into `/out:<dir>`, orphan files from previous runs are removed, and an optional `/manifest:<path>` records the owned output list.
+
+```mermaid
+flowchart TD
+    discover["Discover generators in the /analyzer: assemblies"] --> generators{"Generators found?"}
+    generators -- Yes --> project["Bind the .gs declarations and project them into C# stubs"]
+    project --> run["Run the Roslyn generator driver"]
+    run --> translate["Translate the generated C# back to G#"]
+    translate --> foreign{"/csfile: inputs?"}
+    generators -- No --> foreign
+    foreign -- Yes --> csharp["Translate the /csfile: C# files to G#"] --> write
+    foreign -- No --> write["Write .g.gs files to /out:, remove orphans, and write the manifest (empty when nothing was generated)"] --> done([Exit])
+```
 
 The host pins Roslyn 5.12 for .NET 11 targeting-pack generators, which reference Roslyn 5.11. All generator packages still need a Roslyn API version no newer than the host. A loader failure reports GS9203 with the analyzer path, Roslyn failure code, and exception detail when available. Method bodies in the declaration projection are elided. Invocation-driven generators, such as the ASP.NET Core RequestDelegateGenerator, see supported calls through the invocation projection and intercept them with `[InterceptsLocation]`. A minimal API whose `MapGet` handlers are typed delegates publishes with NativeAOT without IL2026 or IL3050.
 

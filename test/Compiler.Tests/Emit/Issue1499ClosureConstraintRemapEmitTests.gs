@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -70,9 +71,8 @@ public class OWNER {
     }
 }`.Replace("OWNER", owner).Replace("PARAMETERS", parameters).Replace("RESULT", result), "CapturedReader", false)
         VerifyStrict(library)
-        let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
         using let metadata = MetadataLoadContext(
-            PathAssemblyResolver(Directory.GetFiles(runtimeDirectory, "*.dll").Append(library)),
+            PathAssemblyResolver(HostRuntime.Assemblies().Append(library)),
             "System.Private.CoreLib"
         )
         let box = Assert.Single(

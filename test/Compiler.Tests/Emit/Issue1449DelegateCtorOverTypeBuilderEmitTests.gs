@@ -6,11 +6,11 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #1449 — emitting a function-literal event handler whose delegate type
@@ -99,9 +99,8 @@ func Main() {
                 // shared framework so EventArgs is an MLC type while the event
                 // sender stays a host-runtime object — the mixed-context
                 // instantiation that produced the original crash.
-                let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
                 let args = List[string]{"/out:" + dllPath, "/target:exe", "/targetframework:net10.0"}
-                for refDll in Directory.GetFiles(runtimeDir, "*.dll") {
+                for refDll in HostRuntime.Assemblies() {
                     args.Add("/r:" + refDll)
                 }
                 args.Add(srcPath)
