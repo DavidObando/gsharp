@@ -168,6 +168,28 @@ for item in Items(List[int32]{ 1 }) {
         Assert.Equal("99${Environment.NewLine}", CompileAndRun(source))
     }
 
+    /// An explicit-interface `GetEnumerator` is reached only through its interface, so it does not hide the
+    /// enumerator that the class inherits from its imported base.
+    @Fact
+    func EnumerableRange_ExplicitInterfaceGetEnumeratorDoesNotHideImportedBase() {
+        let source = `package P
+import System
+import System.Collections
+import System.Collections.Generic
+
+class Numbers : List[int32], IEnumerable {
+    func (IEnumerable) GetEnumerator() IEnumerator -> List[int32]{ 99 }.GetEnumerator()
+}
+
+let numbers = Numbers()
+numbers.Add(1)
+numbers.Add(2)
+for number in numbers {
+  Console.WriteLine(number)
+}`
+        Assert.Equal("1${Environment.NewLine}2${Environment.NewLine}", CompileAndRun(source))
+    }
+
     /// A non-generic imported base that offers only the `GetEnumerator` pattern iterates as `object`.
     @Fact
     func EnumerableRange_OverClassDerivedFromNonGenericImportedCollection() {
