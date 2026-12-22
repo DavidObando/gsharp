@@ -5,12 +5,16 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Reflection
+import System.Runtime.Loader
 import Xunit
 
 /// ADR-0186: the `/nullability:<mode>` switch, exercised through the
@@ -162,30 +166,30 @@ open class Adr0186NullabilitySwitchTests {
     @InlineData([]string{"/nullability:oblivious"}, true)
     func TheCliDefault_Reads_AnObliviousPosition_As_APlatformType(extraArguments []string, expectSuccess bool) {
         let directory = Directory.CreateTempSubdirectory("gsc_adr0186_default_").FullName
-        try {
-            let libraryPath = EmitObliviousLibrary(directory)
-            let probe = Path.Combine(directory, "probe.gs")
-            File.WriteAllText(probe, `package P
+        let libraryPath = EmitObliviousLibrary(directory)
+        let probe = Path.Combine(directory, "probe.gs")
+        File.WriteAllText(probe, `package P
 import Adr0186.Switch.Library
 
 func Main() {
     let bound string = Ob.Field
     Console.WriteLine(bound)
 }`)
-            let arguments = []string{probe, "/r:" + libraryPath}.Concat(extraArguments).ToArray()
-            let (exit, output, error) = RunGscWith(directory, arguments)
-            if expectSuccess {
-                Assert.Equal(0, exit)
-                Assert.DoesNotContain("GS0155", output + error, StringComparison.Ordinal)
-            } else {
-                Assert.NotEqual(0, exit)
-                Assert.Contains("GS0155", output + error, StringComparison.Ordinal)
-            }
-        } finally {
-            try {
-                Directory.Delete(directory, recursive: true)
-            } catch (IOException) { }
+        let arguments = []string{probe, "/r:" + libraryPath}.Concat(extraArguments).ToArray()
+        let loadContexts = List[WeakReference]()
+        let (exit, output, error) = RunGscTrackingLoadContexts(directory, arguments, loadContexts)
+        if expectSuccess {
+            Assert.Equal(0, exit)
+            Assert.DoesNotContain("GS0155", output + error, StringComparison.Ordinal)
+        } else {
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0155", output + error, StringComparison.Ordinal)
         }
+        // gsc runs the probe in a collectible AssemblyLoadContext that maps the `/r:` library until
+        // the context is collected, and Windows cannot delete a mapped file (#6660). A failed
+        // assertion above leaves the directory behind rather than hiding the failure.
+        WaitForUnload(loadContexts)
+        TestDirectory.Delete(directory)
     }
 
     /// Issues #4403, #4429, #4473, and #4487 through the real `gsc` CLI driver:
@@ -365,6 +369,43 @@ public static class Ob
                 string.Join(Environment.NewLine, result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
             )
             return path
+        }
+
+        /// Runs (cref:RunGscWith) and records a weak reference to each load context that loads an
+        /// assembly from [`directory`](paramref).
+        /// @param directory The directory whose assemblies are tracked.
+        /// @param arguments The full argument vector.
+        /// @param loadContexts Receives the tracked load contexts.
+        /// @returns The exit code and the captured stdout/stderr.
+        private func RunGscTrackingLoadContexts(directory string, arguments []string, loadContexts List[WeakReference])(
+            Exit int32,
+            Output string,
+            Error string
+        ) {
+            let handler AssemblyLoadEventHandler = (sender object?, args AssemblyLoadEventArgs) -> {
+                let assembly = args.LoadedAssembly
+                if !assembly.IsDynamic && assembly.Location.StartsWith(directory, StringComparison.Ordinal) {
+                    lock loadContexts {
+                        loadContexts.Add(WeakReference(AssemblyLoadContext.GetLoadContext(assembly)))
+                    }
+                }
+            }
+            AppDomain.CurrentDomain.AssemblyLoad += handler
+            try {
+                return RunGscWith(directory, arguments)
+            } finally {
+                AppDomain.CurrentDomain.AssemblyLoad -= handler
+            }
+        }
+
+        /// Collects, a bounded number of times, until every tracked load context is unloaded.
+        /// @param loadContexts The tracked load contexts.
+        private func WaitForUnload(loadContexts List[WeakReference]) {
+            for var i = 0; loadContexts.Any((context WeakReference) -> context.IsAlive) && i < 10; i++ {
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+            }
+            Assert.DoesNotContain(loadContexts, (context WeakReference) -> context.IsAlive)
         }
 
         /// (cref:RunGsc)'s sibling for a probe that needs its own working

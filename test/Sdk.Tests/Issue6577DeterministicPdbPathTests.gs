@@ -4,6 +4,7 @@
 
 package GSharp.Sdk.Tests
 
+import GSharp.Tests
 import Gsharp.NET.Sdk.Tools
 import Microsoft.Build.Framework
 import Microsoft.Build.Utilities
@@ -36,9 +37,7 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     }
 
     func Dispose() {
-        if Directory.Exists(this.root) {
-            Directory.Delete(this.root, recursive: true)
-        }
+        TestDirectory.Delete(this.root)
     }
 
     @Fact
