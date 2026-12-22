@@ -25,7 +25,8 @@ import Xunit
 /// Issue #4612: keeps the `CS2GS-GENERIC-STORE-BRIDGE` report complete.
 /// Every place in the translator that builds a `!!` must either hand it to
 /// `ReportStoreBridge` (a store-position bridge), be inside
-/// `ForgiveNullableReferenceValueCore` (whose result the funnel reports),
+/// `ForgiveNullableReferenceValueCore` or its `InsertStoreNullAssertion` helper
+/// (whose result the funnel reports),
 /// or be listed below with the reason it is not a store into a slot. A new
 /// emission point anywhere in the translator fails this test until it is
 /// classified.
@@ -86,7 +87,9 @@ open class Issue4612StoreBridgeInventoryTests {
                     if member == "EnsureNonNullAssertion" {
                         continue
                     }
-                    if member == "ForgiveNullableReferenceValueCore" || IsGSharpReportStoreBridgeArgument(site) {
+                    if member == "ForgiveNullableReferenceValueCore" ||
+                        member == "InsertStoreNullAssertion" ||
+                        IsGSharpReportStoreBridgeArgument(site) {
                         funneled++
                         continue
                     }
@@ -126,7 +129,9 @@ open class Issue4612StoreBridgeInventoryTests {
                     if member == "EnsureNonNullAssertion" {
                         continue
                     }
-                    if member == "ForgiveNullableReferenceValueCore" || IsReportStoreBridgeArgument(site) {
+                    if member == "ForgiveNullableReferenceValueCore" ||
+                        member == "InsertStoreNullAssertion" ||
+                        IsReportStoreBridgeArgument(site) {
                         funneled++
                         continue
                     }
