@@ -404,6 +404,126 @@ func Main() {
         Assert.Contains("swap 4 4 4 4", output)
     }
 
+    @Fact
+    func EndToEnd_SameShapeSiblingUnionCases_KeepEachArmValueInAllForms() {
+        // Issue #6663: each arm keeps its own case at run time instead of being projected into its sibling.
+        let source = `package Probe
+import System
+
+enum Reply {
+    Request(Value int32);
+    Response(Value int32)
+}
+
+enum Wide {
+    Small(Value int32);
+    Big(Value int64)
+}
+
+interface ICommon { }
+data class Target(Value int32) : ICommon
+data class Source(Value int32, Extra int32) : ICommon {
+    shared {
+        public func operator implicit(s Source) Target -> Target(s.Value + 100)
+    }
+}
+
+interface ILhs { }
+interface IRhs { }
+data class Narrow(Value int32) : ILhs, IRhs
+data class Broad(Value int64) : ILhs, IRhs
+
+func Name(r object) string -> r.GetType().Name
+
+func TargetedSwitch(i int32) ILhs {
+    let r ILhs = switch i {
+        case 0: Narrow(1)
+        default: Broad(2)
+    }
+    return r
+}
+
+func TargetedIf(i int32) ILhs {
+    let r ILhs = if i == 0 { Narrow(1) } else { Broad(2) }
+    return r
+}
+
+func TargetedCond(i int32) ILhs {
+    let r ILhs = i == 0 ? Broad(2) : Narrow(1)
+    return r
+}
+
+func WideIf(i int32) Wide {
+    let r = if i == 0 { Small(1) } else { Big(2) }
+    return r
+}
+
+func WideCond(i int32) Wide {
+    let r = i == 0 ? Big(2) : Small(1)
+    return r
+}
+
+func TupleAB(i int32) Reply {
+    let t = i == 0 ? (Request(1), 0) : (Response(2), 0)
+    return t.Item1
+}
+
+func TupleBA(i int32) Reply {
+    let t = i == 0 ? (Response(2), 0) : (Request(1), 0)
+    return t.Item1
+}
+
+func OperatorSwitch(i int32) int32 {
+    let r = switch i {
+        case 0: Source(1, 2)
+        default: Target(3)
+    }
+    return r.Value
+}
+
+func SwitchAB(i int32) Reply {
+    let r = switch i {
+        case 0: Request(1)
+        default: Response(2)
+    }
+    return r
+}
+
+func SwitchBA(i int32) Reply {
+    let r = switch i {
+        case 0: Response(2)
+        default: Request(1)
+    }
+    return r
+}
+
+func IfAB(i int32) Reply {
+    let r = if i == 0 { Request(1) } else { Response(2) }
+    return r
+}
+
+func CondBA(i int32) Reply {
+    let r = i == 0 ? Response(2) : Request(1)
+    return r
+}
+
+func Main() {
+    Console.WriteLine("switch ${Name(SwitchAB(0))} ${Name(SwitchAB(1))} ${Name(SwitchBA(0))} ${Name(SwitchBA(1))}")
+    Console.WriteLine("if ${Name(IfAB(0))} ${Name(IfAB(1))} ${Name(CondBA(0))} ${Name(CondBA(1))}")
+    Console.WriteLine("wide ${Name(WideIf(0))} ${Name(WideIf(1))} ${Name(WideCond(0))} ${Name(WideCond(1))}")
+    Console.WriteLine("tuple ${Name(TupleAB(0))} ${Name(TupleAB(1))} ${Name(TupleBA(0))} ${Name(TupleBA(1))}")
+    Console.WriteLine("operator ${OperatorSwitch(0)} ${OperatorSwitch(1)}")
+    Console.WriteLine("targeted ${Name(TargetedSwitch(0))} ${Name(TargetedSwitch(1))} ${Name(TargetedIf(0))} ${Name(TargetedIf(1))} ${Name(TargetedCond(0))} ${Name(TargetedCond(1))}")
+}`
+        let output = CompileVerifyAndRun(source)
+        Assert.Contains("switch Request Response Response Request", output)
+        Assert.Contains("if Request Response Response Request", output)
+        Assert.Contains("wide Small Big Big Small", output)
+        Assert.Contains("tuple Request Response Response Request", output)
+        Assert.Contains("operator 101 3", output)
+        Assert.Contains("targeted Narrow Broad Narrow Broad Broad Narrow", output)
+    }
+
     shared {
         private func CompileOnly(source string)(int32, string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_5570_err_").FullName

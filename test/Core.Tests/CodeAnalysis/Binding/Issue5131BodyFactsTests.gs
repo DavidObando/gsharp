@@ -52,6 +52,34 @@ class Issue5131BodyFactsTests {
     }
 
     @Fact
+    func ClonedClrConstructor_PreservesEscapeAndRequiredMemberEvidence() {
+        let constructor = typeof(System.Text.StringBuilder).GetConstructor(Type.EmptyTypes)!!
+        let member = typeof(string).GetProperty("Length")!!
+        let arguments = ImmutableArray[BoundExpression].Empty
+        let original = BoundClrConstructorCallExpression(
+            nil,
+            typeof(System.Text.StringBuilder),
+            constructor,
+            arguments,
+            TypeSymbol.Int32,
+            default(ImmutableArray[RefKind]),
+            true
+        ){
+            ConstructorGroup = ImmutableArray.Create[object](constructor),
+            RequiredMemberAssignments = ImmutableArray.Create[System.Reflection.MemberInfo](member)
+        }
+        let rewritten = original.WithArguments(arguments)
+        let typed = original.WithArgumentsAndType(arguments, TypeSymbol.String)
+        for copy in[]BoundClrConstructorCallExpression{rewritten, typed} {
+            Assert.True(copy.FunctionLocalEscape)
+            Assert.Same(constructor, Assert.Single(copy.ConstructorGroup))
+            Assert.Same(member, Assert.Single(copy.RequiredMemberAssignments))
+        }
+        Assert.Same(TypeSymbol.Int32, rewritten.Type)
+        Assert.Same(TypeSymbol.String, typed.Type)
+    }
+
+    @Fact
     func FunctionLiteral_IsLoweredOnceAcrossCheckAllPathsReturnAndFlowAnalyses() {
         // CheckAllPathsReturn, definite assignment, and ref-struct liveness each
         // need the lowered literal body. Each literal is lowered once and reused
