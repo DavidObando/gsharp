@@ -2352,7 +2352,11 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             // A conditional ref aliases one of its branches, so each branch must match (#6682).
             if !convertedTemporary &&
-                Unparenthesize(expression) is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional &&
+                Unparenthesize(expression) is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConditionalExpressionSyntax conditional &&
                 Unparenthesize(conditional.WhenTrue) is RefExpressionSyntax whenTrue &&
                 Unparenthesize(conditional.WhenFalse) is RefExpressionSyntax whenFalse {
                 return this.ByRefOperandMatchesParameter(
@@ -15315,7 +15319,10 @@ partial class CSharpToGSharpTranslator {
                     for var i = 0; i < targetTuple.ElementTypes.Count; i++ {
                         let storageElement = storageTuple.ElementTypes[i]
                         let targetElement = targetTuple.ElementTypes[i]
-                        let rawElement = TranslationContext.GetRawCSharpFieldType(rawElements[i], RawRoslynTypeReason.OverloadResolution)
+                        let rawElement = TranslationContext.GetRawCSharpFieldType(
+                            rawElements[i],
+                            RawRoslynTypeReason.OverloadResolution
+                        )
                         if storageElement.IsNullable != targetElement.IsNullable {
                             if !rawElement.IsReferenceType {
                                 return false
@@ -15350,11 +15357,13 @@ partial class CSharpToGSharpTranslator {
                         WithoutTupleNames(array.ElementType),
                         array.Rank
                     ){IsNullable = array.IsNullable}
-                    case named is NamedTypeReference when named.TypeArguments.Count > 0: NamedTypeReference(
-                        named.Name,
-                        named.TypeArguments.Select(WithoutTupleNames).ToList(),
-                        named.ContainingType
-                    ){IsNullable = named.IsNullable}
+                    case named is NamedTypeReference when named
+                        .TypeArguments
+                        .Count > 0: NamedTypeReference(
+                            named.Name,
+                            named.TypeArguments.Select(WithoutTupleNames).ToList(),
+                            named.ContainingType
+                        ){IsNullable = named.IsNullable}
                     default: type
                 }
             }
