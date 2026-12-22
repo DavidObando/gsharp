@@ -213,7 +213,7 @@ internal partial class ExpressionBinder {
             // ADR-0060: an `in` parameter is read-only because of its ref-kind,
             // not because of the standard `let` quality. Report GS0237 with
             // ADR-specific wording instead of the generic "cannot assign to const".
-            if variable is ParameterSymbol inParam && inParam.RefKind == RefKind.In {
+            if variable is ParameterSymbol inParam && RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(syntax.EqualsToken.Location, name)
             } else {
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
@@ -2560,7 +2560,7 @@ internal partial class ExpressionBinder {
             )
             return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, propertyAssignment)
         }
-        if variable is ParameterSymbol inParameter && inParameter.RefKind == RefKind.In {
+        if variable is ParameterSymbol inParameter && RefCapabilities.IsReadOnlyParameterKind(inParameter.RefKind) {
             Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParameter.Name)
         } else if variable.IsReadOnly {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)

@@ -2226,7 +2226,9 @@ internal partial class ExpressionBinder {
         for kv in a {
             if !b.TryGetValue(kv.Key, out var other) ||
                 kv.Value.FunctionType.ParameterTypes.Length != other.FunctionType.ParameterTypes.Length ||
-                (compareRefKinds && !kv.Value.RefKinds.SequenceEqual(other.RefKinds)) {
+                (
+                compareRefKinds && !RefCapabilities.DeclarationSlotRefKindsCompatible(kv.Value.RefKinds, other.RefKinds)
+            ) {
                 return false
             }
             for var i = 0; i < kv.Value.FunctionType.ParameterTypes.Length; i++ {
@@ -3773,7 +3775,7 @@ internal partial class ExpressionBinder {
                 }
                 return ByRefStorageMatching.IsExactStorageMatch(actualPointee, expectedPointee) != nil
             }
-            if receiverRefKind == RefKind.In {
+            if RefCapabilities.IsReadOnlyParameterKind(receiverRefKind) {
                 return Conversion.Classify(receiverType, expectedPointee).IsImplicit
             }
             return false
@@ -3876,28 +3878,38 @@ internal partial class ExpressionBinder {
             let paramRefKind = RefCapabilities.GetParameterRefKind(parameter)
             if argument.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    paramRefKind,
+                    explicitRefKind
+                ) {
                     return false
                 }
-                if paramRefKind != RefKind.In && RefCapabilities.IsReadOnlyStorage(argument) {
+                if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) && RefCapabilities.IsReadOnlyStorage(
+                    argument
+                ) {
                     return false
                 }
             } else if argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression {
-                if paramRefKind != RefKind.In && RefCapabilities.IsReadOnlyStorage(argument) {
+                if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) && RefCapabilities.IsReadOnlyStorage(
+                    argument
+                ) {
                     return false
                 }
-            } else if paramRefKind != RefKind.In {
+            } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) {
                 return false
             }
             if argument is BoundAddressOfExpression{IsUnmanaged: true} unmanagedAddr &&
-                paramRefKind == RefKind.In &&
-                Conversion.Classify(unmanagedAddr.Type, expectedPointee).IsImplicit {
+                RefCapabilities.IsReadOnlyParameterKind(paramRefKind) && Conversion.Classify(
+                unmanagedAddr.Type,
+                expectedPointee
+            )
+                .IsImplicit {
                 return true
             }
             if ByRefStorageMatching.TryGetStorageType(argument, paramRefKind) is {} storage {
                 return ByRefStorageMatching.IsExactStorageMatch(storage, expectedPointee) != nil
             }
-            return paramRefKind == RefKind.In &&
+            return RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
                 (
                 (
                     argument.Syntax is InterpolatedStringExpressionSyntax &&
@@ -6642,9 +6654,9 @@ internal partial class ExpressionBinder {
                 ) {
                     candidateTarget = NullabilityImportRule.ApplyAllowNullInput(candidateTarget)
                 }
-                if parameters[paramIndex].ParameterType.IsByRef &&
-                    parameters[paramIndex].IsIn &&
-                    !parameters[paramIndex].IsOut &&
+                if RefCapabilities.IsReadOnlyParameterKind(
+                    RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                ) &&
                     candidateTarget is ByRefTypeSymbol byRefCandidateTarget {
                     candidateTarget = byRefCandidateTarget.PointeeType
                 }

@@ -398,7 +398,7 @@ internal partial class ExpressionBinder {
             // ADR-0060: address-of an `in` parameter would let callers write
             // through the pointer, defeating the read-only contract. Report
             // GS0237 instead of the generic "cannot take address of constant".
-            if readOnlyVariable is ParameterSymbol inParam && inParam.RefKind == RefKind.In {
+            if readOnlyVariable is ParameterSymbol inParam && RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParam.Name)
             } else {
                 Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, readOnlyVariable.Name)
@@ -4944,14 +4944,18 @@ internal partial class ExpressionBinder {
                     var hasRefKindOrReadOnlyMismatch = false
                     if argument.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            paramRefKind,
+                            explicitRefKind
+                        ) {
                             hasRefKindOrReadOnlyMismatch = true
                         }
-                    } else if paramRefKind != RefKind.In &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
                         (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
                         RefCapabilities.IsReadOnlyStorage(argument) {
                         hasRefKindOrReadOnlyMismatch = true
-                    } else if paramRefKind != RefKind.In && ConversionClassifier.IsPlainValueArgument(argument) &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
+                        ConversionClassifier.IsPlainValueArgument(argument) &&
                         !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
                         !InterpolatedStringHandlerInfo.IsHandlerType(
                         clrParameterType.GetElementType() ?? clrParameterType
@@ -5015,16 +5019,21 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
                     let inElementType = clrParameterType.GetElementType()
-                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
+                    let isInUnionTarget = RefCapabilities.IsReadOnlyParameterKind(
+                        RefCapabilities.GetParameterRefKind(parameter)
+                    ) &&
+                        inElementType != nil &&
+                        UnionTypeMetadata.IsUnionType(
                         NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
                     )
-                    let isInBranchyArgument = parameter.IsIn &&
-                        !parameter.IsOut &&
+                    let isInBranchyArgument = RefCapabilities.IsReadOnlyParameterKind(
+                        RefCapabilities.GetParameterRefKind(parameter)
+                    ) &&
                         (
                         IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
                             TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
                     )
-                    if !parameter.IsIn ||
+                    if !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter)) ||
                         (
                         !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
                             clrParameterType
@@ -6003,7 +6012,10 @@ internal partial class ExpressionBinder {
                     return nil
                 }
                 let targetRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(targetInvoke)
-                if sourceRefKinds.Length == targetRefKinds.Length && !sourceRefKinds.SequenceEqual(targetRefKinds) {
+                if sourceRefKinds.Length == targetRefKinds.Length && !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    sourceRefKinds,
+                    targetRefKinds
+                ) {
                     return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                 }
                 return nil

@@ -1118,7 +1118,7 @@ internal partial class DeclarationBinder {
             // that it accepts a nil-carrying input.
             if ConversionClassifier.AcceptsNilAnnotatedArgument(parameter, argument.Type, parameter.Type) {
                 convertedArgs.Add(
-                    if parameter.RefKind == RefKind.In {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                         conversions.CreateImplicitInReference(argument, parameter.Type)
                     } else {
                         argument
@@ -1134,7 +1134,7 @@ internal partial class DeclarationBinder {
                 return nil
             }
             convertedArgs.Add(
-                if parameter.RefKind == RefKind.In {
+                if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                     conversions.BindImplicitInArgument(argLocation(i), argument, parameter.Type, parameter)
                 } else {
                     conversions.BindConversion(argLocation(i), argument, parameter.Type)
@@ -1966,7 +1966,7 @@ internal partial class DeclarationBinder {
         private func IsImplicitInArgument(
             parameter ParameterSymbol,
             argument BoundExpression
-        ) bool -> parameter.RefKind == RefKind.In &&
+        ) bool -> RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
             !TryGetAddressedArgumentType(argument, out _) &&
             !(argument.Syntax is RefArgumentExpressionSyntax)
 
@@ -1980,10 +1980,15 @@ internal partial class DeclarationBinder {
             } else {
                 RefKind.None
             }
-            if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {
+            if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                parameterRefKind,
+                explicitRefKind
+            ) {
                 return false
             }
-            if parameterRefKind != RefKind.In && RefCapabilities.IsReadOnlyStorage(argument) {
+            if !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) && RefCapabilities.IsReadOnlyStorage(
+                argument
+            ) {
                 return false
             }
             return true

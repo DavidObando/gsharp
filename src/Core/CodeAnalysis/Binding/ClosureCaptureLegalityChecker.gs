@@ -89,7 +89,9 @@ internal shared class ClosureCaptureLegalityChecker {
             )
         } else if capturedVariable.Type is PointerTypeSymbol && !IsCompilerGeneratedTemporary(capturedVariable) {
             diagnostics?.ReportFixedPointerCannotEscape(location, capturedVariable.Name)
-        } else if capturedVariable is ParameterSymbol{RefKind: RefKind.Ref or RefKind.Out or RefKind.In} refParameter {
+        } else if capturedVariable is ParameterSymbol{
+            RefKind: RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly
+        } refParameter {
             diagnostics?.ReportRefParameterCannotBeCaptured(
                 location,
                 refParameter.Name,

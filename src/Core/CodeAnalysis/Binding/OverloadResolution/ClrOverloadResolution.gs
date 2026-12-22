@@ -4858,7 +4858,7 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     let initialBoundKind = if parameters[i].ParameterType.IsByRef &&
-                        RefCapabilities.GetParameterRefKind(parameters[i]) != RefKind.In {
+                        !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameters[i])) {
                         ClrInferenceBoundKind.Exact
                     } else {
                         ClrInferenceBoundKind.Lower
@@ -5419,8 +5419,7 @@ internal shared class ClrOverloadResolution {
             object.ReferenceEquals(source, DeferredBranchyArgumentType)
     ) &&
         target.IsByRef &&
-        parameter.IsIn &&
-        !parameter.IsOut {
+        RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter)) {
         ImplicitConversionKind.Identity
     } else {
         ClassifyImplicit(target, source, supplementaryInterfaceCheck)
@@ -6923,9 +6922,9 @@ internal shared class ClrOverloadResolution {
                         conv = ImplicitConversionKind.InterpolatedStringToFormattable
                     } else if constantNarrowingArgumentCheck != nil &&
                         (
-                        !paramTypes[i].IsByRef || RefCapabilities.GetParameterRefKind(
-                            parameters[paramIndex]
-                        ) == RefKind.In
+                        !paramTypes[i].IsByRef || RefCapabilities.IsReadOnlyParameterKind(
+                            RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                        )
                     ) &&
                         constantNarrowingArgumentCheck(i, paramTypes[i]) {
                         // Issue #1311: a constant integer argument that fits a
@@ -6938,9 +6937,9 @@ internal shared class ClrOverloadResolution {
                         conv = ImplicitConversionKind.ConstantNarrowing
                     } else if structuralProjectionArgumentCheck != nil &&
                         (
-                        !paramTypes[i].IsByRef || RefCapabilities.GetParameterRefKind(
-                            parameters[paramIndex]
-                        ) == RefKind.In
+                        !paramTypes[i].IsByRef || RefCapabilities.IsReadOnlyParameterKind(
+                            RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                        )
                     ) &&
                         structuralProjectionArgumentCheck(i, paramTypes[i]) {
                         // Issue #4006: the same question the #3989 gate above
@@ -9261,12 +9260,16 @@ internal shared class ClrOverloadResolution {
         return hasBetter
     }
 
-    private func GetOmittedByRefPassingModeRank(
-        parameter ParameterInfo
-    ) int32 -> switch RefCapabilities.GetParameterRefKind(parameter) {
-        case RefKind.None: 0
-        case RefKind.In: 1
-        default: 2
+    private func GetOmittedByRefPassingModeRank(parameter ParameterInfo) int32 {
+        // Roslyn ranks an omitted modifier the same for `in` and `ref readonly`.
+        let kind = RefCapabilities.GetParameterRefKind(parameter)
+        return if kind == RefKind.None {
+            0
+        } else if RefCapabilities.IsReadOnlyParameterKind(kind) {
+            1
+        } else {
+            2
+        }
     }
 
     private func CompareNumericDelegateReturns(paramA Type, paramB Type, source Type?) int32? {

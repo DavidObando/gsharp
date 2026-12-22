@@ -100,7 +100,12 @@ partial class CSharpToGSharpTranslator {
                             )
                         )
                         nextOrdinal++
-                        cases.Add(EnumCase(this.EmittedName(memberSymbol, member.Identifier.ValueText)))
+                        cases.Add(
+                            EnumCase(
+                                this.EmittedName(memberSymbol, member.Identifier.ValueText),
+                                attributes: this.MapAttributes(member.AttributeLists)
+                            )
+                        )
                         continue
                     }
                     let constantValue = candidate
@@ -112,7 +117,11 @@ partial class CSharpToGSharpTranslator {
                     nextOrdinal++
                 }
                 cases.Add(
-                    EnumCase(this.EmittedName(memberSymbol, member.Identifier.ValueText), explicitValue: explicitValue)
+                    EnumCase(
+                        this.EmittedName(memberSymbol, member.Identifier.ValueText),
+                        explicitValue: explicitValue,
+                        attributes: this.MapAttributes(member.AttributeLists)
+                    )
                 )
             }
             return EnumDeclaration(

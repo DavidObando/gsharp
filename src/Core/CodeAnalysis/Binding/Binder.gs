@@ -3062,9 +3062,7 @@ partial class Binder {
         }
         method.TypeParameters = typeParameters
         let receiver = AdapterSourceReceiver(adapter, method, sourceField, sourceMemberType, handleMode)
-        let arguments = parameters.Select(
-            (parameter ParameterSymbol) -> cast[BoundExpression](BoundVariableExpression(nil, parameter))
-        )
+        let arguments = parameters.Select((parameter ParameterSymbol) -> Binder.ForwardAdapterParameter(parameter, nil))
             .ToImmutableArray()
         let callableSourceMethod = if sourceMethod.IsGenericMethodDefinition {
             sourceMethod.MakeGenericMethod(sourceMethod.GetGenericArguments())
@@ -8835,6 +8833,10 @@ partial class Binder {
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
+            binder.declarations.ValidateComImportMembers(
+                binder.$scope.GetDeclaredStructs(),
+                binder.$scope.GetDeclaredInterfaces()
+            )
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
@@ -13054,14 +13056,14 @@ partial class Binder {
         }
 
         private func ForwardAdapterParameter(parameter ParameterSymbol, syntax SyntaxNode?) BoundExpression {
-            if parameter.RefKind == RefKind.None {
+            if !RefCapabilities.IsByRefKind(parameter.RefKind) {
                 return BoundVariableExpression(syntax, parameter)
             }
             return BoundAddressOfExpression(
                 syntax,
                 BoundVariableExpression(syntax, parameter),
                 unmanaged: false,
-                isReadOnly: parameter.RefKind == RefKind.In
+                isReadOnly: RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)
             )
         }
 
@@ -13135,7 +13137,10 @@ partial class Binder {
                 return false
             }
             for var i = 0; i < left.Parameters.Length; i++ {
-                if left.Parameters[i].RefKind != right.Parameters[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    left.Parameters[i].RefKind,
+                    right.Parameters[i].RefKind
+                ) ||
                     !AdapterTypesMatch(left.Parameters[i].Type, right.Parameters[i].Type) {
                     return false
                 }
@@ -14337,8 +14342,29 @@ partial class Binder {
                 )
             }
         ) &&
-            AdapterModifierSequenceMatches(target.GetRequiredCustomModifiers(), source.GetRequiredCustomModifiers()) &&
+            AdapterRequiredParameterModifiersMatch(target, source) &&
             AdapterModifierSequenceMatches(target.GetOptionalCustomModifiers(), source.GetOptionalCustomModifiers())
+
+        private func AdapterRequiredParameterModifiersMatch(target ParameterInfo, source ParameterInfo) bool {
+            let targetModifiers = target.GetRequiredCustomModifiers()
+            let sourceModifiers = source.GetRequiredCustomModifiers()
+            if target.Position >= 0 && source.Position >= 0 && RefCapabilities.IsReadOnlyParameterKind(
+                RefCapabilities.GetParameterRefKind(target)
+            ) &&
+                RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(source)) {
+                return AdapterModifierSequenceMatches(
+                    targetModifiers.Where(
+                        (modifier Type) -> modifier.FullName != "System.Runtime.InteropServices.InAttribute"
+                    )
+                        .ToArray(),
+                    sourceModifiers.Where(
+                        (modifier Type) -> modifier.FullName != "System.Runtime.InteropServices.InAttribute"
+                    )
+                        .ToArray()
+                )
+            }
+            return AdapterModifierSequenceMatches(targetModifiers, sourceModifiers)
+        }
 
         private func ImportedMethodMetadataSupported(method MethodInfo) bool -> AdapterParameterMetadataSupported(
             method.ReturnParameter
@@ -14411,23 +14437,9 @@ partial class Binder {
             .GetRequiredCustomModifiers()
             .Any((modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit")
 
-        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-            RefKind.None
-        } else {
-            (
-                if parameter.IsOut && !parameter.IsIn {
-                    RefKind.Out
-                } else {
-                    (
-                        if parameter.IsIn && !parameter.IsOut {
-                            RefKind.In
-                        } else {
-                            RefKind.Ref
-                        }
-                    )
-                }
-            )
-        }
+        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(
+            parameter
+        )
 
         private func FormatAdapterSlot(
             slot FunctionSymbol
@@ -16247,6 +16259,7 @@ partial class Binder {
             case RefKind.Ref: "ref"
             case RefKind.Out: "out"
             case RefKind.In: "in"
+            case RefKind.RefReadOnly: "ref readonly"
             default: "none"
         }
 

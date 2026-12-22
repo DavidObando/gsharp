@@ -2279,10 +2279,14 @@ shared class GSharpPrinter {
         let pad = Indent(indent)
         let cases = declaration.Cases.Select(
             (c EnumCase) -> {
-                let text = if c.PayloadParameters.Count == 0 {
+                let head = string.Concat(
+                    c.Attributes.Select((attribute AttributeUse) -> RenderAttributeInline(attribute) + " ")
+                ) +
                     c.Name
+                let text = if c.PayloadParameters.Count == 0 {
+                    head
                 } else {
-                    "${c.Name}(${RenderParameterList(c.PayloadParameters)})"
+                    "$head(${RenderParameterList(c.PayloadParameters)})"
                 }
                 // Issue #1912: preserve an explicit constant value (`Banana = 2`,
                 // `Unknown = -1`, a resolved `[Flags]`/alias value) so translated

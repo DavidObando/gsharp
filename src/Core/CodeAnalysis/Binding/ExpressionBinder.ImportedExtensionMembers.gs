@@ -202,7 +202,7 @@ internal partial class ExpressionBinder {
                     (preparedReceiver is BoundAddressOfExpression || preparedReceiver.Type is ByRefTypeSymbol)
             ) ||
                 (
-                receiverRefKind == RefKind.In &&
+                RefCapabilities.IsReadOnlyParameterKind(receiverRefKind) &&
                     preparedReceiver is BoundVariableExpression &&
                     preparedReceiver.Type is ByRefTypeSymbol
             )
@@ -402,7 +402,7 @@ internal partial class ExpressionBinder {
                 (sharedReceiver is BoundAddressOfExpression || sharedReceiver.Type is ByRefTypeSymbol)
         ) ||
             (
-            setterReceiverRefKind == RefKind.In &&
+            RefCapabilities.IsReadOnlyParameterKind(setterReceiverRefKind) &&
                 sharedReceiver is BoundVariableExpression &&
                 sharedReceiver.Type is ByRefTypeSymbol
         )
@@ -520,7 +520,9 @@ internal partial class ExpressionBinder {
         }
         // Use the captured live address only when the selected getter takes its receiver by `ref`/`in`;
         // by-value getters keep reading the snapshot `checkedTarget` (#6335).
-        let effectiveReceiver = if (getterRecvKind == RefKind.Ref || getterRecvKind == RefKind.In) &&
+        let effectiveReceiver = if (
+            getterRecvKind == RefKind.Ref || RefCapabilities.IsReadOnlyParameterKind(getterRecvKind)
+        ) &&
             capturedReceiverAddress != nil {
             capturedReceiverAddress
         } else {
@@ -632,7 +634,9 @@ internal partial class ExpressionBinder {
                     reported = true
                     return true
                 }
-                let effectiveRefReceiver = if (refGetterRecvKind == RefKind.Ref || refGetterRecvKind == RefKind.In) &&
+                let effectiveRefReceiver = if (
+                    refGetterRecvKind == RefKind.Ref || RefCapabilities.IsReadOnlyParameterKind(refGetterRecvKind)
+                ) &&
                     capturedReceiverAddress != nil {
                     capturedReceiverAddress
                 } else {
@@ -726,7 +730,9 @@ internal partial class ExpressionBinder {
             return true
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        let effectiveReceiver = if (receiverParamKind == RefKind.Ref || receiverParamKind == RefKind.In) &&
+        let effectiveReceiver = if (
+            receiverParamKind == RefKind.Ref || RefCapabilities.IsReadOnlyParameterKind(receiverParamKind)
+        ) &&
             capturedReceiverAddress != nil {
             capturedReceiverAddress
         } else {
@@ -783,7 +789,7 @@ internal partial class ExpressionBinder {
                 (preparedReceiver is BoundAddressOfExpression || preparedReceiver.Type is ByRefTypeSymbol)
         ) ||
             (
-            receiverRefKind == RefKind.In &&
+            RefCapabilities.IsReadOnlyParameterKind(receiverRefKind) &&
                 preparedReceiver is BoundVariableExpression &&
                 preparedReceiver.Type is ByRefTypeSymbol
         )
@@ -859,7 +865,9 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        let effectiveReceiver = if (receiverParamKind == RefKind.Ref || receiverParamKind == RefKind.In) &&
+        let effectiveReceiver = if (
+            receiverParamKind == RefKind.Ref || RefCapabilities.IsReadOnlyParameterKind(receiverParamKind)
+        ) &&
             capturedReceiverAddress != nil {
             capturedReceiverAddress
         } else {
@@ -1175,7 +1183,7 @@ internal partial class ExpressionBinder {
                 (sharedReceiver is BoundAddressOfExpression || sharedReceiver.Type is ByRefTypeSymbol)
         ) ||
             (
-            setterReceiverRefKind == RefKind.In &&
+            RefCapabilities.IsReadOnlyParameterKind(setterReceiverRefKind) &&
                 sharedReceiver is BoundVariableExpression &&
                 sharedReceiver.Type is ByRefTypeSymbol
         )
@@ -2492,9 +2500,15 @@ internal partial class ExpressionBinder {
                                 continue
                             }
                             let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                            if explicitRefKind != RefKind.None &&
-                                explicitRefKind != parameterRefKind &&
-                                !(explicitRefKind == RefKind.Ref && parameterRefKind == RefKind.In) {
+                            if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                                parameterRefKind,
+                                explicitRefKind
+                            ) &&
+                                !(
+                                explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(
+                                    parameterRefKind
+                                )
+                            ) {
                                 nonLambdaArgsCompatible = false
                                 break
                             }
@@ -2509,7 +2523,7 @@ internal partial class ExpressionBinder {
                         if !AllMethodTypeParametersResolved(openParamClr, impl, symTypeArgsArray) {
                             if !(arg.Type is ByRefTypeSymbol) &&
                                 parameterRefKind != RefKind.None &&
-                                parameterRefKind != RefKind.In {
+                                !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) {
                                 nonLambdaArgsCompatible = false
                                 break
                             }
@@ -2555,7 +2569,9 @@ internal partial class ExpressionBinder {
                             }
                             continue
                         }
-                        if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                        if parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(
+                            parameterRefKind
+                        ) {
                             nonLambdaArgsCompatible = false
                             break
                         }
@@ -3109,8 +3125,12 @@ internal partial class ExpressionBinder {
                                             refArgSyntax.RefKindModifier
                                         )
                                         if explicitRefKind != RefKind.None &&
-                                            explicitRefKind != pRefKind &&
-                                            !(explicitRefKind == RefKind.Ref && pRefKind == RefKind.In) {
+                                            !RefCapabilities.IsCompatibleArgumentRefKind(pRefKind, explicitRefKind) &&
+                                            !(
+                                            explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(
+                                                pRefKind
+                                            )
+                                        ) {
                                             formFailed = true
                                             break
                                         }
@@ -3125,7 +3145,7 @@ internal partial class ExpressionBinder {
                                     if !AllMethodTypeParametersResolved(openPClr, srcImpl, simSymArray) {
                                         if !(a.Type is ByRefTypeSymbol) &&
                                             pRefKind != RefKind.None &&
-                                            pRefKind != RefKind.In {
+                                            !RefCapabilities.IsReadOnlyParameterKind(pRefKind) {
                                             formFailed = true
                                             break
                                         }
@@ -3167,7 +3187,7 @@ internal partial class ExpressionBinder {
                                         }
                                         continue
                                     }
-                                    if pRefKind != RefKind.None && pRefKind != RefKind.In {
+                                    if pRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(pRefKind) {
                                         formFailed = true
                                         break
                                     }
@@ -4045,7 +4065,7 @@ internal partial class ExpressionBinder {
                 matchedAny = true
                 if agreedTargets.TryGetValue(idx, out var existing) {
                     var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length &&
-                        existing.RefKinds.SequenceEqual(candRefKinds)
+                        RefCapabilities.DeclarationSlotRefKindsCompatible(existing.RefKinds, candRefKinds)
                     if same {
                         for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
                             if !DeclarationBinder.TypeSignaturesEquivalent(
@@ -5962,7 +5982,7 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        if refKind == RefKind.In {
+        if RefCapabilities.IsReadOnlyParameterKind(refKind) {
             let recvParamSymbol = RefCapabilities.CreateParameterSymbol(param0, targetParamType, param0.Name ?? "this")
             if receiver.Type is ByRefTypeSymbol inByRef {
                 if IsExactByRefReceiverStorageMatch(inByRef.PointeeType, targetParamType) {
@@ -6082,12 +6102,11 @@ internal partial class ExpressionBinder {
         if otherRefKind == sharedRefKind {
             return sharedReceiver
         }
-        if sharedRefKind == RefKind.Ref &&
-            otherRefKind == RefKind.In &&
+        if sharedRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(otherRefKind) &&
             sharedReceiver is BoundAddressOfExpression addr {
             return BoundAddressOfExpression(addr.Syntax, addr.Operand, unmanaged: false, isReadOnly: true)
         }
-        if (sharedRefKind == RefKind.Ref || sharedRefKind == RefKind.In) &&
+        if (sharedRefKind == RefKind.Ref || RefCapabilities.IsReadOnlyParameterKind(sharedRefKind)) &&
             otherRefKind == RefKind.None &&
             sharedReceiver is BoundAddressOfExpression addr2 {
             return addr2.Operand
@@ -6140,7 +6159,7 @@ internal partial class ExpressionBinder {
                 let rawArg = boundIndices[k]
                 if rawArg.Syntax is RefArgumentExpressionSyntax refArgument {
                     let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-                    if argumentRefKind != rk {
+                    if !RefCapabilities.IsCompatibleArgumentRefKind(rk, argumentRefKind) {
                         Diagnostics.ReportRefKindMismatch(
                             argLoc,
                             k + 1,
@@ -6188,7 +6207,7 @@ internal partial class ExpressionBinder {
                         resolveReceiverText: () -> CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax)
                     )
                 )
-                if rk == RefKind.In {
+                if RefCapabilities.IsReadOnlyParameterKind(rk) {
                     argsBuilder.Add(conversions.CreateImplicitInReference(defExpr, paramType))
                 } else {
                     argsBuilder.Add(defExpr)
@@ -6468,7 +6487,7 @@ internal partial class ExpressionBinder {
                 continue
             }
             let rk = RefCapabilities.GetParameterRefKind(ps[0])
-            if rk != RefKind.Ref && rk != RefKind.In {
+            if rk != RefKind.Ref && !RefCapabilities.IsReadOnlyParameterKind(rk) {
                 continue
             }
             let p0 = UnwrapByRefClrType(ps[0].ParameterType)

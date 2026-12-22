@@ -6072,7 +6072,13 @@ internal partial class ExpressionBinder {
                 }
                 // Issue #4400: an `in` delegate parameter target-types a lambda
                 // like a by-value one; the post-pass below passes it by reference.
-                if (method.Parameters[i].RefKind is RefKind.None or RefKind.In) &&
+                if (
+                    (
+                        method.Parameters[i].RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(
+                            method.Parameters[i].RefKind
+                        )
+                    )
+                ) &&
                     overloads.TryConvertLambdaArgumentWithTarget(
                     permutedArgs[i],
                     expectedType,
