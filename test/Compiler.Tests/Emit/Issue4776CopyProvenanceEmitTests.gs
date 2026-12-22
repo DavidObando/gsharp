@@ -1958,10 +1958,10 @@ public class Api {
 }
 `, "Api", executable: false, "/assemblyname:Api", "/r:" +
                 if useReference {
-                reference
-            } else {
-                contract
-            })
+                    reference
+                } else {
+                    contract
+                })
         let caller = fixture.CompileCSharp(`using CopyContract5405;
 using System;
 public static class Probe {
@@ -2049,10 +2049,10 @@ public class Api {
                 member
             ), "Api", executable: false, "/assemblyname:Api", "/r:" +
                 if useReference {
-                reference
-            } else {
-                contract
-            })
+                    reference
+                } else {
+                    contract
+                })
         let caller = fixture.CompileCSharp((`using CopyMembers5405;
 using CopyMembersApi5405;
 using System;

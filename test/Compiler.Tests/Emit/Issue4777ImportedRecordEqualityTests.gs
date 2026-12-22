@@ -928,11 +928,11 @@ public func Check() bool {
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256),
-                        path: sourcePath
-                    )
-                },
+                        CSharpSyntaxTree.ParseText(
+                            SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256),
+                            path: sourcePath
+                        )
+                    },
                 metadataReferences,
                 CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,

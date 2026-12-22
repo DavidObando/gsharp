@@ -60,13 +60,13 @@ namespace Demo
                     "NULLABLE_MODE",
                     nullableMode
                 ).Replace(
-                "string?",
-                if nullableMode == "disable" {
-                    "string"
-                } else {
-                    "string?"
-                }
-            ), "3 0 0 3 0 0 3 0 3 0 True False False True False False 3")
+                    "string?",
+                    if nullableMode == "disable" {
+                        "string"
+                    } else {
+                        "string?"
+                    }
+                ), "3 0 0 3 0 0 3 0 3 0 True False False True False False 3")
     }
 
     @Fact

@@ -2050,20 +2050,22 @@ partial class CSharpToGSharpTranslator {
                 .CSharp
                 .Syntax
                 .ExpressionSyntax? = if enclosingArgument != nil {
-                switch callNode {
-                    case InvocationExpressionSyntax{
-                        Expression: MemberAccessExpressionSyntax memberAccess
-                    }: memberAccess.Expression
-                    case InvocationExpressionSyntax{Expression: MemberBindingExpressionSyntax} bindingCall: bindingCall
-                        .Ancestors()
-                        .OfType[ConditionalAccessExpressionSyntax]()
-                        .FirstOrDefault()
-                        ?.Expression
-                    default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                    switch callNode {
+                        case InvocationExpressionSyntax{
+                            Expression: MemberAccessExpressionSyntax memberAccess
+                        }: memberAccess.Expression
+                        case InvocationExpressionSyntax{
+                            Expression: MemberBindingExpressionSyntax
+                        } bindingCall: bindingCall
+                            .Ancestors()
+                            .OfType[ConditionalAccessExpressionSyntax]()
+                            .FirstOrDefault()
+                            ?.Expression
+                        default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                    }
+                } else {
+                    default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
                 }
-            } else {
-                default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
-            }
             if receiverExpression != nil &&
                 this.context.GetSymbolInfo(callNode).Symbol is IMethodSymbol{ReducedFrom: {} reducedFrom} &&
                 reducedFrom.OriginalDefinition.Parameters.FirstOrDefault() is {} receiverParameter {
@@ -3415,8 +3417,8 @@ partial class CSharpToGSharpTranslator {
                     .DeclaringSyntaxReferences
                     .FirstOrDefault()
                     ?.GetSyntax() is VariableDeclaratorSyntax{
-                    Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
-                } declaration {
+                        Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
+                    } declaration {
                 let owner = this.context.SourceCompilation(local)
                 if owner == nil ||
                     !TranslationContext

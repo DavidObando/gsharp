@@ -184,13 +184,13 @@ namespace Native {
                     "CURRENT_MEMBER",
                     member
                 ).Replace(
-                "FIELD_UPDATE",
-                if kind == "field" {
-                    "Current = current;"
-                } else {
-                    ""
-                }
-            ))
+                    "FIELD_UPDATE",
+                    if kind == "field" {
+                        "Current = current;"
+                    } else {
+                        ""
+                    }
+                ))
         AssertOutput(`package ReferenceCurrent
 import System
 import Native

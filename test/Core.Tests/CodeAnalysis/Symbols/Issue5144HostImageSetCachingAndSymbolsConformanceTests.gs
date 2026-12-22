@@ -774,8 +774,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 []Microsoft
                     .CodeAnalysis
                     .MetadataReference{
-                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
-                },
+                        Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
+                    },
                 assemblyName: "Middle6543"
             )
             using let singleFacadeFixture = CSharpFixture(
@@ -783,8 +783,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 []Microsoft
                     .CodeAnalysis
                     .MetadataReference{
-                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
-                },
+                        Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
+                    },
                 assemblyName: "SingleFacade6543"
             )
             using let outerFacadeFixture = CSharpFixture(
@@ -792,8 +792,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 []Microsoft
                     .CodeAnalysis
                     .MetadataReference{
-                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(middleStubFixture.AssemblyPath)
-                },
+                        Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(middleStubFixture.AssemblyPath)
+                    },
                 assemblyName: "Outer6543"
             )
 
@@ -811,8 +811,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 []Microsoft
                     .CodeAnalysis
                     .MetadataReference{
-                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(replaceV1Fixture.AssemblyPath)
-                },
+                        Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(replaceV1Fixture.AssemblyPath)
+                    },
                 assemblyName: "ReplaceFacade6543"
             )
 

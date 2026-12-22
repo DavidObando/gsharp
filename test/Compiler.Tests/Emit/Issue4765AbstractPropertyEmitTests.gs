@@ -788,12 +788,12 @@ public abstract class Base {
                         (handle ParameterHandle) -> metadata
                             .GetParameter(handle)
                             .SequenceNumber == (
-                            if accessorName == "get_Item" {
-                                0
-                            } else {
-                                2
-                            }
-                        )
+                                if accessorName == "get_Item" {
+                                    0
+                                } else {
+                                    2
+                                }
+                            )
                     )
                 )
                 Assert.Contains(

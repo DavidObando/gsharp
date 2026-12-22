@@ -240,8 +240,8 @@ Console.WriteLine(FirstChar("gsharp"))
             case Issue3755PinningShapeTargetFrameworkTests
                 .Query
                 .UnsafeAsPointerClosedOverInt32: Signature(
-                PinningShapes.CloseOver(AsPointerOrFail(label, resolver), typeof(int32))
-            )
+                    PinningShapes.CloseOver(AsPointerOrFail(label, resolver), typeof(int32))
+                )
             case Issue3755PinningShapeTargetFrameworkTests
                 .Query
                 .StringGetPinnableReference: Signature(GetPinnableReferenceOrFail(label, resolver))

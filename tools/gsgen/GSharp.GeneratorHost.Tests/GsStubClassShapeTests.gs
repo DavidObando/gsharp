@@ -827,19 +827,19 @@ public sealed class AbstractShapeGenerator : IIncrementalGenerator
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        source.Replace(
-                            "GENERATE_ABSTRACT",
-                            if generatedAbstract {
-                                "true"
-                            } else {
-                                "false"
-                            },
-                            StringComparison.Ordinal
+                        CSharpSyntaxTree.ParseText(
+                            source.Replace(
+                                "GENERATE_ABSTRACT",
+                                if generatedAbstract {
+                                    "true"
+                                } else {
+                                    "false"
+                                },
+                                StringComparison.Ordinal
+                            )
+                                .Replace("TARGET_METADATA_NAME", metadataName, StringComparison.Ordinal)
                         )
-                            .Replace("TARGET_METADATA_NAME", metadataName, StringComparison.Ordinal)
-                    )
-                },
+                    },
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )

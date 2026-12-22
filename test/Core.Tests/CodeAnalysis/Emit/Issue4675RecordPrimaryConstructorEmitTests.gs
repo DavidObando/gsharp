@@ -57,14 +57,14 @@ pair.A * 10 + pair.Extra`.Replace(
                     kind,
                     StringComparison.Ordinal
                 ).Replace(
-                "SUFFIX",
-                if braced {
-                    ", Items: {1}"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ))
+                    "SUFFIX",
+                    if braced {
+                        ", Items: {1}"
+                    } else {
+                        string.Empty
+                    },
+                    StringComparison.Ordinal
+                ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(

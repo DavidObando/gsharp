@@ -61,14 +61,14 @@ func Main() {
                     kind,
                     StringComparison.Ordinal
                 ).Replace(
-                "SETTER",
-                if hasSetter {
-                    "init;"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ), "PositionalStorage", true)
+                    "SETTER",
+                    if hasSetter {
+                        "init;"
+                    } else {
+                        string.Empty
+                    },
+                    StringComparison.Ordinal
+                ), "PositionalStorage", true)
         IlVerifier.Verify(dll)
         Assert.Equal("7\n", fixture.Run(dll))
         let type Type? = EmittedFixture.Load(dll).GetType("PositionalStorage.Box", throwOnError: true)
@@ -460,14 +460,14 @@ func Main() {
                     kind,
                     StringComparison.Ordinal
                 ).Replace(
-                "CONSTRAINT",
-                if inherited {
-                    "IChild"
-                } else {
-                    "IValue"
-                },
-                StringComparison.Ordinal
-            ), "ConstrainedPropertyTree", true)
+                    "CONSTRAINT",
+                    if inherited {
+                        "IChild"
+                    } else {
+                        "IValue"
+                    },
+                    StringComparison.Ordinal
+                ), "ConstrainedPropertyTree", true)
         IlVerifier.Verify(dll)
         Assert.Equal(`7
 True
@@ -504,14 +504,14 @@ func Main() {
                     kind,
                     StringComparison.Ordinal
                 ).Replace(
-                "CONSTRAINT",
-                if inherited {
-                    "IChild"
-                } else {
-                    "IValue"
-                },
-                StringComparison.Ordinal
-            ), "ConstructedConstrainedPropertyTree", true)
+                    "CONSTRAINT",
+                    if inherited {
+                        "IChild"
+                    } else {
+                        "IValue"
+                    },
+                    StringComparison.Ordinal
+                ), "ConstructedConstrainedPropertyTree", true)
         IlVerifier.Verify(dll)
         Assert.Equal(`7
 7
@@ -739,10 +739,10 @@ func Main() { DECLARATION }`.Replace(
                     },
                     StringComparison.Ordinal
                 ), if generic {
-                "var outer Outer[Inner]"
-            } else {
-                "var outer Outer"
-            })
+                    "var outer Outer[Inner]"
+                } else {
+                    "var outer Outer"
+                })
     }
 
     @Fact
@@ -809,10 +809,10 @@ func Main() { DECLARATION }`.Replace(
                     },
                     StringComparison.Ordinal
                 ), if genericField {
-                "var outer Outer[Inner]"
-            } else {
-                "var outer Outer"
-            })
+                    "var outer Outer[Inner]"
+                } else {
+                    "var outer Outer"
+                })
     }
 
     @Theory

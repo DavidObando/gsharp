@@ -1960,10 +1960,10 @@ internal partial class StatementBinder {
                 methodTypeArguments
             ) ??
                 if receiverType != nil {
-                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, i)
-            } else {
-                ClrNullability.GetParameterTypeSymbol(param)
-            }
+                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, i)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(param)
+                }
             if arguments[i] is BoundAddressOfExpression{IsReadOnly: false, Operand: BoundVariableExpression v} &&
                 object.ReferenceEquals(v.Variable, targetRoot) &&
                 OutputTypeDischargesNullableWidening(paramType, underlying) &&
@@ -2803,10 +2803,10 @@ internal partial class StatementBinder {
                 if binary
                     .Op
                     .Kind is not(
-                    BoundBinaryOperatorKind.LogicalAnd or
-                        BoundBinaryOperatorKind.LogicalOr or
-                        BoundBinaryOperatorKind.NullCoalesce
-                ) {
+                        BoundBinaryOperatorKind.LogicalAnd or
+                            BoundBinaryOperatorKind.LogicalOr or
+                            BoundBinaryOperatorKind.NullCoalesce
+                    ) {
                     CollectConditionNonNullAssignments(
                         binary.Right,
                         state,
@@ -7801,10 +7801,10 @@ internal partial class StatementBinder {
                             stepBin
                                 .Op
                                 .Kind is not(
-                                BoundBinaryOperatorKind.LogicalAnd or
-                                    BoundBinaryOperatorKind.LogicalOr or
-                                    BoundBinaryOperatorKind.NullCoalesce
-                            ) {
+                                    BoundBinaryOperatorKind.LogicalAnd or
+                                        BoundBinaryOperatorKind.LogicalOr or
+                                        BoundBinaryOperatorKind.NullCoalesce
+                                ) {
                             spine.Add(stepBin)
                             let left = stepBin.Left
                             if AlreadyProcessedExpressions != nil &&

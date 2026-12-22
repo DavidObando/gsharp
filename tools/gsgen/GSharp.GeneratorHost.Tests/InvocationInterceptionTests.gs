@@ -587,12 +587,12 @@ func Use() int32 -> Run(ref State.Box.Item)`
                 (node GsCallExpressionSyntax) -> node
                     .Identifier
                     .ValueText == (
-                    if kind == "loop" {
-                        "Touch"
-                    } else {
-                        "Abs"
-                    }
-                )
+                        if kind == "loop" {
+                            "Touch"
+                        } else {
+                            "Abs"
+                        }
+                    )
             )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices

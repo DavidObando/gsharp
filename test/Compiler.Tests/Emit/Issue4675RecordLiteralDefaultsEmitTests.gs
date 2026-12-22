@@ -359,10 +359,10 @@ System.Console.WriteLine(Scalar{}.Value)
 System.Console.WriteLine(Scalar().Value)
 `, "MarkerlessControls", true, "/r:" +
                 if referenceAssembly {
-                controlsReference
-            } else {
-                controlsContract
-            })
+                    controlsReference
+                } else {
+                    controlsContract
+                })
         VerifyPrimaryShapeIl(controls, []string{controlsContract})
         Assert.Equal("0\n0\nTrue\n0\n9\n", fixture.Run(controls))
     }
@@ -1154,10 +1154,10 @@ func Main() {
     Console.WriteLine(nullableEmpty.Echo(nil) == nil)
 }`, "GenericLiteral", true, "/r:" +
                 if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+                    reference
+                } else {
+                    contract
+                })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal("input\nTrue\n1\nTrue\n2\n7\n3\n3\n9\nTrue\n", fixture.Run(dll))
     }
@@ -1315,10 +1315,10 @@ let call = Box[int32](11)
 Console.WriteLine(call.Seen)
 `, "SpreadPrimary", true, "/r:" +
                 if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+                    reference
+                } else {
+                    contract
+                })
         IlVerifier.Verify(dll, additionalReferences: []string{contract})
         Assert.Equal(
             "source\nget\nconstructor\ntail\ntail-write\n7\n7\n2\nsource\nconstructor\ntail\ntail-write\n9\n9\nconstructor\n11\n",
@@ -1333,10 +1333,10 @@ let point = Project[Point](Source[Point](Point{X: 5}))
 System.Console.WriteLine(point.Seen.X)
 `, "GenericSpreadPrimary", true, "/r:" +
                 if referenceAssembly {
-                reference
-            } else {
-                contract
-            })
+                    reference
+                } else {
+                    contract
+                })
         IlVerifier.Verify(generic, additionalReferences: []string{contract})
         Assert.Equal("get\nconstructor\nTrue\nget\nconstructor\n5\n", fixture.Run(generic))
     }
@@ -1853,14 +1853,14 @@ public class Box<T> {
                         marker,
                         StringComparison.Ordinal
                     ).Replace(
-                    "CARRIER",
-                    if rectangular {
-                        "int[,]"
-                    } else {
-                        "int[]"
-                    },
-                    StringComparison.Ordinal
-                ), "Unavailable5425", reference)
+                        "CARRIER",
+                        if rectangular {
+                            "int[,]"
+                        } else {
+                            "int[]"
+                        },
+                        StringComparison.Ordinal
+                    ), "Unavailable5425", reference)
             VerifyPrimaryShapeIl(contract)
             VerifyPrimaryShapeIl(reference)
             let selected = if referenceAssembly {
@@ -2093,16 +2093,16 @@ System.Console.WriteLine(call.Items.Count)
         }
         let source = "import ReferenceCollection5419\nstruct Point { public var Value int32 }\n" +
             if inGenericFunction {
-            "func Make[U]() {\n    let value = " +
-                name +
-                "[" +
-                element +
-                "]{}\n    System.Console.WriteLine(" +
-                count +
-                ")\n}\nMake[Point]()\n"
-        } else {
-            "let value = " + name + "[" + element + "]{}\nSystem.Console.WriteLine(" + count + ")\n"
-        }
+                "func Make[U]() {\n    let value = " +
+                    name +
+                    "[" +
+                    element +
+                    "]{}\n    System.Console.WriteLine(" +
+                    count +
+                    ")\n}\nMake[Point]()\n"
+            } else {
+                "let value = " + name + "[" + element + "]{}\nSystem.Console.WriteLine(" + count + ")\n"
+            }
         let referenceDirectory = System.IO.Path.Combine(fixture.Directory, "ref")
         System.IO.Directory.CreateDirectory(referenceDirectory)
         let reference = System.IO.Path.Combine(referenceDirectory, "MissingReferenceShape.dll")

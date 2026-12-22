@@ -1408,9 +1408,9 @@ partial class CSharpToGSharpTranslator {
                         .context
                         .GetSymbolInfo(emptyInv)
                         .Symbol is IMethodSymbol{
-                        Name: "Empty",
-                        ContainingType: {SpecialType: SpecialType.System_Array}
-                    } &&
+                            Name: "Empty",
+                            ContainingType: {SpecialType: SpecialType.System_Array}
+                        } &&
                     this.SourceAndTargetShareElementType(effectiveSourceType, targetType) {
                     return false
                 }

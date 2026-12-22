@@ -231,13 +231,13 @@ open class Issue5633ConditionalLocalQueryTests {
             let source = "#nullable enable\nusing System; using System.Linq; using System.Collections.Generic;\n" +
                 "namespace Demo { public static class P {\n" +
                 if queryBinding {
-                "static IEnumerable<Func<T?>> Chain<T>(T p, int choice) {\n" +
-                    "return from item in new[] { 0 } select new Func<T?>(() => {\n" +
-                    chain +
-                    "});\n} } }"
-            } else {
-                "static T? Chain<T>(T p, int choice) {\n" + chain + "} } }"
-            }
+                    "static IEnumerable<Func<T?>> Chain<T>(T p, int choice) {\n" +
+                        "return from item in new[] { 0 } select new Func<T?>(() => {\n" +
+                        chain +
+                        "});\n} } }"
+                } else {
+                    "static T? Chain<T>(T p, int choice) {\n" + chain + "} } }"
+                }
             let printed = this.TranslateWithinBound(source, enabled: true, measureWork: true)
             if links == 16 {
                 TranslationTestValidation.AssertBinds(printed)

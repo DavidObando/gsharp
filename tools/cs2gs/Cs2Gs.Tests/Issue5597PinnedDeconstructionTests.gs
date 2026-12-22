@@ -185,19 +185,19 @@ public static class Host {
 }`, "node|node1|node21|node1|node" +
                 Environment.NewLine +
                 "NRE|NRE|NRE|NRE|NRE", (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "item!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "return item.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+                    printed string
+                ) -> {
+                    Assert.DoesNotContain(
+                        "item!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                    Assert.Contains(
+                        "return item.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                })
     }
 
     @Fact
@@ -232,24 +232,24 @@ public static class Host {
     public static void Main() { Use.Main(); }
 }`, "node|node|NRE" +
                 Environment.NewLine, (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "item!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "tagged!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "optional!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+                    printed string
+                ) -> {
+                    Assert.DoesNotContain(
+                        "item!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                    Assert.DoesNotContain(
+                        "tagged!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                    Assert.Contains(
+                        "optional!!.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                })
     }
 
     @Fact

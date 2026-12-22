@@ -378,14 +378,14 @@ public static class Probe
                     invocation,
                     StringComparison.Ordinal
                 ).Replace(
-                "TYPE",
-                if requiresBridge {
-                    "typeof(string)"
-                } else {
-                    "typeof(List<>).GetGenericArguments()[0]"
-                },
-                StringComparison.Ordinal
-            ))
+                    "TYPE",
+                    if requiresBridge {
+                        "typeof(string)"
+                    } else {
+                        "typeof(List<>).GetGenericArguments()[0]"
+                    },
+                    StringComparison.Ordinal
+                ))
         AssertCompilesAndRuns(printed, expectedOutput, requiresBridge)
     }
 
