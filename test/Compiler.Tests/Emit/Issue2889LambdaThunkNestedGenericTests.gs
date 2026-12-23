@@ -543,11 +543,7 @@ public static class Runner
                 Compile(args.ToArray())
                 IlVerifier.Verify(
                     assemblyPath,
-                    if libraryPath != nil {
-                        []string{libraryPath}
-                    } else {
-                        default([]?string)
-                    }
+                    if libraryPath != nil { []string{libraryPath} } else { default([]?string) }
                 )
                 AssertLambdaSignatures(assemblyPath, expectedSourceTypeName, libraryPath, expectClosure)
                 let runtimeConfigPath = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json")

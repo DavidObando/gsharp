@@ -193,11 +193,7 @@ open class Issue5767FloatingConstantConversionTests {
         lambda string,
         expected string
     ) {
-        let invoke = if treeType.Contains("int32,") {
-            "e.Compile()(1)"
-        } else {
-            "e.Compile()()"
-        }
+        let invoke = if treeType.Contains("int32,") { "e.Compile()(1)" } else { "e.Compile()()" }
         let result = EmittedOracle.Evaluate(
             "import System\nimport System.Linq.Expressions\n\nlet e " + treeType + " = " + lambda + "\n" + invoke
         )

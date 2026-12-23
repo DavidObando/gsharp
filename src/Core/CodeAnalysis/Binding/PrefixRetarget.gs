@@ -409,11 +409,7 @@ internal shared class PrefixRetarget {
             return false
         }
         for argument in call.Arguments {
-            let value = if argument is NamedArgumentExpressionSyntax named {
-                named.Expression
-            } else {
-                argument
-            }
+            let value = if argument is NamedArgumentExpressionSyntax named { named.Expression } else { argument }
             if PrefixBindingContext.IsTypedByCandidate(value) {
                 return true
             }

@@ -910,25 +910,13 @@ internal partial class ExpressionBinder {
             let aImported = IsImportedOrMetadataCandidate(a)
             let bImported = IsImportedOrMetadataCandidate(b)
             if aImported != bImported {
-                return if aImported {
-                    b
-                } else {
-                    a
-                }
+                return if aImported { b } else { a }
             }
             let nameCmp = StringComparer.Ordinal.Compare(a.Name, b.Name)
             if nameCmp != 0 {
-                return if nameCmp < 0 {
-                    a
-                } else {
-                    b
-                }
+                return if nameCmp < 0 { a } else { b }
             }
-            return if StringComparer.Ordinal.Compare(a.GetType().FullName, b.GetType().FullName) <= 0 {
-                a
-            } else {
-                b
-            }
+            return if StringComparer.Ordinal.Compare(a.GetType().FullName, b.GetType().FullName) <= 0 { a } else { b }
         }
 
         private func CompareParameterNameLists(
@@ -1215,11 +1203,7 @@ internal partial class ExpressionBinder {
                 anyElementChanged |= !object.ReferenceEquals(mergedElement, common.ElementTypes[i])
                 mergedElements.Add(mergedElement)
             }
-            let finalElements = if anyElementChanged {
-                mergedElements.MoveToImmutable()
-            } else {
-                common.ElementTypes
-            }
+            let finalElements = if anyElementChanged { mergedElements.MoveToImmutable() } else { common.ElementTypes }
             var anyNamedArm = false
             for arm in arms {
                 let tuple = cast[TupleTypeSymbol](arm)
@@ -1255,21 +1239,13 @@ internal partial class ExpressionBinder {
                 }
                 if !conflict && agreed != nil {
                     names[i] = agreed
-                    counts[agreed] = if counts.TryGetValue(agreed, out var existing) {
-                        existing + 1
-                    } else {
-                        1
-                    }
+                    counts[agreed] = if counts.TryGetValue(agreed, out var existing) { existing + 1 } else { 1 }
                 }
             }
             let builder = ImmutableArray.CreateBuilder[string?](common.Arity)
             var anyKept = false
             for var i = 0; i < common.Arity; i++ {
-                let slotName string? = if names[i] is {} chosen && counts[chosen] == 1 {
-                    chosen
-                } else {
-                    nil
-                }
+                let slotName string? = if names[i] is {} chosen && counts[chosen] == 1 { chosen } else { nil }
                 anyKept |= slotName != nil
                 builder.Add(slotName)
             }
@@ -1349,11 +1325,7 @@ internal partial class ExpressionBinder {
             var anyName = false
             for var i = 0; i < first.Arity; i++ {
                 let column = List[TypeSymbol](arms.Count)
-                var name string? = if first.HasNames {
-                    first.ElementNames[i]
-                } else {
-                    nil
-                }
+                var name string? = if first.HasNames { first.ElementNames[i] } else { nil }
                 for arm in arms {
                     let tuple = cast[TupleTypeSymbol](arm)
                     column.Add(tuple.ElementTypes[i])

@@ -2851,11 +2851,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 interesting
             )
             if (node.IsConjunction && lCanMatch) || (!node.IsConjunction && lCanFail) {
-                let rightEntry = if node.IsConjunction {
-                    lm
-                } else {
-                    lu
-                }
+                let rightEntry = if node.IsConjunction { lm } else { lu }
                 let rightOverwritten = if node.IsConjunction {
                     leftCollector.definitelyOverwritten
                 } else {
@@ -4247,11 +4243,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         UnionPointsToInto(u, ru)
                     }
                     return (
-                        if rCanMatch {
-                            rm
-                        } else {
-                            Dictionary[VariableSymbol, HashSet[VariableSymbol]]()
-                        },
+                        if rCanMatch { rm } else { Dictionary[VariableSymbol, HashSet[VariableSymbol]]() },
                         u,
                         rCanMatch,
                         lCanFail || rCanFail
@@ -4276,11 +4268,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 }
                 return (
                     m,
-                    if rCanFail {
-                        ru
-                    } else {
-                        Dictionary[VariableSymbol, HashSet[VariableSymbol]]()
-                    },
+                    if rCanFail { ru } else { Dictionary[VariableSymbol, HashSet[VariableSymbol]]() },
                     lCanMatch || rCanMatch,
                     rCanFail
                 )
@@ -5325,11 +5313,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     )
                     patCanMatch = pcm
                     patCanFail = pcf
-                    armIn = if patCanMatch {
-                        matched
-                    } else {
-                        Dictionary[VariableSymbol, HashSet[VariableSymbol]]()
-                    }
+                    armIn = if patCanMatch { matched } else { Dictionary[VariableSymbol, HashSet[VariableSymbol]]() }
                     fallthroughState = if patCanFail {
                         unmatched
                     } else {
@@ -7352,16 +7336,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 continue
             }
             let location = v.DeclaringSyntax?.Location ?? fallbackLocation
-            let suspensionContext = if suspensionKeyword == "yield" {
-                "an iterator"
-            } else {
-                "an async function"
-            }
-            let article = if suspensionKeyword == "yield" {
-                "a"
-            } else {
-                "an"
-            }
+            let suspensionContext = if suspensionKeyword == "yield" { "an iterator" } else { "an async function" }
+            let article = if suspensionKeyword == "yield" { "a" } else { "an" }
             if IsNativeRefAlias(v) {
                 // Issue #4222: GS0258 (not GS0219 — this is an alias local,
                 // not a by-ref-like value), precisely for the one case the

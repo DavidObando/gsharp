@@ -51,11 +51,7 @@ internal class LetToVarCodeFixProvider : GSharpCodeFixProvider {
             if !context.Compilation.SyntaxTrees.Contains(declaration.SyntaxTree) {
                 continue
             }
-            let owner = if declaration is SyntaxToken {
-                declaration.Parent
-            } else {
-                declaration
-            }
+            let owner = if declaration is SyntaxToken { declaration.Parent } else { declaration }
             switch owner {
                 case local is VariableDeclarationSyntax when symbol is LocalVariableSymbol {
                     keyword = local.Keyword

@@ -534,11 +534,7 @@ class Tagged {
         private func Emit(source string, referencePath string? = nil) Issue4503NamedAttributeConstructorArgumentTests
             .EmitResult {
             using let resolver = ReferenceResolver.WithReferences(
-                if referencePath == nil {
-                    Array.Empty[string]()
-                } else {
-                    []string{referencePath}
-                }
+                if referencePath == nil { Array.Empty[string]() } else { []string{referencePath} }
             )
             let compilation = Compilation(resolver, SyntaxTree.Parse(SourceText.From(source)))
             using let stream = MemoryStream()

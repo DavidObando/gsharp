@@ -53,11 +53,7 @@ shared class ResxCodeGenerator {
         let document = ResxDocument.ParseFile(resxPath)
         let className = Path.GetFileNameWithoutExtension(resxPath)
         let namespace = ComputeNamespace(resxPath, projectDirectory, rootNamespace)
-        let manifestName = if string.IsNullOrEmpty(namespace) {
-            className
-        } else {
-            namespace + "." + className
-        }
+        let manifestName = if string.IsNullOrEmpty(namespace) { className } else { namespace + "." + className }
         let options = ResxDesignerOptions(namespace, className, manifestName, isPublic)
         return ResxDesignerGenerator.Generate(document, options)
     }
@@ -87,10 +83,6 @@ shared class ResxCodeGenerator {
             return rootNamespace
         }
         let dotted = relative.Replace(Path.DirectorySeparatorChar, '.').Replace(Path.AltDirectorySeparatorChar, '.')
-        return if string.IsNullOrEmpty(rootNamespace) {
-            dotted
-        } else {
-            rootNamespace + "." + dotted
-        }
+        return if string.IsNullOrEmpty(rootNamespace) { dotted } else { rootNamespace + "." + dotted }
     }
 }

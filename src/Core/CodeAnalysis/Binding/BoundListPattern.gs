@@ -38,11 +38,7 @@ class BoundListPattern : BoundPattern {
         for element in elements {
             let needsCache = indexerProperty != nil && element.InputReadCount > 1
             values.Add(
-                if needsCache {
-                    LocalVariableSymbol("<list-element>", isReadOnly: false, elementType)
-                } else {
-                    nil
-                }
+                if needsCache { LocalVariableSymbol("<list-element>", isReadOnly: false, elementType) } else { nil }
             )
             loaded.Add(
                 if needsCache {

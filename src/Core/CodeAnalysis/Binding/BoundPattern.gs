@@ -27,11 +27,7 @@ abstract class BoundPattern : BoundNode {
         get {
             switch this {
                 case discard is BoundDiscardPattern {
-                    return if discard.Variable == nil {
-                        0
-                    } else {
-                        1
-                    }
+                    return if discard.Variable == nil { 0 } else { 1 }
                 }
                 case binary is BoundBinaryPattern {
                     return Math.Min(2, binary.Left.InputReadCount + binary.Right.InputReadCount)
@@ -55,11 +51,7 @@ abstract class BoundPattern : BoundNode {
                     return count
                 }
                 case list is BoundListPattern {
-                    return if list.IndexerProperty != nil {
-                        1
-                    } else {
-                        2
-                    }
+                    return if list.IndexerProperty != nil { 1 } else { 2 }
                 }
                 default {
                     return 1

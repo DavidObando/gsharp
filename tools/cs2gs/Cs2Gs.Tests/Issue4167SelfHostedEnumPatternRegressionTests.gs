@@ -100,11 +100,7 @@ class Issue4167SelfHostedEnumPatternRegressionTests {
             }
             for sourcePath in Directory.EnumerateFiles(
                 projectDirectory,
-                if SelfMigratedCompilerSource.IsGSharp {
-                    "*.gs"
-                } else {
-                    "*.cs"
-                },
+                if SelfMigratedCompilerSource.IsGSharp { "*.gs" } else { "*.cs" },
                 SearchOption.AllDirectories
             ) {
                 // Build output (obj/**/GeneratedAssemblyInfo.cs, ...) is not a

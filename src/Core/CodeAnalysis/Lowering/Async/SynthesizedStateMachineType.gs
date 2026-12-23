@@ -136,11 +136,7 @@ class SynthesizedStateMachineType : TypeSymbol {
             return nil
         }
         let key = GetAwaiterPoolKey(awaiterClrType, awaiterTypeSymbol)
-        return if awaiterPoolFields.TryGetValue(key, out var field) {
-            field
-        } else {
-            default(FieldSymbol?)
-        }
+        return if awaiterPoolFields.TryGetValue(key, out var field) { field } else { default(FieldSymbol?) }
     }
 
     /// Materializes this synthesized type as a real (cref:StructSymbol)

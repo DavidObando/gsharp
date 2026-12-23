@@ -124,10 +124,6 @@ shared class ReplHost {
             return "1.0"
         }
         let plus = info.IndexOf('+')
-        return if plus >= 0 {
-            info.Substring(0, plus)
-        } else {
-            info
-        }
+        return if plus >= 0 { info.Substring(0, plus) } else { info }
     }
 }

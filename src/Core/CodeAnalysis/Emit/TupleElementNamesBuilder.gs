@@ -30,22 +30,14 @@ internal shared class TupleElementNamesBuilder {
         let builder = ImmutableArray.CreateBuilder[string?]()
         var anyName = false
         Append(type, builder, &anyName)
-        return if anyName {
-            builder.ToImmutable()
-        } else {
-            ImmutableArray[string?].Empty
-        }
+        return if anyName { builder.ToImmutable() } else { ImmutableArray[string?].Empty }
     }
 
     private func Append(type TypeSymbol, builder ImmutableArray[string?].Builder, ref anyName bool) {
         switch type {
             case tuple is TupleTypeSymbol {
                 for var i = 0; i < tuple.Arity; i++ {
-                    let name string? = if tuple.HasNames {
-                        tuple.ElementNames[i]
-                    } else {
-                        default(string?)
-                    }
+                    let name string? = if tuple.HasNames { tuple.ElementNames[i] } else { default(string?) }
                     builder.Add(name)
                     anyName |= name != nil
                 }

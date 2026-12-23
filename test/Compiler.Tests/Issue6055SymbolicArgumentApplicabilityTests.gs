@@ -134,15 +134,7 @@ let copy = Dictionary[string, TARGET](State().Values, StringComparer.Ordinal)
             Assert.True(code != 0, target + ": " + diagnostics)
             Assert.Contains("Reject6055.gs(9,12,9,22): error GS0267", diagnostics)
             AssertNativeRejects(
-                "Dictionary<string, " +
-                    (
-                        if target == "int32" {
-                            "int"
-                        } else {
-                            target
-                        }
-                    ) +
-                    ">",
+                "Dictionary<string, " + (if target == "int32" { "int" } else { target }) + ">",
                 "new State().Values, StringComparer.Ordinal",
                 contract
             )

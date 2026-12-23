@@ -65,13 +65,7 @@ internal shared class NormalizedIlDump {
             index.ToString(CultureInfo.InvariantCulture)
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
-            (
-                if isRequired {
-                    " modreq("
-                } else {
-                    " modopt("
-                }
-            ) +
+            (if isRequired { " modreq(" } else { " modopt(" }) +
             modifier +
             ")"
 
@@ -394,11 +388,7 @@ internal shared class NormalizedIlDump {
                         return NormalizedIlDump.TypeName(reader, definition.GetDeclaringType(), provider) + "+" + name
                     }
                     let ns = reader.GetString(definition.Namespace)
-                    return if string.IsNullOrEmpty(ns) {
-                        name
-                    } else {
-                        ns + "." + name
-                    }
+                    return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
                 }
             }
             case HandleKind.TypeReference {
@@ -412,11 +402,7 @@ internal shared class NormalizedIlDump {
                         return NormalizedIlDump.TypeName(reader, reference.ResolutionScope, provider) + "+" + name
                     }
                     let ns = reader.GetString(reference.Namespace)
-                    return if string.IsNullOrEmpty(ns) {
-                        name
-                    } else {
-                        ns + "." + name
-                    }
+                    return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
                 }
             }
             case HandleKind.TypeSpecification {

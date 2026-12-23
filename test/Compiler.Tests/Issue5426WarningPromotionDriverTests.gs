@@ -55,22 +55,8 @@ class Issue5426WarningPromotionDriverTests {
         arguments.AddRange(options.Split('|', StringSplitOptions.RemoveEmptyEntries))
         let result = Run(arguments)
         let diagnostics = Encoding.UTF8.GetString(result.Output)
-        Assert.Equal(
-            if severity == "error" {
-                1
-            } else {
-                0
-            },
-            result.Code
-        )
-        Assert.Equal(
-            if severity == "error" {
-                "Failed.\n"
-            } else {
-                ""
-            },
-            result.Error.ReplaceLineEndings("\n")
-        )
+        Assert.Equal(if severity == "error" { 1 } else { 0 }, result.Code)
+        Assert.Equal(if severity == "error" { "Failed.\n" } else { "" }, result.Error.ReplaceLineEndings("\n"))
         let located = Regex.Matches(diagnostics, `(?m)^([^\r\n]+)\((\d+,\d+,\d+,\d+)\): (warning|error) (GS\d+):`)
         if severity.Length == 0 {
             Assert.Empty(located)

@@ -264,11 +264,7 @@ class Holder {
             var outer StructSymbol? = nil
             for var i = 0; i < depth; i++ {
                 let type = StructSymbol(
-                    if i == 0 {
-                        outermost
-                    } else {
-                        "Inner"
-                    },
+                    if i == 0 { outermost } else { "Inner" },
                     ImmutableArray[FieldSymbol].Empty,
                     Accessibility.Public,
                     declaration: nil,
@@ -279,7 +275,7 @@ class Holder {
                 }
                 outer = type
             }
-            return outer!!// depth is positive, so the loop assigned it.
+            return outer!! // depth is positive, so the loop assigned it.
 
         }
 

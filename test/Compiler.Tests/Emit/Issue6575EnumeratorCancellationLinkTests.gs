@@ -791,11 +791,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
     func TerminalPaths_ReleaseHoistedReferences_AndPreserveReplay(methodName string, scenario string) {
         AssertLifetimeOracle(
             methodName,
-            if methodName == "KeepCapture" {
-                "ProbeCapturedLocal"
-            } else {
-                "ProbeHoistedLocal"
-            },
+            if methodName == "KeepCapture" { "ProbeCapturedLocal" } else { "ProbeHoistedLocal" },
             scenario
         )
     }

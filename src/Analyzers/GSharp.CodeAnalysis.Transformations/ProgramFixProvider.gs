@@ -288,22 +288,14 @@ class ProgramFixProvider : GSharpCodeFixProvider {
             return nil
         }
         let found = model.LookupSymbols(node.Span.Start, name, ct)
-        return if found.Length == 1 {
-            found[0]
-        } else {
-            default(Symbol?)
-        }
+        return if found.Length == 1 { found[0] } else { default(Symbol?) }
     }
 
     // Whether a capture is the name of a member access (`N` in `c.N`, `M` in `c.M()`).
     // In a chain, a name is a member name when it lies in the right part of any enclosing access:
     // `b` in `a.b.c` is, whichever way the parser nests the chain.
     private func IsMemberName(node SyntaxNode) bool {
-        var current SyntaxNode? = if node is SyntaxToken {
-            node.Parent
-        } else {
-            node
-        }
+        var current SyntaxNode? = if node is SyntaxToken { node.Parent } else { node }
         while current?.Parent is AccessorExpressionSyntax access {
             if !object.ReferenceEquals(access.LeftPart, current) {
                 return true
@@ -330,11 +322,7 @@ class ProgramFixProvider : GSharpCodeFixProvider {
         } else {
             node
         }
-        let bound TypeSymbol? = if target == nil {
-            nil
-        } else {
-            model.GetTypeInfo(target, ct).Type
-        }
+        let bound TypeSymbol? = if target == nil { nil } else { model.GetTypeInfo(target, ct).Type }
         if bound != nil {
             return bound
         }
@@ -361,11 +349,7 @@ class ProgramFixProvider : GSharpCodeFixProvider {
             return nil
         }
         for declaration in symbol.DeclaringSyntaxNodes {
-            let owner = if declaration is SyntaxToken {
-                declaration.Parent
-            } else {
-                declaration
-            }
+            let owner = if declaration is SyntaxToken { declaration.Parent } else { declaration }
             switch owner {
                 case local is VariableDeclarationSyntax {
                     return local.Keyword?.Text

@@ -350,11 +350,7 @@ stdout:
 ` + "$compileOut" + `
 stderr:
 ` + "$compileErr"))
-            let extraRefs []?string = if helperPath != nil {
-                []string{helperPath}
-            } else {
-                default([]?string)
-            }
+            let extraRefs []?string = if helperPath != nil { []string{helperPath} } else { default([]?string) }
             IlVerifier.Verify(outPath, extraRefs)
             // Copy the helper assembly next to the output so the runtime can
             // resolve it when `dotnet exec` loads the compiled test assembly.

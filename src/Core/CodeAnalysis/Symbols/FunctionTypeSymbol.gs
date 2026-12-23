@@ -779,13 +779,7 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(')')
                 }
                 case metaArr is MetadataArrayTypeSymbol {
-                    builder.Append(
-                        if metaArr.IsVector {
-                            "!mvec("
-                        } else {
-                            "!marr("
-                        }
-                    )
+                    builder.Append(if metaArr.IsVector { "!mvec(" } else { "!marr(" })
                     appendComponent(builder, metaArr.ElementType)
                     builder.Append(')')
                 }

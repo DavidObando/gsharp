@@ -122,13 +122,7 @@ public class Local {}`
             }
             return argument.ArgumentType.FullName +
                 ":" +
-                (
-                    if argument.Value is Type type {
-                        (type.FullName as object)
-                    } else {
-                        argument.Value
-                    }
-                )?.ToString()
+                (if argument.Value is Type type { (type.FullName as object) } else { argument.Value })?.ToString()
         }
     }
 }

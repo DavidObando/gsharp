@@ -24,11 +24,7 @@ class DiagnosticSuggestion {
         Message = message
         EquivalenceKey = equivalenceKey
         Applicability = applicability
-        Changes = if changes.IsDefault {
-            ImmutableArray[TextChange].Empty
-        } else {
-            changes
-        }
+        Changes = if changes.IsDefault { ImmutableArray[TextChange].Empty } else { changes }
     }
 
     /// Gets the title of the fix.

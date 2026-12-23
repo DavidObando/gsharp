@@ -107,11 +107,7 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
 
         private func FirstDeclaringNode(symbol Symbol) SyntaxNode? {
             let nodes = symbol.DeclaringSyntaxNodes
-            return if nodes.IsDefaultOrEmpty {
-                default(SyntaxNode?)
-            } else {
-                nodes[0]
-            }
+            return if nodes.IsDefaultOrEmpty { default(SyntaxNode?) } else { nodes[0] }
         }
 
         private func FileName(node SyntaxNode?) string -> node?.SyntaxTree?.Text?.FileName ?? string.Empty
@@ -197,13 +193,8 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
             AppendSegment(builder, type.GetType().Name, type.Name)
             switch type {
                 case structure is StructSymbol {
-                    builder.Append(
-                        if structure.IsClass {
-                            "class:"
-                        } else {
-                            "struct:"
-                        }
-                    )
+                    builder
+                        .Append(if structure.IsClass { "class:" } else { "struct:" })
                         .Append(
                             (structure.Definition ?? structure)
                                 .TypeParameters
@@ -269,13 +260,7 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
                     AppendTypeKey(builder, modified.Unmodified)
                 }
                 case metaArray is MetadataArrayTypeSymbol {
-                    builder.Append(
-                        if metaArray.IsVector {
-                            "meta-vec:"
-                        } else {
-                            "meta-arr:"
-                        }
-                    )
+                    builder.Append(if metaArray.IsVector { "meta-vec:" } else { "meta-arr:" })
                     AppendTypeKey(builder, metaArray.ElementType)
                 }
                 case missing is MissingTypeSymbol {

@@ -204,11 +204,7 @@ class Issue3782PolishSurveyTests {
                             GscDiagnostic(
                                 NullAssertionPolishPass.DiagnosticId,
                                 "Redundant '!!'…",
-                                if wide {
-                                    "warning"
-                                } else {
-                                    "error"
-                                },
+                                if wide { "warning" } else { "error" },
                                 file,
                                 i + 1,
                                 index + 1,

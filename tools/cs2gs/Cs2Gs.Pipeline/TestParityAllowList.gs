@@ -333,11 +333,7 @@ class TestParityAllowList {
         func NormalizeTestName(reported string) string {
             let name = (reported ?? string.Empty).Trim()
             let open_ = name.IndexOf('(')
-            return if open_ >= 0 {
-                name.Substring(0, open_).TrimEnd()
-            } else {
-                name
-            }
+            return if open_ >= 0 { name.Substring(0, open_).TrimEnd() } else { name }
         }
 
         /// Whether an entry names the reported test. The comparison is anchored at
@@ -386,13 +382,7 @@ class TestParityAllowListEntry {
     override func ToString() string -> this.Test +
         " (" +
         this.App +
-        (
-            if string.IsNullOrEmpty(this.Issue) {
-                ")"
-            } else {
-                ", " + this.Issue + ")"
-            }
-        )
+        (if string.IsNullOrEmpty(this.Issue) { ")" } else { ", " + this.Issue + ")" })
 }
 
 /// The document shape of `selfmig-test-allowlist.json`.

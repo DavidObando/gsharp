@@ -335,15 +335,7 @@ internal partial class MethodBodyEmitter {
                 MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
                 cp.Value.Type.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(
-                    this.ResolveElementTypeToken(
-                        if isValueNullable {
-                            valueType
-                        } else {
-                            cp.Value.Type
-                        }
-                    )
-                )
+                this.il.Token(this.ResolveElementTypeToken(if isValueNullable { valueType } else { cp.Value.Type }))
             }
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
             this.il.Branch(ILOpCode.Brfalse, failLabel)
@@ -629,13 +621,7 @@ internal partial class MethodBodyEmitter {
                             "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public getter."
                         )
                     loadReceiver()
-                    this.il.OpCode(
-                        if receiverIsValueType {
-                            ILOpCode.Call
-                        } else {
-                            ILOpCode.Callvirt
-                        }
-                    )
+                    this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
                     this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(getter, receiverType))
                     let returnRefKind = RefCapabilities.GetReturnRefKind(property)
                     if returnRefKind != RefKind.None {
@@ -689,13 +675,7 @@ internal partial class MethodBodyEmitter {
                 )
             }
             loadReceiver()
-            this.il.OpCode(
-                if receiverIsValueType {
-                    ILOpCode.Call
-                } else {
-                    ILOpCode.Callvirt
-                }
-            )
+            this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
             this.il.Token(getterHandle)
             this.EmitRefReturnDereferenceIfNeeded(field.Property!!.ReturnRefKind, field.Type)
             return
@@ -848,13 +828,7 @@ internal partial class MethodBodyEmitter {
             this.il.Token(methodHandle)
             return
         }
-        this.il.OpCode(
-            if unwrap.IsReferenceUnion {
-                ILOpCode.Callvirt
-            } else {
-                ILOpCode.Call
-            }
-        )
+        this.il.OpCode(if unwrap.IsReferenceUnion { ILOpCode.Callvirt } else { ILOpCode.Call })
         this.il.Token(methodHandle)
     }
 
@@ -1108,25 +1082,13 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException("Indexable list pattern indexer has no public getter.")
         let EmitLength = func() {
             loadReceiver()
-            this.il.OpCode(
-                if receiverIsValueType {
-                    ILOpCode.Call
-                } else {
-                    ILOpCode.Callvirt
-                }
-            )
+            this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(lengthGetter, lp.Type))
         }
         let EmitElementAt = func(loadIndex() -> void) {
             loadReceiver()
             loadIndex()
-            this.il.OpCode(
-                if receiverIsValueType {
-                    ILOpCode.Call
-                } else {
-                    ILOpCode.Callvirt
-                }
-            )
+            this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(itemGetter, lp.Type))
             if itemGetter.ReturnType.IsByRef {
                 this.EmitLoadIndirect(lp.ElementType)

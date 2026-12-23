@@ -71,11 +71,7 @@ class BoundIsExpression : BoundExpression {
     /// pattern), so this is `null` unless
     /// (cref:IsSimpleTypeTest); the pattern forms are reached through
     /// their (cref:BoundTypePattern).
-    prop TypeOperand TypeSymbol? -> if IsSimpleTypeTest {
-        TargetType
-    } else {
-        default(TypeSymbol?)
-    }
+    prop TypeOperand TypeSymbol? -> if IsSimpleTypeTest { TargetType } else { default(TypeSymbol?) }
 
     /// Gets the direct tested type when the pattern starts with a type test.
     prop TargetType TypeSymbol? -> if Pattern is BoundTypePattern typePattern {

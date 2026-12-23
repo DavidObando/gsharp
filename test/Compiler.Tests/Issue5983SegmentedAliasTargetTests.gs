@@ -98,16 +98,8 @@ class Issue5983SegmentedAliasTargetTests {
 
     shared {
         private func Source(useAlias bool, aliasFirst bool, genericInner bool) string {
-            let target = if genericInner {
-                "Outer[int32].Base[string]"
-            } else {
-                "Outer[int32].Base"
-            }
-            let alias = if useAlias {
-                "type Parent = $target\n"
-            } else {
-                string.Empty
-            }
+            let target = if genericInner { "Outer[int32].Base[string]" } else { "Outer[int32].Base" }
+            let alias = if useAlias { "type Parent = $target\n" } else { string.Empty }
             let declarations = if genericInner {
                 `open class Base[U] {}
 class Outer[T] {
@@ -127,21 +119,9 @@ class Outer[T] {
 `
             }
             return "package AliasTargets\nimport System\n" +
-                (
-                    if aliasFirst {
-                        alias + declarations
-                    } else {
-                        declarations + alias
-                    }
-                ) +
+                (if aliasFirst { alias + declarations } else { declarations + alias }) +
                 "class Derived : " +
-                (
-                    if useAlias {
-                        "Parent"
-                    } else {
-                        target
-                    }
-                ) +
+                (if useAlias { "Parent" } else { target }) +
                 " {}\n" +
                 `func Main() {
     let value = Derived()
@@ -193,19 +173,11 @@ class Outer[T] {
             let derived = assembly.GetType("AliasTargets.Derived", throwOnError: true)!!
             let parent = derived.BaseType!!
             Assert.Equal(
-                if genericInner {
-                    "AliasTargets.Outer`1+Base`1"
-                } else {
-                    "AliasTargets.Outer`1+Base"
-                },
+                if genericInner { "AliasTargets.Outer`1+Base`1" } else { "AliasTargets.Outer`1+Base" },
                 parent.GetGenericTypeDefinition().FullName
             )
             Assert.Equal(
-                if genericInner {
-                    []string{"System.Int32", "System.String"}
-                } else {
-                    []string{"System.Int32"}
-                },
+                if genericInner { []string{"System.Int32", "System.String"} } else { []string{"System.Int32"} },
                 parent.GetGenericArguments().Select((type Type) -> type.FullName).ToArray()
             )
             Assert.Equal("System.Int32", parent.GetField("Item")!!.FieldType.FullName)

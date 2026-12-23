@@ -414,11 +414,7 @@ Console.WriteLine(wrapper.Value.Alias)`)
             } else {
                 "    var Nested Payload\n    var Alias int32"
             }
-            let attribute = if layoutAttribute == nil {
-                string.Empty
-            } else {
-                layoutAttribute + "\n"
-            }
+            let attribute = if layoutAttribute == nil { string.Empty } else { layoutAttribute + "\n" }
             return (`package ` + "$$package" + `
 import System
 import System.Runtime.InteropServices

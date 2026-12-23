@@ -734,11 +734,7 @@ internal shared class InProcessBindBench {
         benchOptions BenchOptions,
         results List[IterationResult]
     ) string {
-        let summary = if results.Count > 0 {
-            results[results.Count - 1]
-        } else {
-            IterationResult()
-        }
+        let summary = if results.Count > 0 { results[results.Count - 1] } else { IterationResult() }
         using let stream = MemoryStream()
         let writerOptions = JsonWriterOptions(){Indented = true}
         using let writer = Utf8JsonWriter(stream, writerOptions)

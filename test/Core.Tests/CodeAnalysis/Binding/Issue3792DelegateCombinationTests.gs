@@ -19,11 +19,7 @@ open class Issue3792DelegateCombinationTests {
     @InlineData("(() -> void)")
     @InlineData("Handler")
     func DelegateBinaryAndCompoundOperators_Bind(delegateType string) {
-        let declaration = if delegateType == "Handler" {
-            "delegate Handler();\n"
-        } else {
-            string.Empty
-        }
+        let declaration = if delegateType == "Handler" { "delegate Handler();\n" } else { string.Empty }
         let source = (`package P
 import System
 

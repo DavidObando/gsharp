@@ -114,21 +114,9 @@ var tuple = (CELL, 0)
     "w"
 }
 Console.WriteLine("${tuple.Item1.Value ?? "nil"} ${calls}")`.Replace(
-            "CELLTYPE",
-            if native {
-                "Cell"
-            } else {
-                "DictionaryEntry"
-            }
-        )
-            .Replace(
-                "CELL",
-                if native {
-                    "Cell{}"
-                } else {
-                    `DictionaryEntry("key", nil)`
-                }
-            )
+                "CELLTYPE",
+                if native { "Cell" } else { "DictionaryEntry" }
+            ).Replace("CELL", if native { "Cell{}" } else { `DictionaryEntry("key", nil)` })
         Assert.Equal("v 1\nw 2\n", CompileAndRun(source))
     }
 
@@ -166,22 +154,8 @@ let pending = Run()
 Console.WriteLine(pending.IsCompleted)
 gate.SetResult(0)
 pending.GetAwaiter().GetResult()
-Console.WriteLine(calls)`.Replace(
-            "RECEIVER",
-            if array {
-                "(*&items[Index()])"
-            } else {
-                "(*&tuple)"
-            }
-        )
-        Assert.Equal(
-            if array {
-                "False\n3\n1\n"
-            } else {
-                "False\n2\n0\n"
-            },
-            CompileAndRun(source)
-        )
+Console.WriteLine(calls)`.Replace("RECEIVER", if array { "(*&items[Index()])" } else { "(*&tuple)" })
+        Assert.Equal(if array { "False\n3\n1\n" } else { "False\n2\n0\n" }, CompileAndRun(source))
     }
 
     @Theory
@@ -232,26 +206,11 @@ func Items() ref []int32 {
                 }
             ).Replace(
                 "OWNER",
-                if imported {
-                    "Api.Slot"
-                } else {
-                    "items"
-                }
+                if imported { "Api.Slot" } else { "items" }
             ).Replace(
                 "PRODUCER",
-                if imported {
-                    "Api.Items()"
-                } else {
-                    "Items()"
-                }
-            ).Replace(
-                "CALLS",
-                if imported {
-                    "Api.Calls"
-                } else {
-                    "calls"
-                }
-            )
+                if imported { "Api.Items()" } else { "Items()" }
+            ).Replace("CALLS", if imported { "Api.Calls" } else { "calls" })
         let executable = fixture.Compile(source, "RefArrayBorrow5023", true, "/r:" + contract)
         IlVerifier.Verify(executable, []string{contract})
         Assert.Equal("False\n2\n1\n", fixture.Run(executable))
@@ -315,26 +274,11 @@ async func Run(flag bool) {
 }
 Run(true).GetAwaiter().GetResult()`.Replace(
                 "CELLTYPE",
-                if native {
-                    "Cell"
-                } else {
-                    "DictionaryEntry"
-                }
+                if native { "Cell" } else { "DictionaryEntry" }
             ).Replace(
                 "CELL",
-                if native {
-                    "Cell{}"
-                } else {
-                    `DictionaryEntry("key", nil)`
-                }
-            ).Replace(
-                "SUSPEND",
-                if suspending {
-                    "await Task.Yield()"
-                } else {
-                    ""
-                }
-            )
+                if native { "Cell{}" } else { `DictionaryEntry("key", nil)` }
+            ).Replace("SUSPEND", if suspending { "await Task.Yield()" } else { "" })
         Assert.Equal("local\nv v nil laib\n0\n", CompileAndRun(source))
     }
 
@@ -389,22 +333,8 @@ let pending = Run()
 Console.WriteLine(pending.IsCompleted)
 gate.SetResult(0)
 pending.GetAwaiter().GetResult()
-Console.WriteLine(log)`.Replace(
-            "CHOICE",
-            if chooseFirst {
-                "true"
-            } else {
-                "false"
-            }
-        )
-        Assert.Equal(
-            if chooseFirst {
-                "False\n2\ncair\n"
-            } else {
-                "False\n5\ncbir\n"
-            },
-            CompileAndRun(source)
-        )
+Console.WriteLine(log)`.Replace("CHOICE", if chooseFirst { "true" } else { "false" })
+        Assert.Equal(if chooseFirst { "False\n2\ncair\n" } else { "False\n5\ncbir\n" }, CompileAndRun(source))
     }
 
     @Theory
@@ -566,33 +496,14 @@ func Run() {
 }
 Run()`.Replace(
                 "TYPE",
-                if symbolic {
-                    "Cell"
-                } else {
-                    "int32"
-                }
+                if symbolic { "Cell" } else { "int32" }
             ).Replace(
                 "RESULT",
-                if symbolic {
-                    "value.Stored"
-                } else {
-                    "value"
-                }
+                if symbolic { "value.Stored" } else { "value" }
             ).Replace(
                 "FIRST",
-                if symbolic {
-                    "Cell{Stored: 1}"
-                } else {
-                    "1"
-                }
-            ).Replace(
-                "SECOND",
-                if symbolic {
-                    "Cell{Stored: 2}"
-                } else {
-                    "2"
-                }
-            )
+                if symbolic { "Cell{Stored: 1}" } else { "1" }
+            ).Replace("SECOND", if symbolic { "Cell{Stored: 2}" } else { "2" })
         Assert.Equal("2\n", CompileAndRun(source))
     }
 
@@ -662,14 +573,7 @@ Console.WriteLine("${oldBuilder.Length} ${newBuilder.Length}")`.Replace("ASSIGN"
         SUSPEND
         if items.Length > 0 { items[0] = (replacement, 0) }
         "v"
-    }`).Replace(
-            "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        )
+    }`).Replace("SUSPEND", if suspending { "await Task.Yield()" } else { "" })
         Assert.Equal("v nil\nv\nv nil\nv nil\n1 0\n", CompileAndRun(source))
     }
 
@@ -709,14 +613,7 @@ func Run() {
     }
     Console.WriteLine("${local.Item1.Value ?? "nil"} ${other.Item1.Value ?? "nil"}")
 }
-Run()`.Replace(
-            "CELL",
-            if native {
-                "Cell{}"
-            } else {
-                `DictionaryEntry("key", nil)`
-            }
-        )
+Run()`.Replace("CELL", if native { "Cell{}" } else { `DictionaryEntry("key", nil)` })
         Assert.Equal("global\nlocal nested rest\nexpression expression\nselected nil\n", CompileAndRun(source))
     }
 
@@ -768,21 +665,9 @@ async func Run() {
     }
 }
 Run().GetAwaiter().GetResult()`.Replace(
-            "OP",
-            if coalescing {
-                "??="
-            } else {
-                "="
-            }
-        )
-            .Replace(
-                "SUSPEND",
-                if suspending {
-                    "await Task.Yield()"
-                } else {
-                    ""
-                }
-            )
+                "OP",
+                if coalescing { "??=" } else { "=" }
+            ).Replace("SUSPEND", if suspending { "await Task.Yield()" } else { "" })
         Assert.Equal("v nil air\nw\n0\n", CompileAndRun(source))
     }
 
@@ -838,14 +723,7 @@ Console.WriteLine(values[0].Item1.Stored ?? "nil")
 let box = StrongBox[object?]()
 let references = [](StrongBox[object?], int32){(box, 0)}
 Fill(references).GetAwaiter().GetResult()
-Console.WriteLine(box.Value ?? "nil")`.Replace(
-            "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
-        )
+Console.WriteLine(box.Value ?? "nil")`.Replace("SUSPEND", if suspending { "await Task.Yield()" } else { "" })
         Assert.Equal("v\nv\n", CompileAndRun(source))
     }
 
@@ -1005,11 +883,7 @@ let nestedItems = [](GenericBox[[]int32], int32){(nested, 0)}
 GenericBox[int32]{Field: 0}.WriteNested(nestedItems, nested, []int32{42})
 Console.WriteLine("${oldClass.Stored ?? "nil"} ${newClass.Stored ?? "nil"} ${newClass.Total} ${nested.Field[0]}")`.Replace(
             "SUSPEND",
-            if suspending {
-                "await Task.Yield()"
-            } else {
-                ""
-            }
+            if suspending { "await Task.Yield()" } else { "" }
         )
         Assert.Equal("v nil 4 2 10 11 99 cond nil 20 21 80\nv 12 13\nc nil 70 42\n", CompileAndRun(source))
     }
@@ -1069,11 +943,7 @@ tuple.Item1.Value = "v"
 }`.Replace("DECLARATION", declaration), "ReadOnlyTuple5023", false)
         Assert.NotEqual(0, code)
         Assert.Contains("GS0127", output)
-        let line = if declaration.Contains("\n") {
-            6
-        } else {
-            5
-        }
+        let line = if declaration.Contains("\n") { 6 } else { 5 }
         Assert.Contains("ReadOnlyTuple5023.gs(${line},19,${line},20): error GS0127", output)
     }
 
@@ -1122,40 +992,17 @@ async func Run() {
 }
 Run().GetAwaiter().GetResult()`.Replace(
                 "ASYNC",
-                if suspending {
-                    "async "
-                } else {
-                    ""
-                }
+                if suspending { "async " } else { "" }
             ).Replace(
                 "SUSPEND",
-                if suspending {
-                    "await Task.Yield()"
-                } else {
-                    ""
-                }
+                if suspending { "await Task.Yield()" } else { "" }
             ).Replace(
                 "AWAIT",
-                if suspending {
-                    "await "
-                } else {
-                    ""
-                }
+                if suspending { "await " } else { "" }
             ).Replace(
                 "CELLDECLARATION",
-                if native {
-                    "struct Cell { var Stored int32 }"
-                } else {
-                    "import TupleContract5023"
-                }
-            ).Replace(
-                "CELLINIT",
-                if native {
-                    "Cell{Stored: n}"
-                } else {
-                    "Cell(n)"
-                }
-            )
+                if native { "struct Cell { var Stored int32 }" } else { "import TupleContract5023" }
+            ).Replace("CELLINIT", if native { "Cell{Stored: n}" } else { "Cell(n)" })
         let executable = fixture.Compile(source, "TupleBorrow5023", true, "/r:" + contract)
         IlVerifier.Verify(executable, []string{contract})
         Assert.Equal("2\n2\nairr\n", fixture.Run(executable))

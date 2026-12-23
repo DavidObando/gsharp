@@ -41,11 +41,7 @@ open class ReferenceResolverTests {
             let ownedRuntime = Path.Combine(directory, "shared", "Microsoft.NETCore.App", runtimeVersion)
             CopyTree(runtime, ownedRuntime)
             CopyTree(Path.Combine(dotnetRoot, "host", "fxr"), Path.Combine(directory, "host", "fxr"))
-            let executableName = if OperatingSystem.IsWindows() {
-                "dotnet.exe"
-            } else {
-                "dotnet"
-            }
+            let executableName = if OperatingSystem.IsWindows() { "dotnet.exe" } else { "dotnet" }
             let executable = Path.Combine(directory, executableName)
             File.Copy(Path.Combine(dotnetRoot, executableName), executable)
             let genuine = typeof(Enumerable).Assembly.GetName()
@@ -336,50 +332,12 @@ public static class Probe {
             "[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\npublic class Second5421 {}",
             assemblyName: "System.Console"
         )
-        let winner = if reverse {
-            second.AssemblyPath
-        } else {
-            first.AssemblyPath
-        }
-        let loser = if reverse {
-            first.AssemblyPath
-        } else {
-            second.AssemblyPath
-        }
+        let winner = if reverse { second.AssemblyPath } else { first.AssemblyPath }
+        let loser = if reverse { first.AssemblyPath } else { second.AssemblyPath }
         using let resolver = ReferenceResolver.WithReferences([]string{winner, loser})
-        Assert.True(
-            resolver.TryResolveType(
-                if reverse {
-                    "Second5421"
-                } else {
-                    "First5421"
-                },
-                out var type
-            )
-        )
-        Assert.False(
-            resolver.TryResolveType(
-                if reverse {
-                    "First5421"
-                } else {
-                    "Second5421"
-                },
-                out _
-            )
-        )
-        Assert.Equal(
-            Version(
-                if reverse {
-                    2
-                } else {
-                    1
-                },
-                0,
-                0,
-                0
-            ),
-            type.Assembly.GetName().Version
-        )
+        Assert.True(resolver.TryResolveType(if reverse { "Second5421" } else { "First5421" }, out var type))
+        Assert.False(resolver.TryResolveType(if reverse { "First5421" } else { "Second5421" }, out _))
+        Assert.Equal(Version(if reverse { 2 } else { 1 }, 0, 0, 0), type.Assembly.GetName().Version)
         Assert.True(ReferenceResolver.TryGetAssemblyPath(type.Assembly, out var path))
         Assert.Equal(winner, path)
         Assert.False(resolver.IsHostFallback(type))
@@ -401,13 +359,7 @@ public static class Probe {
             let original = File.ReadAllBytes(reference)
             let paths = Directory
                 .EnumerateFiles(referenceDirectory!!, "*.dll")
-                .Select(
-                    (path string) -> if Path.GetFileName(path) == "netstandard.dll" {
-                        reference
-                    } else {
-                        path
-                    }
-                )
+                .Select((path string) -> if Path.GetFileName(path) == "netstandard.dll" { reference } else { path })
                 .ToArray()
             Assert.NotEmpty(paths)
             using let resolver = ReferenceResolver.WithReferences(paths)
@@ -1128,11 +1080,7 @@ public static class Probe {
         init(payload []uint8, reportedLength int64, subsequentLength int64 = -1) {
             this.payload = payload
             this.initialLength = reportedLength
-            this.subsequentLength = if subsequentLength >= 0 {
-                subsequentLength
-            } else {
-                reportedLength
-            }
+            this.subsequentLength = if subsequentLength >= 0 { subsequentLength } else { reportedLength }
         }
 
         override prop CanRead bool -> true
@@ -1144,11 +1092,7 @@ public static class Probe {
         override prop Length int64 {
             get {
                 lengthQueries++
-                return if lengthQueries == 1 {
-                    initialLength
-                } else {
-                    subsequentLength
-                }
+                return if lengthQueries == 1 { initialLength } else { subsequentLength }
             }
         }
 

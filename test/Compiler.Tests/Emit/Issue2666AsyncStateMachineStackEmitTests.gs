@@ -150,14 +150,7 @@ Console.WriteLine(MainWindow().OnRunDownloadPipeline(items).GetAwaiter().GetResu
                 Assert.True(exitCode == 0, (`compile failed (` + "$exitCode" + `):
 ` + "$stdout" + `
 ` + "$stderr"))
-                IlVerifier.Verify(
-                    outputPath,
-                    if helperPath == nil {
-                        default([]?string)
-                    } else {
-                        []string{helperPath}
-                    }
-                )
+                IlVerifier.Verify(outputPath, if helperPath == nil { default([]?string) } else { []string{helperPath} })
                 File.WriteAllText(Path.ChangeExtension(outputPath, ".runtimeconfig.json"), `{
   "runtimeOptions": {
     "tfm": "net10.0",

@@ -139,11 +139,7 @@ internal shared class MissingAssemblyReferenceInspector {
         if references != nil {
             references.MissingHierarchyCache.TryAdd(
                 type,
-                if found {
-                    info
-                } else {
-                    default(MissingAssemblyReferenceInfo?)
-                }
+                if found { info } else { default(MissingAssemblyReferenceInfo?) }
             )
         }
         return found
@@ -174,11 +170,7 @@ internal shared class MissingAssemblyReferenceInspector {
             return false
         }
         let isConstructor = string.Equals(memberName, ".ctor", StringComparison.Ordinal)
-        let effectiveMaxLevel = if isConstructor {
-            type
-        } else {
-            maxLevel
-        }
+        let effectiveMaxLevel = if isConstructor { type } else { maxLevel }
         let includeInterfaces = !isStatic &&
             !isConstructor &&
             (
@@ -557,13 +549,7 @@ internal shared class MissingAssemblyReferenceInspector {
         allowProtected bool
     ) bool {
         let flags = ClrMemberVisibility.Widen(
-            BindingFlags.Public | (
-                if isStatic {
-                    BindingFlags.Static
-                } else {
-                    BindingFlags.Instance
-                }
-            ),
+            BindingFlags.Public | (if isStatic { BindingFlags.Static } else { BindingFlags.Instance }),
             allowInternal || allowProtected
         )
         if string.Equals(memberName, ".ctor", StringComparison.Ordinal) {
@@ -603,13 +589,7 @@ internal shared class MissingAssemblyReferenceInspector {
             return false
         }
         let flags = ClrMemberVisibility.Widen(
-            BindingFlags.Public | (
-                if isStatic {
-                    BindingFlags.Static
-                } else {
-                    BindingFlags.Instance
-                }
-            ),
+            BindingFlags.Public | (if isStatic { BindingFlags.Static } else { BindingFlags.Instance }),
             allowInternal || allowProtected
         )
         for p in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
@@ -959,18 +939,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 hasParams = true
             }
         }
-        let minRequired = effectiveCount - optionalCount - (
-            if hasParams && !lastIsOptional {
-                1
-            } else {
-                0
-            }
-        )
-        let maxArgs = if hasParams {
-            int32.MaxValue
-        } else {
-            effectiveCount
-        }
+        let minRequired = effectiveCount - optionalCount - (if hasParams && !lastIsOptional { 1 } else { 0 })
+        let maxArgs = if hasParams { int32.MaxValue } else { effectiveCount }
         return callArgCount >= minRequired && callArgCount <= maxArgs
     }
 
@@ -1250,13 +1220,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 continue
             }
             let ns = reader.GetString(def.Namespace)
-            segments.Add(
-                if string.IsNullOrEmpty(ns) {
-                    name
-                } else {
-                    ns + "." + name
-                }
-            )
+            segments.Add(if string.IsNullOrEmpty(ns) { name } else { ns + "." + name })
             segments.Reverse()
             return string.Join("+", segments)
         }
@@ -1286,13 +1250,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 continue
             }
             let ns = reader.GetString(typeRef.Namespace)
-            segments.Add(
-                if string.IsNullOrEmpty(ns) {
-                    name
-                } else {
-                    ns + "." + name
-                }
-            )
+            segments.Add(if string.IsNullOrEmpty(ns) { name } else { ns + "." + name })
             rootScope = typeRef.ResolutionScope
             break
         }
@@ -1344,11 +1302,7 @@ internal shared class MissingAssemblyReferenceInspector {
                         }
                         let ns = asmReader.GetString(exported.Namespace)
                         let name = asmReader.GetString(exported.Name)
-                        let exportedFull = if string.IsNullOrEmpty(ns) {
-                            name
-                        } else {
-                            ns + "." + name
-                        }
+                        let exportedFull = if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
                         if string.Equals(exportedFull, fullName, StringComparison.Ordinal) ||
                             string.Equals(exportedFull, topLevelName, StringComparison.Ordinal) {
                             nextIdentity = AssemblyIdentity.FromReference(
@@ -1774,22 +1728,14 @@ internal shared class MissingAssemblyReferenceInspector {
             }
             let ns = reader.GetString(td.Namespace)
             let name = reader.GetString(td.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string? {
             let tr = reader.GetTypeReference(handle)
             let ns = reader.GetString(tr.Namespace)
             let name = reader.GetString(tr.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(

@@ -935,11 +935,7 @@ stderr:
                         .AttributeType
                         .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
                 )
-            return if attribute == nil {
-                nil
-            } else {
-                uint8(attribute.ConstructorArguments.Single().Value!!)
-            }
+            return if attribute == nil { nil } else { uint8(attribute.ConstructorArguments.Single().Value!!) }
         }
 
         /// Asserts the decoded shape of an imported array field.

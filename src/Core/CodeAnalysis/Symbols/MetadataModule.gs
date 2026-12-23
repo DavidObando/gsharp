@@ -188,20 +188,12 @@ internal class MetadataModule {
 
     /// Gets the target assemblies of the forwards of a name, in table order.
     internal func GetForwardTargets(fullName string) List[string]? {
-        return if names.Value.ForwardTargets.TryGetValue(fullName, out var targets) {
-            targets
-        } else {
-            nil
-        }
+        return if names.Value.ForwardTargets.TryGetValue(fullName, out var targets) { targets } else { nil }
     }
 
     /// Gets the public nested types of a defined type, in table order.
     internal func GetPublicNestedTypes(fullName string) List[string]? {
-        return if names.Value.PublicNested.TryGetValue(fullName, out var children) {
-            children
-        } else {
-            nil
-        }
+        return if names.Value.PublicNested.TryGetValue(fullName, out var children) { children } else { nil }
     }
 
     /// Gets the symbol of a type definition row. A race creates one winner, and the loser is dropped unseen.

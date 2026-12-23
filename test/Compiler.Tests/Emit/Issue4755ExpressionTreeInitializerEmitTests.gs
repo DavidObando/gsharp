@@ -52,13 +52,7 @@ class Api {
                 let owner = tree.ReturnType
                 Assert.Equal(owner, construction.Constructor!!.DeclaringType)
                 Assert.Equal(
-                    []Type{
-                        if argument == "int32" {
-                            typeof(int32)
-                        } else {
-                            typeof(string)
-                        }
-                    },
+                    []Type{if argument == "int32" { typeof(int32) } else { typeof(string) }},
                     owner.GetGenericArguments()
                 )
                 Assert.Equal(
@@ -77,11 +71,7 @@ class Api {
                 let oracle = Tree(
                     assemblies[0],
                     "NativePrimaryTree4755.Oracle",
-                    if argument == "int32" {
-                        "Scalar"
-                    } else {
-                        "Text"
-                    }
+                    if argument == "int32" { "Scalar" } else { "Text" }
                 )
                 let nativeValue object? = oracle.Compile().DynamicInvoke()
                 Assert.Equal(expected, oracle.ReturnType.GetMethod("Read")!!.Invoke(nativeValue, nil)!!.ToString())

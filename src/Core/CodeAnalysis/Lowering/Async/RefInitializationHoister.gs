@@ -780,11 +780,7 @@ shared class RefInitializationHoister {
                 }
                 if trueIsSelf || falseIsSelf {
                     let keepTrue = !trueIsSelf
-                    let chosenArm = if keepTrue {
-                        condExpr.WhenTrue
-                    } else {
-                        condExpr.WhenFalse
-                    }
+                    let chosenArm = if keepTrue { condExpr.WhenTrue } else { condExpr.WhenFalse }
                     let branchPrelude = ImmutableArray.CreateBuilder[BoundStatement]()
                     EmitAssignmentStatements(local, info, chosenArm, syntax, branchPrelude, out _)
                     let skip = BoundLabel("<refSkip>__${tempCounter++}")
@@ -1046,11 +1042,7 @@ shared class RefInitializationHoister {
                 }
                 case condExpr is BoundConditionalExpression {
                     let previousStaged = this.stagedTemps
-                    let captured = if stageComponents {
-                        List[LocalVariableSymbol]()
-                    } else {
-                        previousStaged
-                    }
+                    let captured = if stageComponents { List[LocalVariableSymbol]() } else { previousStaged }
                     this.stagedTemps = captured
                     var condition BoundExpression
                     var whenTrue BoundExpression
@@ -1117,11 +1109,7 @@ shared class RefInitializationHoister {
                         )
                     }
                     let previousStaged = this.stagedTemps
-                    let captured = if stageComponents {
-                        List[LocalVariableSymbol]()
-                    } else {
-                        previousStaged
-                    }
+                    let captured = if stageComponents { List[LocalVariableSymbol]() } else { previousStaged }
                     this.stagedTemps = captured
                     var capturedPointer BoundExpression
                     try {
@@ -1853,11 +1841,7 @@ shared class RefInitializationHoister {
                     }
                 }
                 if !blocked {
-                    let assignCount = if currentAssignmentCounts.TryGetValue(local, out var c) {
-                        c
-                    } else {
-                        0
-                    }
+                    let assignCount = if currentAssignmentCounts.TryGetValue(local, out var c) { c } else { 0 }
                     currentDeclarations.TryGetValue(local, out var decl)
                     let isSingleAddressInit = assignCount == 0 && decl?.Initializer is BoundAddressOfExpression
                     let tagLocal = if !isSingleAddressInit {

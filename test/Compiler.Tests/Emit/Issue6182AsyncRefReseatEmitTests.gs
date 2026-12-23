@@ -53,11 +53,7 @@ run().GetAwaiter().GetResult()`, "Repro6182", executable: true)
     @InlineData(true, "before=77\nafter=77\n")
     func DynamicIfBranchReseat_AcrossAwait_ReflectsRuntimeCondition(flag bool, expected string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let arg = if flag {
-            "true"
-        } else {
-            "false"
-        }
+        let arg = if flag { "true" } else { "false" }
         let dll = fixture.Compile(`package DynamicIf6182
 import System
 import System.Threading.Tasks

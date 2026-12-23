@@ -38,11 +38,7 @@ class ReplOptionsTests {
                 if entry.ValueKind == OptionValueKind.None {
                     args = []string{"/$name"}
                 } else {
-                    let sample = if entry.ValueKind == OptionValueKind.Choice {
-                        entry.Choices[0]
-                    } else {
-                        "value"
-                    }
+                    let sample = if entry.ValueKind == OptionValueKind.Choice { entry.Choices[0] } else { "value" }
                     args = []string{"/$name:$sample", "--help"}
                 }
                 let (exitCode, _, stderr) = RunMain(args)

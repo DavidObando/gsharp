@@ -425,13 +425,7 @@ internal partial class ExpressionBinder {
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
         {
             let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, targetLocation.Text) ??
-                (
-                    if targetLocation.Span.Length > 0 {
-                        targetLocation.Span
-                    } else {
-                        default(TextSpan?)
-                    }
-                )
+                (if targetLocation.Span.Length > 0 { targetLocation.Span } else { default(TextSpan?) })
             using let _ = Diagnostics.PushCallDiagnosticContext(
                 DiagnosticBag.CallDiagnosticContext(
                     callText: targetLocation.Text,
@@ -853,13 +847,7 @@ internal partial class ExpressionBinder {
         let rawConvertedArguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
         {
             let writeReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text) ??
-                (
-                    if location.Span.Length > 0 {
-                        location.Span
-                    } else {
-                        default(TextSpan?)
-                    }
-                )
+                (if location.Span.Length > 0 { location.Span } else { default(TextSpan?) })
             using let _ = Diagnostics.PushCallDiagnosticContext(
                 DiagnosticBag.CallDiagnosticContext(
                     callText: location.Text,
@@ -875,11 +863,7 @@ internal partial class ExpressionBinder {
                 location,
                 getCurrentFunction(),
                 indexer.Parameters,
-                (k int32) -> if k < indexSyntaxes.Count {
-                    indexSyntaxes[k]
-                } else {
-                    default(ExpressionSyntax?)
-                },
+                (k int32) -> if k < indexSyntaxes.Count { indexSyntaxes[k] } else { default(ExpressionSyntax?) },
                 indexSyntaxes.Count
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
@@ -950,13 +934,7 @@ internal partial class ExpressionBinder {
                                 nil,
                                 location.Text
                             ) ??
-                                (
-                                    if location.Span.Length > 0 {
-                                        location.Span
-                                    } else {
-                                        default(TextSpan?)
-                                    }
-                                )
+                                (if location.Span.Length > 0 { location.Span } else { default(TextSpan?) })
                             using let _ = Diagnostics.PushCallDiagnosticContext(
                                 DiagnosticBag.CallDiagnosticContext(
                                     callText: location.Text,

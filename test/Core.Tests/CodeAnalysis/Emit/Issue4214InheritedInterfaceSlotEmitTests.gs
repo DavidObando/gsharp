@@ -29,16 +29,8 @@ open class Issue4214InheritedInterfaceSlotEmitTests {
     @InlineData(true, true, false)
     @InlineData(true, true, true)
     func InheritedEnumeratorSlot_HasBodyAndLoads(iterator bool, userElement bool, metadataReferences bool) {
-        let element = if userElement {
-            "Item"
-        } else {
-            "int32"
-        }
-        let item = if userElement {
-            "Item{Value: 6}"
-        } else {
-            "6"
-        }
+        let element = if userElement { "Item" } else { "int32" }
+        let item = if userElement { "Item{Value: 6}" } else { "6" }
         let body = if iterator {
             "yield $item"
         } else {

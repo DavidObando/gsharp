@@ -54,11 +54,7 @@ internal shared class NarrowingConstructTable {
     /// Gets the effect class of a bound node type name. Returns `Call` for a
     /// name that the table does not list.
     func Lookup(typeName string) NarrowingEffectClass {
-        return if effects.TryGetValue(typeName, out var effectClass) {
-            effectClass
-        } else {
-            NarrowingEffectClass.Call
-        }
+        return if effects.TryGetValue(typeName, out var effectClass) { effectClass } else { NarrowingEffectClass.Call }
     }
 
     /// Whether the table lists [`typeName`](paramref) explicitly.

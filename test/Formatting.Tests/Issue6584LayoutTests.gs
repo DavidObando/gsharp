@@ -337,6 +337,149 @@ func Literal() []int32 -> []int32{1, 2}
         )
     }
 
+    // Defect 4: an if-expression that fits on its line stays on it, like any other group.
+    @Fact
+    func Format_KeepsAShortIfExpressionOnOneLine() {
+        AssertFormats(`func Sample(property string) string -> if property == "Features" {
+    "runtime-async=on"
+} else {
+    "true"
+}
+`, `func Sample(property string) string -> if property == "Features" { "runtime-async=on" } else { "true" }
+`)
+    }
+
+    // An `else if` chain is one layout: all on one line when it fits, every block broken otherwise.
+    @Fact
+    func Format_LaysOutAnElseIfChainAsOneUnit() {
+        AssertFormats(`func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 { "zero with a much longer text" } else if n == 1 { "one with a much longer text too" } else { "many" }
+    return short + long
+}
+`, `func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 {
+        "zero with a much longer text"
+    } else if n == 1 {
+        "one with a much longer text too"
+    } else {
+        "many"
+    }
+    return short + long
+}
+`)
+    }
+
+    // A block with a statement, a comment or a function literal keeps its lines; an argument stays inline.
+    @Fact
+    func Format_BreaksAnIfExpressionWhoseBlocksCannotBeFlat() {
+        AssertFormats(`func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 { Count(func(x int32) bool { return x > 0 }) } else { 0 }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`, `func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 {
+        Count(
+            func(x int32) bool {
+                return x > 0
+            }
+        )
+    } else {
+        0
+    }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsAnIfExpressionOnOneLineOnlyWhenItsWholeLineFits() {
+        // 120 columns.
+        AssertFormats(`func F(c bool) string -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}
+`, `func F(c bool) string -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }
+`)
+        // 121 columns.
+        let broken = `func F(c bool) string -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}
+`
+        AssertFormats(broken, broken)
+        // 120 columns with `.Length`.
+        AssertFormats(`func F(c bool) int32 -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}.Length
+`, `func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+`)
+        // 121 columns with `.Length`: the if-expression stays broken, and the parameter list doesn't break
+        // to make room for it.
+        let brokenWithSuffix = `func F(c bool) int32 -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}.Length
+`
+        AssertFormats(brokenWithSuffix, brokenWithSuffix)
+        AssertFormats(`func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+`, brokenWithSuffix)
+    }
+
+    @Fact
+    func Format_TriesEachNestedIfExpressionOnceOnOneLine() {
+        // The statement in the innermost block keeps every level broken, so every trial fails.
+        var source = "if c {\nLog()\n1\n} else { 0 }"
+        for var level = 1; level < 30; level++ {
+            source = "if c { G(" + source + ") } else { 0 }"
+        }
+        source = "func F(c bool) int32 -> " + source + "\n"
+        Assert.Equal(30, GSharpFormatter.CountIfExpressionTrials(SourceText.From(source)))
+        AssertFormats(source, "func F(c bool) int32 -> " + BrokenNest(30, 0) + "\n")
+    }
+
+    // The broken layout of levels nested if-expressions, `if c { G(…) } else { 0 }`, at indentation.
+    // The innermost one is `if c { Log() 1 } else { 0 }`.
+    private func BrokenNest(levels int32, indentation int32) string {
+        let pad = String(' ', indentation)
+        let body = if levels == 1 {
+            pad + "    Log()\n" + pad + "    1\n"
+        } else {
+            pad + "    G(\n" + pad + "        " + BrokenNest(levels - 1, indentation + 8) + "\n" + pad + "    )\n"
+        }
+        return "if c {\n" + body + pad + "} else {\n" + pad + "    0\n" + pad + "}"
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

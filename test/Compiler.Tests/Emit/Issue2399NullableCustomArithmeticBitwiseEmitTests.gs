@@ -194,11 +194,7 @@ stderr:
             File.WriteAllText(sourcePath, source)
             let args = List[string]{
                 "/out:" + dllPath,
-                if isLibrary {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if isLibrary { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0",
                 "/nowarn:GS9100",
                 sourcePath

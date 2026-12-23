@@ -127,11 +127,7 @@ partial class ArrayCreationExpressionSyntax : ExpressionSyntax {
     ) : base(syntaxTree) {
         OpenBracketToken = openBracketToken
         Dimensions = dimensions
-        LengthExpression = if dimensions.Count > 0 {
-            dimensions[0]
-        } else {
-            default(ExpressionSyntax?)
-        }
+        LengthExpression = if dimensions.Count > 0 { dimensions[0] } else { default(ExpressionSyntax?) }
         CloseBracketToken = closeBracketToken
         ElementTypeIdentifier = elementTypeIdentifier
         OpenBraceToken = openBraceToken
@@ -160,11 +156,7 @@ partial class ArrayCreationExpressionSyntax : ExpressionSyntax {
     ) : base(syntaxTree) {
         OpenBracketToken = openBracketToken
         Dimensions = dimensions
-        LengthExpression = if dimensions.Count > 0 {
-            dimensions[0]
-        } else {
-            default(ExpressionSyntax?)
-        }
+        LengthExpression = if dimensions.Count > 0 { dimensions[0] } else { default(ExpressionSyntax?) }
         CloseBracketToken = closeBracketToken
         ElementTypeClause = elementTypeClause
         OpenBraceToken = openBraceToken

@@ -42,14 +42,7 @@ shared class JsonSummaryWriter {
             throw ArgumentException("Output directory is required.", "outputDir")
         }
         Directory.CreateDirectory(outputDir)
-        let path = Path.Combine(
-            outputDir,
-            if string.IsNullOrEmpty(fileName) {
-                FileName
-            } else {
-                fileName
-            }
-        )
+        let path = Path.Combine(outputDir, if string.IsNullOrEmpty(fileName) { FileName } else { fileName })
         File.WriteAllText(path, Serialize(model))
         return path
     }

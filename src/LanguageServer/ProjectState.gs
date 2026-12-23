@@ -464,14 +464,7 @@ open class ProjectState {
         }
         try {
             hasBoundState = !Volatile.Read(&retired) && HasBoundState_NoLock()
-            Volatile.Write(
-                &hasBoundStateHint,
-                if hasBoundState {
-                    1
-                } else {
-                    0
-                }
-            )
+            Volatile.Write(&hasBoundStateHint, if hasBoundState { 1 } else { 0 })
             return true
         } finally {
             Monitor.Exit(compilationLock)
@@ -806,14 +799,7 @@ open class ProjectState {
     }
 
     private func UpdateBoundStateHint_NoLock() {
-        Volatile.Write(
-            &hasBoundStateHint,
-            if HasBoundState_NoLock() {
-                1
-            } else {
-                0
-            }
-        )
+        Volatile.Write(&hasBoundStateHint, if HasBoundState_NoLock() { 1 } else { 0 })
     }
 
     private func HasLiveTrackedCompilations_NoLock() bool {
@@ -945,11 +931,7 @@ open class ProjectState {
         incrementalBodyReuse bool,
         trees ...SyntaxTree
     ) Compilation {
-        let created = if resolver != nil {
-            Compilation(resolver, trees)
-        } else {
-            Compilation(trees)
-        }
+        let created = if resolver != nil { Compilation(resolver, trees) } else { Compilation(trees) }
         created.PreprocessorSymbols = conditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal)
         // Before the first GlobalScope read: imported visibility is cached per consumer name (ADR-0212 S6b).
         // Successors copy the name from their predecessor, so this is the only place the server sets it.
@@ -1084,11 +1066,7 @@ open class ProjectState {
     }
 
     private func RefreshTargetingPackManifests_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
-        let activePacks = if targetingPacks.Count > 0 {
-            targetingPacks
-        } else {
-            bootstrappedTargetingPacks
-        }
+        let activePacks = if targetingPacks.Count > 0 { targetingPacks } else { bootstrappedTargetingPacks }
         let currentStamps = ComputeTargetingPackManifestStamps(activePacks)
         if !ReferenceListsEqual(targetingPackManifestStamps, currentStamps) {
             targetingPackManifestStamps = currentStamps

@@ -129,16 +129,8 @@ Console.WriteLine(a.Call())`
             Console.SetError(stderr)
             var exitCode int32
             try {
-                let firstReference = if shadowReferenceFirst {
-                    shadowPath
-                } else {
-                    primaryPath
-                }
-                let secondReference = if shadowReferenceFirst {
-                    primaryPath
-                } else {
-                    shadowPath
-                }
+                let firstReference = if shadowReferenceFirst { shadowPath } else { primaryPath }
+                let secondReference = if shadowReferenceFirst { primaryPath } else { shadowPath }
                 exitCode = Program.Main(
                     []string{
                         "/out:" + outputPath,

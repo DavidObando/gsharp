@@ -699,11 +699,7 @@ internal class ClosureEmitter {
                     info.CachedDelegateField?.Type
                 )
                 let currentTPs = info.ClassSym.ReifiedFromTypeParameters
-                let currentCount = if currentTPs.IsDefault {
-                    0
-                } else {
-                    currentTPs.Length
-                }
+                let currentCount = if currentTPs.IsDefault { 0 } else { currentTPs.Length }
                 if origTPs.Length == currentCount {
                     continue
                 }

@@ -47,16 +47,8 @@ class Issue4796SourceDataClassWithEmitTests {
         Directory.CreateDirectory(directory)
         try {
             let generic = shape == "generic" || shape == "nested"
-            let valueType = if generic {
-                "T"
-            } else {
-                "int"
-            }
-            let declaration = if shape == "generic" {
-                "Row<T>"
-            } else {
-                "Row"
-            }
+            let valueType = if generic { "T" } else { "int" }
+            let declaration = if shape == "generic" { "Row<T>" } else { "Row" }
             let owner = switch shape {
                 case "generic": "Row<int>"
                 case "nested": "Outer<int>.Row"
@@ -101,11 +93,7 @@ public static Row Create(bool property, T value) =>
                         StringComparison.Ordinal
                     )
             }
-            let arguments = if property {
-                "true, 7"
-            } else {
-                "\"field\", 7, new object()"
-            }
+            let arguments = if property { "true, 7" } else { "\"field\", 7, new object()" }
             let creation = if shape == "nested" {
                 "Outer<int>.Create($arguments)"
             } else {

@@ -1160,11 +1160,7 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
             try {
-                clrType = if metadataArray.IsVector {
-                    elemClr.MakeArrayType()
-                } else {
-                    elemClr.MakeArrayType(1)
-                }
+                clrType = if metadataArray.IsVector { elemClr.MakeArrayType() } else { elemClr.MakeArrayType(1) }
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -1390,16 +1386,8 @@ internal shared class MetadataTypeSymbolQueries {
             clrType = typeof(Action)
             return true
         }
-        let totalArgs = if isVoid {
-            paramCount
-        } else {
-            paramCount + 1
-        }
-        let openName = if isVoid {
-            "System.Action`$totalArgs"
-        } else {
-            "System.Func`$totalArgs"
-        }
+        let totalArgs = if isVoid { paramCount } else { paramCount + 1 }
+        let openName = if isVoid { "System.Action`$totalArgs" } else { "System.Func`$totalArgs" }
         var openDef Type? = nil
         if references != nil &&
             references.TryResolveType(openName, requireExternalVisibility: false, out var resolved) {
@@ -1576,11 +1564,7 @@ internal shared class MetadataTypeSymbolQueries {
             let args = [constructed.TypeArguments.Length]Type
             var usedPlaceholder = false
             for var i = 0; i < args.Length; i++ {
-                let openParam Type? = if i < openParams.Length {
-                    openParams[i]
-                } else {
-                    nil
-                }
+                let openParam Type? = if i < openParams.Length { openParams[i] } else { nil }
                 if !TryResolveArgumentReflectionType(
                     constructed.TypeArguments[i],
                     references,
@@ -1627,11 +1611,7 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
             try {
-                clrType = if metadataArray.IsVector {
-                    elemClr.MakeArrayType()
-                } else {
-                    elemClr.MakeArrayType(1)
-                }
+                clrType = if metadataArray.IsVector { elemClr.MakeArrayType() } else { elemClr.MakeArrayType(1) }
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -1840,20 +1820,12 @@ internal shared class MetadataTypeSymbolQueries {
         if type.IsByRef {
             let elem = type.GetElementType()!!
             let mappedElem = MapToReferencesPreservingArrayShape(elem, references)
-            return if object.ReferenceEquals(mappedElem, elem) {
-                type
-            } else {
-                mappedElem.MakeByRefType()
-            }
+            return if object.ReferenceEquals(mappedElem, elem) { type } else { mappedElem.MakeByRefType() }
         }
         if type.IsPointer {
             let elem = type.GetElementType()!!
             let mappedElem = MapToReferencesPreservingArrayShape(elem, references)
-            return if object.ReferenceEquals(mappedElem, elem) {
-                type
-            } else {
-                mappedElem.MakePointerType()
-            }
+            return if object.ReferenceEquals(mappedElem, elem) { type } else { mappedElem.MakePointerType() }
         }
         if type.IsGenericType && !type.IsGenericTypeDefinition {
             let def = type.GetGenericTypeDefinition()
@@ -1867,11 +1839,7 @@ internal shared class MetadataTypeSymbolQueries {
                     changed = true
                 }
             }
-            return if !changed {
-                type
-            } else {
-                mappedDef.MakeGenericType(mappedArgs)
-            }
+            return if !changed { type } else { mappedDef.MakeGenericType(mappedArgs) }
         }
         if IsOwnedByResolverMetadataContext(type, references) {
             return type
@@ -1971,11 +1939,7 @@ internal shared class MetadataTypeSymbolQueries {
         if returnType is ImportedTypeSymbol imported {
             return imported.ReifyClosedClrType()
         }
-        return if TryGetReflectionType(returnType, references, out var resolved) {
-            resolved
-        } else {
-            nil
-        }
+        return if TryGetReflectionType(returnType, references, out var resolved) { resolved } else { nil }
     }
 
     /// Resolves a required reflection (cref:Type) for a compiler-facing runtime type.
@@ -2307,13 +2271,7 @@ internal shared class MetadataTypeSymbolQueries {
         }
         let bindingFlags = BindingFlags.Public |
         BindingFlags.DeclaredOnly |
-        (
-            if candidate.IsStatic {
-                BindingFlags.Static
-            } else {
-                BindingFlags.Instance
-            }
-        )
+        (if candidate.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
         while clrInterfaces.Count > 0 {
             let clrIface = clrInterfaces.Dequeue()
             for method in clrIface.GetMethods(bindingFlags) {
@@ -2369,11 +2327,7 @@ internal shared class MetadataTypeSymbolQueries {
                 } else if member is PropertyInfo propInfo &&
                     (propInfo.GetMethod ?? propInfo.SetMethod)?.IsStatic == true {
                     for propSym in definition.GetProperties(name) {
-                        let accessorHandle = if !propSym.Getter.IsNil {
-                            propSym.Getter
-                        } else {
-                            propSym.Setter
-                        }
+                        let accessorHandle = if !propSym.Getter.IsNil { propSym.Getter } else { propSym.Setter }
                         if !accessorHandle.IsNil &&
                             (
                                 definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
@@ -2397,11 +2351,7 @@ internal shared class MetadataTypeSymbolQueries {
         let context = GetOrCreateImportContext(imageSet, effectiveType)
         let visited = List[TypeSymbol]()
         let expectedParams = definition.GetParameters().Length
-        let expectedGenericArity = if definition.IsGenericMethod {
-            definition.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let expectedGenericArity = if definition.IsGenericMethod { definition.GetGenericArguments().Length } else { 0 }
         var current TypeSymbol? = UnwrapModifiersAndPlatform(effectiveType)
         while current != nil && !ContainsEquivalent(imageSet, visited, current, context) {
             visited.Add(current)
@@ -2449,11 +2399,7 @@ internal shared class MetadataTypeSymbolQueries {
             return false
         }
         let expectedParams = definition.GetParameters().Length
-        let expectedGenericArity = if definition.IsGenericMethod {
-            definition.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let expectedGenericArity = if definition.IsGenericMethod { definition.GetGenericArguments().Length } else { 0 }
         for method in ownerDef.GetMethods(definition.Name) {
             if (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                 (method.Flags & MethodAttributes.Static) != 0 &&
@@ -2592,11 +2538,7 @@ internal shared class MetadataTypeSymbolQueries {
 
     internal func TryGetModuleMvid(module MetadataModule) Guid {
         let handle = module.Reader.GetModuleDefinition().Mvid
-        return if handle.IsNil {
-            Guid.Empty
-        } else {
-            module.Reader.GetGuid(handle)
-        }
+        return if handle.IsNil { Guid.Empty } else { module.Reader.GetGuid(handle) }
     }
 
     internal func TryGetAssemblyMvid(assembly Assembly) Guid {

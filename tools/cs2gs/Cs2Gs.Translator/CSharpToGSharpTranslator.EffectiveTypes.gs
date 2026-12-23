@@ -1188,11 +1188,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GTypeReference?)
             }
-            let emitted = if hasGSharpOnly {
-                exprType.EmittedGSharpType
-            } else {
-                default(GTypeReference?)
-            }
+            let emitted = if hasGSharpOnly { exprType.EmittedGSharpType } else { default(GTypeReference?) }
             return EffectiveType.Create(
                 raw,
                 baseline,
@@ -1221,11 +1217,7 @@ partial class CSharpToGSharpTranslator {
             resolver EffectiveTypeResolver
         ) EffectiveType {
             let wasProjected = projected != nil
-            let effectiveMethod = if wasProjected {
-                projected
-            } else {
-                original
-            }
+            let effectiveMethod = if wasProjected { projected } else { original }
             if effectiveMethod == nil {
                 return EffectiveType.Empty
             }
@@ -1246,11 +1238,7 @@ partial class CSharpToGSharpTranslator {
             resolver EffectiveTypeResolver
         ) ImmutableArray[EffectiveType] {
             let wasProjected = projected != nil
-            let effectiveMethod = if wasProjected {
-                projected
-            } else {
-                original
-            }
+            let effectiveMethod = if wasProjected { projected } else { original }
             if effectiveMethod == nil {
                 return ImmutableArray[EffectiveType].Empty
             }

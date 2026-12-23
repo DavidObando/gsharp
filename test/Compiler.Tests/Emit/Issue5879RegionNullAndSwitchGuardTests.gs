@@ -44,25 +44,10 @@ Console.WriteLine(Probe())
             diagnostics = "GS0158@${lines.Length}:${lines[lines.Length - 1].Length + 1}"
         }
         Issue5470And5657RegionWalkerTests().EveryProbe_MatchesExpectedResult(
-            Regex.Replace(
-                name.Substring(
-                    0,
-                    if name.Length > 80 {
-                        80
-                    } else {
-                        name.Length
-                    }
-                ),
-                "[^a-zA-Z0-9]",
-                "_"
-            ),
+            Regex.Replace(name.Substring(0, if name.Length > 80 { 80 } else { name.Length }), "[^a-zA-Z0-9]", "_"),
             source,
             diagnostics,
-            if rejected {
-                "reject"
-            } else {
-                "run"
-            },
+            if rejected { "reject" } else { "run" },
             "2"
         )
     }
@@ -278,26 +263,11 @@ Console.WriteLine(Run(1ARGUMENT))
                             region
                         ).Replace(
                             "TAIL",
-                            if arms.Contains("text.Length") {
-                                "return 2"
-                            } else {
-                                "return text.Length"
-                            }
+                            if arms.Contains("text.Length") { "return 2" } else { "return text.Length" }
                         ).Replace(
                             "NOOP",
-                            if inFinally {
-                                ""
-                            } else {
-                                ", noop () -> void"
-                            }
-                        ).Replace(
-                            "ARGUMENT",
-                            if inFinally {
-                                ""
-                            } else {
-                                ", func() { }"
-                            }
-                        )
+                            if inFinally { "" } else { ", noop () -> void" }
+                        ).Replace("ARGUMENT", if inFinally { "" } else { ", func() { }" })
                     yield []object{"switch_${inFinally}_${arms}", source, true}
                     var safe = source.Replace("action = mutate", "action = noop").Replace("\"safe\"", "\"ok\"")
                     if inFinally {
@@ -312,15 +282,10 @@ Console.WriteLine(Run(1ARGUMENT))
         }
 
         private func GenericDefault(inType bool, rejected bool = true) string {
-            let source = NullChars(
-                if rejected {
-                    "default(T)"
-                } else {
-                    "default(C)"
-                },
-                false,
-                rejected
-            ).Replace("class C {}", "class C {}\nclass T {}")
+            let source = NullChars(if rejected { "default(T)" } else { "default(C)" }, false, rejected).Replace(
+                "class C {}",
+                "class C {}\nclass T {}"
+            )
             return if inType {
                 source
                     .Replace("func Read(", "class Container[T] { shared { func Read(")
@@ -359,16 +324,7 @@ Console.WriteLine(Read())
                 "const Chars []?char = nil\n        "
             }
             return Loop(
-                (
-                    if inLoop {
-                        declaration
-                    } else {
-                        ""
-                    }
-                ) +
-                    "let matches = target is (" +
-                    conversion +
-                    ")",
+                (if inLoop { declaration } else { "" }) + "let matches = target is (" + conversion + ")",
                 rejected
             )
                 .Replace(
@@ -378,13 +334,7 @@ Console.WriteLine(Read())
                 .Replace(
                     "    if text == nil",
                     "    let target object = Matcher{Callback: clear}\n    " +
-                        (
-                            if inLoop {
-                                "const EntryChars []?char = nil\n        "
-                            } else {
-                                declaration
-                            }
-                        ) +
+                        (if inLoop { "const EntryChars []?char = nil\n        " } else { declaration }) +
                         "if text == nil"
                 )
         }
@@ -405,42 +355,19 @@ func Read(value object?PARAMETER) int32 {
 Console.WriteLine(Read(nilARGUMENT))
 `.Replace(
                 "READ",
-                if rejected {
-                    "let length = text.Length"
-                } else {
-                    ""
-                }
+                if rejected { "let length = text.Length" } else { "" }
             ).Replace(
                 "BODY",
                 body
             ).Replace(
                 "PARAMETER",
-                if rejected {
-                    ", replacement C"
-                } else {
-                    ""
-                }
+                if rejected { ", replacement C" } else { "" }
             ).Replace(
                 "ARGUMENT",
-                if rejected {
-                    ", C()"
-                } else {
-                    ""
-                }
+                if rejected { ", C()" } else { "" }
             ).Replace(
                 "COUNT",
-                if rejected {
-                    "2"
-                } else {
-                    "1"
-                }
-            ).Replace(
-                "RETURN",
-                if rejected {
-                    "if i == 1 { return length }"
-                } else {
-                    "return text.Length"
-                }
-            )
+                if rejected { "2" } else { "1" }
+            ).Replace("RETURN", if rejected { "if i == 1 { return length }" } else { "return text.Length" })
     }
 }

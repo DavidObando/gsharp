@@ -1687,11 +1687,7 @@ class Issue3464AmbiguousTypedConstructor {
     }
 
     init(out value int32, tag Uri? = nil) {
-        value = if tag == nil {
-            0
-        } else {
-            1
-        }
+        value = if tag == nil { 0 } else { 1 }
     }
 }
 

@@ -938,13 +938,7 @@ open class Issue5144MemberLookupHandleBackedTests {
             assemblyName: "FnPtrContract5144Lib",
             allowUnsafe: true
         )
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
         let reflection = ResolveRefl(resolver, "FnPtrContract5144.Holder")
         let receiver TypeSymbol = if handles {

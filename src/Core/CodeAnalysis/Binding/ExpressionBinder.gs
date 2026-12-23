@@ -576,11 +576,7 @@ internal partial class ExpressionBinder {
             current = next
             found = true
         }
-        return if found {
-            current
-        } else {
-            default(BoundExpression?)
-        }
+        return if found { current } else { default(BoundExpression?) }
     }
 
     internal func IsolateExpressionNarrowingFramesForNestedLambda() {
@@ -1338,11 +1334,7 @@ internal partial class ExpressionBinder {
                     $scope = currentScope
                 }
                 expressionExitSteps[rebound] = item.ExitStep
-                expressionScopes[rebound] = if expressionScopes.TryGetValue(item.Bound, out var s) {
-                    s
-                } else {
-                    $scope
-                }
+                expressionScopes[rebound] = if expressionScopes.TryGetValue(item.Bound, out var s) { s } else { $scope }
                 expressionExitSnapshots[rebound] = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
                 boundSiblingExpressions.Add(
                     (item.Syntax, item.TargetType, item.CanBeVoid, item.EntryStep, item.ExitStep, rebound)
@@ -1693,11 +1685,7 @@ internal partial class ExpressionBinder {
             CallExpressionSyntax or BaseClassCallExpressionSyntax or BaseInterfaceCallExpressionSyntax
         ) {
             let result = BindExpressionpublic(syntax, canBeVoid)
-            return if result is BoundCallOperationExpression {
-                ApplyConditionalCallElision(result)
-            } else {
-                result
-            }
+            return if result is BoundCallOperationExpression { ApplyConditionalCallElision(result) } else { result }
         }
         let narrowingSnapshot = CaptureNarrowingBindSnapshot()
         let expressionSnapshot = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
@@ -3455,13 +3443,7 @@ internal partial class ExpressionBinder {
         // (e.g. `Dictionary[Widget, Local]`) fail exact projection above; fall back to erased
         // reflection backing after the source-array/channel/map/user-type fallbacks so overload
         // applicability still sees the constructed imported shape.
-        let bareForImported = (
-            if isStatedNullable {
-                statedNullableUnderlying
-            } else {
-                typeSymbol
-            }
-        )?.StripToBareShape()
+        let bareForImported = (if isStatedNullable { statedNullableUnderlying } else { typeSymbol })?.StripToBareShape()
         if bareForImported is ImportedTypeSymbol or ConstructedMetadataTypeSymbol {
             return CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(
                 typeSymbol,
@@ -3999,13 +3981,7 @@ internal partial class ExpressionBinder {
             includeInternal = CanAccessInternalsOf(ancestor)
         }
         let flags = ClrMemberVisibility.Widen(
-            BindingFlags.Public | (
-                if wantStatic {
-                    BindingFlags.Static
-                } else {
-                    BindingFlags.Instance
-                }
-            ),
+            BindingFlags.Public | (if wantStatic { BindingFlags.Static } else { BindingFlags.Instance }),
             includeInternal
         )
         let candidates = ImmutableArray.CreateBuilder[MethodInfo]()
@@ -5367,17 +5343,9 @@ internal partial class ExpressionBinder {
             if allowVariance && !typeParameters.IsDefault && i < typeParameters.Length {
                 let variance = typeParameters[i].Variance
                 if variance == TypeParameterVariance.Out {
-                    mode = if directional {
-                        1
-                    } else {
-                        3
-                    }
+                    mode = if directional { 1 } else { 3 }
                 } else if variance == TypeParameterVariance.In {
-                    mode = if directional {
-                        2
-                    } else {
-                        3
-                    }
+                    mode = if directional { 2 } else { 3 }
                 }
             }
             if !CanSingleTypePositionMatchForAs(leftArgs[i], rightArgs[i], mode, substitutions) {
@@ -5410,17 +5378,9 @@ internal partial class ExpressionBinder {
             if i < genericParams.Length {
                 let variance = genericParams[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                 if variance == GenericParameterAttributes.Covariant {
-                    mode = if directional {
-                        1
-                    } else {
-                        3
-                    }
+                    mode = if directional { 1 } else { 3 }
                 } else if variance == GenericParameterAttributes.Contravariant {
-                    mode = if directional {
-                        2
-                    } else {
-                        3
-                    }
+                    mode = if directional { 2 } else { 3 }
                 }
             }
             if !CanSingleTypePositionMatchForAs(leftArgs[i], rightArgs[i], mode, substitutions) {
@@ -5578,11 +5538,7 @@ internal partial class ExpressionBinder {
     private func ClrHierarchyContainsOpenDefinition(startClr Type?, targetOpen Type) bool {
         var cursor = startClr
         while cursor != nil {
-            let candidateOpen = if cursor.IsGenericType {
-                cursor.GetGenericTypeDefinition()
-            } else {
-                cursor
-            }
+            let candidateOpen = if cursor.IsGenericType { cursor.GetGenericTypeDefinition() } else { cursor }
             if ClrTypeUtilities.AreSame(candidateOpen, targetOpen) {
                 return true
             }
@@ -5610,11 +5566,7 @@ internal partial class ExpressionBinder {
             out var clr,
             allowSymbolicErasure: true
         ) {
-            return if clr.IsGenericType {
-                clr.GetGenericTypeDefinition()
-            } else {
-                clr
-            }
+            return if clr.IsGenericType { clr.GetGenericTypeDefinition() } else { clr }
         }
         return nil
     }
@@ -6661,14 +6613,7 @@ internal partial class ExpressionBinder {
                     closesExtensionReceiver &= candidate.IsStatic
                 }
                 let resolutionArguments = [
-                    delegateParameterTypes.Count +
-                        (
-                            if closesExtensionReceiver {
-                                1
-                            } else {
-                                0
-                            }
-                        )
+                    delegateParameterTypes.Count + (if closesExtensionReceiver { 1 } else { 0 })
                 ]Type
                 if closesExtensionReceiver {
                     // closesExtensionReceiver is only true when the `receiver != null`
@@ -6680,16 +6625,7 @@ internal partial class ExpressionBinder {
                     resolutionArguments[0] = receiverClr
                 }
                 for var i = 0; i < delegateParameterTypes.Count; i++ {
-                    resolutionArguments[
-                        i +
-                            (
-                                if closesExtensionReceiver {
-                                    1
-                                } else {
-                                    0
-                                }
-                            )
-                    ] = delegateParameterTypes[i]
+                    resolutionArguments[i + (if closesExtensionReceiver { 1 } else { 0 })] = delegateParameterTypes[i]
                 }
                 using let _ = CallCandidateRecorder.Enter(false)
                 let resolution = ClrOverloadResolution.Resolve(
@@ -6707,11 +6643,7 @@ internal partial class ExpressionBinder {
                     return nil
                 }
                 let parameters = ImportedFunctionSymbol.GetLogicalParameters(method)
-                let parameterOffset = if closesExtensionReceiver {
-                    1
-                } else {
-                    0
-                }
+                let parameterOffset = if closesExtensionReceiver { 1 } else { 0 }
                 let signatureParameters = [parameters.Length - parameterOffset]Type
                 for var i = parameterOffset; i < parameters.Length; i++ {
                     signatureParameters[i - parameterOffset] = parameters[i].ParameterType
@@ -6807,11 +6739,7 @@ internal partial class ExpressionBinder {
                         )
                 )
                 .ToList()
-            return if best.Count == 1 {
-                best[0].Signature
-            } else {
-                nil
-            }
+            return if best.Count == 1 { best[0].Signature } else { nil }
         }
 
         private func ResolveSingleMethodGroupInferenceSignature(
@@ -6823,11 +6751,7 @@ internal partial class ExpressionBinder {
                 var method MethodInfo? = nil
                 var parameterOffset = 0
                 for possibleMethod in clrGroup.Candidates {
-                    let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic {
-                        1
-                    } else {
-                        0
-                    }
+                    let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic { 1 } else { 0 }
                     if ImportedFunctionSymbol
                         .GetLogicalParameters(possibleMethod)
                         .Length - candidateOffset != delegateArity {
@@ -6870,11 +6794,7 @@ internal partial class ExpressionBinder {
             }
             var candidate FunctionSymbol? = nil
             for possibleCandidate in userGroup.Candidates {
-                let candidateOffset = if possibleCandidate.IsExtension && userGroup.Receiver != nil {
-                    1
-                } else {
-                    0
-                }
+                let candidateOffset = if possibleCandidate.IsExtension && userGroup.Receiver != nil { 1 } else { 0 }
                 if possibleCandidate.Parameters.Length - candidateOffset != delegateArity {
                     continue
                 }
@@ -6968,11 +6888,7 @@ internal partial class ExpressionBinder {
             closedReturn = nil
             methodTypeArguments = default(ImmutableArray[TypeSymbol])
             // ADR-0173: method groups match physical parameters in normal form, without variadic expansion or optional omission.
-            let parameterOffset = if candidate.IsExtension && receiver != nil {
-                1
-            } else {
-                0
-            }
+            let parameterOffset = if candidate.IsExtension && receiver != nil { 1 } else { 0 }
             if candidate.Parameters.Length - parameterOffset != delegateArity {
                 return false
             }

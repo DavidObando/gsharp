@@ -296,11 +296,7 @@ internal shared class RepositoryVerbatimSources {
                 if value == nil {
                     continue
                 }
-                let unresolved List[string]? = if warnings == nil {
-                    default(List[string]?)
-                } else {
-                    List[string]()
-                }
+                let unresolved List[string]? = if warnings == nil { default(List[string]?) } else { List[string]() }
                 list.Add(
                     ItemOperation(
                         false,
@@ -337,11 +333,7 @@ internal shared class RepositoryVerbatimSources {
     )(Path string, Original string, Document XDocument)? {
         var current = projectDirectory
         while true {
-            let candidate = if current.Length == 0 {
-                fileName
-            } else {
-                current + "/" + fileName
-            }
+            let candidate = if current.Length == 0 { fileName } else { current + "/" + fileName }
             if sharedByPath.TryGetValue(candidate, out var found) {
                 return (candidate, found.Original, found.Document)
             }
@@ -396,11 +388,7 @@ internal shared class RepositoryVerbatimSources {
                     }
                 }
             } else {
-                let baseDir = if usesProjectDir {
-                    projectDirectory
-                } else {
-                    documentDirectory
-                }
+                let baseDir = if usesProjectDir { projectDirectory } else { documentDirectory }
                 resolved = Resolve(baseDir, text)
             }
             if resolved == nil {
@@ -449,11 +437,7 @@ internal shared class RepositoryVerbatimSources {
                 }
                 continue
             }
-            for baseDirectory in if anchoredToFile {
-                anchoredDirectories
-            } else {
-                relativeDirectories
-            } {
+            for baseDirectory in if anchoredToFile { anchoredDirectories } else { relativeDirectories } {
                 let resolved string? = Resolve(baseDirectory, text)
                 if resolved != nil {
                     yield GlobToRegex(resolved)
@@ -559,18 +543,8 @@ internal shared class RepositoryVerbatimSources {
             let c = glob[i]
             if c == '*' && i + 1 < glob.Length && glob[i + 1] == '*' {
                 let followedBySlash = i + 2 < glob.Length && glob[i + 2] == '/'
-                pattern.Append(
-                    if followedBySlash {
-                        "(?:.*/)?"
-                    } else {
-                        ".*"
-                    }
-                )
-                i += if followedBySlash {
-                    2
-                } else {
-                    1
-                }
+                pattern.Append(if followedBySlash { "(?:.*/)?" } else { ".*" })
+                i += if followedBySlash { 2 } else { 1 }
             } else if c == '*' {
                 pattern.Append("[^/]*")
             } else if c == '?' {
@@ -630,10 +604,6 @@ internal shared class RepositoryVerbatimSources {
 
     private func DirectoryOf(relativePath string) string {
         let separator = relativePath.LastIndexOf('/')
-        return if separator < 0 {
-            string.Empty
-        } else {
-            relativePath.Substring(0, separator)
-        }
+        return if separator < 0 { string.Empty } else { relativePath.Substring(0, separator) }
     }
 }

@@ -30,13 +30,7 @@ class Issue6072ReturnMarshalAsDriverTests {
         for position in[]string{"field", "parameter", "return"} {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let annotation = "@" +
-                (
-                    if position == "return" {
-                        "return:"
-                    } else {
-                        ""
-                    }
-                ) +
+                (if position == "return" { "return:" } else { "" }) +
                 "MarshalAs(UnmanagedType." +
                 form +
                 ")"
@@ -69,16 +63,8 @@ class Issue6072ReturnMarshalAsDriverTests {
     @Fact
     func RoslynStringR8_CompilesButClrRejectsTheNativeCall() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = if OperatingSystem.IsWindows() {
-            "kernel32.dll"
-        } else {
-            "libc"
-        }
-        let entry = if OperatingSystem.IsWindows() {
-            "GetCurrentProcessId"
-        } else {
-            "getpid"
-        }
+        let library = if OperatingSystem.IsWindows() { "kernel32.dll" } else { "libc" }
+        let entry = if OperatingSystem.IsWindows() { "GetCurrentProcessId" } else { "getpid" }
         let dll = fixture.CompileCSharp(
             "using System.Runtime.InteropServices; public class NativeControl { [DllImport(\"" +
                 library +
@@ -101,16 +87,8 @@ class Issue6072ReturnMarshalAsDriverTests {
     @InlineData("[,]int32", "SafeArray")
     func ArrayParameterDescriptors_MatchRoslynAndNativeCall(type string, form string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = if OperatingSystem.IsWindows() {
-            "msvcrt"
-        } else {
-            "libc"
-        }
-        let csharpType = if type == "[,]int32" {
-            "int[,]"
-        } else {
-            "int[]"
-        }
+        let library = if OperatingSystem.IsWindows() { "msvcrt" } else { "libc" }
+        let csharpType = if type == "[,]int32" { "int[,]" } else { "int[]" }
         let operands = if form == "LPArray" {
             ", SizeConst=4, ArraySubType=UnmanagedType.I4"
         } else {
@@ -175,11 +153,7 @@ class Issue6072ReturnMarshalAsDriverTests {
         if form == "LPArray" {
             let values = Array.CreateInstance(
                 typeof(int32),
-                if type == "[,]int32" {
-                    []int32{2, 2}
-                } else {
-                    []int32{4}
-                }
+                if type == "[,]int32" { []int32{2, 2} } else { []int32{4} }
             )
             for path in[]string{native, emitted} {
                 let method = EmittedFixture
@@ -198,11 +172,7 @@ class Issue6072ReturnMarshalAsDriverTests {
     @InlineData("[,]int32")
     func ByValArrayField_RoundTripsLikeRoslyn(type string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let csharpType = if type == "[,]int32" {
-            "int[,]"
-        } else {
-            "int[]"
-        }
+        let csharpType = if type == "[,]int32" { "int[,]" } else { "int[]" }
         let native = fixture.CompileCSharp(
             "using System.Runtime.InteropServices; public struct Payload { [MarshalAs(UnmanagedType.ByValArray, SizeConst=4, ArraySubType=UnmanagedType.I4)] public " +
                 csharpType +
@@ -223,11 +193,7 @@ class Issue6072ReturnMarshalAsDriverTests {
             let value = Activator.CreateInstance(payload)!!
             let values = Array.CreateInstance(
                 typeof(int32),
-                if type == "[,]int32" {
-                    []int32{2, 2}
-                } else {
-                    []int32{4}
-                }
+                if type == "[,]int32" { []int32{2, 2} } else { []int32{4} }
             )
             for var i = 0; i < 4; i++ {
                 if type == "[,]int32" {
@@ -310,11 +276,7 @@ class Issue6072ReturnMarshalAsDriverTests {
     func AggregatePInvoke_ValidatesCompletedDeclarations(importFirst bool, nested bool, split bool, kind string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let preamble = "import System.Runtime.InteropServices\n"
-        let annotation = if kind == "library" {
-            "@LibraryImport(\"native\")"
-        } else {
-            "@DllImport(\"native\")"
-        }
+        let annotation = if kind == "library" { "@LibraryImport(\"native\")" } else { "@DllImport(\"native\")" }
         let signature = if kind == "return" {
             "func Probe() Payload;"
         } else if kind == "ref" {
@@ -326,39 +288,16 @@ class Issue6072ReturnMarshalAsDriverTests {
         let storage = if kind == "backing" {
             "@field:MarshalAs(UnmanagedType.U1) prop Value int32 { get; set; }\n"
         } else {
-            (
-                if kind == "plain" {
-                    ""
-                } else {
-                    "@MarshalAs(UnmanagedType.U1) "
-                }
-            ) +
-                "var Value int32\n"
+            (if kind == "plain" { "" } else { "@MarshalAs(UnmanagedType.U1) " }) + "var Value int32\n"
         }
         let payload = if nested {
             "struct Payload {\nvar Value Inner\n}\nstruct Inner {\n" + storage + "}\n"
         } else {
             "struct Payload {\n" + storage + "}\n"
         }
-        let first = if importFirst {
-            imports
-        } else {
-            payload
-        }
-        let second = if importFirst {
-            payload
-        } else {
-            imports
-        }
-        let source = preamble +
-            first +
-            (
-                if split {
-                    ""
-                } else {
-                    second
-                }
-            )
+        let first = if importFirst { imports } else { payload }
+        let second = if importFirst { payload } else { imports }
+        let source = preamble + first + (if split { "" } else { second })
         let otherSource = preamble + second
         let otherPath = Path.Combine(fixture.Directory, "other.gs")
         if split {
@@ -384,11 +323,7 @@ class Issue6072ReturnMarshalAsDriverTests {
             return
         }
         Assert.NotEqual(0, code)
-        let diagnosticSource = if split && !importFirst {
-            otherSource
-        } else {
-            source
-        }
+        let diagnosticSource = if split && !importFirst { otherSource } else { source }
         let typePosition = diagnosticSource.IndexOf(
             "Payload",
             diagnosticSource.IndexOf("class Imports", StringComparison.Ordinal),
@@ -577,21 +512,9 @@ public struct Payload {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let property = "@field:MarshalAs(UnmanagedType.U1) public prop Value int32 { get; set; }"
         let source = "import System.Runtime.InteropServices\npublic struct Payload" +
-            (
-                if generic {
-                    "[T]"
-                } else {
-                    ""
-                }
-            ) +
+            (if generic { "[T]" } else { "" }) +
             " {\n" +
-            (
-                if sharedProperty {
-                    "shared {\n" + property + "\n}"
-                } else {
-                    property
-                }
-            ) +
+            (if sharedProperty { "shared {\n" + property + "\n}" } else { property }) +
             "\n}"
         let emitted = fixture.Compile(source, "propertyMarshal6597", false)
         IlVerifier.Verify(emitted)
@@ -614,13 +537,7 @@ public struct Payload {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let eventDeclaration = "@field:MarshalAs(UnmanagedType.FunctionPtr) public event Changed Action?"
         let source = "import System\nimport System.Runtime.InteropServices\npublic class Payload {\n" +
-            (
-                if sharedEvent {
-                    "shared {\n" + eventDeclaration + "\n}"
-                } else {
-                    eventDeclaration
-                }
-            ) +
+            (if sharedEvent { "shared {\n" + eventDeclaration + "\n}" } else { eventDeclaration }) +
             "\n}"
         let emitted = fixture.Compile(source, "eventMarshal6597", false)
         IlVerifier.Verify(emitted)
@@ -672,29 +589,11 @@ public struct Payload {
         let reference = fixture.CompileCSharp(
             "using System.Runtime.InteropServices; namespace Contracts { " +
                 "[StructLayout(LayoutKind.Sequential)] public class Base" +
-                (
-                    if generic {
-                        "<T>"
-                    } else {
-                        ""
-                    }
-                ) +
+                (if generic { "<T>" } else { "" }) +
                 " { " +
-                (
-                    if decorated {
-                        "[MarshalAs(UnmanagedType.U1)] "
-                    } else {
-                        ""
-                    }
-                ) +
+                (if decorated { "[MarshalAs(UnmanagedType.U1)] " } else { "" }) +
                 "public " +
-                (
-                    if generic {
-                        "T"
-                    } else {
-                        "int"
-                    }
-                ) +
+                (if generic { "T" } else { "int" }) +
                 " Value; } }",
             "base6597cs"
         )
@@ -704,48 +603,18 @@ public struct Payload {
                     ""
                 } else {
                     "@StructLayout(LayoutKind.Sequential) open class Base" +
-                        (
-                            if generic {
-                                "[T]"
-                            } else {
-                                ""
-                            }
-                        ) +
+                        (if generic { "[T]" } else { "" }) +
                         " {\n" +
-                        (
-                            if decorated {
-                                "@MarshalAs(UnmanagedType.U1) "
-                            } else {
-                                ""
-                            }
-                        ) +
+                        (if decorated { "@MarshalAs(UnmanagedType.U1) " } else { "" }) +
                         "public var Value " +
-                        (
-                            if generic {
-                                "T"
-                            } else {
-                                "int32"
-                            }
-                        ) +
+                        (if generic { "T" } else { "int32" }) +
                         "\n}\n"
                 }
             ) +
             "@StructLayout(LayoutKind.Sequential) class Derived : " +
-            (
-                if imported {
-                    "Contracts."
-                } else {
-                    ""
-                }
-            ) +
+            (if imported { "Contracts." } else { "" }) +
             "Base" +
-            (
-                if generic {
-                    "[int32]"
-                } else {
-                    ""
-                }
-            ) +
+            (if generic { "[int32]" } else { "" }) +
             " {}\n" +
             "@DllImport(\"native\") func Probe(value Derived) int32;"
         let (code, output) = fixture.TryCompile(source, "inheritedMarshal6597", false, "/r:" + reference)
@@ -776,26 +645,13 @@ public struct Payload {
             "@field:MarshalAs(UnmanagedType.R8) prop Value " +
             type +
             " { get; set; }\n" +
-            (
-                if inside {
-                    "shared {\n" + signature + "\n}\n}"
-                } else {
-                    "}\n" + signature
-                }
-            )
+            (if inside { "shared {\n" + signature + "\n}\n}" } else { "}\n" + signature })
         let (code, output) = fixture.TryCompile(source, "propertyInterop6597", false)
         if accepted {
             Assert.True(code == 0, output)
         } else {
             Assert.NotEqual(0, code)
-            Assert.Contains(
-                if callback {
-                    "error GS0648:"
-                } else {
-                    "error GS0349:"
-                },
-                output
-            )
+            Assert.Contains(if callback { "error GS0648:" } else { "error GS0349:" }, output)
             Assert.Equal(1, Regex.Matches(output, "error GS[0-9]+:").Count)
         }
     }
@@ -1159,14 +1015,7 @@ Console.Write(type.GetMethod("Managed")!!.ReturnParameter.GetCustomAttribute[May
             )
         }
         let defaults = methods.Where((m MethodDefinition) -> md.GetString(m.Name).Contains("DefaultBool")).ToArray()
-        Assert.Equal(
-            if importName == "LibraryImport" {
-                2
-            } else {
-                1
-            },
-            defaults.Length
-        )
+        Assert.Equal(if importName == "LibraryImport" { 2 } else { 1 }, defaults.Length)
         Assert.All(defaults, (m MethodDefinition) -> Assert.Empty(m.GetParameters()))
         Assert.Equal(Encoding.UTF8.GetBytes(form + "|U1|result|True|True"), fixture.RunBytes(dll))
     }
@@ -1206,14 +1055,7 @@ Console.Write(type.GetMethod("Managed")!!.ReturnParameter.GetCustomAttribute[May
             .Select(md.GetMethodDefinition)
             .Where((m MethodDefinition) -> md.GetString(m.Name).Contains("Probe"))
             .ToArray()
-        Assert.Equal(
-            if importName == "LibraryImport" {
-                2
-            } else {
-                1
-            },
-            methods.Length
-        )
+        Assert.Equal(if importName == "LibraryImport" { 2 } else { 1 }, methods.Length)
         for method in methods {
             let rows = method.GetParameters().Select(md.GetParameter).ToArray()
             Assert.Equal([]int32{0, 1, 2}, rows.Select((p Parameter) -> p.SequenceNumber).ToArray())

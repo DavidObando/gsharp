@@ -22,6 +22,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
 import System.Text.RegularExpressions
@@ -4767,7 +4768,9 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
 
         // Build an unsigned fake assembly named "System.Runtime" defining its own `System.Exception`.
         let fakeRuntimeBytes = BuildSimpleClassImage("System.Runtime", "System", "Exception")
-        let fakeRuntimeAsm = Assembly.Load(fakeRuntimeBytes)
+        // A collectible context keeps the fake out of the host assemblies that later resolvers in this process see.
+        let fakeRuntimeContext = AssemblyLoadContext("FakeSystemRuntime5144", isCollectible: true)
+        let fakeRuntimeAsm = fakeRuntimeContext.LoadFromStream(MemoryStream(fakeRuntimeBytes))
         let fakeExceptionClr = fakeRuntimeAsm.GetType("System.Exception", throwOnError: true)!!
         let fakeExceptionLegacy = TypeSymbol.FromClrTypeWithoutNullability(
             fakeExceptionClr,
@@ -11088,11 +11091,7 @@ func Probe(
             } else {
                 default(BlobHandle)
             }
-            let asmFlags = if signedWithContractsKey {
-                AssemblyFlags.PublicKey
-            } else {
-                default(AssemblyFlags)
-            }
+            let asmFlags = if signedWithContractsKey { AssemblyFlags.PublicKey } else { default(AssemblyFlags) }
             mb.AddAssembly(
                 mb.GetOrAddString(assemblyName),
                 Version(10, 0, 0, 0),

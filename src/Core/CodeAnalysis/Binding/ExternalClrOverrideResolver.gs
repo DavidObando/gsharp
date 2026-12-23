@@ -180,11 +180,7 @@ internal shared class ExternalClrOverrideResolver {
             if RefCapabilities.GetReturnRefKind(property) != returnRefKind {
                 continue
             }
-            let comparablePropertyType = if externalIsByRef {
-                signatureType.GetElementType()
-            } else {
-                signatureType
-            }
+            let comparablePropertyType = if externalIsByRef { signatureType.GetElementType() } else { signatureType }
             if !ParametersMatch(property.GetIndexParameters(), indexParameters, typeSubstitutions) ||
                 !PropertyTypeMatches(comparablePropertyType, propertyType, hasSetter, typeSubstitutions) {
                 continue
@@ -318,11 +314,7 @@ internal shared class ExternalClrOverrideResolver {
                 return nil
             }
         }
-        return if type != nil {
-            TypeSymbol.Object
-        } else {
-            default(TypeSymbol?)
-        }
+        return if type != nil { TypeSymbol.Object } else { default(TypeSymbol?) }
     }
 
     private func GetEffectiveAbstractSlots(
@@ -603,13 +595,7 @@ internal shared class ExternalClrOverrideResolver {
     }
 
     private func GetGenericDefinition(type Type?) Type? -> if type?.IsGenericType == true {
-        (
-            if type.IsGenericTypeDefinition {
-                type
-            } else {
-                type.GetGenericTypeDefinition()
-            }
-        )
+        (if type.IsGenericTypeDefinition { type } else { type.GetGenericTypeDefinition() })
     } else {
         type
     }
@@ -871,11 +857,7 @@ internal shared class ExternalClrOverrideResolver {
 
     private func FormatDeclaringTypeDisplayName(name string) string {
         let arityMarker = name.IndexOf('`')
-        return if arityMarker >= 0 {
-            name[.. arityMarker]
-        } else {
-            name
-        }
+        return if arityMarker >= 0 { name[.. arityMarker] } else { name }
     }
 
     private func GetMemberDisplayName(slot MethodInfo) string -> FormatMemberDisplayName(slot.Name)
@@ -1183,11 +1165,7 @@ internal shared class ExternalClrOverrideResolver {
         isValueTask bool,
         @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out awaitedType Type?
     ) bool {
-        let expectedName = if isValueTask {
-            "System.Threading.Tasks.ValueTask"
-        } else {
-            "System.Threading.Tasks.Task"
-        }
+        let expectedName = if isValueTask { "System.Threading.Tasks.ValueTask" } else { "System.Threading.Tasks.Task" }
         if !clrReturnType.IsGenericType {
             awaitedType = if string.Equals(clrReturnType.FullName, expectedName, StringComparison.Ordinal) {
                 clrReturnType.Assembly.GetType("System.Void")
@@ -1206,11 +1184,7 @@ internal shared class ExternalClrOverrideResolver {
     }
 
     private func IsClrNonGenericAsyncReturnType(type Type, isValueTask bool) bool {
-        let expectedName = if isValueTask {
-            "System.Threading.Tasks.ValueTask"
-        } else {
-            "System.Threading.Tasks.Task"
-        }
+        let expectedName = if isValueTask { "System.Threading.Tasks.ValueTask" } else { "System.Threading.Tasks.Task" }
         return !type.IsGenericType && string.Equals(type.FullName, expectedName, StringComparison.Ordinal)
     }
 
