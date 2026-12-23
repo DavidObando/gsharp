@@ -288,7 +288,14 @@ internal struct EffectiveType {
 
         /// Compares two (cref:GTypeReference) AST nodes structurally, including
         /// `IsNullable` and all nested type arguments and element shapes.
-        internal func GTypeReferenceEquals(left GTypeReference?, right GTypeReference?) bool {
+        /// @param identityConvertible Set when the C# types are already known to be identity-convertible
+        /// (for example by-reference operands): tuple element names and scope-relative name
+        /// qualification (`Runner.Outer` versus `Outer`) are then ignored at every depth.
+        internal func GTypeReferenceEquals(
+            left GTypeReference?,
+            right GTypeReference?,
+            identityConvertible bool = false
+        ) bool {
             if object.ReferenceEquals(left, right) {
                 return true
             }
@@ -296,13 +303,13 @@ internal struct EffectiveType {
                 return false
             }
             if left is NamedTypeReference leftNamed && right is NamedTypeReference rightNamed {
-                if !string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal) ||
+                if !SameNominalName(leftNamed.Name, rightNamed.Name, identityConvertible) ||
                     leftNamed.TypeArguments.Count != rightNamed.TypeArguments.Count ||
-                    !GTypeReferenceEquals(leftNamed.ContainingType, rightNamed.ContainingType) {
+                    !GTypeReferenceEquals(leftNamed.ContainingType, rightNamed.ContainingType, identityConvertible) {
                     return false
                 }
                 for var i = 0; i < leftNamed.TypeArguments.Count; i++ {
-                    if !GTypeReferenceEquals(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i]) {
+                    if !GTypeReferenceEquals(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i], identityConvertible) {
                         return false
                     }
                 }
@@ -310,16 +317,19 @@ internal struct EffectiveType {
             }
             if left is ArrayTypeReference leftArray && right is ArrayTypeReference rightArray {
                 return leftArray.Rank == rightArray.Rank &&
-                    GTypeReferenceEquals(leftArray.ElementType, rightArray.ElementType)
+                    GTypeReferenceEquals(leftArray.ElementType, rightArray.ElementType, identityConvertible)
             }
             if left is TupleTypeReference leftTuple && right is TupleTypeReference rightTuple {
                 if leftTuple.ElementTypes.Count != rightTuple.ElementTypes.Count {
                     return false
                 }
                 for var i = 0; i < leftTuple.ElementTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftTuple.ElementTypes[i], rightTuple.ElementTypes[i]) {
+                    if !GTypeReferenceEquals(leftTuple.ElementTypes[i], rightTuple.ElementTypes[i], identityConvertible) {
                         return false
                     }
+                }
+                if identityConvertible {
+                    return true
                 }
                 let leftNames = leftTuple.ElementNames
                 let rightNames = rightTuple.ElementNames
@@ -337,15 +347,15 @@ internal struct EffectiveType {
                 return true
             }
             if left is PointerTypeReference leftPtr && right is PointerTypeReference rightPtr {
-                return GTypeReferenceEquals(leftPtr.ElementType, rightPtr.ElementType)
+                return GTypeReferenceEquals(leftPtr.ElementType, rightPtr.ElementType, identityConvertible)
             }
             if left is ManagedReferenceTypeReference leftRef && right is ManagedReferenceTypeReference rightRef {
                 return leftRef.IsReadOnly == rightRef.IsReadOnly &&
-                    GTypeReferenceEquals(leftRef.ElementType, rightRef.ElementType)
+                    GTypeReferenceEquals(leftRef.ElementType, rightRef.ElementType, identityConvertible)
             }
             if left is NativeSliceTypeReference leftSlice && right is NativeSliceTypeReference rightSlice {
                 return leftSlice.IsReadOnly == rightSlice.IsReadOnly &&
-                    GTypeReferenceEquals(leftSlice.ElementType, rightSlice.ElementType)
+                    GTypeReferenceEquals(leftSlice.ElementType, rightSlice.ElementType, identityConvertible)
             }
             if left is ArrowTypeReference leftArrow && right is ArrowTypeReference rightArrow {
                 if leftArrow.IsAsync != rightArrow.IsAsync ||
@@ -354,12 +364,12 @@ internal struct EffectiveType {
                     return false
                 }
                 for var i = 0; i < leftArrow.ParameterTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftArrow.ParameterTypes[i], rightArrow.ParameterTypes[i]) {
+                    if !GTypeReferenceEquals(leftArrow.ParameterTypes[i], rightArrow.ParameterTypes[i], identityConvertible) {
                         return false
                     }
                 }
                 for var i = 0; i < leftArrow.ReturnTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftArrow.ReturnTypes[i], rightArrow.ReturnTypes[i]) {
+                    if !GTypeReferenceEquals(leftArrow.ReturnTypes[i], rightArrow.ReturnTypes[i], identityConvertible) {
                         return false
                     }
                 }
@@ -371,11 +381,11 @@ internal struct EffectiveType {
                     leftFn.CallingConvention != rightFn.CallingConvention ||
                     leftFn.ParameterTypes.Count != rightFn.ParameterTypes.Count ||
                     leftFn.UnmanagedConventions.Count != rightFn.UnmanagedConventions.Count ||
-                    !GTypeReferenceEquals(leftFn.ReturnType, rightFn.ReturnType) {
+                    !GTypeReferenceEquals(leftFn.ReturnType, rightFn.ReturnType, identityConvertible) {
                     return false
                 }
                 for var i = 0; i < leftFn.ParameterTypes.Count; i++ {
-                    if !GTypeReferenceEquals(leftFn.ParameterTypes[i], rightFn.ParameterTypes[i]) {
+                    if !GTypeReferenceEquals(leftFn.ParameterTypes[i], rightFn.ParameterTypes[i], identityConvertible) {
                         return false
                     }
                 }
@@ -392,6 +402,17 @@ internal struct EffectiveType {
             }
             return false
         }
+
+        private func SameNominalName(left string, right string, scopeRelative bool) bool -> string.Equals(
+            left,
+            right,
+            StringComparison.Ordinal
+        ) ||
+            scopeRelative &&
+            (
+                left.EndsWith("." + right, StringComparison.Ordinal) ||
+                    right.EndsWith("." + left, StringComparison.Ordinal)
+            )
     }
 }
 

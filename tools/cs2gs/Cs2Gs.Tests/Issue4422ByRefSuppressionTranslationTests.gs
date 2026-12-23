@@ -320,6 +320,21 @@ public class Runner {
         "(string, (int, int)?) pair = (\"x\", null); Use(ref key!, ref pair); System.Console.Write(pair.Item1 + \"|\" + pair.Item2.Value.Item2);",
         "k|2"
     )
+    @InlineData(
+        "public class Outer<T> { public class Inner { public int V; } } private static void Use(ref string key, ref Outer<(int a, int b)>.Inner inner) { inner.V += key.Length; }",
+        "Outer<(int x, int y)>.Inner inner = new(); Use(ref key!, ref inner); System.Console.Write(inner.V);",
+        "1"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref System.Action<(int a, int b)> act) { act((key.Length, 2)); }",
+        "System.Action<(int x, int y)> act = p => System.Console.Write(p.x + \"|\" + p.y); Use(ref key!, ref act);",
+        "1|2"
+    )
+    @InlineData(
+        "public class Outer<T> { public class Inner { public int V; } } private static void Use(ref string key, ref Outer<int>.Inner inner) { inner.V += key.Length; }",
+        "Outer<int>.Inner inner = new(); Use(ref key!, ref inner); System.Console.Write(inner.V);",
+        "1"
+    )
     func MatchingAliasAndTupleLeaves_PreserveSuppression(use string, body string, expected string) {
         let source = `
 #nullable enable

@@ -14541,6 +14541,24 @@ partial class CSharpToGSharpTranslator {
                         return ReadOnlyAddressOf(ThisExpression())
                     }
                 }
+                // A captured readonly alias whose annotations differ from the constructor's
+                // parameter keeps `in` through a constructor-specific view of the same storage.
+                let parameterType = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.OverloadResolution
+                )
+                if captured is IdentifierExpression aliasStorage &&
+                    sourceType != nil &&
+                    parameterType != nil &&
+                    sourceType.IsValueType &&
+                    SymbolEqualityComparer.Default.Equals(sourceType, parameterType) &&
+                    !SymbolEqualityComparer.IncludeNullability.Equals(sourceType, parameterType) &&
+                    this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") != nil {
+                    return UnaryExpression(
+                        "in ",
+                        this.NullabilityByRefView(aliasStorage, sourceType, parameterType, location)
+                    )
+                }
             }
             var result = captured
             if sourceType != nil &&
@@ -15209,16 +15227,13 @@ partial class CSharpToGSharpTranslator {
                 SymbolEqualityComparer.IncludeNullability.Equals(source, target) {
                 return receiver
             }
-            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
-            if unsafeType == nil {
+            if this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") == nil {
                 this.context.ReportUnsupported(
                     syntax,
                     "an in-extension receiver with different nested nullability requires System.Runtime.CompilerServices.Unsafe."
                 )
                 return receiver
             }
-            // Nested annotations do not change CLR types. Preserve the managed receiver reference.
-            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, syntax.GetLocation())
             var storage = receiver
             if forceTemporary ||
                 !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(syntax)) {
@@ -15226,19 +15241,34 @@ partial class CSharpToGSharpTranslator {
                 prologue.Add(LocalDeclarationStatement(BindingKind.Let, name, initializer: receiver))
                 storage = IdentifierExpression(name)
             }
+            return UnaryExpression("in ", this.NullabilityByRefView(storage!!, source, target, syntax.GetLocation()))
+        }
+
+        // A readonly by-reference view of `storage` typed `target`, which differs from `source` only in
+        // nested nullability annotations; they do not change CLR types, so the managed reference is
+        // preserved. Callers check that System.Runtime.CompilerServices.Unsafe resolves.
+        private func NullabilityByRefView(
+            storage GExpression,
+            source ITypeSymbol,
+            target ITypeSymbol,
+            location Location
+        ) GExpression {
+            let unsafeReceiver = this.StaticQualifierReceiver(
+                this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")!!,
+                location
+            )
             let asRef = InvocationExpression(
                 MemberAccessExpression(unsafeReceiver, "AsRef"),
                 []GExpression{UnaryExpression("in ", storage)}
             )
-            let bridge = InvocationExpression(
+            return InvocationExpression(
                 MemberAccessExpression(unsafeReceiver, "As"),
                 []GExpression{AddressOf(asRef)},
                 []GTypeReference{
-                    this.typeMapper.Map(source, this.context, syntax.GetLocation())!!,
-                    this.typeMapper.Map(target, this.context, syntax.GetLocation())!!
+                    this.typeMapper.Map(source, this.context, location)!!,
+                    this.typeMapper.Map(target, this.context, location)!!
                 }
             )
-            return UnaryExpression("in ", bridge)
         }
 
         shared {
@@ -15296,27 +15326,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     return true
                 }
-                return EffectiveType.GTypeReferenceEquals(WithoutTupleNames(storage), WithoutTupleNames(target))
-            }
-
-            private func WithoutTupleNames(type GTypeReference) GTypeReference {
-                return switch type {
-                    case tuple is TupleTypeReference: TupleTypeReference(
-                        tuple.ElementTypes.Select(WithoutTupleNames).ToList()
-                    ){IsNullable = tuple.IsNullable}
-                    case array is ArrayTypeReference: ArrayTypeReference(
-                        WithoutTupleNames(array.ElementType),
-                        array.Rank
-                    ){IsNullable = array.IsNullable}
-                    case named is NamedTypeReference when named
-                        .TypeArguments
-                        .Count > 0: NamedTypeReference(
-                            named.Name,
-                            named.TypeArguments.Select(WithoutTupleNames).ToList(),
-                            named.ContainingType
-                        ){IsNullable = named.IsNullable}
-                    default: type
-                }
+                return EffectiveType.GTypeReferenceEquals(storage, target, identityConvertible: true)
             }
 
             private func UnwrapNamedOrConstrainedClassType(
