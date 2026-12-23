@@ -134,6 +134,9 @@ class LocalFunctionHoistTranslationTests {
                     File.Copy(Path.Combine(root, "tools", "cs2gs", "Cs2Gs.Pipeline", name), destinationPath)
                     helperPaths.Add(destinationPath)
                 }
+                let hostRuntimePath = Path.Combine(directory, "HostRuntime.gs")
+                File.Copy(Path.Combine(root, "test", "Shared", "HostRuntime.gs"), hostRuntimePath)
+                helperPaths.Add(hostRuntimePath)
                 let runnerPath = Path.Combine(directory, "GsharpTestProjectRunner.gs")
                 File.WriteAllText(runnerPath, `package Cs2Gs.Pipeline
 
@@ -313,8 +316,8 @@ public class LocalFunctionHoistTranslationTests
                 typeof(ProcessRunner).Assembly.Location,
                 typeof(TypeSymbol).Assembly.Location
             }
-            let references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            let references = HostRuntime
+                .Assemblies()
                 .Concat(productReferences)
                 .Append(typeof(Assert).Assembly.Location)
                 .Append(typeof(FactAttribute).Assembly.Location)

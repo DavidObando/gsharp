@@ -154,7 +154,9 @@ internal shared class MetadataMemberLookupComparison {
                     continue
                 }
                 let subject = module.Identity.Name + "!" + fullName
-                CompareTypeAccessibility(result, subject, type, symbol, selfConsumer)
+                if !MetadataModelComparison.IsRuntimeComProjection(type) {
+                    CompareTypeAccessibility(result, subject, type, symbol, selfConsumer)
+                }
                 CompareDelegateQuery(result, subject, type, symbol)
                 CompareMemberIndexAndAccessibility(result, subject, module, type, symbol, selfConsumer)
             }

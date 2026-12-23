@@ -311,8 +311,8 @@ public static class Probe
                 typeof(TypeSymbol).Assembly.Location,
                 typeof(Assert).Assembly.Location
             }
-            var references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            var references = HostRuntime
+                .Assemblies()
                 .Concat(extraReferences)
                 .Distinct()
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -355,11 +355,7 @@ public static class Probe
             Assert.True(compiled.ExitCode == 0, compiled.Output + "\n" + printed)
             for path in[]string{contractsPath, nativePath, translatedPath} {
                 let verify = List[string]{"tool", "run", "ilverify", path, "-s", "System.Private.CoreLib"}
-                for reference in Directory
-                    .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                    .Concat(extraReferences)
-                    .Append(contractsPath)
-                    .Distinct() {
+                for reference in HostRuntime.Assemblies().Concat(extraReferences).Append(contractsPath).Distinct() {
                     verify.Add("-r")
                     verify.Add(reference)
                 }
