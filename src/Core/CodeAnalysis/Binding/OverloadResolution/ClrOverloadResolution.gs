@@ -8750,17 +8750,18 @@ internal shared class ClrOverloadResolution {
         let betterIsSpan = betterName is "System.ReadOnlySpan`1" or "System.Span`1"
         let worseIsSpan = worseName is "System.ReadOnlySpan`1" or "System.Span`1"
         if !betterIsSpan && !worseIsSpan {
-            var betterTarget = betterSymbol
-            var worseTarget = worseSymbol
             // C# ranks reference-element array carriers by CLR array covariance
-            // (`List<T>[]` over `IEnumerable<T>[]`). G# has no array covariance
-            // conversion, so compare the elements here for ranking only.
+            // (`List<T>[]` over `IEnumerable<T>[]`, `string[][]` over `object[][]`).
+            // Only a nominal reference relation between the elements counts, never a
+            // projection or user-defined conversion.
             if IsReferenceElementArray(betterCarrier) && IsReferenceElementArray(worseCarrier) {
-                betterTarget = VariadicCarriers.GetElementType(betterSymbol)
-                worseTarget = VariadicCarriers.GetElementType(worseSymbol)
+                let betterElement = VariadicCarriers.GetElementType(betterSymbol)
+                let worseElement = VariadicCarriers.GetElementType(worseSymbol)
+                return Conversion.IsVarianceArgumentCompatible(betterElement, worseElement, allowPlatformNilCheck: true) &&
+                    !Conversion.IsVarianceArgumentCompatible(worseElement, betterElement, allowPlatformNilCheck: true)
             }
-            return Conversion.ClassifyNonStructural(betterTarget, worseTarget).IsImplicit &&
-                !Conversion.ClassifyNonStructural(worseTarget, betterTarget).IsImplicit
+            return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
+                !Conversion.ClassifyNonStructural(worseSymbol, betterSymbol).IsImplicit
         }
         if !ConversionMetadataHelpers.AreSameTypeIdentity(
             VariadicCarriers.GetElementType(betterSymbol),

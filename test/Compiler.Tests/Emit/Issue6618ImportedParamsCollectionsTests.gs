@@ -891,8 +891,8 @@ func f() int32 -> Contracts.Required(nil)
         }
     }
 
-    /// Roslyn C# 13 picks `List<int>` for an empty call against `IEnumerable<int>` (#6672) and
-    /// `List<T>[]` against `IEnumerable<T>[]` (#6708). The array rule follows CLR array covariance
+    /// Roslyn C# 13 picks `List<int>` for an empty call against `IEnumerable<int>` (#6672),
+    /// `List<T>[]` against `IEnumerable<T>[]` (#6708), and `string[][]` against `object[][]`. The array rule follows CLR array covariance
     /// and is used for ranking only; G# still has no array covariance conversion.
     @Fact
     func EmptyCallsPreferTheMoreSpecificCarrier() {
@@ -904,14 +904,17 @@ Console.WriteLine(Carriers.Empty(1))
 Console.WriteLine(Carriers.Arrays[int32]())
 Console.WriteLine(Carriers.Arrays[int32](List[int32]()))
 Console.WriteLine(Carriers.Strings())
-`, "list\nlist\nlist[]\nlist[]\nlist[]\n")
+Console.WriteLine(Carriers.Nested())
+`, "list\nlist\nlist[]\nlist[]\nlist[]\nstring[][]\n")
     }
 
-    /// Roslyn C# 13 reports CS0121: neither carrier converts to the other, and
-    /// value-type element arrays are not covariant.
+    /// Roslyn C# 13 reports CS0121: neither carrier converts to the other,
+    /// value-type element arrays are not covariant, and a non-reference element
+    /// conversion (the `Channel<T>` reader projection) does not relate the arrays.
     @Theory
     @InlineData("Carriers.Unrelated()")
     @InlineData("Carriers.Cells()")
+    @InlineData("Carriers.Chans()")
     func EmptyCallsWithUnrelatedCarriersRemainAmbiguous(call string) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -1316,6 +1319,10 @@ namespace Probe {
   public static string Unrelated(params HashSet<string>[] xs) => "set[]";
   public static string Cells(params Cell[] xs) => "cell[]";
   public static string Cells(params IComparable[] xs) => "comparable[]";
+  public static string Chans(params System.Threading.Channels.Channel<int>[] xs) => "channel[]";
+  public static string Chans(params System.Threading.Channels.ChannelReader<int>[] xs) => "reader[]";
+  public static string Nested(params string[][] xs) => "string[][]";
+  public static string Nested(params object[][] xs) => "object[][]";
  }
  public struct Cell : IComparable { public int CompareTo(object? other) => 0; }
 }`
