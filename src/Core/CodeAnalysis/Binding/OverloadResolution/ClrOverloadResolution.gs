@@ -9611,7 +9611,8 @@ internal shared class ClrOverloadResolution {
         if candidateIsParameter || otherIsParameter {
             return if candidateIsParameter == otherIsParameter { 0 } else if otherIsParameter { 1 } else { -1 }
         }
-        if candidateKind != otherKind || candidateKind == SpecificityKind.Leaf ||
+        if candidateKind != otherKind ||
+            candidateKind == SpecificityKind.Leaf ||
             !AreSameSpecificityKey(candidateKey, otherKey) {
             return 0
         }
