@@ -414,11 +414,11 @@ public static class P {
     /// the typed default records the widened contract wherever the parameter widens.
     @Theory
     @InlineData("public class C { public virtual int Count(params List<string> xs) => xs.Count; }", "List<string>")
-    @InlineData("public class C { public int Count(params IEnumerable<string> xs) => xs.Count(); }", "IEnumerable<string>")
-    func Issue6725_CoalescedTypedDefault_NormalFormParams_SharesTheParamsRule(
-        declaration string,
-        carrier string
-    ) {
+    @InlineData(
+        "public class C { public int Count(params IEnumerable<string> xs) => xs.Count(); }",
+        "IEnumerable<string>"
+    )
+    func Issue6725_CoalescedTypedDefault_NormalFormParams_SharesTheParamsRule(declaration string, carrier string) {
         WithTranslation(`
 #nullable enable
 using System;
