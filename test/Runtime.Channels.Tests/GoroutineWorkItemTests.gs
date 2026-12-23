@@ -94,12 +94,13 @@ open class GoroutineWorkItemTests {
         let before = GoroutineRuntime.LiveGoroutines
         let sink = StrictSink()
         for var i = 0; i < 100; i++ {
-            GoroutineWorkItemTests.DelegateWorkItem(
-                sink,
-                async func() ValueTask {
-                    await Task.Yield()
-                }
-            )
+            GoroutineWorkItemTests
+                .DelegateWorkItem(
+                    sink,
+                    async func() ValueTask {
+                        await Task.Yield()
+                    }
+                )
                 .Start()
         }
         await sink.WaitForAsync(100)

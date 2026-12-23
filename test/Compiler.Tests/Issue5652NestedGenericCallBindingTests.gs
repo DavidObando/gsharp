@@ -59,27 +59,13 @@ func Main() {
     Console.WriteLine(Instance().Nested())
     Console.WriteLine(EXTENSION)
     Static.Run()
-}`.Replace(
-                "MEMBER",
-                Nest("this.Id(", `"a"`, ")", depth),
-                StringComparison.Ordinal
-            ).Replace(
-                "FREE",
-                Nest("Free(", `"a"`, ")", depth),
-                StringComparison.Ordinal
-            ).Replace(
-                "QUALIFIED",
-                Nest("Static.Id(", `"a"`, ")", depth),
-                StringComparison.Ordinal
-            ).Replace(
-                "EXTENSION",
-                Nest("int32(1).Extension(", `"a"`, ")", depth),
-                StringComparison.Ordinal
-            ).Replace(
-                "STATIC",
-                Nest("Id(", "Next()", ")", depth),
-                StringComparison.Ordinal
-            ).Replace("PAIR", Nest("Pair(", "Next()", ", 1)", depth), StringComparison.Ordinal)
+}`
+            .Replace("MEMBER", Nest("this.Id(", `"a"`, ")", depth), StringComparison.Ordinal)
+            .Replace("FREE", Nest("Free(", `"a"`, ")", depth), StringComparison.Ordinal)
+            .Replace("QUALIFIED", Nest("Static.Id(", `"a"`, ")", depth), StringComparison.Ordinal)
+            .Replace("EXTENSION", Nest("int32(1).Extension(", `"a"`, ")", depth), StringComparison.Ordinal)
+            .Replace("STATIC", Nest("Id(", "Next()", ")", depth), StringComparison.Ordinal)
+            .Replace("PAIR", Nest("Pair(", "Next()", ", 1)", depth), StringComparison.Ordinal)
         let dll = Compile(fixture, source, "Nested5652")
         let image = File.ReadAllBytes(dll)
         Assert.Equal(image, File.ReadAllBytes(Compile(fixture, source, "Nested5652")))

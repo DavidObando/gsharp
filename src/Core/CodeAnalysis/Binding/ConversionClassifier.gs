@@ -4043,14 +4043,15 @@ internal class ConversionClassifier {
             targetParameterTypes.Length,
             out var targetReturnRefKind
         )
-        targetParameterTypes = targetParameterTypes.Select(
-            (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
-                type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                type
-            }
-        )
+        targetParameterTypes = targetParameterTypes
+            .Select(
+                (type TypeSymbol, index int32) -> if targetParameterRefKinds[index] != RefKind.None &&
+                    type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    type
+                }
+            )
             .ToImmutableArray()
         if targetReturnRefKind != RefKind.None && targetReturnType is ByRefTypeSymbol byRefReturn {
             targetReturnType = byRefReturn.PointeeType

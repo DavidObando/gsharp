@@ -480,6 +480,78 @@ func Literal() []int32 -> []int32{1, 2}
         return "if c {\n" + body + pad + "} else {\n" + pad + "    0\n" + pad + "}"
     }
 
+    @Fact
+    func Format_PutsEachCallAfterAMultiLineStringOnItsOwnLineWhenALaterCallHoldsABlock() {
+        AssertFormats(
+            "func RenderHover(others int32) {\n    sb.Append(`\n\n*(+ `).Append(others).Append(if others == 1 { Log()\n\" overload)*\" } else { \" overloads)*\" })\n}\n",
+            "func RenderHover(others int32) {\n    sb\n        .Append(`\n\n*(+ `)\n        .Append(others)\n        .Append(\n            if others == 1 {\n                Log()\n                \" overload)*\"\n            } else {\n                \" overloads)*\"\n            }\n        )\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheyDoNotFit() {
+        AssertFormats(
+            "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n",
+            "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsAShortChainOnAMultiLineStringOnItsLine() {
+        AssertFormats(
+            "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n",
+            "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsAChainWhoseLastCallHoldsTheMultiLineStringOnItsLine() {
+        AssertFormats(
+            "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n",
+            "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringThatIsAnOperandOnItsOwnLine() {
+        AssertFormats(
+            "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n",
+            "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstDoesNotFitBeforeABlock() {
+        AssertFormats(
+            "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`.Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal).Replace(\"KIND\", if others == 1 { Log()\n\"one\" } else { \"many\" })\n}\n",
+            "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`\n        .Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal)\n        .Replace(\n            \"KIND\",\n            if others == 1 {\n                Log()\n                \"one\"\n            } else {\n                \"many\"\n            }\n        )\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsTheReceiverOfTwoCallsWhoseLastHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n"
+        )
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
