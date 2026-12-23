@@ -14236,40 +14236,91 @@ partial class CSharpToGSharpTranslator {
         // Issue #6750: the one projection of a call parameter's type through the type
         // arguments the call emits (EmittedCallTypeArguments), shared by the coordinated
         // handler construction and the temps that hoist the handler's arguments.
-        // ponytail: only direct method type-parameter arguments of a named type; nested
-        // mentions (`Handler<List<T>>`) keep the mapped type.
         private func ProjectThroughCallTypeArguments(
             mapped GTypeReference?,
             parameter IParameterSymbol,
             call IInvocationOperation
         ) GTypeReference? {
-            if mapped is NamedTypeReference named &&
+            if mapped != nil &&
                 call.TargetMethod is {IsGenericMethod: true} method &&
                 SymbolEqualityComparer.Default.Equals(
                     parameter.ContainingSymbol?.OriginalDefinition,
                     method.OriginalDefinition
                 ) &&
                 call.Syntax is InvocationExpressionSyntax invocation &&
-                TranslationContext.GetRawCSharpParameterType(
-                    parameter.OriginalDefinition,
-                    RawRoslynTypeReason.OverloadResolution
-                ) is INamedTypeSymbol declared &&
-                declared.TypeArguments.Length == named.TypeArguments.Count &&
-                declared.TypeArguments.Any(
-                    (t ITypeSymbol) -> t is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method}
-                ) &&
                 this.EmittedCallTypeArguments(invocation) is {} emitted &&
                 emitted.Count == method.TypeParameters.Length {
-                let arguments = List[GTypeReference](named.TypeArguments)
-                for var i = 0; i < arguments.Count; i++ {
-                    if declared.TypeArguments[i] is ITypeParameterSymbol{
-                        TypeParameterKind: TypeParameterKind.Method
-                    } typeParameter &&
-                        typeParameter.Ordinal < emitted.Count {
-                        arguments[i] = emitted[typeParameter.Ordinal]
+                return this.SubstituteMethodTypeArguments(
+                    TranslationContext.GetRawCSharpParameterType(
+                        parameter.OriginalDefinition,
+                        RawRoslynTypeReason.OverloadResolution
+                    ),
+                    mapped,
+                    emitted
+                )
+            }
+            return mapped
+        }
+
+        // Issue #6750: replaces every method type parameter that [`declared`](paramref)
+        // mentions, at any depth, by the type argument the call emits; [`mapped`](paramref)
+        // supplies the rest of the emitted shape.
+        private func SubstituteMethodTypeArguments(
+            declared ITypeSymbol?,
+            mapped GTypeReference,
+            emitted IReadOnlyList[GTypeReference]
+        ) GTypeReference {
+            switch declared {
+                case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind ==
+                    TypeParameterKind.Method &&
+                    typeParameter.Ordinal < emitted.Count {
+                    return emitted[typeParameter.Ordinal]
+                }
+                case array is IArrayTypeSymbol {
+                    if mapped is ArrayTypeReference mappedArray {
+                        return ArrayTypeReference(
+                            this.SubstituteMethodTypeArguments(array.ElementType, mappedArray.ElementType, emitted),
+                            mappedArray.Rank
+                        ){IsNullable = mappedArray.IsNullable}
                     }
                 }
-                return NamedTypeReference(named.Name, arguments, named.ContainingType){IsNullable = named.IsNullable}
+                case named is INamedTypeSymbol {
+                    if named.IsTupleType &&
+                        mapped is TupleTypeReference tuple &&
+                        tuple.ElementTypes.Count == named.TupleElements.Length {
+                        let elements = List[GTypeReference]()
+                        for var i = 0; i < tuple.ElementTypes.Count; i++ {
+                            elements.Add(
+                                this.SubstituteMethodTypeArguments(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        named.TupleElements[i],
+                                        RawRoslynTypeReason.OverloadResolution
+                                    ),
+                                    tuple.ElementTypes[i],
+                                    emitted
+                                )
+                            )
+                        }
+                        return TupleTypeReference(elements, tuple.ElementNames){IsNullable = tuple.IsNullable}
+                    }
+                    if mapped is NamedTypeReference mappedNamed &&
+                        mappedNamed.TypeArguments.Count == named.TypeArguments.Length {
+                        let arguments = List[GTypeReference]()
+                        for var i = 0; i < named.TypeArguments.Length; i++ {
+                            arguments.Add(
+                                this.SubstituteMethodTypeArguments(named.TypeArguments[i], mappedNamed.TypeArguments[i], emitted)
+                            )
+                        }
+                        let containing = if mappedNamed.ContainingType is {} mappedContaining {
+                            this.SubstituteMethodTypeArguments(named.ContainingType, mappedContaining, emitted)
+                        } else {
+                            default(GTypeReference?)
+                        }
+                        return NamedTypeReference(mappedNamed.Name, arguments, containing){
+                            IsNullable = mappedNamed.IsNullable
+                        }
+                    }
+                }
             }
             return mapped
         }

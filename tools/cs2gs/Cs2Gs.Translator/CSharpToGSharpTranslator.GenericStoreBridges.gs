@@ -400,21 +400,63 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #6746: the emitted non-null type argument of the collection-initializer
         // slot `element` fills (recorded in EmittedCollectionInitializerTypes), or nil.
+        // `element` may sit inside parentheses, suppressions or conditional branches of
+        // the top-level initializer element. An inherited `Add` slot is projected through
+        // the emitted type's base and interface chain to the emitted type's own argument.
         private func PinnedCollectionElementType(element ExpressionSyntax) GTypeReference? {
-            if element.Parent is InitializerExpressionSyntax initializer &&
+            var top = element
+            while true {
+                if top.Parent is ParenthesizedExpressionSyntax parenthesized {
+                    top = parenthesized
+                } else if top.Parent is PostfixUnaryExpressionSyntax suppression &&
+                    suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                    top = suppression
+                } else if top.Parent is ConditionalExpressionSyntax conditional && conditional.Condition != top {
+                    top = conditional
+                } else {
+                    break
+                }
+            }
+            if top.Parent is InitializerExpressionSyntax initializer &&
                 this.state.EmittedCollectionInitializerTypes.TryGetValue(initializer, out var emitted) &&
                 emitted is NamedTypeReference named &&
-                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(element).Symbol is IMethodSymbol add &&
+                this.context.GetRawCSharpExpressionType(
+                    initializer.Parent,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) is INamedTypeSymbol collection &&
+                collection.TypeArguments.Length == named.TypeArguments.Count &&
+                this.context.SemanticModel.GetCollectionInitializerSymbolInfo(top).Symbol is IMethodSymbol add &&
                 add.Parameters.Length == 1 &&
                 TranslationContext.GetRawCSharpParameterType(
                     add.OriginalDefinition.Parameters[0],
                     RawRoslynTypeReason.CSharpConversionClassification
                 ) is ITypeParameterSymbol slot &&
-                slot.TypeParameterKind == TypeParameterKind.Type &&
-                SymbolEqualityComparer.Default.Equals(add.ContainingType.OriginalDefinition, slot.ContainingSymbol) &&
-                slot.Ordinal < named.TypeArguments.Count {
-                let slotType = named.TypeArguments[slot.Ordinal]
-                return if slotType.IsNullable { nil } else { slotType }
+                slot.TypeParameterKind == TypeParameterKind.Type {
+                let definition = collection.OriginalDefinition
+                var declaring INamedTypeSymbol? = nil
+                var baseType INamedTypeSymbol? = definition
+                while baseType != nil && declaring == nil {
+                    if SymbolEqualityComparer.Default.Equals(baseType.OriginalDefinition, slot.ContainingSymbol) {
+                        declaring = baseType
+                    }
+                    baseType = baseType.BaseType
+                }
+                if declaring == nil {
+                    for iface in definition.AllInterfaces {
+                        if declaring == nil &&
+                            SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, slot.ContainingSymbol) {
+                            declaring = iface
+                        }
+                    }
+                }
+                if declaring != nil &&
+                    slot.Ordinal < declaring.TypeArguments.Length &&
+                    declaring.TypeArguments[slot.Ordinal] is ITypeParameterSymbol projected &&
+                    SymbolEqualityComparer.Default.Equals(projected.ContainingSymbol, definition) &&
+                    projected.Ordinal < named.TypeArguments.Count {
+                    let slotType = named.TypeArguments[projected.Ordinal]
+                    return if slotType.IsNullable { nil } else { slotType }
+                }
             }
             return nil
         }

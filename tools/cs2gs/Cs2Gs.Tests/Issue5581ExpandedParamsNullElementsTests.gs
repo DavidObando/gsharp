@@ -412,6 +412,46 @@ public static class P {
         }, "1|1")
     }
 
+    // Issue #6746: the pinned slot is found through wrappers around the top-level element, and an
+    // inherited `Add` slot is projected through the collection's base chain (`Bag<TPrefix,TValue>`
+    // inherits `List<TValue>.Add`, so the slot is `TValue`, not `TPrefix`).
+    @Theory
+    @InlineData("List<string>", "(null!)", "List[string]{(default(string))}")
+    @InlineData("List<string>", "inner ? null! : \"x\"", "default(string)")
+    @InlineData("Bag<int, string>", "null!", "Bag[int32, string]{default(string)}")
+    func Issue6746_PinnedNullForgivenElement_FindsTheSlotThroughWrappersAndBases(
+        collection string,
+        element string,
+        expected string
+    ) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Bag<TPrefix, TValue> : List<TValue> { }
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) {
+        if (!outer) return new ` + collection + ` { ` + element + ` };
+        return default(Carrier);
+    }
+    public static void Main() {
+        Console.Write(Create(true, true).Count + "|" + Create(false, true).Count + "|" + (Create(false, true)[0] == null));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(expected, printed)
+            Assert.DoesNotContain("!!", printed)
+            AssertSuccessfulTarget(directory, compiled, "1|1|True")
+        }, "1|1|True")
+    }
+
     @Fact
     func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
         WithTranslation(`

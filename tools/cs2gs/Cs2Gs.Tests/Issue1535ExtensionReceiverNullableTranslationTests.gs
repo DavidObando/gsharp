@@ -173,6 +173,36 @@ public static class Demo {
         Assert.Contains("Handler2[string?](", printed)
     }
 
+    // Issue #6750: method type parameters nested inside the handler's type arguments
+    // (`Handler3<List<T>>`) take the call's projection too.
+    @Theory
+    @InlineData("F.Touch3<string>($\"x{1}\")")
+    @InlineData("F.Touch3($\"x{1}\")")
+    func NestedGenericHandlerInExtensionReceiver_UsesTheCallProjection(call string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+public struct Row<T> { public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler3<TList> {
+    public readonly bool Missing;
+    public Handler3(int literalLength, int formattedCount, object row) { Missing = row is Row<string?> r && r.Value == null; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted<U>(U value) { }
+}
+public static class Ext {
+    public static string Touch3<T>(this Row<T> row, [InterpolatedStringHandlerArgument("row")] Handler3<List<T>> handler)
+        => handler.Missing.ToString();
+}
+public static class Demo {
+    static Row<string?> F;
+    public static string Run() => ` + call + `;
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("Handler3[List[string?]](", printed)
+    }
+
     @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`
