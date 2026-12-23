@@ -280,9 +280,9 @@ public static class Probe {
         return "distinct|state|identity|once|order|runtime-type";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(native.AssemblyPath),
-                MetadataReference.CreateFromFile(library)
-            })
+            MetadataReference.CreateFromFile(native.AssemblyPath),
+            MetadataReference.CreateFromFile(library)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{library, native.AssemblyPath})
         let assemblies = EmittedFixture.LoadTogether(
             native.DirectoryPath,
@@ -353,9 +353,9 @@ public static class Probe {
         return "distinct|readonly|once";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(native.AssemblyPath),
-                MetadataReference.CreateFromFile(library)
-            })
+            MetadataReference.CreateFromFile(native.AssemblyPath),
+            MetadataReference.CreateFromFile(library)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{library, native.AssemblyPath})
         let assemblies = EmittedFixture.LoadTogether(
             native.DirectoryPath,

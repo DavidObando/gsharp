@@ -117,8 +117,13 @@ internal partial class ExpressionBinder {
         var hasCatchAll = false
         let boundArmBuilders = ImmutableArray
             .CreateBuilder[
-            (Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)
-        ]()
+                (
+                    Syntax SwitchExpressionArmSyntax,
+                    Pattern BoundPattern?,
+                    Guard BoundExpression?,
+                    Result BoundExpression
+                )
+            ]()
         // #5629: the patterns of the arms after a `default` that is not last bind before its result, which is evaluated
         // only after their tests fail; each arm reuses its pattern and scope.
         let earlyHeaders = [syntax.Arms.Length]StatementBinder.SwitchArmHeader?

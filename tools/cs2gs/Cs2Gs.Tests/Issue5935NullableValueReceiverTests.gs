@@ -102,9 +102,9 @@ namespace Demo
             Field(7) + "|" + Field(null);
     }
 }`.Replace(
-                "EXPRESSION",
-                expression
-            ), expectedPair + "/" + expectedPair + "/" + expectedPair, rejectRedundantAssertions: true)
+            "EXPRESSION",
+            expression
+        ), expectedPair + "/" + expectedPair + "/" + expectedPair, rejectRedundantAssertions: true)
     }
 
     @Fact

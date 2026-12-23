@@ -243,9 +243,9 @@ func Main(flag bool) Base {
             .CodeAnalysis
             .Compilation
             .Compilation(SyntaxTree.Parse(SourceText.From(source))){
-            IsLibrary = true,
-            Nullability = NullabilityMode.PlatformTypes
-        }
+                IsLibrary = true,
+                Nullability = NullabilityMode.PlatformTypes
+            }
         Assert.DoesNotContain(compilation.GlobalScope.Diagnostics, (d Diagnostic) -> d.IsError)
         Assert.DoesNotContain(compilation.BoundProgram.Diagnostics, (d Diagnostic) -> d.IsError)
         // Verify the inferred lambda return type is Base! (Platform), not Base (NotNull).

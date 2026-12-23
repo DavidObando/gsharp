@@ -3289,10 +3289,10 @@ namespace Demo
             let start = System
                 .Diagnostics
                 .ProcessStartInfo("dotnet"){
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            }
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
             start.ArgumentList.Add(assembly)
             using let process = System.Diagnostics.Process.Start(start) ??
                 throw InvalidOperationException("Could not start dotnet.")

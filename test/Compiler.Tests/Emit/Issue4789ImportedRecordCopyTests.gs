@@ -124,9 +124,9 @@ public static class Caller
         return "base-state/identity/value/once-only";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(contract.AssemblyPath),
-                MetadataReference.CreateFromFile(reference)
-            })
+            MetadataReference.CreateFromFile(contract.AssemblyPath),
+            MetadataReference.CreateFromFile(reference)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{contract.AssemblyPath, leafPath})
         let assemblies = EmittedFixture.LoadTogether(contract.AssemblyPath, leafPath, caller.AssemblyPath)
         var leaf = assemblies[1]
@@ -252,11 +252,11 @@ public record Root<T> {
     public Root(int tag) => Tag = tag;
     public Root(foreign::ImportedEq.Root<T> other) => Tag = -1;
 }`, []PortableExecutableReference{
-                MetadataReference.CreateFromFile(
-                    foreign.AssemblyPath,
-                    MetadataReferenceProperties(aliases: ImmutableArray.Create("foreign"))
-                )
-            })
+            MetadataReference.CreateFromFile(
+                foreign.AssemblyPath,
+                MetadataReferenceProperties(aliases: ImmutableArray.Create("foreign"))
+            )
+        })
         using let fixture = NativeSliceLanguageTests.Fixture()
         let path = fixture.Compile(
             "package ImportedEq\npublic data class Leaf[T any](Extra int32) : Root[T](0)",

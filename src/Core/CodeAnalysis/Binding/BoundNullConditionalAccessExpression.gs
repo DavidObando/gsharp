@@ -46,11 +46,11 @@ class BoundNullConditionalAccessExpression : BoundExpression {
         _type = type
         ResultSlot = resultSlot ??
             if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
-            nullableUnderlying is TypeParameterSymbol {
-            LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
-        } else {
-            default(VariableSymbol?)
-        }
+                nullableUnderlying is TypeParameterSymbol {
+                LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+            } else {
+                default(VariableSymbol?)
+            }
     }
 
     /// ```xmldoc

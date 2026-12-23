@@ -84,7 +84,7 @@ open class Issue2870ReferenceAssemblyOverrideSlotEmitTests {
         let bridgeResult = CompileStandalone(fixture.Directory, "LiteralBridge5419", `package LiteralBridge5419
 import nullablecopy5296
 public class Bridge { shared { public func Make() C[string?] -> C[string?](nil) } }`, references, "/r:" +
-                producer, "/refout:" + bridgeReference)
+            producer, "/refout:" + bridgeReference)
         Assert.True(bridgeResult.Code == 0, bridgeResult.Diagnostics)
         let verifierReferences = references.Concat([]string{producer, bridge}).ToArray()
         for image in[]string{producer, producerReference, bridge, bridgeReference} {

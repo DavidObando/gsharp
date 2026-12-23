@@ -117,8 +117,8 @@ public static class P {
             .SemanticModel
             .Compilation
             .GetTypeByMetadataName("System.Collections.Generic.List`1")!!.Construct(
-            stringType.WithNullableAnnotation(NullableAnnotation.Annotated)
-        )
+                stringType.WithNullableAnnotation(NullableAnnotation.Annotated)
+            )
         let listRef = NamedTypeReference("List", []GTypeReference{widenedRef})
         let noOpOblivious = EffectiveType.Create(
             listOfNullableString,

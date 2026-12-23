@@ -98,14 +98,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "Unsafe.As[[]object?](messageArguments)",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Unsafe.As[[]object?](messageArguments)",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL)
     }
 
     @Fact
@@ -194,14 +194,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "Task[HoverResult?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Task[HoverResult?]",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -228,14 +228,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "KeyValuePair[string, object?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "KeyValuePair[string, object?]",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -359,15 +359,15 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert
-                    .True(
-                        printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) ||
-                            printed.Contains("IEnumerable[System.Type?]", StringComparison.Ordinal),
-                        "expected IEnumerable[Type?] in:\n" + printed
-                    )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert
+                .True(
+                    printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) ||
+                        printed.Contains("IEnumerable[System.Type?]", StringComparison.Ordinal),
+                    "expected IEnumerable[Type?] in:\n" + printed
+                )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact

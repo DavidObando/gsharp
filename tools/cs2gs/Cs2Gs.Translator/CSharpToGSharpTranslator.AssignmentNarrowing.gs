@@ -1658,9 +1658,9 @@ partial class CSharpToGSharpTranslator {
                     .DeclaringSyntaxReferences
                     .FirstOrDefault()
                     ?.GetSyntax() is VariableDeclaratorSyntax{
-                    Initializer: {Value: {} initializer},
-                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration
-                } declarator
+                        Initializer: {Value: {} initializer},
+                        Parent: Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration
+                    } declarator
             ) ||
                 !declaration.Type.IsVar {
                 return false

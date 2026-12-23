@@ -138,13 +138,13 @@ box.Property?("property")
 box.Remove(first)
 box.Field?("field-removed")
 box.Property?("property-removed")`, []string{
-                    "first:field",
-                    "second:field",
-                    "first:property",
-                    "second:property",
-                    "second:field-removed",
-                    "second:property-removed"
-                }}
+                "first:field",
+                "second:field",
+                "first:property",
+                "second:property",
+                "second:field-removed",
+                "second:property-removed"
+            }}
             yield []object{"source-and-clr-method-groups", `package P
 import System
 

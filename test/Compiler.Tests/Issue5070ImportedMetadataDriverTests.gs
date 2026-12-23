@@ -28,10 +28,10 @@ namespace Contracts {
         public string? Maybe(string value) => null;
     }
 }`)}, ReferenceResolver
-                    .HostTrustedPlatformAssemblyPaths()
-                    .Select(
-                        (path string) -> MetadataReference.CreateFromFile(path)
-                    ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                .HostTrustedPlatformAssemblyPaths()
+                .Select(
+                    (path string) -> MetadataReference.CreateFromFile(path)
+                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             {
                 using let stream = File.Create(library)
                 let result = contract.Emit(stream)
