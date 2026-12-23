@@ -171,13 +171,13 @@ namespace Demo
                         .CodeAnalysis
                         .Syntax
                         .SyntaxTree{
-                        GSharp
-                            .Core
-                            .CodeAnalysis
-                            .Syntax
-                            .SyntaxTree
-                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
-                    }
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Syntax
+                                .SyntaxTree
+                                .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+                        }
                 )
             compilation.IsLibrary = true
             {
@@ -392,13 +392,13 @@ namespace Demo
                         .CodeAnalysis
                         .Syntax
                         .SyntaxTree{
-                        GSharp
-                            .Core
-                            .CodeAnalysis
-                            .Syntax
-                            .SyntaxTree
-                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
-                    }
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Syntax
+                                .SyntaxTree
+                                .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+                        }
                 )
             compilation.IsLibrary = true
             {
@@ -591,21 +591,26 @@ namespace Demo
                         .CodeAnalysis
                         .Syntax
                         .SyntaxTree{
-                        GSharp
-                            .Core
-                            .CodeAnalysis
-                            .Syntax
-                            .SyntaxTree
-                            .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[sharedPath])),
-                        GSharp
-                            .Core
-                            .CodeAnalysis
-                            .Syntax
-                            .SyntaxTree
-                            .Parse(
-                                GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[Path.Combine(root, "AppB.cs")])
-                            )
-                    }
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Syntax
+                                .SyntaxTree
+                                .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printedB[sharedPath])),
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Syntax
+                                .SyntaxTree
+                                .Parse(
+                                    GSharp
+                                        .Core
+                                        .CodeAnalysis
+                                        .Text
+                                        .SourceText
+                                        .From(printedB[Path.Combine(root, "AppB.cs")])
+                                )
+                        }
                 )
             compilationB.IsLibrary = true
             {

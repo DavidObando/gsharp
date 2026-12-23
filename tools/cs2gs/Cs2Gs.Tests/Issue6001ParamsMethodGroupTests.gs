@@ -23,31 +23,31 @@ public static class P
     public static void Main() => Console.Write(callback(new List<string> { "x" }));
 }
 `, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
-                    directory,
-                    compiled,
-                    "1"
-                )
-                Assert.Contains(
-                    "private func Count(items ...List[string]) int32 -> items.Count",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "private let callback(List[string]) -> int32 = Count",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "List[string?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, "1")
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+            Assert.Contains(
+                "private func Count(items ...List[string]) int32 -> items.Count",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "private let callback(List[string]) -> int32 = Count",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, "1")
     }
 
     @Fact
@@ -119,62 +119,62 @@ public static class P
     }
 }
 `, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                let expected = "1,2,2,2,0|1,2,3,4,0|1,2,4,2,0|1,2|1,50|11,12"
-                Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
-                    directory,
-                    compiled,
-                    expected
-                )
-                let compact = Regex.Replace(
-                    printed,
-                    `\s+`,
-                    string.Empty
-                )
-                Assert.Contains(
-                    "private let fieldList(List[string]) -> int32 = CountList",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "private let fieldArr([]int32) -> int32 = CountArr",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "private let fieldEnum(IEnumerable[string]) -> int32 = CountEnum",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "ApplyList(CountList)",
-                    compact,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "ApplyArr(CountArr)",
-                    compact,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "ApplyEnum(CountEnum)",
-                    compact,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "List[string?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "IEnumerable[string?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, "1,2,2,2,0|1,2,3,4,0|1,2,4,2,0|1,2|1,50|11,12")
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            let expected = "1,2,2,2,0|1,2,3,4,0|1,2,4,2,0|1,2|1,50|11,12"
+            Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
+                directory,
+                compiled,
+                expected
+            )
+            let compact = Regex.Replace(
+                printed,
+                `\s+`,
+                string.Empty
+            )
+            Assert.Contains(
+                "private let fieldList(List[string]) -> int32 = CountList",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "private let fieldArr([]int32) -> int32 = CountArr",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "private let fieldEnum(IEnumerable[string]) -> int32 = CountEnum",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "ApplyList(CountList)",
+                compact,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "ApplyArr(CountArr)",
+                compact,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "ApplyEnum(CountEnum)",
+                compact,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "IEnumerable[string?]",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, "1,2,2,2,0|1,2,3,4,0|1,2,4,2,0|1,2|1,50|11,12")
     }
 
     @Fact
@@ -213,56 +213,56 @@ public static class P
     }
 }
 `, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                Assert.False(
-                    compiled.TimedOut,
-                    compiled.Output
-                )
-                Assert.NotEqual(
-                    0,
-                    compiled.ExitCode
-                )
-                Assert.False(
-                    File.Exists(Path.Combine(directory, "Target.dll"))
-                )
-                let diagnostics = Regex
-                    .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
-                    .Select(
-                        (match_ Match) -> string.Join(
-                            ",",
-                            Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
-                        )
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.False(
+                compiled.TimedOut,
+                compiled.Output
+            )
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.False(
+                File.Exists(Path.Combine(directory, "Target.dll"))
+            )
+            let diagnostics = Regex
+                .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
+                .Select(
+                    (match_ Match) -> string.Join(
+                        ",",
+                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
                     )
-                    .ToArray()
-                Assert.NotEmpty(
-                    diagnostics
                 )
-                let expected = []string{"ForwardList", "ForwardArr", "ForwardEnum"}
-                    .Select((method string) -> NilRange(printed, method))
-                    .ToArray()
-                Assert.Equal(
-                    expected,
-                    diagnostics
-                )
-                Assert.Contains(
-                    "CountList(items ...List[string])",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "CountArr(items ...string)",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "CountEnum(items ...IEnumerable[string])",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            })
+                .ToArray()
+            Assert.NotEmpty(
+                diagnostics
+            )
+            let expected = []string{"ForwardList", "ForwardArr", "ForwardEnum"}
+                .Select((method string) -> NilRange(printed, method))
+                .ToArray()
+            Assert.Equal(
+                expected,
+                diagnostics
+            )
+            Assert.Contains(
+                "CountList(items ...List[string])",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "CountArr(items ...string)",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "CountEnum(items ...IEnumerable[string])",
+                printed,
+                StringComparison.Ordinal
+            )
+        })
     }
 
     @Fact
@@ -298,36 +298,36 @@ public static class P
     }
 }
 `, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
-                    directory,
-                    compiled,
-                    "1,1,2|1,1,2|1,1,2"
-                )
-                Assert.Contains(
-                    "PureList(items ...List[string])",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "PureArr(items ...string)",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.Contains(
-                    "PureEnum(items ...IEnumerable[string])",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "string?",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, "1,1,2|1,1,2|1,1,2")
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Issue5581ExpandedParamsNullElementsTests.AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1,1,2|1,1,2|1,1,2"
+            )
+            Assert.Contains(
+                "PureList(items ...List[string])",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "PureArr(items ...string)",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "PureEnum(items ...IEnumerable[string])",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "string?",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, "1,1,2|1,1,2|1,1,2")
     }
 
     shared {

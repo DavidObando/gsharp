@@ -799,12 +799,12 @@ shared class CodeActionComputer {
             .LanguageServer
             .Protocol
             .Diagnostic{
-            Code: DiagnosticCode(d.Id),
-            Message: d.Message,
-            Range: SemanticLookup.ToRange(source, d.Location.Span),
-            Severity: DocumentSyncHandler.ToLspSeverity(d.Severity),
-            Source: Constants.LanguageIdentifier
-        }
+                Code: DiagnosticCode(d.Id),
+                Message: d.Message,
+                Range: SemanticLookup.ToRange(source, d.Location.Span),
+                Severity: DocumentSyncHandler.ToLspSeverity(d.Severity),
+                Source: Constants.LanguageIdentifier
+            }
     }
 
     // The document FixAll of the machine-applicable fixes, as one edit (ADR-0227 D3, D7).

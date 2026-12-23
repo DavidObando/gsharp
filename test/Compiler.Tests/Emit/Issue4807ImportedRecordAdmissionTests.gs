@@ -35,7 +35,7 @@ public record Root<T>(int Tag);`)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let path = fixture.Compile((`package LoudImported
 public data class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0)`), "Leaf", executable: false, "/assemblyname:Leaf", "/r:" +
-                contract.AssemblyPath)
+            contract.AssemblyPath)
         IlVerifier.Verify(contract.AssemblyPath)
         IlVerifier.Verify(path, []string{contract.AssemblyPath})
         using let caller = CSharpFixture((`using System;
@@ -55,9 +55,9 @@ public static class Caller
         return "native-base/primary/copy";
     }
 }`), []PortableExecutableReference{
-                MetadataReference.CreateFromFile(contract.AssemblyPath),
-                MetadataReference.CreateFromFile(path)
-            })
+            MetadataReference.CreateFromFile(contract.AssemblyPath),
+            MetadataReference.CreateFromFile(path)
+        })
         IlVerifier.Verify(caller.AssemblyPath, []string{contract.AssemblyPath, path})
         let assemblies = EmittedFixture.LoadTogether(contract.AssemblyPath, path, caller.AssemblyPath)
         var leaf = assemblies[1]
@@ -119,7 +119,7 @@ public sealed record Root<T>(int Tag);`)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile((`package LoudImported
 public data class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0)`), "Rejected", executable: false, "/r:" +
-                contract.AssemblyPath)
+            contract.AssemblyPath)
         Assert.NotEqual(0, code)
         Assert.Matches("Rejected\\.gs\\(2,\\d+,2,\\d+\\): error GS(0157|0181):", output)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Rejected.dll")))

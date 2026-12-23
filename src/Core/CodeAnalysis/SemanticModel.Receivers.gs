@@ -1147,9 +1147,9 @@ partial class SemanticModel {
                 .Method
                 .Name
                 .StartsWith("set_", StringComparison.Ordinal): ImportedMemberSymbol(
-                clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
-                associatedProperty
-            )
+                    clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
+                    associatedProperty
+                )
         case block is BoundBlockExpression when block.Statements.Length > 0 &&
             block.Statements[^1] is BoundExpressionStatement{Expression: BoundImportedCallExpression extSetter} &&
             (

@@ -665,12 +665,12 @@ internal class FunctionEmitter {
         let signatureParameterCount = function
             .EmittedParameters
             .Length - (
-            if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver {
-                1
-            } else {
-                0
-            }
-        )
+                if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver {
+                    1
+                } else {
+                    0
+                }
+            )
         let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(function)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()

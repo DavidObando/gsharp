@@ -1441,14 +1441,14 @@ Probe.Hook[W](() -> {})
 Console.WriteLine(W.hooked)
 let iface = typeof(W).GetInterfaces().Where((i Type) -> i.Name == "IH` + "`" + `1").First()
 Console.WriteLine(typeof(W).GetInterfaceMap(iface).TargetMethods[0].Invoke(nil, []object?{Shape()}))`), []string{
-                    "3",
-                    "99",
-                    "11",
-                    "88",
-                    "15",
-                    "1",
-                    "42"
-                }}
+                "3",
+                "99",
+                "11",
+                "88",
+                "15",
+                "1",
+                "42"
+            }}
             yield []object{"explicit-static-auto-properties-on-distinct-symbolic-imported-interfaces", (`package P
 import System
 import System.Linq
@@ -1535,8 +1535,8 @@ struct SDefaultSym : IDefaultedGeneric[Shape] {
 
 let iface = typeof(SDefaultSym).GetInterfaces().Where((i Type) -> i.Name == "IH` + "`" + `1").First()
 Console.WriteLine(typeof(SDefaultSym).GetInterfaceMap(iface).TargetMethods[0].Invoke(nil, []object?{Shape()}))`), []string{
-                    "200"
-                }}
+                "200"
+            }}
             yield []object{"defaulted-function-pointer-overloads-in-derived-clr-interface", `package P
 import System
 import Clib
@@ -1660,9 +1660,9 @@ class DGs : BGs, IGs {
 
 Console.WriteLine(typeof(DGs).GetInterfaceMap(typeof(IGs)).TargetMethods[0].Invoke(nil, []object?{}))
 Console.WriteLine(typeof(DGs).GetInterfaceMap(typeof(IGs)).TargetMethods[1].Invoke(nil, []object?{}))`, []string{
-                    "71",
-                    "72"
-                }}
+                "71",
+                "72"
+            }}
             yield []object{"inherited-async-static-method-from-generic-gs-base", (`package P
 import System
 import System.Linq
@@ -1725,8 +1725,8 @@ class DGsPriv : BGsPriv, IGsPriv {
 }
 
 Console.WriteLine(typeof(DGsPriv).GetInterfaceMap(typeof(IGsPriv)).TargetMethods[0].Invoke(nil, []object?{}))`, []string{
-                    "73"
-                }}
+                "73"
+            }}
             yield []object{"direct-and-inherited-static-abstract-operator", `package P
 import System
 import Clib
@@ -1748,9 +1748,9 @@ class DOp : BOp, IOp {
 
 Console.WriteLine(typeof(SOp).GetInterfaceMap(typeof(IOp)).TargetMethods[0].Invoke(nil, []object?{SOp{}, 10}))
 Console.WriteLine(typeof(DOp).GetInterfaceMap(typeof(IOp)).TargetMethods[0].Invoke(nil, []object?{DOp(), 10}))`, []string{
-                    "17",
-                    "27"
-                }}
+                "17",
+                "27"
+            }}
             yield []object{"private-static-on-gs-base-that-already-implements-interface", `package P
 import System
 import Clib
@@ -2319,18 +2319,18 @@ Console.WriteLine(Probe.CallRefTup[Shape, RefTupImpl](RefTupImpl(), Shape{Tag: 6
 let nonGenericTup Tuple[int32, int32] = Probe.MakeRefTupPair(12, 34)
 let genericConcreteTup Tuple[int32, int32] = Tuple.Create(1, 2)
 Console.WriteLine(Probe.CallRefTupDerived[Shape](InheritedRefTupImpl(), Shape{Tag: 20}) + nonGenericTup.Item1 + nonGenericTup.Item2 + genericConcreteTup.Item2)`), []string{
-                    "21",
-                    "33",
-                    "7:ok",
-                    "35",
-                    "109",
-                    "ab:15",
-                    "24",
-                    "42",
-                    "53",
-                    "77",
-                    "79"
-                }}
+                "21",
+                "33",
+                "7:ok",
+                "35",
+                "109",
+                "ab:15",
+                "24",
+                "42",
+                "53",
+                "77",
+                "79"
+            }}
             yield []object{"symbolic-function-delegate-pointer-nullable-map-and-sequence", (`package P
 import System
 import System.Collections.Generic
@@ -2422,20 +2422,20 @@ let fixedEq IEquatable[[3]int32] = FixedEqImpl()
 Console.WriteLine(fixedEq.Equals([3]int32{7, 8, 9}))
 let nestedFixedEq IEquatable[List[[3]int32]] = NestedFixedEqImpl()
 Console.WriteLine(nestedFixedEq.Equals(List[[3]int32]{[3]int32{7, 8, 9}}))`), []string{
-                    "30",
-                    "8",
-                    "4-k-3",
-                    "109",
-                    "24",
-                    "51",
-                    "51",
-                    "35",
-                    "37",
-                    "101",
-                    "601",
-                    "True",
-                    "True"
-                }}
+                "30",
+                "8",
+                "4-k-3",
+                "109",
+                "24",
+                "51",
+                "51",
+                "35",
+                "37",
+                "101",
+                "601",
+                "True",
+                "True"
+            }}
         }
 
         private func CompileVerifyAndRun(name string, source string, expectedLines []string) {

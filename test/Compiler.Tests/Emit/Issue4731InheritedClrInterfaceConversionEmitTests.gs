@@ -549,10 +549,10 @@ sealed class Sample : IContract
     public Sample() { }
     void IContract.Read() { }
 }`)}, ReferenceResolver
-                .HostTrustedPlatformAssemblyPaths()
-                .Select(
-                    (path string) -> MetadataReference.CreateFromFile(path)
-                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .HostTrustedPlatformAssemblyPaths()
+            .Select(
+                (path string) -> MetadataReference.CreateFromFile(path)
+            ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error

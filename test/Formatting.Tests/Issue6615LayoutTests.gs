@@ -227,6 +227,283 @@ var greet Action = func() {
 `)
     }
 
+    // Binder.gs: the arguments of a call that follows a broken assignment target indent from the line of its `(`.
+    @Fact
+    func Format_IndentsTheArgumentsOfACallAfterABrokenAssignmentTarget() {
+        AssertFormats(`func F() {
+    binder.binderCtx.Services.AttributeUseSiteContexts = CreateUseSiteContexts(structs, interfaces, functions, binder.$scope.GetDeclaredDelegates(), enums, variables)
+}
+`, `func F() {
+    binder
+        .binderCtx
+        .Services
+        .AttributeUseSiteContexts = CreateUseSiteContexts(
+            structs,
+            interfaces,
+            functions,
+            binder.$scope.GetDeclaredDelegates(),
+            enums,
+            variables
+        )
+}
+`)
+    }
+
+    // An indexer `[` at the end of a broken assignment target.
+    @Fact
+    func Format_IndentsTheArgumentsOfACallAfterABrokenIndexedAssignmentTarget() {
+        AssertFormats(`func F() {
+    binder.binderCtx.Services.AttributeUseSiteContexts[key] = CreateUseSiteContexts(structs, interfaces, functions, delegates, enums, variables)
+}
+`, `func F() {
+    binder
+        .binderCtx
+        .Services
+        .AttributeUseSiteContexts[key] = CreateUseSiteContexts(
+            structs,
+            interfaces,
+            functions,
+            delegates,
+            enums,
+            variables
+        )
+}
+`)
+    }
+
+    // A type name with type arguments before the `(`.
+    @Fact
+    func Format_IndentsTheArgumentsOfAGenericTypeNameAfterABrokenAssignmentTarget() {
+        AssertFormats(`func F() {
+    binder.binderCtx.Services.AttributeUseSiteContextsByName = Dictionary[string, AttributeUseSiteContext](StringComparer.Ordinal, capacity: initialCapacity)
+}
+`, `func F() {
+    binder
+        .binderCtx
+        .Services
+        .AttributeUseSiteContextsByName = Dictionary[string, AttributeUseSiteContext](
+            StringComparer.Ordinal,
+            capacity: initialCapacity
+        )
+}
+`)
+    }
+
+    // ExpressionBinder.SwitchExpr.gs: the `[` of a chain link indents its contents from the link line.
+    @Fact
+    func Format_IndentsTheTypeArgumentsOfABrokenChainLink() {
+        AssertFormats(`func F() {
+    let builders = ImmutableArray.CreateBuilder[(Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)]()
+}
+`, `func F() {
+    let builders = ImmutableArray
+        .CreateBuilder[
+            (Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)
+        ]()
+}
+`)
+    }
+
+    // BoundNullConditionalAccessExpression.gs: the blocks and the broken condition of an `if` operand nest under the `if`.
+    @Fact
+    func Format_NestsTheBlocksAndConditionOfAnIfOperandUnderTheIf() {
+        AssertFormats(`class C {
+    init() {
+        ResultSlot = resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol {
+            LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+        } else {
+            default(VariableSymbol?)
+        }
+    }
+}
+`, `class C {
+    init() {
+        ResultSlot = resultSlot ??
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                nullableUnderlying is TypeParameterSymbol {
+                LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+            } else {
+                default(VariableSymbol?)
+            }
+    }
+}
+`)
+    }
+
+    // The `else if` blocks and condition of an operand nest under the first `if` of the chain.
+    @Fact
+    func Format_NestsAnElseIfChainOperandUnderItsFirstIf() {
+        AssertFormats(`class C {
+    init() {
+        ResultSlot = resultSlot ?? if first.IsSomethingVeryLongIndeed(out var firstValueWithAVeryLongName) && firstValueWithAVeryLongName != nil { firstValueWithAVeryLongName } else if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol { nullableUnderlying } else { fallback }
+    }
+}
+`, `class C {
+    init() {
+        ResultSlot = resultSlot ??
+            if first.IsSomethingVeryLongIndeed(out var firstValueWithAVeryLongName) &&
+                firstValueWithAVeryLongName != nil {
+                firstValueWithAVeryLongName
+            } else if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                nullableUnderlying is TypeParameterSymbol {
+                nullableUnderlying
+            } else {
+                fallback
+            }
+    }
+}
+`)
+    }
+
+    // RefCapabilities.gs: the arms of a `switch` operand of a broken `||` nest under the `switch`.
+    @Fact
+    func Format_NestsTheArmsOfASwitchOperandUnderTheSwitch() {
+        AssertFormats(`func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) || IsOtherRefReturningCall(expression) || switch expression {
+    case call is BoundFunctionPointerInvocationExpression: call.ReturnRefKind != RefKind.None
+    default: false
+}
+`, `func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) ||
+    IsOtherRefReturningCall(expression) ||
+    switch expression {
+        case call is BoundFunctionPointerInvocationExpression: call.ReturnRefKind != RefKind.None
+        default: false
+    }
+`)
+    }
+
+    // An `if` that continues a broken `&&` nests its condition and blocks under the `if`.
+    @Fact
+    func Format_NestsTheBlocksOfAnIfOperandOfAnAndExpression() {
+        AssertFormats(`func F() bool {
+    return isEnabledForThisParticularCompilationUnit && if type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol {
+        true
+    } else {
+        false
+    }
+}
+`, `func F() bool {
+    return isEnabledForThisParticularCompilationUnit &&
+        if type.TryGetStatedNullableUnderlying(out var underlying) &&
+            underlying is TypeParameterSymbol {
+            true
+        } else {
+            false
+        }
+}
+`)
+    }
+
+    // CSharpToGSharpTranslator.Expressions.gs: a standalone block indents from its own `{` line, not
+    // from the `{` of the enclosing block after a wrapped condition.
+    @Fact
+    func Format_IndentsAStandaloneBlockFromItsOwnBraceAfterAWrappedCondition() {
+        AssertFormats(`func F() {
+    if returnType is ArrayTypeSymbol && invokedMethodWithALongName.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax declaration {
+        var mapped int32
+        {
+            mapped = Compute()
+        }
+        Use(mapped)
+    }
+}
+`, `func F() {
+    if returnType is ArrayTypeSymbol &&
+        invokedMethodWithALongName
+            .DeclaringSyntaxReferences
+            .FirstOrDefault()
+            ?.GetSyntax() is MethodDeclarationSyntax declaration {
+        var mapped int32
+        {
+            mapped = Compute()
+        }
+        Use(mapped)
+    }
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheBlocksOfAConditionalOperandUnderTheConditional() {
+        AssertFormats(`func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
+    return resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying is TypeParameterSymbol {
+        LocalVariableSymbol("_result", isReadOnly: false, type)
+    } else {
+        default(VariableSymbol?)
+    }
+}
+`, `func Slot(resultSlot VariableSymbol?, type TypeSymbol) VariableSymbol? {
+    return resultSlot ??
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying is TypeParameterSymbol {
+            LocalVariableSymbol("_result", isReadOnly: false, type)
+        } else {
+            default(VariableSymbol?)
+        }
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsAConditionalOperandThatFitsOnTheLineOfItsOperator() {
+        AssertFormats(`func Slot(slot string?, ready bool) string {
+    return slot ?? if ready { "ready" } else { "waiting" }
+}
+`, `func Slot(slot string?, ready bool) string {
+    return slot ?? if ready {
+        "ready"
+    } else {
+        "waiting"
+    }
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfAnUnbrokenCalleeAfterAnEarlierWrappedCall() {
+        AssertFormats(`func Matches(ready bool) bool {
+    return ready && Compare("a fairly long literal argument number one", "a fairly long literal argument number two", "three") == Service.Check("a fairly long literal argument number four", "a fairly long literal argument number five", "six")
+}
+`, `func Matches(ready bool) bool {
+    return ready &&
+        Compare(
+            "a fairly long literal argument number one",
+            "a fairly long literal argument number two",
+            "three"
+        ) == Service.Check(
+            "a fairly long literal argument number four",
+            "a fairly long literal argument number five",
+            "six"
+        )
+}
+`)
+    }
+
+    // The guard continuations of an `if let` operand nest under the `if let`, as an `if` operand's do.
+    @Fact
+    func Format_NestsTheGuardOfAnIfLetOperandUnderTheIfLet() {
+        AssertFormats(`class C {
+    init() {
+        ResultSlot = resultSlot ?? if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() && underlying is TypeParameterSymbol {
+            LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+        } else {
+            default(VariableSymbol?)
+        }
+    }
+}
+`, `class C {
+    init() {
+        ResultSlot = resultSlot ??
+            if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() &&
+                underlying is TypeParameterSymbol {
+                LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
+            } else {
+                default(VariableSymbol?)
+            }
+    }
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

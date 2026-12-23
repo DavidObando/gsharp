@@ -260,15 +260,15 @@ Console.WriteLine(P.ClassNil == nil && P.DefaultNil == nil && P.InterfaceNil == 
                     .Collections
                     .Generic
                     .List[string]{
-                    "/out:$outputPath",
-                    "/targetframework:net10.0",
-                    "/nowarn:GS9100",
-                    if library {
-                        "/target:library"
-                    } else {
-                        "/target:exe"
+                        "/out:$outputPath",
+                        "/targetframework:net10.0",
+                        "/nowarn:GS9100",
+                        if library {
+                            "/target:library"
+                        } else {
+                            "/target:exe"
+                        }
                     }
-                }
                 for reference in assemblyReferences {
                     args.Add("/r:$reference")
                 }

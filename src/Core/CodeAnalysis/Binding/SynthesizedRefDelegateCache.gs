@@ -441,28 +441,28 @@ internal class SynthesizedRefDelegateCache {
                 type.ReferenceNullability == ReferenceNullabilityKind.Platform ||
                 type.HasNullabilityAnnotation ||
                 switch type {
-                case ByRefTypeSymbol,
-                PointerTypeSymbol,
-                PinnedTypeSymbol,
-                SliceTypeSymbol,
-                ArrayTypeSymbol,
-                RectangularArrayTypeSymbol,
-                MapTypeSymbol,
-                SequenceTypeSymbol,
-                AsyncSequenceTypeSymbol,
-                ChannelTypeSymbol,
-                TupleTypeSymbol,
-                FunctionPointerTypeSymbol: true
-                case fn is FunctionTypeSymbol: fn.Parameters.IsDefaultOrEmpty ||
-                    (tpSlots != nil && TypeSymbol.ContainsTypeParameter(fn))
-                case st is StructSymbol: !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    !st.TypeArguments.IsDefaultOrEmpty
-                case iface is InterfaceSymbol: !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    !iface.TypeArguments.IsDefaultOrEmpty
-                case en is EnumSymbol: !en.EnclosingTypeArguments.IsDefaultOrEmpty
-                case del is DelegateTypeSymbol: !del.TypeArguments.IsDefaultOrEmpty
-                default: tpSlots != nil && TypeSymbol.ContainsTypeParameter(type)
-            }
+                    case ByRefTypeSymbol,
+                    PointerTypeSymbol,
+                    PinnedTypeSymbol,
+                    SliceTypeSymbol,
+                    ArrayTypeSymbol,
+                    RectangularArrayTypeSymbol,
+                    MapTypeSymbol,
+                    SequenceTypeSymbol,
+                    AsyncSequenceTypeSymbol,
+                    ChannelTypeSymbol,
+                    TupleTypeSymbol,
+                    FunctionPointerTypeSymbol: true
+                    case fn is FunctionTypeSymbol: fn.Parameters.IsDefaultOrEmpty ||
+                        (tpSlots != nil && TypeSymbol.ContainsTypeParameter(fn))
+                    case st is StructSymbol: !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !st.TypeArguments.IsDefaultOrEmpty
+                    case iface is InterfaceSymbol: !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !iface.TypeArguments.IsDefaultOrEmpty
+                    case en is EnumSymbol: !en.EnclosingTypeArguments.IsDefaultOrEmpty
+                    case del is DelegateTypeSymbol: !del.TypeArguments.IsDefaultOrEmpty
+                    default: tpSlots != nil && TypeSymbol.ContainsTypeParameter(type)
+                }
             if isRecursiveComposite {
                 FunctionTypeSymbol.AppendStructuralKey(
                     sb,

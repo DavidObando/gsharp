@@ -107,10 +107,10 @@ func Make() []MarkerAttribute {
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        "namespace ResolverCollision3445; $accessibility sealed class MarkerAttribute { }"
-                    )
-                },
+                        CSharpSyntaxTree.ParseText(
+                            "namespace ResolverCollision3445; $accessibility sealed class MarkerAttribute { }"
+                        )
+                    },
                 []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)},
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )

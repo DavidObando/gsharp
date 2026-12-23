@@ -95,10 +95,10 @@ internal shared class ManagedReferenceOrigins {
                 .IsStatic: if field
                 .Field
                 .ExplicitOffset != nil {
-                "explicit-layout fields are not supported"
-            } else {
-                ReceiverRejection(receiver)
-            }
+                    "explicit-layout fields are not supported"
+                } else {
+                    ReceiverRejection(receiver)
+                }
             case BoundClrPropertyAccessExpression{
                 Receiver: {} receiver,
                 Member: FieldInfo{IsStatic: false} field
