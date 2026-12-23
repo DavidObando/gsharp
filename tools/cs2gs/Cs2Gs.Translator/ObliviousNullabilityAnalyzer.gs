@@ -5277,9 +5277,29 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun,
         declarations Dictionary[string, List[ISymbol]],
         blocked HashSet[string],
-        alreadyNullable HashSet[string]
+        alreadyNullable HashSet[string],
+        imported HashSet[string]
     ) Dictionary[string, HashSet[string]] {
         let hierarchy = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
+        let IsNullableSlot = func(declaration ISymbol?) bool {
+            let type ITypeSymbol? = switch declaration {
+                case slot is IParameterSymbol: ParamsElementType(slot) ??
+                    TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.PrePassAnalysis)
+                case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                    property,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+                default: default(ITypeSymbol?)
+            }
+            return type != nil && type.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(type)
+        }
+        // An imported contract that already accepts null (including a
+        // nullable type-parameter slot constructed over a reference type,
+        // e.g. `IEqualityComparer<T>.Equals(T? x, T? y)`) cannot conflict
+        // with widening its source implementations, so it does not pin them.
+        let Accepts = func(symbol ISymbol) bool {
+            return IsNullableSlot(OriginalNullArgumentDeclaration(symbol)) || IsNullableSlot(symbol)
+        }
         let Register = func(symbol ISymbol) string? {
             let original = OriginalNullArgumentDeclaration(symbol)
             let keys = NullArgumentKeys(original)
@@ -5290,29 +5310,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !declarations.ContainsKey(key) {
                 declarations[key] = NullArgumentDeclarationsInRun(original, run)
             }
-            let IsNullableSlot = func(declaration ISymbol) bool {
-                let type ITypeSymbol? = switch declaration {
-                    case slot is IParameterSymbol: ParamsElementType(slot) ??
-                        TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.PrePassAnalysis)
-                    case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
-                        property,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
-                    default: default(ITypeSymbol?)
-                }
-                return type != nil && type.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(type)
-            }
             let nullable = IsNullableSlot(original)
             if nullable {
                 alreadyNullable.Add(key)
             }
-            // An imported contract that already accepts null (including a
-            // nullable type-parameter slot constructed over a reference type,
-            // e.g. `IEqualityComparer<T>.Equals(T? x, T? y)`) cannot conflict
-            // with widening its source implementations, so it does not pin them.
-            let accepted = nullable || IsNullableSlot(symbol)
-            if !accepted &&
-                (SourceDeclarationKeys(original, run.Members).Count == 0 || !IsNullArgumentCandidate(original)) {
+            if SourceDeclarationKeys(original, run.Members).Count == 0 {
+                imported.Add(key)
+            } else if !nullable && !IsNullArgumentCandidate(original) {
                 blocked.Add(key)
             }
             return key
@@ -5339,6 +5343,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             aPeers.Add(b)
             bPeers.Add(a)
+            // One imported member is shared by every construction in the run,
+            // so a construction that rejects null pins only its own source peer.
+            if imported.Contains(a) && !imported.Contains(b) && !Accepts(first) {
+                blocked.Add(b)
+            } else if imported.Contains(b) && !imported.Contains(a) && !Accepts(second) {
+                blocked.Add(a)
+            }
         }
         let AddPair = func(first ImmutableArray[IParameterSymbol], second ImmutableArray[IParameterSymbol]) {
             let count = Math.Min(first.Length, second.Length)
@@ -5459,12 +5470,17 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let blocked = HashSet[string](StringComparer.Ordinal)
         let alreadyNullable = HashSet[string](StringComparer.Ordinal)
-        let hierarchy = CollectNullArgumentHierarchy(run, declarations, blocked, alreadyNullable)
+        let imported = HashSet[string](StringComparer.Ordinal)
+        let hierarchy = CollectNullArgumentHierarchy(run, declarations, blocked, alreadyNullable, imported)
         let pinned = Stack[string](blocked.Where((key string) -> hierarchy.ContainsKey(key)))
         while pinned.Count != 0 {
             let key = pinned.Pop()
             run.PinnedHierarchy.Add(key)
-            if run.ContractPinnedHierarchy.Add(key) && hierarchy.TryGetValue(key, out var peers) {
+            // A pin never crosses an imported member: it would join unrelated
+            // implementations of the same imported contract.
+            if run.ContractPinnedHierarchy.Add(key) &&
+                !imported.Contains(key) &&
+                hierarchy.TryGetValue(key, out var peers) {
                 for peer in peers {
                     pinned.Push(peer)
                 }

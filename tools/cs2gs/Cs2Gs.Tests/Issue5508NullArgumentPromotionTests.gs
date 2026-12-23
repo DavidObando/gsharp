@@ -1901,34 +1901,72 @@ public static class Library {
 
     /// Core.Tests `OverloadResolutionPropertyTests`: a maybe-null value from a
     /// nullable-enabled sibling reaches a source parameter that implements an
-    /// imported interface member; the C# has no `!`, so none is emitted.
+    /// imported interface member; the C# has no `!`, so none is emitted. A
+    /// value-type construction of the same imported interface must not pin it.
     @Fact
     func MaybeNullIntoImportedInterfaceImplementation_DoesNotAssert() {
         let producer = Compile("Producer", NullableContextOptions.Enable, nil, ("Producer.cs", `
 using System.Reflection;
-public sealed class Result { public MethodInfo? Best { get; set; } }
+using System.Collections.Immutable;
+public readonly struct Result<T> where T : MethodBase {
+    private Result(T? best, ImmutableArray<T> ambiguous) { Best = best; Ambiguous = ambiguous; }
+    public T? Best { get; }
+    public ImmutableArray<T> Ambiguous { get; }
+    internal static Result<T> None() => new(default, ImmutableArray<T>.Empty);
+    internal static Result<T> Single(T best) => new(best, ImmutableArray<T>.Empty);
+}
+public static class Resolver {
+    public static Result<T> Resolve<T>(System.Collections.Generic.IEnumerable<T> candidates) where T : MethodBase
+        => System.Linq.Enumerable.FirstOrDefault(candidates) is { } best ? Result<T>.Single(best) : Result<T>.None();
+}
 `))
-        using let image = System.IO.MemoryStream()
-        Assert.True(producer.Emit(image).Success)
-        image.Position = 0
         let consumer = Compile(
             "Consumer",
             NullableContextOptions.Disable,
-            MetadataReference.CreateFromStream(image),
-            ("Consumer.cs", `
+            producer.ToMetadataReference(),
+            ("Comparer.cs", `
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
-public sealed class Comparer : IEqualityComparer<MethodInfo> {
+internal sealed class Comparer : IEqualityComparer<MethodInfo> {
+    public static readonly Comparer Instance = new();
+    private Comparer() { }
     public bool Equals(MethodInfo x, MethodInfo y) => x is null ? y is null : y is not null && x.MetadataToken == y.MetadataToken;
     public int GetHashCode(MethodInfo obj) => obj.MetadataToken;
 }
+public struct Key { public int Value; }
+internal sealed class KeyComparer : IEqualityComparer<Key> {
+    public bool Equals(Key x, Key y) => x.Value == y.Value;
+    public int GetHashCode(Key obj) => obj.Value;
+}
+`),
+            ("Use.cs", `
+using System.Linq;
+using System.Reflection;
 public static class Use {
-    public static bool Same(Result first, Result second) => new Comparer().Equals(first.Best, second.Best);
+    public static bool Same() {
+        var first = Resolver.Resolve(new MethodInfo[0]);
+        var second = Resolver.Resolve(new MethodInfo[0]);
+        return Comparer.Instance.Equals(first.Best, second.Best)
+            && first.Ambiguous.SequenceEqual(second.Ambiguous, Comparer.Instance);
+    }
+    public static bool Exact(MethodInfo exact, MethodInfo[] distractors) {
+        var candidates = new[] { exact }
+            .Concat(distractors.Where(m => !Comparer.Instance.Equals(m, exact)))
+            .Distinct(Comparer.Instance)
+            .ToArray();
+        var result = Resolver.Resolve(candidates);
+        return Contains(candidates, result.Best) && Comparer.Instance.Equals(exact, result.Best);
+    }
+    private static bool Contains(MethodInfo[] candidates, MethodInfo method)
+        => candidates.Any(candidate => Comparer.Instance.Equals(candidate, method));
+    public static void Seed() => Sink(null);
+    private static void Sink(string text) { }
 }
 `)
         )
         let siblings = []CSharpCompilation{producer, consumer}
-        let tree = consumer.SyntaxTrees.Single()
+        let tree = consumer.SyntaxTrees.Single((t SyntaxTree) -> t.FilePath == "Use.cs")
         let model = consumer.GetSemanticModel(tree)
         let printed = GSharpPrinter.Print(
             CSharpToGSharpTranslator().TranslateDocument(
@@ -1936,7 +1974,7 @@ public static class Use {
                 TranslationContext(consumer, model, tree.FilePath, siblings)
             )
         )
-        Assert.DoesNotContain("Best!!", printed)
+        Assert.False(printed.Contains("!!"), printed)
     }
 
     private func Compile(
