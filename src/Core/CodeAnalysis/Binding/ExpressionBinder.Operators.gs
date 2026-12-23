@@ -5025,7 +5025,8 @@ internal partial class ExpressionBinder {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
-                // `Task[T]` says nothing about the candidate's awaited type. Bind it against the candidate.
+                // `Task[T]` says nothing about the candidate's task type or awaited type. Bind it against the
+                // candidate whenever that return differs from the natural one.
                 if !clrParameterType.IsByRef &&
                     LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out var asyncLiteral) &&
                     asyncLiteral.Function.IsAsync &&
@@ -5034,9 +5035,11 @@ internal partial class ExpressionBinder {
                     !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
                     MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nativeTarget, out var asyncTarget) &&
                     !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
-                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncSource.ReturnType, out var awaitedSource) &&
-                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncTarget.ReturnType, out var awaitedTarget) &&
-                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(awaitedSource, awaitedTarget) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncTarget.ReturnType, out _) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        asyncSource.ReturnType,
+                        asyncTarget.ReturnType
+                    ) &&
                     nativeConversions != nil {
                     return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance

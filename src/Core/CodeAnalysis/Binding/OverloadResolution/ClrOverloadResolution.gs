@@ -1403,10 +1403,20 @@ internal shared class ClrOverloadResolution {
     /// Issue #6705: C#'s better conversion from expression for a function argument against two delegate or
     /// `Expression<D>` targets; see `CallBindingHandleQueries.CompareFunctionArgumentTargets`.
     /// @returns `null` when the rule does not apply; otherwise the ranking, where zero is a tie.
-    private func CompareFunctionArgumentTargets(source Type?, paramA Type, paramB Type) int32? {
-        if source == nil ||
-            !MemberLookup.TryGetDelegateFunctionType(source, out var sourceFn) ||
-            !MemberLookup.TryGetLambdaTargetFunctionType(paramA, out var fnA) ||
+    private func CompareFunctionArgumentTargets(
+        source Type?,
+        paramA Type,
+        paramB Type,
+        symbolicSource TypeSymbol? = nil
+    ) int32? {
+        // A lambda's natural `Func<...>` over reference-context types is a `TypeBuilderInstantiation`
+        // whose `Invoke` can't be reflected, so read the bound symbolic function type first.
+        var sourceFn FunctionTypeSymbol? = nil
+        if (symbolicSource == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(symbolicSource, out sourceFn)) &&
+            (source == nil || !MemberLookup.TryGetDelegateFunctionType(source, out sourceFn)) {
+            return nil
+        }
+        if !MemberLookup.TryGetLambdaTargetFunctionType(paramA, out var fnA) ||
             !MemberLookup.TryGetLambdaTargetFunctionType(paramB, out var fnB) {
             return nil
         }
@@ -9011,7 +9021,8 @@ internal shared class ClrOverloadResolution {
             // over the Int64/UInt32 overloads and failed to bind at all.
             let kindA = UnwrapDiagnosticConversion(a[i])
             let kindB = UnwrapDiagnosticConversion(b[i])
-            var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i])
+            let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count { symbolicSources[i] } else { nil }
+            var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i], symbolicSource)
             if (
                 kindA == kindB &&
                     kindA == ImplicitConversionKind.UserDefinedImplicit ||
@@ -9029,7 +9040,7 @@ internal shared class ClrOverloadResolution {
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 // Issue #6705: a function argument is already ranked by its return type.
-            CompareFunctionArgumentTargets(sources[i], paramsA[i], paramsB[i]) == nil {
+            CompareFunctionArgumentTargets(sources[i], paramsA[i], paramsB[i], symbolicSource) == nil {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsA[i], symbolsB[i])
                 let bToA = Conversion.ClassifyNonStructural(symbolsB[i], symbolsA[i]).IsImplicit ||
@@ -9125,7 +9136,8 @@ internal shared class ClrOverloadResolution {
         paramA Type,
         kb ImplicitConversionKind,
         paramB Type,
-        source Type?
+        source Type?,
+        symbolicSource TypeSymbol? = nil
     ) int32 {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
             kb == ImplicitConversionKind.DelegateRefKindMismatch ||
@@ -9138,7 +9150,7 @@ internal shared class ClrOverloadResolution {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
-        if CompareFunctionArgumentTargets(source, paramA, paramB) is {} functionTarget {
+        if CompareFunctionArgumentTargets(source, paramA, paramB, symbolicSource) is {} functionTarget {
             return functionTarget
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4

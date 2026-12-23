@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
+import System.Linq
 import Xunit
 
 // Issues #6747 / #6748: overload resolution binds a lambda against each candidate's delegate, so an
@@ -28,6 +29,8 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string V(Func<Task<ulong>> f) => "V Task<ulong> " + f().Result;
         public static string A(Func<uint, Task<long?>> f) => "A long? " + f(4).Result;
         public static string A(Func<uint, Task<ulong?>> f) => "A ulong? " + f(4).Result;
+        public static string C(Func<Task<int>> f) => "C Task";
+        public static string C(Func<ValueTask<int>> f) => "C ValueTask";
     }
 }`
 
@@ -87,13 +90,59 @@ Console.WriteLine(A(async (x) -> { return x }))`, "percandidate6747source", true
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
-        // Roslyn: CS0121/CS1662, since a Task<uint> value does not convert to Task<long> or Task<ulong>.
-        let (code, _) = fixture.TryCompile(
+        // Roslyn: CS1662, since a Task<uint> value does not convert to Task<long> or Task<ulong>.
+        let (code, output) = fixture.TryCompile(
             "import System.Threading.Tasks\nimport PerCandidate6747\nlet r = Api.K(() -> Task.FromResult(7u))",
             "percandidate6747sync",
-            false,
+            true,
             "/r:" + producer
         )
         Assert.NotEqual(0, code)
+        AssertDiagnosticAt(output, "(3,13,", "GS0159")
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedAsyncLambda_TaskVersusValueTaskSameAwaitedType_IsAmbiguous(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        // Roslyn: CS0121, since the lambda converts to both delegates and neither return type is better.
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport PerCandidate6747\nlet r = Api.C(async () -> { return 7 })",
+            "percandidate6747taskvaluetask",
+            true,
+            "/r:" + producer
+        )
+        Assert.NotEqual(0, code)
+        AssertDiagnosticAt(output, "(3,13,", "GS0160")
+    }
+
+    @Fact
+    func SourceAsyncLambda_TaskVersusValueTaskSameAwaitedType_IsAmbiguous() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            `import System.Threading.Tasks
+func C(f ()->Task[int32]) string -> "C Task"
+func C(f ()->ValueTask[int32]) string -> "C ValueTask"
+let r = C(async () -> { return 7 })`,
+            "percandidate6747sourcetaskvaluetask",
+            true
+        )
+        Assert.NotEqual(0, code)
+        AssertDiagnosticAt(output, "(4,9,", "GS0266")
+    }
+
+    private func AssertDiagnosticAt(output string, location string, id string) {
+        Assert.True(
+            output
+                .Split('\n')
+                .Any(
+                    (line string) -> line.Contains(location, StringComparison.Ordinal) &&
+                        line.Contains("error " + id, StringComparison.Ordinal)
+                ),
+            output
+        )
     }
 }
