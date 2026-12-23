@@ -17123,6 +17123,12 @@ partial class Binder {
                             // rather than crash.
                             let assertMessage = "Binder.SubstituteType: MakeGenericType failed for '${it.OpenDefinition}' with args [${FormatClrTypes(clrArgs)}] even after mapClrType projection."
                             Debug.WriteLine(assertMessage)
+                            // Issue #6801: a load-context mismatch is not a constraint
+                            // violation. The erased form below would silently stand
+                            // `object` in for these concrete arguments, so fail closed.
+                            if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
+                                throw InvalidOperationException(assertMessage)
+                            }
                         }
                     }
                 }

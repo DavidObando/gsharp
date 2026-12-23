@@ -9,9 +9,11 @@ import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Reflection
 import Xunit
 
 /// Issue #6801: with the targeting-pack references an SDK build passes, an
@@ -91,6 +93,31 @@ func A[T, U](a List[List[T]]?, b U) string -> "a2"
                 StringComparison.Ordinal
             )
         })
+    }
+
+    /// A host type outside CoreLib is not remapped into the reference context,
+    /// so closing an MLC `List[T]` over it is rejected. Substitution must fail
+    /// closed instead of returning a `List<object>` stand-in.
+    @Fact
+    func UnremappableHostArgument_FailsClosed_InsteadOfErasingToObject() {
+        using let context = MetadataLoadContext(PathAssemblyResolver(ReferenceClosure.RefPackAssemblies()))
+        let listOpen = context
+            .LoadFromAssemblyName("System.Collections")
+            .GetType("System.Collections.Generic.List`1", throwOnError: true)
+        ?? throw InvalidOperationException("List`1 not found")
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let openList = ImportedTypeSymbol.GetConstructed(listOpen, listOpen, ImmutableArray.Create[TypeSymbol](tp))
+        let hostOnly = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(System.Text.RegularExpressions.Regex),
+            NullabilityFreeReason.CompilerProduced
+        )
+        let substitution = Dictionary[TypeParameterSymbol, TypeSymbol]{[tp] = hostOnly}
+        let ex = Assert.Throws[InvalidOperationException](
+            () -> {
+                GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(openList, substitution)
+            }
+        )
+        Assert.Contains("MakeGenericType failed", ex.Message, StringComparison.Ordinal)
     }
 
     /// Serializes tests that temporarily redirect process-wide console output.
