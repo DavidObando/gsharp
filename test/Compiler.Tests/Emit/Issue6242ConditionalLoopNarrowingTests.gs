@@ -763,8 +763,11 @@ Console.Write(Read(Payload()))`
         Assert.Contains("GS0158", output)
     }
 
+    /// Roslyn picks `Keep(Derived)`: `Derived` is the better conversion target, even through a
+    /// user-defined conversion (#6676). The omitted call skips its arguments; when the symbol is
+    /// defined, the active call's `s = nil` reaches the loop back edge.
     @Fact
-    func Driver_UserDefinedConversionOverload_DoesNotPruneActiveReferenceConversionOverload() {
+    func Driver_UserDefinedConversionOverload_RanksByBetterConversionTarget() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.CompileCSharp(`#nullable enable
 using System.Diagnostics;
@@ -799,8 +802,16 @@ Console.Write(Read("xy"))`
             executable: true,
             "/r:" + library
         )
-        Assert.NotEqual(0, code)
-        Assert.Contains("GS0158", output)
+        Assert.True(code == 0, output)
+        let (codePresent, outputPresent) = fixture.TryCompile(
+            source,
+            "ConditionalLoopConvRankActive6242",
+            executable: true,
+            "/r:" + library,
+            "/define:EXT_6242"
+        )
+        Assert.NotEqual(0, codePresent)
+        Assert.Contains("GS0158", outputPresent)
     }
 
     @Fact

@@ -9146,10 +9146,20 @@ internal shared class ClrOverloadResolution {
             // mechanism: when neither target converts to the other, neither
             // conversion is better (#6676). Array/string-to-span conversions
             // keep their mechanism order; C# 13 does not apply them to an
-            // extension receiver at all.
+            // extension receiver at all. A G# structural projection has no C#
+            // counterpart and keeps its mechanism order against a user-defined
+            // conversion.
             if IsTargetRankedConversion(kindA) &&
                 IsTargetRankedConversion(kindB) &&
-                (kindA == kindB || !IsSpanTarget(paramsA[i]) && !IsSpanTarget(paramsB[i])) &&
+                (
+                    kindA == kindB ||
+                        !IsSpanTarget(paramsA[i]) &&
+                        !IsSpanTarget(paramsB[i]) &&
+                        kindA != ImplicitConversionKind.StructuralProjection &&
+                        kindB != ImplicitConversionKind.StructuralProjection ||
+                        kindA != ImplicitConversionKind.UserDefinedImplicit &&
+                        kindB != ImplicitConversionKind.UserDefinedImplicit
+                ) &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
@@ -9162,7 +9172,10 @@ internal shared class ClrOverloadResolution {
                     } else {
                         1
                     }
-                } else if kindA == kindB || !aToB {
+                } else if kindA == kindB ||
+                    !aToB &&
+                    kindA != ImplicitConversionKind.StructuralProjection &&
+                    kindB != ImplicitConversionKind.StructuralProjection {
                     cmp = 0
                 }
             }
