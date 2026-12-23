@@ -5884,6 +5884,31 @@ internal partial class ExpressionBinder {
             Conversion.IsReferenceLikeTarget(referenceNullableUnderlying) &&
             Conversion.ClassifyNonStructural(referenceNullableUnderlying, targetType).IsImplicit
 
+        /// Issue #6705: identifies function-literal arguments for imported overload ranking, with the same
+        /// resolver-slot layout as `MakeDelegateArgumentCheck`.
+        /// @param boundArguments The bound call arguments.
+        /// @param receiver The receiver of a reduced extension call, which is resolver slot 0.
+        /// @returns A callback that reports whether a resolver slot holds a function literal.
+        internal func MakeAnonymousFunctionArgumentCheck(
+            boundArguments IReadOnlyList[BoundExpression]?,
+            receiver BoundExpression? = nil
+        )((int32) -> bool)? {
+            if boundArguments == nil {
+                return nil
+            }
+            let argumentOffset = if receiver != nil { 1 } else { 0 }
+            return (index int32) -> index >= argumentOffset &&
+                index - argumentOffset < boundArguments.Count &&
+                IsAnonymousFunctionArgument(boundArguments[index - argumentOffset])
+        }
+
+        /// Whether a call argument is an anonymous function: a bound function literal, or a lambda whose
+        /// binding is deferred until a candidate supplies its delegate type.
+        internal shared func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
+            return argument is BoundFunctionLiteralExpression ||
+                argument is BoundErrorExpression && argument.Syntax is LambdaExpressionSyntax
+        }
+
         /// Issue #5536: the delegate-parameter callback that every imported overload resolution with bound
         /// arguments registers, for methods, constructors and base constructors.
         /// @param boundArguments The bound call arguments.

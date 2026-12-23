@@ -340,6 +340,7 @@ class ImportedClassSymbol : Symbol {
         out _,
         out _,
         out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -359,6 +360,7 @@ class ImportedClassSymbol : Symbol {
         out missingAssemblyReference MissingAssemblyReferenceInfo?,
         out missingArgumentHierarchyType Type?,
         out missingConstraintMethod MethodInfo?,
+        out defaultConstructorConstraintFailure ClrOverloadResolution.DefaultConstructorConstraintFailure?,
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -379,6 +381,7 @@ class ImportedClassSymbol : Symbol {
         missingAssemblyReference = nil
         missingArgumentHierarchyType = nil
         missingConstraintMethod = nil
+        defaultConstructorConstraintFailure = nil
         let nameMatches = List[MethodInfo]()
         for method in FindNearestNamedMemberLevel(
             text,
@@ -633,7 +636,8 @@ class ImportedClassSymbol : Symbol {
                 nativeConversions: nativeConversions,
                 receiverType: ConstructedReceiver ?? SymbolicReceiver,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(arguments)
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -704,6 +708,7 @@ class ImportedClassSymbol : Symbol {
                 missingAssemblyReference = result.MissingAssemblyReference
                 missingArgumentHierarchyType = result.MissingArgumentHierarchyType
                 missingConstraintMethod = result.MissingConstraintMethod
+                defaultConstructorConstraintFailure = result.DefaultConstructorConstraintFailure
                 return false
             }
         }

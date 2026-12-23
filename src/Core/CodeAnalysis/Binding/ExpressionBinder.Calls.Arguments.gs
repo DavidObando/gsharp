@@ -770,7 +770,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: delegateType
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
     }
@@ -2380,7 +2381,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: symbolicReceiverType,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -3133,7 +3135,8 @@ internal partial class ExpressionBinder {
                     arguments,
                     argumentOffset: 1,
                     explicitMethodTypeArguments: typeArgSymbols
-                )
+                ),
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments, receiver: receiver)
             )
         }
         var resolution = ResolveExtensionCandidates()
@@ -5601,7 +5604,8 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions,
                 receiverType: constraintType,
                 explicitMethodTypeArguments: typeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(

@@ -69,11 +69,43 @@ internal shared class ClrOverloadResolution {
         TaskShaped
     }
 
+    /// Names the type argument that fails only a `new()` constraint of an otherwise applicable generic method (#6671).
+    internal class DefaultConstructorConstraintFailure {
+        internal init(index int32, typeParameterName string, clrTypeArgument Type, typeArgument TypeSymbol?) {
+            Index = index
+            TypeParameterName = typeParameterName
+            ClrTypeArgument = clrTypeArgument
+            TypeArgument = typeArgument
+        }
+
+        /// Gets the position of the failing method type parameter.
+        internal prop Index int32 {
+            get;
+        }
+
+        /// Gets the failing method type parameter's name.
+        internal prop TypeParameterName string {
+            get;
+        }
+
+        /// Gets the closed CLR type argument.
+        internal prop ClrTypeArgument Type {
+            get;
+        }
+
+        /// Gets the source-level type argument, or `null` when only the CLR type is known.
+        internal prop TypeArgument TypeSymbol? {
+            get;
+        }
+    }
+
     internal class MissingArgHierarchyBox {
         internal init() { }
 
         internal var First Type? = nil
         internal var MissingConstraintMethod MethodInfo? = nil
+        internal var RelaxDefaultConstructorConstraint bool = false
+        internal var DefaultConstructorConstraintFailed bool = false
 
         internal func Record(argType Type) {
             First ??= argType
@@ -97,8 +129,10 @@ internal shared class ClrOverloadResolution {
             isExpanded bool,
             missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
             missingArgumentHierarchyType Type? = nil,
-            missingConstraintMethod MethodInfo? = nil
+            missingConstraintMethod MethodInfo? = nil,
+            defaultConstructorConstraintFailure DefaultConstructorConstraintFailure? = nil
         ) {
+            DefaultConstructorConstraintFailure = defaultConstructorConstraintFailure
             Outcome = outcome
             Best = best
             Ambiguous = ambiguous
@@ -160,11 +194,17 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the type argument that alone kept a generic method from applying because it fails `new()` (#6671).
+        internal prop DefaultConstructorConstraintFailure DefaultConstructorConstraintFailure? {
+            get;
+        }
+
         shared {
             internal func NoneApplicable(
                 missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
                 missingArgumentHierarchyType Type? = nil,
-                missingConstraintMethod MethodInfo? = nil
+                missingConstraintMethod MethodInfo? = nil,
+                defaultConstructorConstraintFailure DefaultConstructorConstraintFailure? = nil
             ) Result[T] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
@@ -173,7 +213,8 @@ internal shared class ClrOverloadResolution {
                 false,
                 missingAssemblyReference,
                 missingArgumentHierarchyType,
-                missingConstraintMethod
+                missingConstraintMethod,
+                defaultConstructorConstraintFailure
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -795,6 +836,8 @@ internal shared class ClrOverloadResolution {
     /// @param trailingParameterCountToIgnore Optional per-candidate count of trailing ABI-only parameters
     /// excluded
     /// from applicability and ranking.
+    /// @param anonymousFunctionArgumentCheck Issue #6705: identifies function-literal arguments, which rank by
+    /// their delegate return types (§12.6.4.5); a stored delegate value keeps ordinary conversion ranking.
     func Resolve[T MethodBase](
         candidates IEnumerable[T],
         argTypes IReadOnlyList[Type?],
@@ -820,18 +863,23 @@ internal shared class ClrOverloadResolution {
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
-        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil,
+        relaxDefaultConstructorConstraint bool = false,
+        anonymousFunctionArgumentCheck((int32) -> bool)? = nil
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]()
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
+        missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
         let candidateList = candidates as IReadOnlyCollection[T] ?? candidates.ToList()
-        CallCandidateRecorder.RecordMethods(candidateList)
+        if !relaxDefaultConstructorConstraint {
+            CallCandidateRecorder.RecordMethods(candidateList)
+        }
         let expandedCandidates = List[T]()
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
@@ -957,6 +1005,47 @@ internal shared class ClrOverloadResolution {
             firstMissingRef != nil ||
             missingArgHierarchy.MissingConstraintMethod != nil ||
             missingArgHierarchy.First != nil {
+            // #6671: when only a `new()` constraint rejected a generic candidate, resolve again without it to name the
+            // failing type argument instead of reporting that no function was found.
+            if applicable.Count == 0 &&
+                firstMissingRef == nil &&
+                missingArgHierarchy.MissingConstraintMethod == nil &&
+                missingArgHierarchy.First == nil &&
+                missingArgHierarchy.DefaultConstructorConstraintFailed &&
+                !relaxDefaultConstructorConstraint {
+                let relaxed = Resolve[T](
+                    candidateList,
+                    argTypes,
+                    explicitTypeArgs,
+                    projectTypeArgument,
+                    interpolatedStringArgs,
+                    argumentNames,
+                    recoverTypeArgSymbols,
+                    supplementaryInterfaceCheck,
+                    constantNarrowingArgumentCheck,
+                    structuralProjectionArgumentCheck,
+                    delegateArgumentCheck,
+                    methodGroupInference,
+                    methodGroupArgumentCheck,
+                    deferredInferenceArgs,
+                    functionLiteralArgumentCheck,
+                    erasedArgumentMismatchCheck,
+                    explicitTypeArgIsGenuine,
+                    explicitTypeArgumentMismatchCheck,
+                    openLiteralArgumentCheck,
+                    symbolicArgTypes,
+                    symbolicArgumentConversionClassifier,
+                    trailingParameterCountToIgnore,
+                    symbolicParameterType,
+                    relaxDefaultConstructorConstraint: true
+                )
+                return Result[T].NoneApplicable(
+                    defaultConstructorConstraintFailure: FindDefaultConstructorConstraintFailure(
+                        relaxed,
+                        recoverTypeArgSymbols
+                    )
+                )
+            }
             return Result[T].NoneApplicable(
                 firstMissingRef,
                 missingArgHierarchy.First,
@@ -1034,7 +1123,8 @@ internal shared class ClrOverloadResolution {
             trailingParameterCountToIgnore,
             symbolicParameterType,
             recoverTypeArgSymbols,
-            symbolicArgTypes
+            symbolicArgTypes,
+            anonymousFunctionArgumentCheck
         )
     }
 
@@ -1405,12 +1495,16 @@ internal shared class ClrOverloadResolution {
     /// @returns `null` when the rule does not apply; otherwise the ranking, where zero is a tie.
     private func CompareFunctionArgumentTargets(
         source Type?,
+        sourceIsAnonymousFunction bool,
+        symbolicSource TypeSymbol?,
         paramA Type,
-        paramB Type,
-        symbolicSource TypeSymbol? = nil
+        paramB Type
     ) int32? {
-        // A lambda's natural `Func<...>` over reference-context types is a `TypeBuilderInstantiation`
-        // whose `Invoke` can't be reflected, so read the bound symbolic function type first.
+        if !sourceIsAnonymousFunction {
+            return nil
+        }
+        // A metadata-context lambda's natural delegate can have an unreadable `Invoke`, so read the bound
+        // function shape first, as applicability does.
         var sourceFn FunctionTypeSymbol? = nil
         if (
             symbolicSource == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(symbolicSource, out sourceFn)
@@ -1422,7 +1516,7 @@ internal shared class ClrOverloadResolution {
             !MemberLookup.TryGetLambdaTargetFunctionType(paramB, out var fnB) {
             return nil
         }
-        return CallBindingHandleQueries.CompareFunctionArgumentShapes(sourceFn, fnA, fnB)
+        return CallBindingHandleQueries.CompareFunctionArgumentShapes(sourceFn, sourceIsAnonymousFunction, fnA, fnB)
     }
 
     /// Compares two candidate conversion targets for the same source type per
@@ -7846,7 +7940,8 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)?,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
-        symbolicArgTypes IReadOnlyList[TypeSymbol]?
+        symbolicArgTypes IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?
     ) Result[T] {
         let ignoredTrailingParameterCounts = Dictionary[MethodBase, int32]()
         let IgnoredTrailingParameterCount = func(method T) int32 {
@@ -7927,7 +8022,8 @@ internal shared class ClrOverloadResolution {
                     argTypes,
                     ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length),
                     ArgumentTargets(c.Method, c.Mapping, c.IsExpanded, c.ParamTypes.Length),
-                    symbolicArgTypes
+                    symbolicArgTypes,
+                    anonymousFunctionArgumentCheck
                 ) {
                     dominated = true
                     break
@@ -9009,7 +9105,8 @@ internal shared class ClrOverloadResolution {
         sources IReadOnlyList[Type?],
         symbolsA ImmutableArray[TypeSymbol],
         symbolsB ImmutableArray[TypeSymbol],
-        symbolicSources IReadOnlyList[TypeSymbol]?
+        symbolicSources IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?
     ) bool {
         var hasStrictlyBetter = false
         for var i = 0; i < a.Length; i++ {
@@ -9028,7 +9125,16 @@ internal shared class ClrOverloadResolution {
             } else {
                 nil
             }
-            var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i], symbolicSource)
+            let isAnonymousFunction = anonymousFunctionArgumentCheck?(i) == true
+            var cmp = CompareConversions(
+                kindA,
+                paramsA[i],
+                kindB,
+                paramsB[i],
+                sources[i],
+                isAnonymousFunction,
+                symbolicSource
+            )
             if (
                 kindA == kindB &&
                     kindA == ImplicitConversionKind.UserDefinedImplicit ||
@@ -9046,7 +9152,8 @@ internal shared class ClrOverloadResolution {
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 // Issue #6705: a function argument is already ranked by its return type.
-            CompareFunctionArgumentTargets(sources[i], paramsA[i], paramsB[i], symbolicSource) == nil {
+            CompareFunctionArgumentTargets(sources[i], isAnonymousFunction, symbolicSource, paramsA[i], paramsB[i]) ==
+            nil {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsA[i], symbolsB[i])
                 let bToA = Conversion.ClassifyNonStructural(symbolsB[i], symbolsA[i]).IsImplicit ||
@@ -9143,6 +9250,7 @@ internal shared class ClrOverloadResolution {
         kb ImplicitConversionKind,
         paramB Type,
         source Type?,
+        sourceIsAnonymousFunction bool = false,
         symbolicSource TypeSymbol? = nil
     ) int32 {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
@@ -9156,7 +9264,13 @@ internal shared class ClrOverloadResolution {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
-        if CompareFunctionArgumentTargets(source, paramA, paramB, symbolicSource) is {} functionTarget {
+        if CompareFunctionArgumentTargets(
+            source,
+            sourceIsAnonymousFunction,
+            symbolicSource,
+            paramA,
+            paramB
+        ) is {} functionTarget {
             return functionTarget
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4
@@ -9853,81 +9967,14 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
-                    try {
-                        let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
-                        if !RequiredMembersMetadata.TryGetMissing(
-                            arg,
-                            ctor,
-                            default(ImmutableArray[MemberInfo]),
-                            out var missingRequired,
-                            out _
-                        ) ||
-                            !missingRequired.IsEmpty {
-                            return false
+                if !argIsUserValueType &&
+                    !argIsOpenValueTuple &&
+                    !SatisfiesClrDefaultConstructorConstraint(arg, argSymbol) {
+                    if missingArgHierarchy is not{RelaxDefaultConstructorConstraint: true} {
+                        if missingArgHierarchy != nil {
+                            missingArgHierarchy.DefaultConstructorConstraintFailed = true
                         }
-                        if ctor != nil &&
-                            ctor.IsPublic &&
-                            CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                                ctor,
-                                out _,
-                                checkDeclaringType: false
-                            ) {
-                            return false
-                        }
-                    } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                } else if !argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
-                    let unwrappedArgSymbol = if argSymbol != nil &&
-                        argSymbol.TryGetReferenceNullableUnderlying(out var refNullableArg) {
-                        refNullableArg
-                    } else {
-                        argSymbol
-                    }
-                    if unwrappedArgSymbol is StructSymbol{IsClass: true} userClass &&
-                        !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) {
-                        if userClass.IsAbstract ||
-                            userClass.HasPrimaryConstructor ||
-                            (
-                                !userClass.EffectiveExplicitConstructors.IsDefaultOrEmpty &&
-                                    !userClass.EffectiveExplicitConstructors.Any(
-                                        (constructor ConstructorSymbol) -> constructor.Parameters.Length == 0 &&
-                                            constructor.Function.Accessibility == Accessibility.Public
-                                    )
-                            ) {
-                            return false
-                        }
-                    } else if unwrappedArgSymbol is TypeParameterSymbol tpCtor {
-                        if !TypeParameterSatisfiesDefaultConstructorConstraint(tpCtor) {
-                            return false
-                        }
-                    } else {
-                        try {
-                            if arg.IsAbstract || arg.IsInterface {
-                                return false
-                            }
-                            let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
-                            if ctor == nil ||
-                                !ctor.IsPublic ||
-                                !RequiredMembersMetadata.TryGetMissing(
-                                    arg,
-                                    ctor,
-                                    default(ImmutableArray[MemberInfo]),
-                                    out var missingRequired,
-                                    out _
-                                ) ||
-                                !missingRequired.IsEmpty ||
-                                CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
-                                    ctor,
-                                    out _,
-                                    checkDeclaringType: false
-                                ) {
-                                return false
-                            }
-                        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                            // Conservative: a load failure means we can't disprove
-                            // the constraint; keep the candidate alive.
-
-                        }
+                        return false
                     }
                 }
             }
@@ -11273,6 +11320,57 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
+    private func FindDefaultConstructorConstraintFailure[T MethodBase](
+        relaxed Result[T],
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
+    ) DefaultConstructorConstraintFailure? {
+        if relaxed.Outcome != ResolutionOutcome.Resolved ||
+            relaxed.Best is not MethodInfo{IsGenericMethod: true} closed {
+            return nil
+        }
+        try {
+            let parameters = closed.GetGenericMethodDefinition().GetGenericArguments()
+            let arguments = closed.GetGenericArguments()
+            let symbols = recoverTypeArgSymbols?(closed, relaxed.IsExpanded) ?? default(ImmutableArray[TypeSymbol?])
+            for var i = 0; i < parameters.Length && i < arguments.Length; i++ {
+                let special = parameters[
+                    i
+                ].GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
+                if (special & GenericParameterAttributes.DefaultConstructorConstraint) == 0 ||
+                    (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
+                    continue
+                }
+                let symbol = if !symbols.IsDefault && i < symbols.Length { symbols[i] } else { nil }
+                if !SatisfiesClrDefaultConstructorConstraint(arguments[i], symbol) {
+                    return DefaultConstructorConstraintFailure(i, parameters[i].Name, arguments[i], symbol)
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        return nil
+    }
+
+    /// Applies the shared `new()` predicate (cref:Binder.HasDefaultConstructorForConstraint) to a CLR type argument,
+    /// preferring its symbol when the CLR type is an erasure or the symbol is handle-backed.
+    /// @remarks A metadata-load failure cannot disprove the constraint, so the candidate stays alive.
+    private func SatisfiesClrDefaultConstructorConstraint(arg Type, argSymbol TypeSymbol?) bool {
+        let unwrapped = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(out var underlying) {
+            underlying
+        } else {
+            argSymbol
+        }
+        if unwrapped is StructSymbol{IsClass: true} userClass &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) ||
+            unwrapped is TypeParameterSymbol ||
+            DeclarationBinderHandleQueries.TryGetMetadataDefinition(unwrapped, out _) {
+            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(unwrapped)
+        }
+        try {
+            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(arg)
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
     private func TypeParameterHasValueTypeConstraint(tp TypeParameterSymbol) bool {
         var visited HashSet[TypeParameterSymbol]? = nil
         var current TypeParameterSymbol? = tp
@@ -11291,13 +11389,6 @@ internal shared class ClrOverloadResolution {
             current = next
         }
         return false
-    }
-
-    private func TypeParameterSatisfiesDefaultConstructorConstraint(tp TypeParameterSymbol) bool {
-        // `new()` is NOT inherited through `TDerived : TBase` when `TBase : class, new()` because a
-        // derived class can omit a parameterless constructor; only value-type guarantees (`struct` /
-        // `unmanaged`) forward through `TypeParameterBound` (#6388).
-        return tp.HasDefaultConstructorConstraint || TypeParameterHasValueTypeConstraint(tp)
     }
 
     /// Issue #4041: answers a DEPENDENT bound from the SYMBOLIC vector.

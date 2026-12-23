@@ -7208,7 +7208,8 @@ internal partial class ExpressionBinder {
                         }
                     }
                     return MemberLookup.GetClrMethodParameterTypeSymbol(targetTypeSym, method, index, typeArgs)
-                }
+                },
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.
@@ -7384,6 +7385,7 @@ internal partial class ExpressionBinder {
                     rightConv,
                     rightTarget,
                     argTypes[i],
+                    i < arguments.Length && ExpressionBinder.IsAnonymousFunctionArgument(arguments[i]),
                     if !left.Item.SymbolicArgs.IsDefault && i < left.Item.SymbolicArgs.Length {
                         left.Item.SymbolicArgs[i]
                     } else {

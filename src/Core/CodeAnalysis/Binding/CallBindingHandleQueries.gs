@@ -1149,11 +1149,18 @@ internal shared class CallBindingHandleQueries {
     /// share it. A target that the function's return type matches exactly wins; otherwise the better conversion
     /// target for the returns wins (§12.6.4.7), and a value-returning delegate beats a `void` one.
     /// @param source The argument's function type.
+    /// @param sourceIsAnonymousFunction Whether the argument is a function literal; the rule ignores stored
+    /// delegate and function values.
     /// @param paramA The first target.
     /// @param paramB The second target.
     /// @returns `null` when the rule does not apply; otherwise a negative value prefers
     /// [`paramA`](paramref), a positive value [`paramB`](paramref), and zero is a tie that callers keep.
-    internal func CompareFunctionArgumentTargets(source TypeSymbol?, paramA TypeSymbol?, paramB TypeSymbol?) int32? {
+    internal func CompareFunctionArgumentTargets(
+        source TypeSymbol?,
+        sourceIsAnonymousFunction bool,
+        paramA TypeSymbol?,
+        paramB TypeSymbol?
+    ) int32? {
         if !(source is FunctionTypeSymbol sourceFn) ||
             paramA == nil ||
             paramB == nil ||
@@ -1161,21 +1168,26 @@ internal shared class CallBindingHandleQueries {
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramB, out var fnB) {
             return nil
         }
-        return CompareFunctionArgumentShapes(sourceFn, fnA, fnB)
+        return CompareFunctionArgumentShapes(sourceFn, sourceIsAnonymousFunction, fnA, fnB)
     }
 
     /// Issue #6705: [`CompareFunctionArgumentTargets`](xref) on resolved function shapes, for callers that start
     /// from CLR delegate or `Expression<D>` types.
     /// @param sourceFn The argument's function type.
+    /// @param sourceIsAnonymousFunction Whether the argument is a function literal.
     /// @param fnA The first target's function shape.
     /// @param fnB The second target's function shape.
     /// @returns The same result as the symbol overload.
     internal func CompareFunctionArgumentShapes(
         sourceFn FunctionTypeSymbol,
+        sourceIsAnonymousFunction bool,
         fnA FunctionTypeSymbol,
         fnB FunctionTypeSymbol
     ) int32? {
-        if fnA.ParameterTypes.Length != fnB.ParameterTypes.Length ||
+        // §12.6.4.5 compares delegate returns only for an anonymous function; a stored delegate or function
+        // value keeps ordinary conversion ranking.
+        if !sourceIsAnonymousFunction ||
+            fnA.ParameterTypes.Length != fnB.ParameterTypes.Length ||
             fnA.ParameterTypes.Length != sourceFn.ParameterTypes.Length {
             return nil
         }

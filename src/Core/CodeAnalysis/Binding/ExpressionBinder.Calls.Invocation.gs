@@ -149,6 +149,26 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// Issue #6671: reports GS0152 for a generic CLR method that applies except that a type argument fails its
+    /// `new()` constraint, at the explicit type-argument list or, for inferred type arguments, at the method name.
+    /// @returns `true` when the failure was reported.
+    private func TryReportDefaultConstructorConstraintFailure(
+        failure ClrOverloadResolution.DefaultConstructorConstraintFailure?,
+        ce CallExpressionSyntax
+    ) bool {
+        if failure == nil {
+            return false
+        }
+        Diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(
+            ce.TypeArgumentList?.Location ?? ce.Identifier.Location,
+            failure.TypeParameterName,
+            failure.TypeArgument ??
+                TypeSymbol.FromClrTypeWithoutNullability(failure.ClrTypeArgument, NullabilityFreeReason.TypeStructure),
+            "new()"
+        )
+        return true
+    }
+
     /// Issue #1833: scans every public static/instance generic method named
     /// [`methodName`](paramref) on [`classType`](paramref) whose
     /// arity matches the explicit type-argument list, looking for one whose
@@ -1784,6 +1804,7 @@ internal partial class ExpressionBinder {
                     (other Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]) ->
                     CallBindingHandleQueries.CompareFunctionArgumentShapes(
                         inferred,
+                        true,
                         other[idx].FunctionType,
                         candidate
                     ) ==
@@ -4208,6 +4229,7 @@ internal partial class ExpressionBinder {
             var staticMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
             var staticMissingArgHierarchyType Type? = nil
             var staticMissingConstraintMethod MethodInfo? = nil
+            var staticDefaultConstructorFailure ClrOverloadResolution.DefaultConstructorConstraintFailure? = nil
             if !hasUnresolvedTypeArguments &&
                 classSymbol.TryLookupNativeFunction(
                     methodName,
@@ -4221,6 +4243,7 @@ internal partial class ExpressionBinder {
                     out staticMissingAssemblyRef,
                     out staticMissingArgHierarchyType,
                     out staticMissingConstraintMethod,
+                    out staticDefaultConstructorFailure,
                     explicitTypeArgs,
                     typeArgSymbols,
                     $scope.References!!.MapClrTypeToReferences,
@@ -4700,6 +4723,9 @@ internal partial class ExpressionBinder {
             // back to the generic "cannot find function" diagnostic — so the
             // caller gets a clear bind-time error instead of only discovering
             // the problem at CLR verification.
+            if TryReportDefaultConstructorConstraintFailure(staticDefaultConstructorFailure, ce) {
+                return BoundErrorExpression(nil)
+            }
             if explicitTypeArgs != nil &&
                 TryReportGenericValueTypeBaseConstraintViolation(
                     classSymbol.ClassType,
@@ -5761,6 +5787,7 @@ internal partial class ExpressionBinder {
         var instanceMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
         var instanceMissingArgHierarchyType Type? = nil
         var instanceMissingConstraintMethod MethodInfo? = nil
+        var instanceDefaultConstructorFailure ClrOverloadResolution.DefaultConstructorConstraintFailure? = nil
         if candidates.Count > 0 {
             CallCandidateRecorder.RecordMethods(candidates, receiver.Type)
             let argTypes = [arguments.Length]Type?
@@ -5929,7 +5956,8 @@ internal partial class ExpressionBinder {
                         nativeConversions: conversions,
                         receiverType: effectiveReceiverType,
                         explicitMethodTypeArguments: typeArgSymbols
-                    )
+                    ),
+                    anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                 )
                 // Issue #3745: a user-declared class argument erases to
                 // `System.Object`, which gives an imported generic method no
@@ -5995,7 +6023,8 @@ internal partial class ExpressionBinder {
                                 nativeConversions: conversions,
                                 receiverType: effectiveReceiverType,
                                 explicitMethodTypeArguments: typeArgSymbols
-                            )
+                            ),
+                            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
                         )
                         if projectedResolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                             resolution = projectedResolution
@@ -6003,6 +6032,7 @@ internal partial class ExpressionBinder {
                             instanceMissingAssemblyRef ??= projectedResolution.MissingAssemblyReference
                             instanceMissingArgHierarchyType ??= projectedResolution.MissingArgumentHierarchyType
                             instanceMissingConstraintMethod ??= projectedResolution.MissingConstraintMethod
+                            instanceDefaultConstructorFailure ??= projectedResolution.DefaultConstructorConstraintFailure
                             Array.Copy(erasedArgTypes, argTypes, argTypes.Length)
                         }
                     }
@@ -6010,6 +6040,7 @@ internal partial class ExpressionBinder {
                 instanceMissingAssemblyRef ??= resolution.MissingAssemblyReference
                 instanceMissingArgHierarchyType ??= resolution.MissingArgumentHierarchyType
                 instanceMissingConstraintMethod ??= resolution.MissingConstraintMethod
+                instanceDefaultConstructorFailure ??= resolution.DefaultConstructorConstraintFailure
                 switch resolution.Outcome {
                     case ClrOverloadResolution.ResolutionOutcome.Resolved {
                         // Outcome.Resolved guarantees a non-null Best (see the
@@ -6590,6 +6621,9 @@ internal partial class ExpressionBinder {
                 instanceArgMissing.TypeName,
                 instanceArgMissing.AssemblyName
             )
+            return BoundErrorExpression(nil)
+        }
+        if TryReportDefaultConstructorConstraintFailure(instanceDefaultConstructorFailure, ce) {
             return BoundErrorExpression(nil)
         }
         if TryReportDeferredBranchyClrCallFailure(

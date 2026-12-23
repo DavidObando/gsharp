@@ -51,7 +51,15 @@ open class Issue6705LambdaOverloadBetternessTests {
         public static string W(Func<int, Wrapped> f) => "Wrapped";
         public static string I(Func<int, long> f) => "long";
         public static string I(Func<int, IComparable<int>> f) => "IComparable<int>";
+        public static string R(Func<System.Reflection.MemberInfo, long> f) => "MemberInfo long";
+        public static string R(Func<System.Reflection.MemberInfo, ulong> f) => "MemberInfo ulong";
+        public static Tagged<Derived> MakeTagged() => () => 3;
+        public static string Q(Tagged<object> f) => "Tagged<object>";
+        public static string Q(Tagged<Base> f, int extra = 0) => "Tagged<Base> " + f();
     }
+    public class Base { }
+    public class Derived : Base { }
+    public delegate int Tagged<out T>();
 }`
 
     @Theory
@@ -62,6 +70,7 @@ open class Issue6705LambdaOverloadBetternessTests {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let producer = fixture.CompileCSharp(ImportedApi, "Betterness6705")
         let consumer = fixture.Compile(`import System
+import System.Reflection
 import Betterness6705
 Console.WriteLine(Api.M((x uint32) -> x))
 Console.WriteLine(Api.N((x uint32) -> x))
@@ -69,8 +78,14 @@ Console.WriteLine(Api.G((x uint32) -> x))
 Console.WriteLine(Api.H((x uint32) -> x))
 Console.WriteLine(Api.X((x uint32) -> x))
 Console.WriteLine(Api.B((x uint32) -> x))
-Console.WriteLine(Api.W((x int32) -> x))`, "betterness6705consumer", true, "/r:" + producer)
-        Assert.Equal("long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\n", fixture.Run(consumer))
+Console.WriteLine(Api.W((x int32) -> x))
+Console.WriteLine(Api.R((m MemberInfo) -> 5u))
+Console.WriteLine(Api.Q(Api.MakeTagged()))`, "betterness6705consumer", true, "/r:" + producer)
+        // A stored delegate keeps ordinary conversion ranking: `Tagged<Base>` is the better conversion target.
+        Assert.Equal(
+            "long? 5\nlong 5\nlong\nfunc\nexpr long 5\nlong 5\nIntFn 5\nMemberInfo long\nTagged<Base> 3\n",
+            fixture.Run(consumer)
+        )
     }
 
     @Theory
@@ -126,26 +141,32 @@ func B(f Func[uint32, Box]) string -> "Box ${f(5u).V}"
 func B(f Func[uint32, int64]) string -> "long ${f(5u)}"
 func W(f Func[int32, Wrapped]) string -> "Wrapped"
 func W(f IntFn) string -> "IntFn ${f(5)}"
+func P(f (int32)->int32) string -> "fn ${f(5)}"
+func P(f IntFn) string -> "IntFn"
+let stored (int32)->int32 = (x int32) -> x
 Console.WriteLine(M((x uint32) -> x))
 Console.WriteLine(N((x uint32) -> x))
 Console.WriteLine(G((x uint32) -> x))
 Console.WriteLine(H((x uint32) -> x))
 Console.WriteLine(K(async () -> { return 7u }))
 Console.WriteLine(B((x uint32) -> x))
-Console.WriteLine(W((x int32) -> x))`, "betterness6705source", true)
-        Assert.Equal("long? 5\nlong 5\nlong\nfunc\nTask[int64?]\nlong 5\nIntFn 5\n", fixture.Run(consumer))
+Console.WriteLine(W((x int32) -> x))
+Console.WriteLine(P(stored))`, "betterness6705source", true)
+        // A stored function value keeps the identity preference.
+        Assert.Equal("long? 5\nlong 5\nlong\nfunc\nTask[int64?]\nlong 5\nIntFn 5\nfn 5\n", fixture.Run(consumer))
     }
 
     // Issue #6764 makes the selected source expression-tree lambda throw at run time, so this case checks
-    // only that the call binds; before the fix it reported GS0266.
+    // the selected overload by its result type without running the lambda; before the fix it reported GS0266.
     @Fact
     func SourceOverloads_RankExpressionTreeLambdaByDelegateReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System
 import System.Linq.Expressions
 func X(f Expression[Func[uint32, uint64]]) string -> "expr ulong"
-func X(f Expression[Func[uint32, int64]]) string -> "expr long"
-let r = X((x uint32) -> x)`, "betterness6705sourceexpr", true)
+func X(f Expression[Func[uint32, int64]]) int32 -> 1
+let r = X((x uint32) -> x)
+let selected int32 = r`, "betterness6705sourceexpr", true)
         Assert.True(code == 0, output)
     }
 
