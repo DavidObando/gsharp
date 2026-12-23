@@ -1382,6 +1382,18 @@ internal partial class ExpressionBinder {
                     explicitMethodTypeArguments: explicitTypeArgSymbols
                 )
             )
+            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous &&
+                TryBindDeferredLambdasPerCandidate(
+                    resolution.Ambiguous,
+                    offset,
+                    receiverType,
+                    ce,
+                    deferredIndices,
+                    boundArgs,
+                    collectedTargets
+                ) {
+                return
+            }
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                 resolution.Best is not{} probeMethod {
                 continue
@@ -1676,6 +1688,134 @@ internal partial class ExpressionBinder {
                 return
             }
         }
+    }
+
+    /// Issue #6748: C# binds an implicitly typed literal against the delegate of each candidate. When the other
+    /// arguments leave several candidates tied, only those whose delegates the literal binds against stay
+    /// applicable. One survivor supplies the literal's target. Survivors with the same parameter types bind the
+    /// literal once with those types and an inferred return, so better conversion from expression (#6705) chooses.
+    /// @param candidates The tied candidates.
+    /// @param offset The receiver parameter offset.
+    /// @param receiverType The receiver type, or `nil`.
+    /// @param ce The call.
+    /// @param deferredIndices The source indices of the deferred literals.
+    /// @param boundArgs The bound arguments; receives the bound literals.
+    /// @param collectedTargets Receives the targets instead of binding, when set.
+    /// @returns `true` when every deferred literal has a target.
+    private func TryBindDeferredLambdasPerCandidate(
+        candidates ImmutableArray[MethodInfo],
+        offset int32,
+        receiverType TypeSymbol?,
+        ce CallExpressionSyntax,
+        deferredIndices List[int32],
+        boundArgs []BoundExpression,
+        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]?
+    ) bool {
+        let survivors = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
+        let survivorMethods = List[MethodInfo]()
+        for method in candidates {
+            // ponytail: an open delegate slot needs method type inference first; generic sets keep the old path.
+            if method.IsGenericMethod {
+                return false
+            }
+            let parameters = method.GetParameters()
+            let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
+            var applicable = true
+            for idx in deferredIndices {
+                let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
+                let lambda = OverloadResolver.GetLambdaArgumentSyntax(
+                    OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                )
+                if lambda == nil ||
+                    paramIndex < 0 ||
+                    paramIndex >= parameters.Length ||
+                    parameters[paramIndex].ParameterType.IsByRef {
+                    return false
+                }
+                let parameterType = if receiverType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                }
+                let delegateType = StripTopLevelNullability(parameterType)
+                if TypeSymbol.ContainsTypeParameter(delegateType) ||
+                    !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
+                    target == nil {
+                    return false
+                }
+                if !conversions.IsLambdaApplicableToTarget(lambda, target, delegateType) {
+                    applicable = false
+                    break
+                }
+                targets[idx] = (target, delegateType)
+            }
+            if applicable {
+                survivors.Add(targets)
+                survivorMethods.Add(method)
+            }
+        }
+        if survivors.Count == 0 {
+            return false
+        }
+        for idx in deferredIndices {
+            let first = survivors[0][idx]
+            for var s = 1; s < survivors.Count; s++ {
+                let other = survivors[s][idx]
+                if first.FunctionType.Arity != other.FunctionType.Arity ||
+                    !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        GetDelegateTargetRefKinds(first.DelegateType, first.FunctionType.Arity),
+                        GetDelegateTargetRefKinds(other.DelegateType, other.FunctionType.Arity)
+                    ) {
+                    return false
+                }
+                for var i = 0; i < first.FunctionType.Arity; i++ {
+                    if !DeclarationBinder.TypeSignaturesEquivalent(
+                        first.FunctionType.ParameterTypes[i],
+                        other.FunctionType.ParameterTypes[i]
+                    ) {
+                        return false
+                    }
+                }
+            }
+        }
+        for idx in deferredIndices {
+            let lambdaSyntax = OverloadResolver.GetLambdaArgumentSyntax(
+                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+            )!!
+            let target = survivors[0][idx]
+            let refKinds = GetDelegateTargetRefKinds(target.DelegateType, target.FunctionType.Arity)
+            let slotIndex = idx
+            if survivors.Count == 1 {
+                if collectedTargets != nil {
+                    collectedTargets[idx] = (target.FunctionType, refKinds)
+                    continue
+                }
+                boundArgs[idx] = BindLambdaWithCandidateTarget(
+                    lambdaSyntax,
+                    CollectProbeParameterLists(survivorMethods),
+                    (parameters []ParameterInfo) -> MapSourceArgumentToParameter(parameters, ce, slotIndex, offset),
+                    target.FunctionType,
+                    false,
+                    (literal BoundExpression) -> ConvertLiteralToNominalDelegate(
+                        ce.Arguments[slotIndex],
+                        literal,
+                        target.DelegateType
+                    )
+                )
+                continue
+            }
+            let parameterTarget = FunctionTypeSymbol.Get(
+                target.FunctionType.ParameterTypes,
+                default(ImmutableArray[bool]),
+                TypeSymbol.Object
+            )
+            if collectedTargets != nil {
+                collectedTargets[idx] = (parameterTarget, refKinds)
+                continue
+            }
+            boundArgs[idx] = lambdas.BindLambdaExpression(lambdaSyntax, parameterTarget, inferReturnTypeFromBody: true)
+        }
+        return true
     }
 
     private func TryMapDeferredLambdaParameterTargets(

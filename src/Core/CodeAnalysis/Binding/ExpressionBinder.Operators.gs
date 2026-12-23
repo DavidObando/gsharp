@@ -5094,6 +5094,26 @@ internal partial class ExpressionBinder {
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }
+                // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
+                // `Task[T]` says nothing about the candidate's awaited type. Bind it against the candidate.
+                if !clrParameterType.IsByRef &&
+                    LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out var asyncLiteral) &&
+                    asyncLiteral.Function.IsAsync &&
+                    asyncLiteral.Syntax is LambdaExpressionSyntax asyncLambda &&
+                    asyncLiteral.FunctionType is FunctionTypeSymbol asyncSource &&
+                    !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nativeTarget, out var asyncTarget) &&
+                    !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nativeTarget, out _) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncSource.ReturnType, out var awaitedSource) &&
+                    AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(asyncTarget.ReturnType, out var awaitedTarget) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(awaitedSource, awaitedTarget) &&
+                    nativeConversions != nil {
+                    return if nativeConversions.IsLambdaApplicableToTarget(asyncLambda, asyncTarget, nativeTarget) {
+                        ClrOverloadResolution.ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
                 if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
                     return ClassifyDeferredBranchyArgumentForClr(
                         boundArguments[argIndex],
