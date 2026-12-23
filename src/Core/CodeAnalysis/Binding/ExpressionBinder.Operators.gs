@@ -5882,9 +5882,10 @@ internal partial class ExpressionBinder {
 
         /// Whether a call argument is an anonymous function: a bound function literal, or a lambda whose
         /// binding is deferred until a candidate supplies its delegate type.
-        internal shared func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
+        internal func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
             return argument is BoundFunctionLiteralExpression ||
-                argument is BoundErrorExpression && argument.Syntax is LambdaExpressionSyntax
+                argument is BoundErrorExpression &&
+                argument.Syntax is LambdaExpressionSyntax
         }
 
         /// Issue #5536: the delegate-parameter callback that every imported overload resolution with bound

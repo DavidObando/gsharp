@@ -2444,7 +2444,8 @@ internal partial class OverloadResolver {
         // A deferred lambda has no type yet, and a parameterless lambda's body decides which delegate it fits;
         // an explicitly typed lambda with parameters already bound to its own type.
         if !(argument is {Syntax: LambdaExpressionSyntax lambda}) ||
-            argument is not BoundErrorExpression && lambda.Parameters.Count > 0 ||
+            argument is not BoundErrorExpression &&
+            lambda.Parameters.Count > 0 ||
             TypeSymbol.ContainsTypeParameter(paramType) ||
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) ||
