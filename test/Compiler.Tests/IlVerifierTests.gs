@@ -709,7 +709,9 @@ open class IlVerifierTests {
     @InlineData(false)
     @InlineData(true)
     func VerifyCore_AcceptsNativeAssemblyWithNoncanonicalPath(relative bool) {
-        let tempDir = Path.GetFullPath(Directory.CreateTempSubdirectory("gs_ilv_path_").FullName)
+        // A relative path from the repository exists only on the drive of the repository, so the folder is in the test output.
+        let tempDir = Path.Combine(AppContext.BaseDirectory, "gs_ilv_path_" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
         try {
             Directory.CreateDirectory(Path.Combine(tempDir, "nested"))
             let outPath = Path.Combine(tempDir, "valid.dll")

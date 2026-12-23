@@ -289,7 +289,7 @@ func Run(items List[int32]) int32 -> items.Sum()
                 .Where(
                     (path string) -> Path.GetFileName(path).StartsWith("System", StringComparison.OrdinalIgnoreCase)
                 ) {
-                rspLines.Add("/r:" + dll)
+                rspLines.Add("/r:\"" + dll + "\"")
             }
             rspLines.Add(source)
             File.WriteAllLines(rspPath, rspLines)

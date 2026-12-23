@@ -173,10 +173,9 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
     let p *int8 = ({ await System.Threading.Tasks.Task.Yield()
         b }).Name
     return int32(p[0])
-}`.Replace(
-                "PARAMETER",
-                if parameter { "b BoneInfo" } else { string.Empty }
-            ).Replace("LOCAL", if parameter { string.Empty } else { "var b = BoneInfo{}" })
+}`
+            .Replace("PARAMETER", if parameter { "b BoneInfo" } else { string.Empty })
+            .Replace("LOCAL", if parameter { string.Empty } else { "var b = BoneInfo{}" })
         let (code, output) = fixture.TryCompile(source, "inline-await-buffer", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0638:", output)

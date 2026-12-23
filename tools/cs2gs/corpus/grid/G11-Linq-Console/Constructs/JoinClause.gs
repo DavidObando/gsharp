@@ -13,14 +13,15 @@ shared class JoinClauseFixture {
     func Run() {
         let owners []Owner = []Owner{Owner(1, "ada"), Owner(2, "bea"), Owner(3, "cid")}
         let pets []Pet = []Pet{Pet("rex", 2), Pet("tom", 1), Pet("ziggy", 2)}
-        let matched = owners.Join(
-            pets,
-            (o Owner) -> o.Id,
-            (p Pet) -> p.OwnerId,
-            (o Owner, p Pet) -> {
-                return (o, p)
-            }
-        )
+        let matched = owners
+            .Join(
+                pets,
+                (o Owner) -> o.Id,
+                (p Pet) -> p.OwnerId,
+                (o Owner, p Pet) -> {
+                    return (o, p)
+                }
+            )
             .Select(((o Owner, p Pet)) -> "${o.Name}+${p.Name}")
         Console.WriteLine("JoinClause: matched=${string.Join(",", matched)}")
     }

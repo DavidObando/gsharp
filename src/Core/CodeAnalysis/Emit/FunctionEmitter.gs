@@ -667,14 +667,15 @@ internal class FunctionEmitter {
         } else {
             Array.Empty[ParameterInfo]()
         }
-        BlobEncoder(sigBlob).MethodSignature(
-            isInstanceMethod: function.IsInstanceMethod,
-            genericParameterCount: if function.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                function.TypeParameters.Length
-            }
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(
+                isInstanceMethod: function.IsInstanceMethod,
+                genericParameterCount: if function.TypeParameters.IsDefaultOrEmpty {
+                    0
+                } else {
+                    function.TypeParameters.Length
+                }
+            )
             .Parameters(
                 signatureParameterCount,
                 (r ReturnTypeEncoder) -> {

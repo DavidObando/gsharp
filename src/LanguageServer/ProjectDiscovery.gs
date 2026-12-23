@@ -348,15 +348,16 @@ shared class ProjectDiscovery {
         }
         // Multi-targeted or multi-configuration projects produce one .rsp per (TFM, Configuration).
         // Pick the most recently written so the LSP tracks whatever the user last built.
-        let rspPath = candidates.OrderByDescending(
-            (p string) -> {
-                try {
-                    return File.GetLastWriteTimeUtc(p)
-                } catch (IOException) {
-                    return DateTime.MinValue
+        let rspPath = candidates
+            .OrderByDescending(
+                (p string) -> {
+                    try {
+                        return File.GetLastWriteTimeUtc(p)
+                    } catch (IOException) {
+                        return DateTime.MinValue
+                    }
                 }
-            }
-        )
+            )
             .First()
         let references = ParseReferencesFromResponseFile(rspPath)
         let targetingPacks = ParseTargetingPacksFromResponseFile(rspPath, projectDir)

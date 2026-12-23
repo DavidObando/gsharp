@@ -127,13 +127,14 @@ public enum Driver { Decoy = 91 }
             this.output.WriteLine(compiled.Output)
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.True(compiled.ExitCode == 0, compiled.Output)
-            let verify = []string{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}.Concat(
-                references.SelectMany(
-                    func(path string) IEnumerable[string] {
-                        return []string{"-r", path}
-                    }
+            let verify = []string{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
+                .Concat(
+                    references.SelectMany(
+                        func(path string) IEnumerable[string] {
+                            return []string{"-r", path}
+                        }
+                    )
                 )
-            )
                 .ToArray()
             let verified = ProcessRunner.Run("dotnet", verify, root)
             this.output.WriteLine("STRICT ILVerify: dotnet " + string.Join(" ", verify))
@@ -232,13 +233,14 @@ class Tagged {}`}, EmittedOracleOptions{IsLibrary: true})
             Assert.Equal(3, attributes.Length)
             return string.Join(
                 ",",
-                attributes.Select(
-                    (attribute InlineDataAttribute) -> {
-                        let value = Assert.Single(Assert.Single(attribute.GetData(method)!!))
-                        Assert.Equal(driver, value.GetType())
-                        return Convert.ToInt32(value)
-                    }
-                )
+                attributes
+                    .Select(
+                        (attribute InlineDataAttribute) -> {
+                            let value = Assert.Single(Assert.Single(attribute.GetData(method)!!))
+                            Assert.Equal(driver, value.GetType())
+                            return Convert.ToInt32(value)
+                        }
+                    )
                     .OrderBy((value int32) -> value)
             )
         }

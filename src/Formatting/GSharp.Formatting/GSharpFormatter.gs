@@ -38,6 +38,8 @@ shared class GSharpFormatter {
         private let breaksBefore Dictionary[int32, int32] = Dictionary[int32, int32]()
         private let fusionCache Dictionary[string, bool] = Dictionary[string, bool](StringComparer.Ordinal)
         private let memberChains Dictionary[int32, MemberChainInfo] = Dictionary[int32, MemberChainInfo]()
+        // The positions of the last dots of the chains that continue from a call.
+        private let lastLinkDots HashSet[int32] = HashSet[int32]()
         // The start positions of the constructs that blocks and condition continuations indent from.
         private let anchorStarts HashSet[int32] = HashSet[int32]()
         private let anchorOwners HashSet[SyntaxNode] = HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
@@ -651,14 +653,17 @@ shared class GSharpFormatter {
                 for dot in chain {
                     memberChains[tokens[dot].Token.Position] = info
                 }
+                if callContinues {
+                    lastLinkDots.Add(tokens[chain[chain.Count - 1]].Token.Position)
+                }
             }
         }
 
         // A call that is a link of a short member chain keeps its receiver on its
         // line (`child.Diagnostics.PushPremiseIf(`), unless an earlier link is a
         // call that the chain continues from (`entries.Select(…).Aggregate(…)`):
-        // that chain lays out link by link, like a long one. A block argument that
-        // forces a break keeps the receiver either way
+        // that chain lays out link by link, like a long one. A block argument of the last
+        // call, which forces a break, keeps the receiver either way
         // (`Console.WriteLine(func … { … })`). O(k) in the argument tokens.
         private func IsLinkDot(index int32) bool {
             return index < tokens.Count &&
@@ -670,7 +675,7 @@ shared class GSharpFormatter {
             let chain = LinkChain(tokens[$open])
             return chain is {} link &&
                 link.Links <= MemberChainBreakThreshold &&
-                (!link.CallContinues || HasForcedBreak($open + 1, close))
+                (!link.CallContinues || HasForcedBreak($open + 1, close) && !IsLinkDot(close + 1))
         }
 
         // A link of a chain that breaks at its dots: its arguments nest under the
@@ -759,10 +764,13 @@ shared class GSharpFormatter {
                 return Doc.Text(" ")
             }
             if right == SyntaxKind.DotToken || right == SyntaxKind.QuestionDotToken {
-                return if memberChains.TryGetValue(current.Token.Position, out var chain) && Breaks(chain) {
-                    Doc.Nest(4, Doc.SoftLine)
+                if !memberChains.TryGetValue(current.Token.Position, out var chain) || !Breaks(chain) {
+                    return Doc.Empty
+                }
+                return if lastLinkDots.Contains(current.Token.Position) {
+                    Doc.LastLinkBreak(4, Doc.SoftLine)
                 } else {
-                    Doc.Empty
+                    Doc.Nest(4, Doc.SoftLine)
                 }
             }
             if left == SyntaxKind.DotToken ||
@@ -788,6 +796,7 @@ shared class GSharpFormatter {
                         left == SyntaxKind.DefaultKeyword ||
                         left == SyntaxKind.CloseParenthesisToken ||
                         left == SyntaxKind.CloseSquareBracketToken ||
+                        left == SyntaxKind.BangBangToken ||
                         left == SyntaxKind.FuncKeyword &&
                         current.Parent is FunctionLiteralExpressionSyntax
                 ) {
@@ -818,7 +827,8 @@ shared class GSharpFormatter {
                         left == SyntaxKind.MapKeyword ||
                         left == SyntaxKind.SequenceKeyword ||
                         left == SyntaxKind.CloseParenthesisToken ||
-                        left == SyntaxKind.CloseSquareBracketToken
+                        left == SyntaxKind.CloseSquareBracketToken ||
+                        left == SyntaxKind.BangBangToken
                 ) {
                 return Doc.Empty
             }
@@ -1151,6 +1161,10 @@ shared class GSharpFormatter {
                 )
 
             private func IsPrefix(token LayoutToken) bool {
+                // `!!` is a postfix operator that the parser stores in a UnaryExpressionSyntax (issue #6767).
+                if token.Token.Kind == SyntaxKind.BangBangToken {
+                    return false
+                }
                 if (
                     token.Parent is UnaryExpressionSyntax or
                         FromEndIndexExpressionSyntax or
@@ -1209,19 +1223,17 @@ shared class GSharpFormatter {
                 if segment.Count == 0 {
                     return
                 }
-                var document = Doc.Concat(segment)
+                var document = if group { Doc.GroupLinks(segment) } else { Doc.Concat(segment) }
                 if operandSeparators.Count > 0 {
                     // Keep operand groups inside the enclosing line or list-element group.
                     // Each right operand nests when the break before it is used, so a chain that breaks inside
                     // the operand indents its links from the operand, not from the statement.
                     let bounds = operandSeparators.Append(segment.Count).ToList()
                     let operands = List[Doc](bounds.Count)
-                    operands.Add(Doc.Group(Doc.Concat(segment.GetRange(0, bounds[0]))))
+                    operands.Add(Doc.GroupLinks(segment.GetRange(0, bounds[0])))
                     for var i = 0; i < operandSeparators.Count; i++ {
                         let separator = bounds[i]
-                        let operand = Doc.Group(
-                            Doc.Concat(segment.GetRange(separator + 1, bounds[i + 1] - separator - 1))
-                        )
+                        let operand = Doc.GroupLinks(segment.GetRange(separator + 1, bounds[i + 1] - separator - 1))
                         // The operand nests only when the break before it is used.
                         let lineBreak = segment[separator]
                         operands.Add(
@@ -1231,9 +1243,9 @@ shared class GSharpFormatter {
                             )
                         )
                     }
-                    document = Doc.Concat(operands)
+                    document = if group { Doc.Group(Doc.Concat(operands)) } else { Doc.Concat(operands) }
                 }
-                completed.Add(if group { Doc.Group(document) } else { document })
+                completed.Add(document)
                 segment.Clear()
                 operandSeparators.Clear()
                 separatorAnchors.Clear()
@@ -1252,7 +1264,7 @@ shared class GSharpFormatter {
                     return completed[completed.Count - 1]
                 }
                 let start = operandSeparators[operandSeparators.Count - 1] + 1
-                let prefix = Doc.Group(Doc.Concat(segment.GetRange(start, segment.Count - start)))
+                let prefix = Doc.GroupLinks(segment.GetRange(start, segment.Count - start))
                 segment.RemoveRange(start, segment.Count - start)
                 segment.Add(prefix)
                 return prefix
