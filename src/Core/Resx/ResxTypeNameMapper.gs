@@ -58,11 +58,7 @@ shared class ResxTypeNameMapper {
             arity++
             clrName = clrName.Substring(0, clrName.Length - 2)
         }
-        let leaf = if PrimitiveMap.TryGetValue(clrName, out var mapped) {
-            mapped
-        } else {
-            clrName
-        }
+        let leaf = if PrimitiveMap.TryGetValue(clrName, out var mapped) { mapped } else { clrName }
         let prefix = StringBuilder(arity * 2)
         for var i = 0; i < arity; i++ {
             prefix.Append("[]")

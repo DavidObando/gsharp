@@ -319,7 +319,7 @@ func benchManagedFirstIdentity(count int32) {
     let before = GC.GetAllocatedBytesForCurrentThread()
     let sw = Stopwatch.StartNew()
     for i in 0 ... count {
-        if locations[i]!!== expected {
+        if locations[i]!! == expected {
             checksum += 1
         }
     }

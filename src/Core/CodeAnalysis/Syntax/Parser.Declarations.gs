@@ -563,16 +563,8 @@ open partial class Parser {
                 nil
             )
             let colon = SyntaxToken(syntaxTree, SyntaxKind.ColonToken, member.Identifier.Position, ":", nil)
-            let primaryOpen = if member.HasPayload {
-                member.PayloadOpenParenthesis
-            } else {
-                default(SyntaxToken?)
-            }
-            let primaryClose = if member.HasPayload {
-                member.PayloadCloseParenthesis
-            } else {
-                default(SyntaxToken?)
-            }
+            let primaryOpen = if member.HasPayload { member.PayloadOpenParenthesis } else { default(SyntaxToken?) }
+            let primaryClose = if member.HasPayload { member.PayloadCloseParenthesis } else { default(SyntaxToken?) }
             let primaryParams = if member.HasPayload {
                 member.PayloadParameters
             } else {
@@ -1250,11 +1242,7 @@ open partial class Parser {
             // Issue #5277: the braces are not written. They sit, zero-width, at the end of the last
             // token of the declaration, so the declaration's span stops there and does not reach
             // the next declaration that starts at (cref:Current).
-            let bodylessEnd = if position > 0 {
-                tokens[position - 1].Span.End
-            } else {
-                Current.Position
-            }
+            let bodylessEnd = if position > 0 { tokens[position - 1].Span.End } else { Current.Position }
             openBrace = SyntaxToken.Synthesized(syntaxTree, SyntaxKind.OpenBraceToken, bodylessEnd, "{")
             let syntheticCloseBrace = SyntaxToken.Synthesized(syntaxTree, SyntaxKind.CloseBraceToken, bodylessEnd, "}")
             let bodylessDecl = StructDeclarationSyntax(

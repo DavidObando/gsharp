@@ -25,11 +25,7 @@ class BoundClrStaticCallExpression : BoundCallOperationExpression {
         Method = method
         _type = returnType
         _arguments = arguments
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            default(ImmutableArray[RefKind])
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { default(ImmutableArray[RefKind]) } else { argumentRefKinds }
     }
 
     /// ```xmldoc

@@ -740,11 +740,7 @@ internal shared class IncrementalForkPlanner {
                 diagnostic,
                 pair.OldTree.Text,
                 pair.NewTree.Text,
-                (span TextSpan) -> if spanMap.TryMapSpan(span, out var mapped) {
-                    mapped
-                } else {
-                    default(TextSpan?)
-                },
+                (span TextSpan) -> if spanMap.TryMapSpan(span, out var mapped) { mapped } else { default(TextSpan?) },
                 out var movedDiag
             ) {
                 return movedDiag
@@ -1416,11 +1412,7 @@ internal shared class IncrementalForkPlanner {
 
         // Diff top-level package functions.
         let packageName = Binder.PackageNameOfTree(oldTree, "Default")
-        let pkg = if packagesByName.TryGetValue(packageName, out var foundPkg) {
-            foundPkg
-        } else {
-            baseScope.Package
-        }
+        let pkg = if packagesByName.TryGetValue(packageName, out var foundPkg) { foundPkg } else { baseScope.Package }
         let baseTreeFunctions = Dictionary[FunctionDeclarationSyntax, FunctionSymbol](
             ReferenceEqualityComparer.Instance
         )
@@ -1846,11 +1838,7 @@ internal shared class IncrementalForkPlanner {
         }
 
         if addedOrdered.Count > 0 {
-            let targetMap = if isStatic {
-                structEdit.AddedStaticByTree
-            } else {
-                structEdit.AddedInstanceByTree
-            }
+            let targetMap = if isStatic { structEdit.AddedStaticByTree } else { structEdit.AddedInstanceByTree }
             targetMap[oldTree] = TreeMethodOrder(newTree, newDecls, addedOrdered)
         }
         return true
@@ -3203,13 +3191,7 @@ internal shared class IncrementalForkPlanner {
         }
         let updatedInits = ImmutableArray.CreateBuilder[StaticInitializerBlockSyntax](oldMergedShared.InitBlocks.Length)
         for block in oldMergedShared.InitBlocks {
-            updatedInits.Add(
-                if initMap.TryGetValue(block, out var replacement) {
-                    replacement
-                } else {
-                    block
-                }
-            )
+            updatedInits.Add(if initMap.TryGetValue(block, out var replacement) { replacement } else { block })
         }
         return SharedBlockSyntax(
             oldMergedShared.SyntaxTree,
@@ -3361,11 +3343,7 @@ internal shared class IncrementalForkPlanner {
                 diagnostic,
                 pair.OldTree.Text,
                 pair.NewTree.Text,
-                (span TextSpan) -> if spanMap.TryMapSpan(span, out var mapped) {
-                    mapped
-                } else {
-                    default(TextSpan?)
-                },
+                (span TextSpan) -> if spanMap.TryMapSpan(span, out var mapped) { mapped } else { default(TextSpan?) },
                 out var movedDiag
             ) {
                 relocated = ImmutableArray[Diagnostic].Empty
@@ -3870,11 +3848,7 @@ internal shared class IncrementalForkPlanner {
                 seenNames.Add(receiverId.ValueText)
             }
             if index < parameters.Length && parameters[index].DeclaringSyntax is {} oldSyntax {
-                let target SyntaxNode? = if oldSyntax is SyntaxToken {
-                    receiver.Identifier
-                } else {
-                    receiver
-                }
+                let target SyntaxNode? = if oldSyntax is SyntaxToken { receiver.Identifier } else { receiver }
                 if target != nil {
                     syntaxMap[oldSyntax] = target
                 }
@@ -3891,11 +3865,7 @@ internal shared class IncrementalForkPlanner {
             }
             if index < parameters.Length {
                 if parameters[index].DeclaringSyntax is {} oldSyntax {
-                    let target SyntaxNode = if oldSyntax is ParameterSyntax {
-                        syntaxParam
-                    } else {
-                        identifier
-                    }
+                    let target SyntaxNode = if oldSyntax is ParameterSyntax { syntaxParam } else { identifier }
                     syntaxMap[oldSyntax] = target
                 }
                 index++
@@ -4070,11 +4040,7 @@ internal shared class IncrementalForkPlanner {
 
     private func GetPropertyAccessorBody(property PropertyDeclarationSyntax, isGetter bool) BlockStatementSyntax? {
         for accessor in property.Accessors {
-            let matches = if isGetter {
-                accessor.IsGetter
-            } else {
-                accessor.IsSetter
-            }
+            let matches = if isGetter { accessor.IsGetter } else { accessor.IsSetter }
             if matches {
                 return accessor.Body
             }

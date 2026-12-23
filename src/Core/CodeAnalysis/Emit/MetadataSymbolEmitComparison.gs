@@ -1100,11 +1100,7 @@ internal shared class MetadataSymbolEmitComparison {
         assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
     ) string {
-        let blobPart = if blob != nil {
-            ":" + Convert.ToHexString(blob)
-        } else {
-            string.Empty
-        }
+        let blobPart = if blob != nil { ":" + Convert.ToHexString(blob) } else { string.Empty }
         return FormatHandle(handle) +
             blobPart +
             "|asm=[" +
@@ -1236,11 +1232,7 @@ internal shared class MetadataSymbolEmitComparison {
                 return true
             }
             let next = current.BaseDefinition
-            current = if next == nil || !next.IsResolved {
-                nil
-            } else {
-                current.Module.Set.GetTypeSymbol(next)
-            }
+            current = if next == nil || !next.IsResolved { nil } else { current.Module.Set.GetTypeSymbol(next) }
         }
         return false
     }
@@ -1393,22 +1385,14 @@ internal shared class MetadataSymbolEmitComparison {
                 return true
             }
             let next = current.BaseDefinition
-            current = if next == nil || !next.IsResolved {
-                nil
-            } else {
-                current.Module.Set.GetTypeSymbol(next)
-            }
+            current = if next == nil || !next.IsResolved { nil } else { current.Module.Set.GetTypeSymbol(next) }
         }
         return false
     }
 
     private func TryMakeArrayType(type Type, rank int32) Type? {
         try {
-            return if rank == 0 {
-                type.MakeArrayType()
-            } else {
-                type.MakeArrayType(rank)
-            }
+            return if rank == 0 { type.MakeArrayType() } else { type.MakeArrayType(rank) }
         } catch (Exception) {
             return nil
         }
@@ -1552,11 +1536,7 @@ internal shared class MetadataSymbolEmitComparison {
             clr2 = []Type{clrInt, clrStr}
         }
 
-        internal func GetSymbolArgs(arity int32) ImmutableArray[TypeSymbol] -> if arity == 1 {
-            sym1
-        } else {
-            sym2
-        }
+        internal func GetSymbolArgs(arity int32) ImmutableArray[TypeSymbol] -> if arity == 1 { sym1 } else { sym2 }
 
         internal func GetMetadataSymbolArgs(arity int32) ImmutableArray[TypeSymbol] -> if arity == 1 {
             mdSym1
@@ -1564,11 +1544,7 @@ internal shared class MetadataSymbolEmitComparison {
             mdSym2
         }
 
-        internal func GetClrArgs(arity int32) []Type -> if arity == 1 {
-            clr1
-        } else {
-            clr2
-        }
+        internal func GetClrArgs(arity int32) []Type -> if arity == 1 { clr1 } else { clr2 }
     }
 
     private class SymbolEmitArena {
@@ -1917,14 +1893,7 @@ internal shared class MetadataSymbolEmitComparison {
                 modifiers.AddModifier(GetTypeReference(modifier), isOptional: true)
             }
             let type = ClrNullability.GetSignatureType(parameter)
-            EncodeClrType(
-                encoder.Type(isByRef: type.IsByRef),
-                if type.IsByRef {
-                    type.GetElementType()
-                } else {
-                    type
-                }
-            )
+            EncodeClrType(encoder.Type(isByRef: type.IsByRef), if type.IsByRef { type.GetElementType() } else { type })
         }
 
         private func EncodeReturnClr(encoder ReturnTypeEncoder, returnParameter ParameterInfo?, type Type?) {
@@ -2120,11 +2089,7 @@ internal shared class MetadataSymbolEmitComparison {
                 name.Name ?? string.Empty,
                 name.Version ?? Version(0, 0, 0, 0),
                 string.Empty,
-                if pkt == nil || pkt.Length == 0 {
-                    ImmutableArray[uint8].Empty
-                } else {
-                    ImmutableArray.Create(pkt)
-                }
+                if pkt == nil || pkt.Length == 0 { ImmutableArray[uint8].Empty } else { ImmutableArray.Create(pkt) }
             )
         }
     }

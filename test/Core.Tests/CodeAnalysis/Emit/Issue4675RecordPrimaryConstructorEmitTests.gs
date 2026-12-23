@@ -56,25 +56,10 @@ pair.A * 10 + pair.Extra`.Replace(
                 "KIND",
                 kind,
                 StringComparison.Ordinal
-            ).Replace(
-                "SUFFIX",
-                if braced {
-                    ", Items: {1}"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ))
+            ).Replace("SUFFIX", if braced { ", Items: {1}" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
-        Assert.Equal(
-            if kind == "data struct" {
-                12
-            } else {
-                21
-            },
-            result.Value
-        )
+        Assert.Equal(if kind == "data struct" { 12 } else { 21 }, result.Value)
     }
 
     @Fact
@@ -316,15 +301,7 @@ Item{Count: 42}`)
     func NestedRecordEquatableContract_PreservesEnclosingTypeArguments(argument string, requiresImplementation bool) {
         let compilation = Compilation(SyntaxTree.Parse(`open class Outer[T] {
     public data class Item(Value int32) : IEquatable[SELF]
-}`.Replace(
-            "SELF",
-            if argument.Length == 0 {
-                "Item"
-            } else {
-                "Outer[$argument].Item"
-            },
-            StringComparison.Ordinal
-        )))
+}`.Replace("SELF", if argument.Length == 0 { "Item" } else { "Outer[$argument].Item" }, StringComparison.Ordinal)))
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
         if requiresImplementation {
             let missing = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0187")
@@ -424,23 +401,12 @@ counter.Count`.Replace(
         )
             .Replace(
                 "ARGUMENTS",
-                if variadic {
-                    "counter.Next(), counter.Next()"
-                } else {
-                    "counter.Next()"
-                },
+                if variadic { "counter.Next(), counter.Next()" } else { "counter.Next()" },
                 StringComparison.Ordinal
             ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
-        Assert.Equal(
-            if variadic {
-                2
-            } else {
-                1
-            },
-            result.Value
-        )
+        Assert.Equal(if variadic { 2 } else { 1 }, result.Value)
     }
 
     @Fact
@@ -512,11 +478,7 @@ Item[int32](41)`.Replace("KIND", kind, StringComparison.Ordinal))
     @InlineData("get;", int32(41))
     @InlineData("-> Storage", int32(42))
     func ReplacementPositionalProperty_RetainsDeconstruction(getter string, expected int32) {
-        let property = if getter == "get;" {
-            "{ get; }"
-        } else {
-            getter
-        }
+        let property = if getter == "get;" { "{ get; }" } else { getter }
         let result = EmittedOracle.Evaluate(`data struct Item(Value int32) {
     private var Storage int32 = Value + 1
     public prop Value int32 GETTER

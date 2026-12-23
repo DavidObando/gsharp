@@ -405,14 +405,7 @@ namespace Demo
                 environment
             )
             Assert.True(install.Exit == 0, "Installing exact cs2gs nupkg failed:\n" + install.Output)
-            let cs2gsCommand = Path.Combine(
-                toolDir,
-                if OperatingSystem.IsWindows() {
-                    "cs2gs.exe"
-                } else {
-                    "cs2gs"
-                }
-            )
+            let cs2gsCommand = Path.Combine(toolDir, if OperatingSystem.IsWindows() { "cs2gs.exe" } else { "cs2gs" })
             Assert.True(File.Exists(cs2gsCommand), "Installed cs2gs command was not found: " + cs2gsCommand)
             let migration = RunProcess(
                 cs2gsCommand,

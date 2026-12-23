@@ -513,14 +513,7 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
         private func CompileToDll(source string, asExe bool) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_reified_il_").FullName
             let srcPath = Path.Combine(tempDir, "test.gs")
-            let outPath = Path.Combine(
-                tempDir,
-                if asExe {
-                    "test.exe"
-                } else {
-                    "test.dll"
-                }
-            )
+            let outPath = Path.Combine(tempDir, if asExe { "test.exe" } else { "test.dll" })
             File.WriteAllText(srcPath, source)
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
@@ -533,14 +526,7 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
                 compileExit = Program.Main(
                     []string{
                         "/out:" + outPath,
-                        "/target:" +
-                            (
-                                if asExe {
-                                    "exe"
-                                } else {
-                                    "library"
-                                }
-                            ),
+                        "/target:" + (if asExe { "exe" } else { "library" }),
                         "/targetframework:net10.0",
                         srcPath
                     }

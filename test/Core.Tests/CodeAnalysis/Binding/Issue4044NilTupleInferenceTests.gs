@@ -225,11 +225,7 @@ func Run() {
         // requires a value of type 'T' but was given a value of type 'S'."
         private func SourceAndTarget(error GSharp.Core.CodeAnalysis.Diagnostic)(Source string, Target string) {
             let quoted = error.Message.Split('\'').Where((_ string, index int32) -> index % 2 == 1).ToArray()
-            return if error.Id == "GS0154" {
-                (quoted[^1], quoted[^2])
-            } else {
-                (quoted[0], quoted[1])
-            }
+            return if error.Id == "GS0154" { (quoted[^1], quoted[^2]) } else { (quoted[0], quoted[1]) }
         }
 
         private func Compile(source string) ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic] {

@@ -352,11 +352,7 @@ internal partial class OverloadResolver {
                 argumentLocation,
                 finalizedArg,
                 parameter.Type,
-                if parameterKind == RefKind.None {
-                    nil
-                } else {
-                    parameter
-                },
+                if parameterKind == RefKind.None { nil } else { parameter },
                 i + 1
             )
             hasRefKindErrors |= converted is BoundErrorExpression
@@ -386,11 +382,7 @@ internal partial class OverloadResolver {
     ) bool {
         convertedArgs = default(ImmutableArray[BoundExpression])
         let isVariadic = functionType.HasVariadic
-        let fixedCount = if isVariadic {
-            functionType.Arity - 1
-        } else {
-            functionType.Arity
-        }
+        let fixedCount = if isVariadic { functionType.Arity - 1 } else { functionType.Arity }
         let parameters = functionType.Parameters
         let isOptionalAt(int32) -> bool = (i int32) -> !parameters.IsDefaultOrEmpty &&
             parameters[i].HasExplicitDefaultValue
@@ -643,11 +635,7 @@ internal partial class OverloadResolver {
             rawParameters,
             callableParameterNames,
             useCallableParameterNames,
-            if useLocalCallerInfo {
-                localFunctionCallerInfo
-            } else {
-                default(ImmutableArray[CallerInfoAttributes])
-            }
+            if useLocalCallerInfo { localFunctionCallerInfo } else { default(ImmutableArray[CallerInfoAttributes]) }
         )
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if useCallableParameterNames {
             callableParameterNames[parameterIndex]
@@ -660,11 +648,7 @@ internal partial class OverloadResolver {
             parameterIndex
         ].HasExplicitDefaultValue
         let isVariadic = parameters.Length > 0 && parameters[parameters.Length - 1].IsVariadic
-        let fixedCount = if isVariadic {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
+        let fixedCount = if isVariadic { parameters.Length - 1 } else { parameters.Length }
         if isVariadic {
             if syntax.Arguments.Count < fixedCount {
                 Diagnostics.ReportTooFewArgumentsForVariadic(
@@ -747,11 +731,7 @@ internal partial class OverloadResolver {
                 variadicParameter.Type,
                 variadicParameter.Name,
                 (i int32) -> {
-                    return if i < syntax.Arguments.Count {
-                        syntax.Arguments[i].Location
-                    } else {
-                        syntax.Location
-                    }
+                    return if i < syntax.Arguments.Count { syntax.Arguments[i].Location } else { syntax.Location }
                 },
                 &hasElementErrors
             )
@@ -920,11 +900,7 @@ internal partial class OverloadResolver {
             converted.MoveToImmutable(),
             parameterNameAt
         )
-        argumentRefKinds = if hasRefKinds {
-            refKinds.MoveToImmutable()
-        } else {
-            default(ImmutableArray[RefKind])
-        }
+        argumentRefKinds = if hasRefKinds { refKinds.MoveToImmutable() } else { default(ImmutableArray[RefKind]) }
         return true
     }
 
@@ -942,19 +918,11 @@ internal partial class OverloadResolver {
         let renamed = ImmutableArray.CreateBuilder[ParameterSymbol](rawParameters.Length)
         for var i = 0; i < rawParameters.Length; i++ {
             let raw = rawParameters[i]
-            let customName = if useCallableParameterNames {
-                callableParameterNames[i]
-            } else {
-                raw.Name
-            }
+            let customName = if useCallableParameterNames { callableParameterNames[i] } else { raw.Name }
             let hasCallerInfo = applyLocalCallerInfo && localFunctionCallerInfo[i].HasAny
             if (!string.IsNullOrEmpty(customName) && !string.Equals(customName, raw.Name, StringComparison.Ordinal)) ||
                 hasCallerInfo {
-                let effectiveName = if string.IsNullOrEmpty(customName) {
-                    raw.Name
-                } else {
-                    customName
-                }
+                let effectiveName = if string.IsNullOrEmpty(customName) { raw.Name } else { customName }
                 let cloned = ParameterSymbol(raw, raw.Type, raw.DeclaringSyntax, effectiveName)
                 if raw.HasExplicitDefaultValue {
                     cloned.SetExplicitDefaultValue(raw.ExplicitDefaultValue)
@@ -1025,21 +993,13 @@ internal partial class OverloadResolver {
         var load = BuildCalleeLoad(
             variable,
             syntax.Identifier,
-            if nullSafe && variable.Type.IsStatedNullable {
-                default(TypeSymbol?)
-            } else {
-                narrowedType
-            }
+            if nullSafe && variable.Type.IsStatedNullable { default(TypeSymbol?) } else { narrowedType }
         )
         if !nullSafe && !(load is BoundErrorExpression) {
             load = PlatformCoercion.CheckDelegateInvocationTarget(load, syntax.Identifier.Location)
         }
         Diagnostics.TruncateTo(mark)
-        return if load is BoundErrorExpression {
-            default(BoundExpression?)
-        } else {
-            load
-        }
+        return if load is BoundErrorExpression { default(BoundExpression?) } else { load }
     }
 
     /// Issue #4943: loads a callee variable — a local, a parameter, or a bare
@@ -1597,11 +1557,7 @@ internal partial class OverloadResolver {
         // up against parameters[1..].
         let userParamCount = extension.Parameters.Length - 1
         let isVariadic = userParamCount > 0 && extension.Parameters[extension.Parameters.Length - 1].IsVariadic
-        let fixedUserParamCount = if isVariadic {
-            userParamCount - 1
-        } else {
-            userParamCount
-        }
+        let fixedUserParamCount = if isVariadic { userParamCount - 1 } else { userParamCount }
         // ADR-0063 / issue #1556: count the leading non-optional user
         // parameters. A receiver-form (extension) call may omit any trailing
         // parameter that declares a default value, mirroring the free-function,
@@ -1860,11 +1816,7 @@ internal partial class OverloadResolver {
         )
         for var i = 0; i < permutedArguments.Length; i++ {
             let paramType = extension.Parameters[i + 1].Type
-            let expectedType = if substitution != nil {
-                substituteType(paramType, substitution)
-            } else {
-                paramType
-            }
+            let expectedType = if substitution != nil { substituteType(paramType, substitution) } else { paramType }
             if (i >= permutedSyntax.Length || permutedSyntax[i] == nil) &&
                 !extension.Parameters[i + 1].IsVariadic &&
                 expectedType != nil &&
@@ -2110,11 +2062,7 @@ internal partial class OverloadResolver {
             )
             return BoundErrorExpression(nil)
         }
-        let parameterOffset = if method.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if method.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let callableParameterCount = method.Parameters.Length - parameterOffset
         // ADR-0101 follow-up / issue #812: class / interface instance methods
         // may declare a trailing variadic parameter. The arity check accepts
@@ -2122,11 +2070,7 @@ internal partial class OverloadResolver {
         // except the trailing variadic). Pack / pass-through happens below
         // before the per-position conversion loop.
         let isVariadic = method.Parameters.Length > 0 && method.Parameters[method.Parameters.Length - 1].IsVariadic
-        let fixedCallableParamCount = if isVariadic {
-            callableParameterCount - 1
-        } else {
-            callableParameterCount
-        }
+        let fixedCallableParamCount = if isVariadic { callableParameterCount - 1 } else { callableParameterCount }
         var requiredFixedCallableParamCount = fixedCallableParamCount
         while requiredFixedCallableParamCount > 0 &&
             method.Parameters[requiredFixedCallableParamCount - 1 + parameterOffset].HasExplicitDefaultValue {
@@ -2447,11 +2391,7 @@ internal partial class OverloadResolver {
         for var i = 0; i < permutedArguments.Length; i++ {
             let parameter = method.Parameters[i + parameterOffset]
             let paramType = parameter.Type
-            let expectedType = if substitution != nil {
-                substituteType(paramType, substitution)
-            } else {
-                paramType
-            }
+            let expectedType = if substitution != nil { substituteType(paramType, substitution) } else { paramType }
             if (i >= permutedSyntax.Length || permutedSyntax[i] == nil) &&
                 !parameter.IsVariadic &&
                 expectedType != nil &&
@@ -2474,16 +2414,8 @@ internal partial class OverloadResolver {
             // out-parameters (`func M[T](out result T)`) are handled too.
             if permutedArguments[i] is BoundAddressOfExpression inlineOutAddr &&
                 inlineOutAddr.Operand.Type == TypeSymbol.Error {
-                let slotSyntax = if i < permutedSyntax.Length {
-                    permutedSyntax[i]
-                } else {
-                    default(ExpressionSyntax?)
-                }
-                let pointeeType = if substitution != nil {
-                    substituteType(paramType, substitution)
-                } else {
-                    paramType
-                }
+                let slotSyntax = if i < permutedSyntax.Length { permutedSyntax[i] } else { default(ExpressionSyntax?) }
+                let pointeeType = if substitution != nil { substituteType(paramType, substitution) } else { paramType }
                 let reboundOutVar BoundExpression? = tryRebindInlineOutVarPlaceholder(
                     permutedArguments[i],
                     slotSyntax!!,

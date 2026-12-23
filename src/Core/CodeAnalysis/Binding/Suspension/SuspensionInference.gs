@@ -318,19 +318,11 @@ internal shared class SuspensionInference {
             declaration: nil,
             $package: nil,
             Accessibility.Private,
-            receiverType: if isStatic {
-                default(TypeSymbol?)
-            } else {
-                owner
-            }
+            receiverType: if isStatic { default(TypeSymbol?) } else { owner }
         ){
             IsStatic = isStatic,
             IsExpressionInitializer = true,
-            StaticOwnerType = if isStatic {
-                owner
-            } else {
-                default(TypeSymbol?)
-            },
+            StaticOwnerType = if isStatic { owner } else { default(TypeSymbol?) },
             LexicalEnclosingType = owner
         }
         container.AdoptDeclaredContextParameter(runtime.ContextType)

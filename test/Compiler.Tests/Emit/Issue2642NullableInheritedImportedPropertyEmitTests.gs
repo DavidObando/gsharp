@@ -83,11 +83,7 @@ Console.WriteLine(CoreEnvironment.Read())`
             File.WriteAllText(sourcePath, source)
             let args = List[string]{
                 "/out:" + outputPath,
-                if isLibrary {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if isLibrary { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0"
             }
             if reference != nil {

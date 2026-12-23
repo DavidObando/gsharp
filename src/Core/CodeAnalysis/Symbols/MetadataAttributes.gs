@@ -255,11 +255,7 @@ internal shared class MetadataAttributes {
                 return -1
             }
         }
-        return if blob.TryReadCompressedInteger(out var count) {
-            count
-        } else {
-            -1
-        }
+        return if blob.TryReadCompressedInteger(out var count) { count } else { -1 }
     }
 
     /// Decodes a `Constant` table row into its boxed CLR value (`null` for `NullReference`).

@@ -88,11 +88,7 @@ open class SyntaxTree {
     func GetParent(node SyntaxNode) SyntaxNode? {
         var index = Volatile.Read(&parents)
         if index != nil {
-            return if index.TryGetValue(node, out var parent) {
-                parent
-            } else {
-                default(SyntaxNode?)
-            }
+            return if index.TryGetValue(node, out var parent) { parent } else { default(SyntaxNode?) }
         }
         if object.ReferenceEquals(node, Root) {
             return nil
@@ -106,11 +102,7 @@ open class SyntaxTree {
         }
         let built = BuildParentIndex()
         index = Interlocked.CompareExchange(&parents, built, nil) ?? built
-        return if index.TryGetValue(node, out var parent) {
-            parent
-        } else {
-            default(SyntaxNode?)
-        }
+        return if index.TryGetValue(node, out var parent) { parent } else { default(SyntaxNode?) }
     }
 
     private const MaxFindParentRecursionDepth = 64
@@ -179,11 +171,7 @@ open class SyntaxTree {
             let built = DocumentationAttacher.Attach(this)
             table = Interlocked.CompareExchange(&documentationTable, built, nil) ?? built
         }
-        return if table.TryGetValue(node, out var doc) {
-            doc
-        } else {
-            default(string?)
-        }
+        return if table.TryGetValue(node, out var doc) { doc } else { default(string?) }
     }
 
     private func SetParseResult(

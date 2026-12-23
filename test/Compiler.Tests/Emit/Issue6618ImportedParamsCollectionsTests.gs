@@ -1018,11 +1018,7 @@ func f() int32 -> Contracts.Required(nil)
             let args = List[string]{
                 "/out:" + OutputPath,
                 "/assemblyname:App",
-                if library {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if library { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0",
                 "/reference:" + ContractPath
             }

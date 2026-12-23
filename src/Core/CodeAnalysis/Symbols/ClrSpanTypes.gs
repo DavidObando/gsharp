@@ -92,14 +92,7 @@ internal shared class ClrSpanTypes {
         let resolved = references
             .GetCoreType("System.Object")
             .Assembly
-            .GetType(
-                if readOnly {
-                    "System.ReadOnlySpan`1"
-                } else {
-                    "System.Span`1"
-                },
-                throwOnError: false
-            )
+            .GetType(if readOnly { "System.ReadOnlySpan`1" } else { "System.Span`1" }, throwOnError: false)
         definition = resolved
         return resolved != nil &&
             resolved.IsGenericTypeDefinition &&

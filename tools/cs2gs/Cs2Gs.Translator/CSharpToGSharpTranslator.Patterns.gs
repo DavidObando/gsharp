@@ -208,11 +208,7 @@ partial class CSharpToGSharpTranslator {
                         return AssignmentExpression(
                             this.TranslateExpression(prefix.Operand),
                             LiteralExpression.Int("1"),
-                            if prefix.IsKind(SyntaxKind.PreIncrementExpression) {
-                                "+="
-                            } else {
-                                "-="
-                            }
+                            if prefix.IsKind(SyntaxKind.PreIncrementExpression) { "+=" } else { "-=" }
                         )
                     }
                     // ADR-0187: a C# from-end index `^n` is a first-class G#
@@ -1373,11 +1369,7 @@ partial class CSharpToGSharpTranslator {
             }
             return BinaryExpression(
                 test,
-                if negated {
-                    "||"
-                } else {
-                    "&&"
-                },
+                if negated { "||" } else { "&&" },
                 BlockExpression(assignments, LiteralExpression.Bool(!negated))
             )
         }
@@ -1454,20 +1446,8 @@ partial class CSharpToGSharpTranslator {
                                 nil,
                                 receiverType != nil && IsNonNullableValueTypeSymbol(receiverType)
                             )
-                        return (
-                            if recursive.Type != nil {
-                                1
-                            } else {
-                                0
-                            }
-                        ) +
-                            (
-                                if guarded {
-                                    1
-                                } else {
-                                    0
-                                }
-                            ) +
+                        return (if recursive.Type != nil { 1 } else { 0 }) +
+                            (if guarded { 1 } else { 0 }) +
                             (recursive.PropertyPatternClause?.Subpatterns.Count ?? 0) +
                             (recursive.PositionalPatternClause?.Subpatterns.Count ?? 0)
                     }
@@ -1481,11 +1461,7 @@ partial class CSharpToGSharpTranslator {
                         return CountReads(binary.Left) + CountReads(binary.Right)
                     }
                     default {
-                        return if PatternReadsScrutineeAtMostOnce(current) {
-                            1
-                        } else {
-                            2
-                        }
+                        return if PatternReadsScrutineeAtMostOnce(current) { 1 } else { 2 }
                     }
                 }
             }
@@ -1644,11 +1620,7 @@ partial class CSharpToGSharpTranslator {
             }
             let relative = HashSet[string](System.StringComparer.Ordinal)
             SubtreeInto(subjectPositions, position, relative)
-            return if relative.Count > 0 {
-                relative
-            } else {
-                nil
-            }
+            return if relative.Count > 0 { relative } else { nil }
         }
 
         /// Issue #4356: the declared type of a property/field a pattern slot reads
@@ -2035,18 +2007,10 @@ partial class CSharpToGSharpTranslator {
                         return BinaryExpression(
                             BinaryExpression(
                                 nullableValue,
-                                if matchesNil {
-                                    "=="
-                                } else {
-                                    "!="
-                                },
+                                if matchesNil { "==" } else { "!=" },
                                 LiteralExpression.Null()
                             ),
-                            if matchesNil {
-                                "||"
-                            } else {
-                                "&&"
-                            },
+                            if matchesNil { "||" } else { "&&" },
                             captured
                         )
                     }
@@ -2333,11 +2297,7 @@ partial class CSharpToGSharpTranslator {
                             isNestedPatternMember,
                             receiverIsNonNull
                         ),
-                        if isOr {
-                            "||"
-                        } else {
-                            "&&"
-                        },
+                        if isOr { "||" } else { "&&" },
                         this.TranslatePatternTest(
                             receiver,
                             binaryPattern.Right,
@@ -2740,11 +2700,7 @@ partial class CSharpToGSharpTranslator {
             }
             return BinaryExpression(
                 receiver,
-                if negated {
-                    "!="
-                } else {
-                    "=="
-                },
+                if negated { "!=" } else { "==" },
                 this.CoercePatternConstant(constantSyntax, constant, receiverType)
             )
         }
@@ -2900,11 +2856,7 @@ partial class CSharpToGSharpTranslator {
                             PropertyPattern(List[PropertyPatternField](), temp)
                         }
                     }
-                    let subReceiver = if !assignable {
-                        local
-                    } else {
-                        receiver
-                    }
+                    let subReceiver = if !assignable { local } else { receiver }
                     let subMemberOverride = if assignable && recursive.Type != nil {
                         this.BuildPatternNarrowingReplacement(
                             receiver,
@@ -2915,11 +2867,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         memberReceiverOverride
                     }
-                    let subReceiverSyntax = if assignable {
-                        receiverSyntax
-                    } else {
-                        default(ExpressionSyntax?)
-                    }
+                    let subReceiverSyntax = if assignable { receiverSyntax } else { default(ExpressionSyntax?) }
                     let savedCompoundCapture = this.activeCompoundConversionCapture
                     this.activeCompoundConversionCapture = nil
                     var rest GExpression
@@ -3224,11 +3172,7 @@ partial class CSharpToGSharpTranslator {
                     recursive,
                     userDeconstruct
                 )
-                test = if test == nil {
-                    positionalTest
-                } else {
-                    BinaryExpression(test, "&&", positionalTest)
-                }
+                test = if test == nil { positionalTest } else { BinaryExpression(test, "&&", positionalTest) }
             }
             if recursive.PropertyPatternClause != nil {
                 let receiverMayBeNilInGSharp = this.ScrutineeStorageIsNullableInGSharp(receiverSyntax)
@@ -3470,11 +3414,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func GetSubpatternMemberName(sub SubpatternSyntax) string? {
-            return if sub.NameColon == nil {
-                default(string?)
-            } else {
-                this.GetPatternMemberName(sub.NameColon!!.Name)
-            }
+            return if sub.NameColon == nil { default(string?) } else { this.GetPatternMemberName(sub.NameColon!!.Name) }
         }
 
         private func GetPatternMemberName(name SimpleNameSyntax) string {
@@ -3676,11 +3616,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let linkSteps = "prop:" +
                     string.Join("/prop:", this.SplitPatternMemberPathKeys(intermediateExprs[index]))
-                let intermediatePath = if parentPath.Length == 0 {
-                    linkSteps
-                } else {
-                    parentPath + "/" + linkSteps
-                }
+                let intermediatePath = if parentPath.Length == 0 { linkSteps } else { parentPath + "/" + linkSteps }
                 if this.TryWrapRecordPatternReceiverCache(
                     owner,
                     intermediatePath,
@@ -4735,11 +4671,7 @@ partial class CSharpToGSharpTranslator {
                     NullabilityImportAdapter.WithAnnotationFrom(projected, source)
                 }
             }
-            return if mapped!!.IsNullable {
-                NullabilityImportAdapter.WithDeclaredNullable(source!!)
-            } else {
-                source
-            }
+            return if mapped!!.IsNullable { NullabilityImportAdapter.WithDeclaredNullable(source!!) } else { source }
         }
 
         private func GetArrayAllocationOwner(
@@ -4802,11 +4734,7 @@ partial class CSharpToGSharpTranslator {
             if stripped is DeclarationExpressionSyntax{Designation: SingleVariableDesignationSyntax designation} {
                 return this.context.GetDeclaredSymbol(designation)
             }
-            return if stripped != nil {
-                this.context.GetSymbolInfo(stripped).Symbol
-            } else {
-                nil
-            }
+            return if stripped != nil { this.context.GetSymbolInfo(stripped).Symbol } else { nil }
         }
 
         private func IsArrayStorageAlias(expression ExpressionSyntax, owner ISymbol?) bool -> SymbolEqualityComparer
@@ -5658,11 +5586,7 @@ partial class CSharpToGSharpTranslator {
                     isCheckedReferenceCast: true
                 )
             }
-            return if statements.Count == 0 {
-                result
-            } else {
-                cast[GExpression](BlockExpression(statements, result))
-            }
+            return if statements.Count == 0 { result } else { cast[GExpression](BlockExpression(statements, result)) }
         }
 
         private func TranslateSizeOf(sizeOf SizeOfExpressionSyntax) GExpression {
@@ -5728,11 +5652,7 @@ partial class CSharpToGSharpTranslator {
                         .ToList()
                 ) ??
                     baseElement
-                return if nullableElementSyntax {
-                    MakeNullable(promotedElement)
-                } else {
-                    promotedElement
-                }
+                return if nullableElementSyntax { MakeNullable(promotedElement) } else { promotedElement }
             }
             if arrayType is INamedTypeSymbol{IsGenericType: true} generic && generic.TypeArguments.Length == 1 {
                 let mapped GTypeReference? = this.typeMapper.Map(
@@ -5740,19 +5660,11 @@ partial class CSharpToGSharpTranslator {
                     this.context,
                     arrayExpression.GetLocation()
                 )
-                return if nullableElementSyntax {
-                    MakeNullable(mapped)
-                } else {
-                    mapped
-                }
+                return if nullableElementSyntax { MakeNullable(mapped) } else { mapped }
             }
             if elementTypeSyntax != nil {
                 let mapped GTypeReference? = this.MapTypeSyntax(elementTypeSyntax)
-                return if nullableElementSyntax {
-                    MakeNullable(mapped)
-                } else {
-                    mapped
-                }
+                return if nullableElementSyntax { MakeNullable(mapped) } else { mapped }
             }
             return NamedTypeReference("object")
         }
@@ -7301,11 +7213,7 @@ partial class CSharpToGSharpTranslator {
                                 receiverNarrowingLost: currentLostNarrowing,
                                 memberReceiverOverride: currentMemberReceiver
                             )
-                            stepTest = if skipTypeStepTest {
-                                rest
-                            } else {
-                                BinaryExpression(stepTest, "&&", rest)
-                            }
+                            stepTest = if skipTypeStepTest { rest } else { BinaryExpression(stepTest, "&&", rest) }
                         }
                         combined = if combined == nil {
                             stepTest

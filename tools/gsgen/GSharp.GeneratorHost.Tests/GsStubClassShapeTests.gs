@@ -237,11 +237,7 @@ open partial class Target : Base { override func Visit() int32 { return 1 } }`, 
                 combined,
                 expectedAbstract || generatedAbstract,
                 expectedStatic,
-                if generatedAbstract {
-                    MethodAttributes.Family
-                } else {
-                    expectedConstructorAccess
-                },
+                if generatedAbstract { MethodAttributes.Family } else { expectedConstructorAccess },
                 expectedRoslynAbstract,
                 target.IsData
             )
@@ -663,14 +659,7 @@ class Plain {
                 let constructors = type.GetConstructors(
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
                 )
-                Assert.Equal(
-                    if expectedData {
-                        2
-                    } else {
-                        1
-                    },
-                    constructors.Length
-                )
+                Assert.Equal(if expectedData { 2 } else { 1 }, constructors.Length)
                 let constructor = Assert.Single(
                     constructors,
                     (candidate ConstructorInfo) -> candidate.GetParameters().Length == 0
@@ -828,15 +817,12 @@ public sealed class AbstractShapeGenerator : IIncrementalGenerator
                     .CodeAnalysis
                     .SyntaxTree{
                         CSharpSyntaxTree.ParseText(
-                            source.Replace(
-                                "GENERATE_ABSTRACT",
-                                if generatedAbstract {
-                                    "true"
-                                } else {
-                                    "false"
-                                },
-                                StringComparison.Ordinal
-                            )
+                            source
+                                .Replace(
+                                    "GENERATE_ABSTRACT",
+                                    if generatedAbstract { "true" } else { "false" },
+                                    StringComparison.Ordinal
+                                )
                                 .Replace("TARGET_METADATA_NAME", metadataName, StringComparison.Ordinal)
                         )
                     },

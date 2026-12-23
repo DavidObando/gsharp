@@ -79,11 +79,7 @@ partial class Chan[T] : Channel[T], ISelectable[T], ISendSelectableCore[T], IDis
     /// Gets the buffer capacity. Fixed for the life of the channel and never a
     /// race; `Capacity == 0` is the documented rendezvous test.
     /// (cref:int.MaxValue) for an unbounded channel.
-    prop Capacity int32 -> if isUnbounded {
-        int32.MaxValue
-    } else {
-        capacity
-    }
+    prop Capacity int32 -> if isUnbounded { int32.MaxValue } else { capacity }
 
     /// Gets a value indicating whether this channel was created by (cref:Chan.Unbounded{T}).
     prop IsUnbounded bool -> isUnbounded
@@ -565,11 +561,7 @@ partial class Chan[T] : Channel[T], ISelectable[T], ISendSelectableCore[T], IDis
             }
         }
         completions.Publish()
-        return if done {
-            ReceiveStart.Ready
-        } else {
-            ReceiveStart.Parked
-        }
+        return if done { ReceiveStart.Ready } else { ReceiveStart.Parked }
     }
 
     private func RentReceiveNode() OpReceiveNode[T] -> Interlocked.Exchange(&receiveNodePool, nil) ??

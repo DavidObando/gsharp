@@ -320,13 +320,7 @@ if !File.Exists(cliArgs[2]) {
                 }
                 this.output.WriteLine(
                     "CLR return types: ${arrayMethods.Length} exact Base/MetadataReference SZ arrays, nullable Elements element; " +
-                        (
-                            if foreign {
-                                "NullableBoth is nullable."
-                            } else {
-                                "Boxed is exactly System.Object."
-                            }
-                        )
+                        (if foreign { "NullableBoth is nullable." } else { "Boxed is exactly System.Object." })
                 )
             }
         )
@@ -482,11 +476,7 @@ if !File.Exists(cliArgs[2]) {
                     }
                     let partialOut = SnapshotBuffer(stdoutBuffer)
                     let partialErr = SnapshotBuffer(stderrBuffer)
-                    let details = if notes.Count == 0 {
-                        ""
-                    } else {
-                        "\n" + string.Join('\n', notes)
-                    }
+                    let details = if notes.Count == 0 { "" } else { "\n" + string.Join('\n', notes) }
                     Assert.Fail(
                         "dotnet process timed out after ${timeoutMilliseconds}ms.$details\nstdout:\n$partialOut\nstderr:\n$partialErr"
                     )

@@ -1785,11 +1785,7 @@ namespace ObliviousUnion6366 {
             let lines = List[string]{
                 "-target:library",
                 "-langversion:15",
-                if nullableEnable {
-                    "-nullable:enable"
-                } else {
-                    "-nullable:disable"
-                },
+                if nullableEnable { "-nullable:enable" } else { "-nullable:disable" },
                 "-deterministic",
                 "-out:\"" + outputPath + "\""
             }
@@ -1821,11 +1817,7 @@ namespace ObliviousUnion6366 {
             File.WriteAllText(sourceFile, source)
             let args = List[string]{
                 "/out:" + Path.Combine(DirectoryPath, name + ".dll"),
-                if executable {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                },
+                if executable { "/target:exe" } else { "/target:library" },
                 "/targetframework:net11.0"
             }
             for refPath in Net11RefPaths {

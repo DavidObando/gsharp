@@ -94,11 +94,7 @@ internal shared class MetadataStructLayoutComparison {
             } else {
                 "mismatch:${hasHost}:${hostSize}:${hasBinder}:${binderSize}"
             }
-            let actual = if hasSymbolic && computed != nil {
-                computed.Size.ToString()
-            } else {
-                "none"
-            }
+            let actual = if hasSymbolic && computed != nil { computed.Size.ToString() } else { "none" }
             if expected != actual {
                 result.Add(ModelDisagreement("Q30.primitive-size", primitive.Name, expected, actual))
             }

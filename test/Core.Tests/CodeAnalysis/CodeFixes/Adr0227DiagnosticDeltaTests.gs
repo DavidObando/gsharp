@@ -120,11 +120,7 @@ open class Adr0227DiagnosticDeltaTests {
         let compilation = Compilation(tree)
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0273")
         let options = DeltaOptions()
-        options.DiagnosticFilter = (d Diagnostic) -> if d.Id == "GS0125" {
-            nil
-        } else {
-            d
-        }
+        options.DiagnosticFilter = (d Diagnostic) -> if d.Id == "GS0125" { nil } else { d }
         let delta = CodeFixService(CodeFixRegistry()).ComputeDelta(
             compilation,
             Fix(tree, target, "null", "undefinedName"),
@@ -288,11 +284,7 @@ open class Adr0227DiagnosticDeltaTests {
         let compilation = Compilation(tree)
         let target = compilation.GetDiagnostics().Single((d Diagnostic) -> d.Id == "GS0273")
         let options = DeltaOptions()
-        options.DiagnosticFilter = (d Diagnostic) -> if d.Id == "GS0125" {
-            nil
-        } else {
-            d
-        }
+        options.DiagnosticFilter = (d Diagnostic) -> if d.Id == "GS0125" { nil } else { d }
         let baseline = DeltaBaseline.Create(compilation, options)
         options.DiagnosticFilter = nil
         baseline.Options.DiagnosticFilter = nil

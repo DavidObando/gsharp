@@ -161,11 +161,7 @@ open class Issue6111ClosureChainEffectAnalysisTests {
         }
 
         private func CounterOf(counters IReadOnlyDictionary[string, int64], name string) int64 ->
-        if counters.TryGetValue(name, out var value) {
-            value
-        } else {
-            0
-        }
+        if counters.TryGetValue(name, out var value) { value } else { 0 }
 
         private func CompileWithDriver(sourceFile string, outPath string)(Code int32, Output string) {
             using let output = StringWriter()

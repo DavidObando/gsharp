@@ -568,13 +568,7 @@ internal partial class DeclarationBinder {
             }
             // Preserve the imported element's nullability and symbolic shape.
             let elementTypeSymbol = symbolicParamsSlice?.ElementType ??
-                (
-                    if projectedElement != TypeSymbol.Error {
-                        projectedElement
-                    } else {
-                        nil
-                    }
-                ) ??
+                (if projectedElement != TypeSymbol.Error { projectedElement } else { nil }) ??
                 (
                     if elementClrType == nil {
                         TypeSymbol.Object
@@ -964,11 +958,7 @@ internal partial class DeclarationBinder {
             let delegateCheck(int32, Type) -> ClrOverloadResolution.ImplicitConversionKind? = (
                 index int32,
                 targetType Type
-            ) -> if deferredSet.Contains(index) {
-                nil
-            } else {
-                delegateArgumentCheck?(index, targetType)
-            }
+            ) -> if deferredSet.Contains(index) { nil } else { delegateArgumentCheck?(index, targetType) }
             let resolution = ClrOverloadResolution.Resolve[ConstructorInfo](
                 []ConstructorInfo{constructor},
                 applicabilityArgumentTypes,
@@ -1692,11 +1682,7 @@ internal partial class DeclarationBinder {
                 for p in ctorFunction.Parameters {
                     $scope.TryDeclareVariable(p)
                 }
-                let baseArgumentCount = if hasExplicitBaseInitializer {
-                    ctorSyntax.BaseArguments.Count
-                } else {
-                    0
-                }
+                let baseArgumentCount = if hasExplicitBaseInitializer { ctorSyntax.BaseArguments.Count } else { 0 }
                 boundArguments = ImmutableArray.CreateBuilder[BoundExpression](baseArgumentCount)
                 for var i = 0; i < baseArgumentCount; i++ {
                     boundArguments.Add(BindConstructorInitializerArgument(ctorSyntax.BaseArguments[i]))
@@ -1888,11 +1874,7 @@ internal partial class DeclarationBinder {
                 TypeSymbol.RequiresSymbolicProjection(mapped) ||
                 TypeSymbol.ContainsFixedLengthArray(mapped) ||
                 mapped is TupleTypeSymbol
-            return if keepsSymbolicShape {
-                mapped
-            } else {
-                default(TypeSymbol?)
-            }
+            return if keepsSymbolicShape { mapped } else { default(TypeSymbol?) }
         }
 
         // Issue #4400: the symbolic pointee of a generic base constructor's `in`
@@ -1928,11 +1910,7 @@ internal partial class DeclarationBinder {
                         TypeSymbol.ContainsFixedLengthArray(argument) ||
                         argument is TupleTypeSymbol
                 )
-            return if mapped != TypeSymbol.Error && keepsSymbolicShape {
-                mapped
-            } else {
-                default(TypeSymbol?)
-            }
+            return if mapped != TypeSymbol.Error && keepsSymbolicShape { mapped } else { default(TypeSymbol?) }
         }
 
         /// Issue #1812 (ADR-0055 Tier 4 / #369 companion): produces the per-argument
@@ -1997,11 +1975,7 @@ internal partial class DeclarationBinder {
         ) bool {
             let parameters = ctor.GetParameters()
             let isVariadic = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
-            let fixedCount = if isVariadic {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let fixedCount = if isVariadic { parameters.Length - 1 } else { parameters.Length }
             let count = Math.Min(boundArguments.Count, fixedCount)
             for var i = 0; i < count; i++ {
                 let argument = boundArguments[i]
@@ -2053,11 +2027,7 @@ internal partial class DeclarationBinder {
 
         private func ReadParamsElementShape(paramsParameter ParameterInfo) TypeSymbol {
             let element = VariadicCarriers.GetElementType(ClrNullability.GetParameterTypeSymbol(paramsParameter))
-            return if element != TypeSymbol.Error {
-                element
-            } else {
-                TypeSymbol.Object
-            }
+            return if element != TypeSymbol.Error { element } else { TypeSymbol.Object }
         }
     }
 }

@@ -53,11 +53,7 @@ class Issue3705MemberKindAccessibilityDifferentialTests {
         let directory = CreateOutputDirectory()
         try {
             let libraryPath = EmitCSharpLibrary(directory, LibraryAssemblyName, CSharpLibrarySource)
-            let consumer = if isFriend {
-                FriendAssemblyName
-            } else {
-                StrangerAssemblyName
-            }
+            let consumer = if isFriend { FriendAssemblyName } else { StrangerAssemblyName }
             let result = CompileGSharp(BuildSource(kind, accessibility, consumer), consumer, libraryPath)
             if expectedVisible {
                 Assert.True(result.Success, "$kind/$accessibility/friend=$isFriend should bind: ${Describe(result)}")

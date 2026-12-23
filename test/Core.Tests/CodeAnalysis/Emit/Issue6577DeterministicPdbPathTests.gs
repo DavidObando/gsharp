@@ -171,11 +171,7 @@ class Reader {
         )
 
         let updated = SyntaxTree.Parse(SourceText.From(SampleProgram.Replace("a + b", "a - b"), "/dirA/Other.gs"))
-        using let successor = if fork {
-            compilation.Fork(original, updated)
-        } else {
-            compilation
-        }
+        using let successor = if fork { compilation.Fork(original, updated) } else { compilation }
         successor.DebugInformation!!.PathMap = ImmutableArray.Create(KeyValuePair[string, string]("/dirA", "/_b/"))
         using let secondPe = MemoryStream()
         using let secondPdb = MemoryStream()

@@ -54,19 +54,9 @@ open class Issue5824NumericLiteralTranslationTests {
         for var typeIndex = 0; typeIndex < types.Length; typeIndex++ {
             let type = types[typeIndex]
             let typeTag = typeIndex.ToString()
-            let suffix = if type == "decimal" {
-                "m"
-            } else if type == "double" {
-                "d"
-            } else {
-                "f"
-            }
+            let suffix = if type == "decimal" { "m" } else if type == "double" { "d" } else { "f" }
             if position == "array" || position == "collection" {
-                let container = if position == "array" {
-                    type + "[]"
-                } else {
-                    "List<" + type + ">"
-                }
+                let container = if position == "array" { type + "[]" } else { "List<" + type + ">" }
                 source.Append(
                     "static " +
                         container +
@@ -97,11 +87,7 @@ open class Issue5824NumericLiteralTranslationTests {
                     } else {
                         literal
                     }
-                    let parameters = if position == "conditional" {
-                        "bool choose"
-                    } else {
-                        ""
-                    }
+                    let parameters = if position == "conditional" { "bool choose" } else { "" }
                     source.Append("static " + type + " " + name + "(" + parameters + ") => " + expression + ";")
                 }
                 if position == "conditional" {
@@ -194,16 +180,8 @@ public class P
             case "namespace-alias": "static Func<char[], string> String = chars => \"callable\";"
             default: ""
         }
-        let parameters = if shadow == "parameter" {
-            "Func<char[], string> String"
-        } else {
-            ""
-        }
-        let argument = if shadow == "parameter" {
-            "chars => \"callable\""
-        } else {
-            ""
-        }
+        let parameters = if shadow == "parameter" { "Func<char[], string> String" } else { "" }
+        let argument = if shadow == "parameter" { "chars => \"callable\"" } else { "" }
         let local = switch shadow {
             case "local": "Func<char[], string> String = chars => \"callable\";"
             case "alias-local": "Func<char[], string> String = chars => \"callable\"; " +

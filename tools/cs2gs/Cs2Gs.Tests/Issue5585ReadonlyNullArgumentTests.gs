@@ -215,21 +215,9 @@ public class Holder {
     private static void Consume(string value) { }
 }
 `.Replace(
-            "LAYOUT",
-            if layout == "ShortExplicit" {
-                "(short)LayoutKind.Explicit"
-            } else {
-                "LayoutKind." + layout
-            }
-        )
-            .Replace(
-                "OFFSET",
-                if layout == "Explicit" {
-                    "[FieldOffset(0)]"
-                } else {
-                    ""
-                }
-            )
+                "LAYOUT",
+                if layout == "ShortExplicit" { "(short)LayoutKind.Explicit" } else { "LayoutKind." + layout }
+            ).Replace("OFFSET", if layout == "Explicit" { "[FieldOffset(0)]" } else { "" })
         let compilation = Compile(source)
         let tree = Assert.Single(compilation.SyntaxTrees)
         let model = compilation.GetSemanticModel(tree)

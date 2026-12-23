@@ -128,11 +128,7 @@ Compute(` + "$arguments" + `)
             "from.ClrType.IsByRef",
             "to.ClrType.IsByRef"
         }
-        let prefix = if negated {
-            "!"
-        } else {
-            ""
-        }
+        let prefix = if negated { "!" } else { "" }
         let input = "func run(from Type, to Type) bool {\nreturn " +
             string.Join(" && ", operands.Select((operand string) -> prefix + operand)) +
             "\n}\n"

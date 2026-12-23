@@ -203,7 +203,7 @@ open class RefInitializationHoisterTests {
         // the lvalue from the same evaluated state.
         let idxMethod = typeof(Array).GetMethod(
             "GetLength"
-        )!!// any MethodInfo will do — we just need something non-trivial as `target`/`index`.
+        )!! // any MethodInfo will do — we just need something non-trivial as `target`/`index`.
         let arrType = TypeSymbol.FromClrType(typeof([]int32))
         // Use BoundClrStaticCall to fabricate Arr() and Idx().
         let arrCallType = arrType

@@ -20,11 +20,7 @@ class Issue4726RefAliasNullabilityTests {
     @InlineData(false)
     @InlineData(true)
     func TupleProjectedContainerReturn_CarriesItsOwningLeafContract(copy bool) {
-        let result = if copy {
-            "var result = state.Rows; return result;"
-        } else {
-            "return state.Rows;"
-        }
+        let result = if copy { "var result = state.Rows; return result;" } else { "return state.Rows;" }
         let source = `public static class Obj {
     private static ((string Text, int Code)[] Rows, int Flag) state = (new[] { ("x", 1) }, 2);
     private static (string Text, int Code)[] Read() {
@@ -43,11 +39,7 @@ class Issue4726RefAliasNullabilityTests {
     @InlineData(false)
     @InlineData(true)
     func TupleRefConstructorArgument_SharesItsFixedNullableContract(targetTyped bool) {
-        let creation = if targetTyped {
-            "new(ref row.Text)"
-        } else {
-            "new Reset(ref row.Text)"
-        }
+        let creation = if targetTyped { "new(ref row.Text)" } else { "new Reset(ref row.Text)" }
         let source = `#nullable enable
 public class Reset {
     public Reset(ref string? text) { text = null; }
@@ -75,11 +67,7 @@ public static class Obj {
         } else {
             "private static ((string Text, int Code)[] Rows, int Flag) state = (new[] { (\"x\", 1) }, 2);"
         }
-        let storage = if projected {
-            "state.Inner"
-        } else {
-            "state"
-        }
+        let storage = if projected { "state.Inner" } else { "state" }
         let source = `public static class Obj {
     ` + declaration + `
     public static string Run() {
@@ -96,11 +84,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func ConditionalTupleRefArgument_SharesBothLeafContracts(flag bool) {
-        let choice = if flag {
-            "true"
-        } else {
-            "false"
-        }
+        let choice = if flag { "true" } else { "false" }
         let source = `public static class Obj {
     private static (string Text, int Code) left = ("left", 1);
     private static (string Text, int Code) right = ("right", 2);
@@ -115,15 +99,7 @@ public static class Obj {
         let printed = Translate(source)
         Assert.True(printed.Contains("left (Text string?,", StringComparison.Ordinal), printed)
         Assert.True(printed.Contains("right (Text string?,", StringComparison.Ordinal), printed)
-        AssertParity(
-            source,
-            printed,
-            if flag {
-                "null:right"
-            } else {
-                "left:null"
-            }
-        )
+        AssertParity(source, printed, if flag { "null:right" } else { "left:null" })
     }
 
     @Fact
@@ -162,11 +138,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func ArrayTupleElementReturn_CarriesItsOwningLeafContract(copy bool) {
-        let result = if copy {
-            "var result = rows[0]; return result;"
-        } else {
-            "return rows[0];"
-        }
+        let result = if copy { "var result = rows[0]; return result;" } else { "return rows[0];" }
         let source = `public static class Obj {
     private static (string Text, int Code)[] rows = new[] { ("x", 1) };
     private static (string Text, int Code) Read() {
@@ -393,11 +365,7 @@ public static class Obj {
     @InlineData("out")
     @InlineData("in")
     func TupleLeafRefArgument_SharesTheParameterContract(kind string) {
-        let body = if kind == "in" {
-            ""
-        } else {
-            "text = null;"
-        }
+        let body = if kind == "in" { "" } else { "text = null;" }
         let source = `public static class Obj {
     private static (string Text, int Code) row = ("x", 1);
 #nullable enable
@@ -411,26 +379,14 @@ public static class Obj {
 }`
         let printed = Translate(source)
         Assert.Contains("Text string?", printed)
-        AssertParity(
-            source,
-            printed,
-            if kind == "in" {
-                "x"
-            } else {
-                "null"
-            }
-        )
+        AssertParity(source, printed, if kind == "in" { "x" } else { "null" })
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
     func FixedTupleRefReturn_ConstrainsItsObliviousLeaf(readOnly bool) {
-        let modifier = if readOnly {
-            "ref readonly"
-        } else {
-            "ref"
-        }
+        let modifier = if readOnly { "ref readonly" } else { "ref" }
         let source = `public static class Obj {
     private static (string Text, int Code) row = ("x", 1);
 #nullable enable
@@ -455,11 +411,7 @@ public static class Obj {
         } else {
             "(string Text, int Code)[] rows = new[] { (\"x\", 1) };"
         }
-        let storage = if nested {
-            "rows[0][0].Inner.Text"
-        } else {
-            "rows[0].Text"
-        }
+        let storage = if nested { "rows[0][0].Inner.Text" } else { "rows[0].Text" }
         let source = `public static class Obj {
     private static ` + declaration + `
     private static string Read() {
@@ -493,21 +445,9 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func TupleValuedRefAlias_SharesNullableLeavesWithItsStorage(nested bool) {
-        let tuple = if nested {
-            "((string Text, int Code) Inner, int Flag)"
-        } else {
-            "(string Text, int Code)"
-        }
-        let initial = if nested {
-            "((\"x\", 1), 2)"
-        } else {
-            "(\"x\", 1)"
-        }
-        let storage = if nested {
-            "row.Inner"
-        } else {
-            "row"
-        }
+        let tuple = if nested { "((string Text, int Code) Inner, int Flag)" } else { "(string Text, int Code)" }
+        let initial = if nested { "((\"x\", 1), 2)" } else { "(\"x\", 1)" }
+        let storage = if nested { "row.Inner" } else { "row" }
         let source = `public static class Obj {
     private static ` + tuple + ` row = ` + initial + `;
     public static string Run() {
@@ -544,11 +484,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func NullableTupleRefAlias_SeedsItsStorageWithoutANullWrite(readOnly bool) {
-        let modifier = if readOnly {
-            "ref readonly"
-        } else {
-            "ref"
-        }
+        let modifier = if readOnly { "ref readonly" } else { "ref" }
         let source = `public static class Obj {
     private static (string Text, int Code) row = ("x", 1);
     public static string Run() {
@@ -558,18 +494,7 @@ public static class Obj {
 }`
         let printed = Translate(source)
         Assert.Contains("Text string?", printed)
-        Assert.Contains(
-            "ref " +
-                (
-                    if readOnly {
-                        "readonly "
-                    } else {
-                        ""
-                    }
-                ) +
-                "alias string? = row.Text",
-            printed
-        )
+        Assert.Contains("ref " + (if readOnly { "readonly " } else { "" }) + "alias string? = row.Text", printed)
         AssertParity(source, printed, "x")
     }
 
@@ -577,11 +502,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func TupleElementAlias_PreservesTheStorageAndNullWrites(clear bool) {
-        let assigned = if clear {
-            "null"
-        } else {
-            "\"keep\""
-        }
+        let assigned = if clear { "null" } else { "\"keep\"" }
         let source = `public static class Obj {
     private static (string Text, int Code) Read() {
         (string Text, int Code) row = ("x", 1);
@@ -591,33 +512,12 @@ public static class Obj {
     }
     public static string Run() {
         var row = Read();
-        return ` + (
-            if clear {
-                "(row.Text ?? \"null\")"
-            } else {
-                "row.Text"
-            }
-        ) + ` + ":" + row.Code;
+        return ` + (if clear { "(row.Text ?? \"null\")" } else { "row.Text" }) + ` + ":" + row.Code;
     }
 }`
         let printed = Translate(source)
-        Assert.Contains(
-            if clear {
-                "ref alias string? = row.Text"
-            } else {
-                "ref alias string = row.Text"
-            },
-            printed
-        )
-        AssertParity(
-            source,
-            printed,
-            if clear {
-                "null:1"
-            } else {
-                "keep:1"
-            }
-        )
+        Assert.Contains(if clear { "ref alias string? = row.Text" } else { "ref alias string = row.Text" }, printed)
+        AssertParity(source, printed, if clear { "null:1" } else { "keep:1" })
     }
 
     @Fact
@@ -676,36 +576,16 @@ public static class Obj {
     @InlineData("array")
     @InlineData("single-list")
     func Issue5868_TemporaryNestedContainers_PreserveCSharpOutput(shape string) {
-        let type = if shape == "array" {
-            "List<(string, int)>[]"
-        } else {
-            "List<List<(string, int)>>"
-        }
-        let count = if shape == "array" {
-            "Length"
-        } else {
-            "Count"
-        }
-        let second = if shape == "single-list" {
-            ""
-        } else {
-            ", new List<(string, int)> { (\"abc\", 1) }"
-        }
+        let type = if shape == "array" { "List<(string, int)>[]" } else { "List<List<(string, int)>>" }
+        let count = if shape == "array" { "Length" } else { "Count" }
+        let second = if shape == "single-list" { "" } else { ", new List<(string, int)> { (\"abc\", 1) }" }
         let source = `using System.Collections.Generic;
 public static class Obj {
     public static string Run() => new ` + type + ` {
         new List<(string, int)> { (null!, 0) }` + second + `
     }.` + count + `.ToString();
 }`
-        AssertParity(
-            source,
-            Translate(source),
-            if shape == "single-list" {
-                "1"
-            } else {
-                "2"
-            }
-        )
+        AssertParity(source, Translate(source), if shape == "single-list" { "1" } else { "2" })
     }
 
     @Fact
@@ -1004,11 +884,7 @@ public static class Obj {
         } else {
             "private static void Keep<T>(ref (T, int) value) { }"
         }
-        let call = if shape == "explicit" {
-            "Keep<string>(ref row);"
-        } else {
-            "Keep(ref row);"
-        }
+        let call = if shape == "explicit" { "Keep<string>(ref row);" } else { "Keep(ref row);" }
         let fixedRow = if shape == "mixed-fixed" {
             "#nullable enable\n(string, int) fixedRow = (\"fixed\", 1);\nKeep(ref fixedRow);\n#nullable disable"
         } else {
@@ -1215,21 +1091,9 @@ public static class Obj {
             AssertParity(source, printed, "ok:x:1")
             return
         }
-        let aInit = if shape == "scalar-taints-tuple" {
-            "null!"
-        } else {
-            "\"ok\""
-        }
-        let bInit = if shape == "scalar-taints-tuple" {
-            "(\"ok\", 1)"
-        } else {
-            "(null!, 0)"
-        }
-        let expected = if shape == "scalar-taints-tuple" {
-            "null:ok:keep:stay"
-        } else {
-            "ok:null:keep:stay"
-        }
+        let aInit = if shape == "scalar-taints-tuple" { "null!" } else { "\"ok\"" }
+        let bInit = if shape == "scalar-taints-tuple" { "(\"ok\", 1)" } else { "(null!, 0)" }
+        let expected = if shape == "scalar-taints-tuple" { "null:ok:keep:stay" } else { "ok:null:keep:stay" }
         let source = `public static class Obj {
     private static void Keep<T>(ref T a, ref (T, int) b) { }
     public static string Run() {
@@ -1526,11 +1390,7 @@ public static class Obj {
         let printed = Translate(source)
         Assert.DoesNotContain("(T?, int32)", printed)
         Assert.Contains("let ref cleanAlias (string, int32)", printed)
-        let expected = if shape == "conditional-return" {
-            "null:y:stay"
-        } else {
-            "null:keep:2"
-        }
+        let expected = if shape == "conditional-return" { "null:y:stay" } else { "null:keep:2" }
         AssertParity(source, printed, expected)
     }
 
@@ -1563,11 +1423,7 @@ public static class Obj {
     @InlineData("generic-parameter")
     @InlineData("generic-constrained")
     func Issue5880_WholeTupleRefStorage_PreservesFixedLeafContracts(contract string) {
-        let declaration = if contract == "declaration" {
-            "#nullable enable"
-        } else {
-            "#nullable disable"
-        }
+        let declaration = if contract == "declaration" { "#nullable enable" } else { "#nullable disable" }
         let call = switch contract {
             case "parameter" or "generic-constrained": "Keep(ref alias);"
             case "generic-parameter": "Keep<int>(ref alias);"
@@ -1752,15 +1608,7 @@ public static class Obj {
     public static string Run() => Read() ?? "null";
 }`
         }
-        AssertParity(
-            source,
-            Translate(source),
-            if shape == "nullable-ref-argument" {
-                "x"
-            } else {
-                "null"
-            }
-        )
+        AssertParity(source, Translate(source), if shape == "nullable-ref-argument" { "x" } else { "null" })
     }
 
     @Fact
@@ -1816,16 +1664,8 @@ public static class Obj {
     @InlineData(false, true)
     @InlineData(true, true)
     func NullStoreThroughAlias_PromotesReferentAndAliasChain(chain bool, wrapped bool) {
-        let text = if wrapped {
-            "(text!)"
-        } else {
-            "text"
-        }
-        let first = if wrapped {
-            "(first!)"
-        } else {
-            "first"
-        }
+        let text = if wrapped { "(text!)" } else { "text" }
+        let first = if wrapped { "(first!)" } else { "first" }
         let alias = if chain {
             "ref string first = ref $text; ref string alias = ref $first;"
         } else {
@@ -1887,11 +1727,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func CoalesceOnlyEvidence_PromotesBothSidesOfRefStorage(coalesceReferent bool) {
-        let read = if coalesceReferent {
-            "text"
-        } else {
-            "alias"
-        }
+        let read = if coalesceReferent { "text" } else { "alias" }
         let source = `public static class Obj {
     public static string Run() {
         string text = "x";
@@ -1960,11 +1796,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func ArrayRefReturn_UsesItsElementStorage(blockBody bool) {
-        let body = if blockBody {
-            "{ return ref xs[0]; }"
-        } else {
-            "=> ref xs[0];"
-        }
+        let body = if blockBody { "{ return ref xs[0]; }" } else { "=> ref xs[0];" }
         let source = `public static class Obj {
     private static string[] xs = new[] { "x" };
     public static ref string Borrow() ` + body + `
@@ -2014,11 +1846,7 @@ public static class Obj {
             case "getter": "public ref readonly string Borrow { get { return ref Text; } }"
             default: "public ref string this[int index] => ref Text;"
         }
-        let access = if shape == "indexer" {
-            "holder[0]"
-        } else {
-            "holder.Borrow"
-        }
+        let access = if shape == "indexer" { "holder[0]" } else { "holder.Borrow" }
         let source = `#nullable enable
 public class Holder {
     public string Text = "x";
@@ -2049,38 +1877,20 @@ public static class Obj {
         return ref other;
     }
     public static string Run() {
-        ref string alias = ref Borrow(` + (
-            if choose {
-                "true"
-            } else {
-                "false"
-            }
-        ) + `);
+        ref string alias = ref Borrow(` + (if choose { "true" } else { "false" }) + `);
         return alias ?? "fallback";
     }
 }`
         let printed = Translate(source)
         Assert.DoesNotContain("string?", printed)
-        AssertParity(
-            source,
-            printed,
-            if choose {
-                "fixed"
-            } else {
-                "other"
-            }
-        )
+        AssertParity(source, printed, if choose { "fixed" } else { "other" })
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
     func ParameterArrayRefReturn_SharesElementStorage(blockBody bool) {
-        let body = if blockBody {
-            "{ return ref xs[0]; }"
-        } else {
-            "=> ref xs[0];"
-        }
+        let body = if blockBody { "{ return ref xs[0]; }" } else { "=> ref xs[0];" }
         let source = `public static class Obj {
     public static ref string Borrow(string[] xs) ` + body + `
     public static string Run() {
@@ -2096,11 +1906,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func RecursiveRefArrayParameter_PreservesStorageAndNullableEvidence(nullable bool) {
-        let value = if nullable {
-            "null"
-        } else {
-            "\"x\""
-        }
+        let value = if nullable { "null" } else { "\"x\"" }
         let source = `public static class Obj {
     private static string[] xs = new string[] { ` + value + ` };
     public static ref string Pick(ref string value, bool choose) {
@@ -2117,26 +1923,14 @@ public static class Obj {
         if !nullable {
             Assert.DoesNotContain("string?", printed)
         }
-        AssertParity(
-            source,
-            printed,
-            if nullable {
-                "null"
-            } else {
-                "x"
-            }
-        )
+        AssertParity(source, printed, if nullable { "null" } else { "x" })
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
     func RecursiveArrayWrite_PreservesStorageAndNullableEvidence(nullable bool) {
-        let value = if nullable {
-            "null"
-        } else {
-            "\"x\""
-        }
+        let value = if nullable { "null" } else { "\"x\"" }
         let source = `public static class Obj {
     public static string Read() {
         var xs = new string[1];
@@ -2151,15 +1945,7 @@ public static class Obj {
         if !nullable {
             Assert.DoesNotContain("string?", printed)
         }
-        AssertParity(
-            source,
-            printed,
-            if nullable {
-                "null"
-            } else {
-                "x"
-            }
-        )
+        AssertParity(source, printed, if nullable { "null" } else { "x" })
     }
 
     @Fact
@@ -2182,11 +1968,7 @@ public static class Obj {
     @InlineData(false)
     @InlineData(true)
     func RefIndexer_ForwardNullToTheScalarReturn(readOnly bool) {
-        let modifier = if readOnly {
-            "readonly "
-        } else {
-            ""
-        }
+        let modifier = if readOnly { "readonly " } else { "" }
         let source = `public class Holder {
     public string Text = null;
     public ref ` + modifier + `string this[int index] => ref Text;
@@ -2225,26 +2007,10 @@ public static class Obj {
     @InlineData(true, false)
     @InlineData(true, true)
     func GenericRefArgument_PreservesTheSubstitutedContract(constrained bool, nullable bool) {
-        let constraint = if constrained {
-            " where T : class"
-        } else {
-            ""
-        }
-        let suffix = if nullable && !constrained {
-            "?"
-        } else {
-            ""
-        }
-        let fieldSuffix = if nullable {
-            "?"
-        } else {
-            ""
-        }
-        let value = if nullable {
-            "null"
-        } else {
-            "\"x\""
-        }
+        let constraint = if constrained { " where T : class" } else { "" }
+        let suffix = if nullable && !constrained { "?" } else { "" }
+        let fieldSuffix = if nullable { "?" } else { "" }
+        let value = if nullable { "null" } else { "\"x\"" }
         let source = `public static class Obj {
 #nullable enable
     private static string` + fieldSuffix + ` text = ` + value + `;
@@ -2256,15 +2022,7 @@ public static class Obj {
     }
 }`
         let printed = Translate(source)
-        AssertParity(
-            source,
-            printed,
-            if nullable {
-                "fallback"
-            } else {
-                "x"
-            }
-        )
+        AssertParity(source, printed, if nullable { "fallback" } else { "x" })
         if !nullable {
             Assert.DoesNotContain("string?", printed)
         }
@@ -2276,21 +2034,9 @@ public static class Obj {
     @InlineData(true, false)
     @InlineData(true, true)
     func GenericFieldAlias_PreservesTheSubstitutedContract(constrained bool, nullable bool) {
-        let constraint = if constrained {
-            " where T : class"
-        } else {
-            ""
-        }
-        let suffix = if nullable && !constrained {
-            "?"
-        } else {
-            ""
-        }
-        let value = if nullable && !constrained {
-            "null"
-        } else {
-            "\"x\""
-        }
+        let constraint = if constrained { " where T : class" } else { "" }
+        let suffix = if nullable && !constrained { "?" } else { "" }
+        let value = if nullable && !constrained { "null" } else { "\"x\"" }
         let source = `public class Box<T>` + constraint + ` {
     public T Value;
     public Box(T value) { Value = value; }
@@ -2299,26 +2045,12 @@ public static class Obj {
     public static string Run() {
         var box = new Box<string` + suffix + `>(` + value + `);
         ref string alias = ref box.Value;
-        ` + (
-            if nullable && constrained {
-                "alias = null;"
-            } else {
-                ""
-            }
-        ) + `
+        ` + (if nullable && constrained { "alias = null;" } else { "" }) + `
         return alias ?? "fallback";
     }
 }`
         let printed = Translate(source)
-        AssertParity(
-            source,
-            printed,
-            if nullable {
-                "fallback"
-            } else {
-                "x"
-            }
-        )
+        AssertParity(source, printed, if nullable { "fallback" } else { "x" })
         if !nullable && !constrained {
             Assert.DoesNotContain("string?", printed)
         }

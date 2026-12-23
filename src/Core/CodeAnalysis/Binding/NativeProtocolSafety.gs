@@ -398,22 +398,14 @@ internal shared class NativeProtocolSafety {
         while true {
             let entered = walkVisited
             if entered != nil {
-                let memo = if includeStorage {
-                    memoSaved
-                } else {
-                    memoAny
-                }
+                let memo = if includeStorage { memoSaved } else { memoAny }
                 if memo != nil && memo.TryGetValue(type, out var settled) {
                     memoPruned++
                     return settled
                 }
                 entered.Add(type)
             } else if bodyWalkVisited is {} bodyEntered {
-                let sharedMemo = if includeStorage {
-                    activeBodyMemo?.Saved
-                } else {
-                    activeBodyMemo?.Any
-                }
+                let sharedMemo = if includeStorage { activeBodyMemo?.Saved } else { activeBodyMemo?.Any }
                 if sharedMemo != nil && sharedMemo.TryGetValue(type, out var settled) {
                     return settled
                 }
@@ -680,11 +672,7 @@ internal shared class NativeProtocolSafety {
             } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) &&
                 ClrTypeUtilities.IsDelegateType(imported) &&
                 importedDelegates.Add(
-                    if imported.IsGenericType {
-                        imported.GetGenericTypeDefinition()
-                    } else {
-                        imported
-                    }
+                    if imported.IsGenericType { imported.GetGenericTypeDefinition() } else { imported }
                 ) &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out var signature) &&
                 signature is {} targetSignature {
@@ -758,13 +746,7 @@ internal shared class NativeProtocolSafety {
                 ValidatePublicContractType(argument, location, diagnostics, seen)
             }
         }
-        if !seen.Add(
-            if type is DelegateTypeSymbol namedType {
-                namedType.Definition ?? namedType
-            } else {
-                type
-            }
-        ) {
+        if !seen.Add(if type is DelegateTypeSymbol namedType { namedType.Definition ?? namedType } else { type }) {
             return
         }
         if NativeProtocolOperations.GetProtocol(type) is {} protocol && !NativeProtocolMetadata.IsPublic(protocol) {

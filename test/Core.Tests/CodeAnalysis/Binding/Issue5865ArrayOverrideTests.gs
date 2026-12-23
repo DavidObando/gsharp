@@ -13,21 +13,9 @@ class Issue5865ArrayOverrideTests {
     @InlineData(false, true)
     @InlineData(true, true)
     func Review1CompatibleInterfaceViewsRetainTheirOwnNullability(array bool, wide bool) {
-        let value = if array {
-            "Box[]"
-        } else {
-            "Box"
-        }
-        let nullable = if array {
-            "Box?[]"
-        } else {
-            "Box?"
-        }
-        let other = if array {
-            "string[]"
-        } else {
-            "string"
-        }
+        let value = if array { "Box[]" } else { "Box" }
+        let nullable = if array { "Box?[]" } else { "Box?" }
+        let other = if array { "string[]" } else { "string" }
         let target = if wide {
             if array {
                 "object[]"
@@ -64,21 +52,9 @@ class Issue5865ArrayOverrideTests {
     @InlineData(false)
     @InlineData(true)
     func Review1ExactInterfaceViewTakesPrecedenceOverVariantViews(array bool) {
-        let target = if array {
-            "object[]"
-        } else {
-            "object"
-        }
-        let nullable = if array {
-            "Box?[]"
-        } else {
-            "Box?"
-        }
-        let value = if array {
-            "new object[] { new object() }"
-        } else {
-            "new object()"
-        }
+        let target = if array { "object[]" } else { "object" }
+        let nullable = if array { "Box?[]" } else { "Box?" }
+        let value = if array { "new object[] { new object() }" } else { "new object()" }
         using let contract = CSharpFixture(
             "#nullable enable\nusing System.Collections;\nusing System.Collections.Generic;\nnamespace Exact5865;\n" +
                 "public sealed class Box {}\npublic abstract class Contract { public abstract IEnumerable<$target> Read(); }\n" +
@@ -128,25 +104,13 @@ override func Read() List[[]Box?] -> List[[]Box?]{[]Box?{nil}}
     @InlineData("Dictionary<string, Box>", "Dictionary[string, Box]")
     func MutableReturnPositionsAreInvariant(nativeType string, sourceType string) {
         for nullableBase in[]bool{false, true} {
-            let nativeReturn = if nullableBase {
-                nativeType.Replace("Box", "Box?")
-            } else {
-                nativeType
-            }
+            let nativeReturn = if nullableBase { nativeType.Replace("Box", "Box?") } else { nativeType }
             using let contract = CSharpFixture(
                 "#nullable enable\nusing System.Collections.Generic;\nusing System.Threading.Tasks;\nnamespace Array5865;\n" +
                     "public sealed class Box {}\npublic abstract class Contract { public abstract $nativeReturn Read(); }"
             )
-            let matching = if nullableBase {
-                sourceType.Replace("Box", "Box?")
-            } else {
-                sourceType
-            }
-            let mismatch = if nullableBase {
-                sourceType
-            } else {
-                sourceType.Replace("Box", "Box?")
-            }
+            let matching = if nullableBase { sourceType.Replace("Box", "Box?") } else { sourceType }
+            let mismatch = if nullableBase { sourceType } else { sourceType.Replace("Box", "Box?") }
             let prefix = "package Array5865\nimport System.Collections.Generic\nimport System.Threading.Tasks\nclass Rows : Contract {\n"
             let suffix = " -> throw System.Exception()\n}"
             let invalid = EmittedOracle.Evaluate(

@@ -200,11 +200,7 @@ class TriageBuilder {
         // to anyone reading the report, and the reason a whole oahu triage cycle
         // showed no usable source at all. An explicit marker keeps the failure
         // visible instead of plausible.
-        let snippet string? = if file == nil {
-            default(string?)
-        } else {
-            LineAt(file.GSharpSource, diagnostic.Line)
-        }
+        let snippet string? = if file == nil { default(string?) } else { LineAt(file.GSharpSource, diagnostic.Line) }
         let kind = ClassifyGsLine(snippet)
         let offendingLine = snippet ?? UnresolvedEmittedLine
         let artifact = this.NewArtifact(MigrationStageKind.Compile, TriageCategory.CompileError)
@@ -251,18 +247,10 @@ class TriageBuilder {
         if error == nil {
             throw ArgumentNullException("error")
         }
-        let kind string? = if string.IsNullOrWhiteSpace(error.Method) {
-            "IlMethod"
-        } else {
-            error.Method
-        }
+        let kind string? = if string.IsNullOrWhiteSpace(error.Method) { "IlMethod" } else { error.Method }
         let artifact = this.NewArtifact(MigrationStageKind.IlVerify, TriageCategory.IlVerifyFailure)
         artifact.Diagnostic = TriageDiagnostic{
-            Id: if string.IsNullOrWhiteSpace(error.Code) {
-                "IlVerifyError"
-            } else {
-                error.Code
-            },
+            Id: if string.IsNullOrWhiteSpace(error.Code) { "IlVerifyError" } else { error.Code },
             Message: error.RawLine,
             Severity: "error"
         }
@@ -437,11 +425,7 @@ class TriageBuilder {
     /// @param gsFile The emitted G# library file (relative path), or null.
     /// @returns The populated triage artifact.
     func TestParityLibraryBuildFailure(output string, gsFile string? = nil) TriageArtifact {
-        let message = if string.IsNullOrWhiteSpace(output) {
-            "(no build output captured)"
-        } else {
-            output.Trim()
-        }
+        let message = if string.IsNullOrWhiteSpace(output) { "(no build output captured)" } else { output.Trim() }
         let artifact = this.NewArtifact(MigrationStageKind.TestParity, TriageCategory.TestParityFailure)
         artifact.Diagnostic = TriageDiagnostic{Id: "LIBRARY-BUILD-FAILED", Message: message, Severity: "error"}
         artifact.SourceLocation = TriageSourceLocation{
@@ -476,11 +460,7 @@ class TriageBuilder {
     /// @param gsFile The emitted G# library file (relative path), or null.
     /// @returns The populated triage artifact.
     func TestParityNoTestsRan(reason string, output string, gsFile string? = nil) TriageArtifact {
-        var message = if string.IsNullOrWhiteSpace(reason) {
-            "no tests ran"
-        } else {
-            reason.Trim()
-        }
+        var message = if string.IsNullOrWhiteSpace(reason) { "no tests ran" } else { reason.Trim() }
         if !string.IsNullOrWhiteSpace(output) {
             message += "\n" + output.Trim()
         }
@@ -532,11 +512,7 @@ class TriageBuilder {
         gsFile string? = nil,
         fingerprintKey string? = nil
     ) TriageArtifact {
-        let text = if string.IsNullOrWhiteSpace(message) {
-            "per-test-name parity failed"
-        } else {
-            message.Trim()
-        }
+        let text = if string.IsNullOrWhiteSpace(message) { "per-test-name parity failed" } else { message.Trim() }
         let artifact = this.NewArtifact(MigrationStageKind.TestParity, TriageCategory.TestParityFailure)
         artifact.Diagnostic = TriageDiagnostic{Id: id, Message: text, Severity: "error"}
         artifact.SourceLocation = TriageSourceLocation{
@@ -574,11 +550,7 @@ class TriageBuilder {
     /// @param gsFile The emitted G# library file (relative path), or null.
     /// @returns The populated triage artifact.
     func TestParityLibraryTestFailure(output string, gsFile string? = nil) TriageArtifact {
-        let message = if string.IsNullOrWhiteSpace(output) {
-            "(no test output captured)"
-        } else {
-            output.Trim()
-        }
+        let message = if string.IsNullOrWhiteSpace(output) { "(no test output captured)" } else { output.Trim() }
         let failingTests = TestParityAllowList.ParseFailedTestNames(message)
         let reportedFailures = TestParityAllowList.ReportedFailureCount(message)
         let hasCompleteFailureIdentities = reportedFailures > 0 && failingTests.Count == reportedFailures
@@ -592,11 +564,7 @@ class TriageBuilder {
         let artifact = this.NewArtifact(MigrationStageKind.TestParity, TriageCategory.TestParityFailure)
         artifact.Diagnostic = TriageDiagnostic{
             Id: "LIBRARY-TESTS-FAILED",
-            Message: if fingerprintNotice == nil {
-                message
-            } else {
-                fingerprintNotice + Environment.NewLine + message
-            },
+            Message: if fingerprintNotice == nil { message } else { fingerprintNotice + Environment.NewLine + message },
             Severity: "error"
         }
         artifact.SourceLocation = TriageSourceLocation{
@@ -982,11 +950,7 @@ class TriageBuilder {
                 return nil
             }
             let lines = source.Replace("\r\n", "\n").Split('\n')
-            return if oneBasedLine <= lines.Length {
-                lines[oneBasedLine - 1].Trim()
-            } else {
-                default(string?)
-            }
+            return if oneBasedLine <= lines.Length { lines[oneBasedLine - 1].Trim() } else { default(string?) }
         }
 
         private func ClassifyGsLine(line string?) string {

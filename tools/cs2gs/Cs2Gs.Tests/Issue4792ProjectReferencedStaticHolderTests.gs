@@ -17,7 +17,6 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Emit
-import System.Runtime.InteropServices
 import System.Security.Cryptography
 import System.Text.Json
 import System.Threading.Tasks
@@ -144,7 +143,7 @@ open class Issue4792ProjectReferencedStaticHolderTests {
             }
             let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
             Assert.NotNull(compiler)
-            let framework = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")
+            let framework = HostRuntime.Assemblies()
             Assert.NotEmpty(framework)
             var arguments = []string{
                 compiler!!,

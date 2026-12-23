@@ -45,11 +45,7 @@ class FixedArrayCopyBridgeTests {
             "/refout:" + runtimeReference,
             Path.Combine(root, "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.ClrArrayCopies.g.gs")
         )
-        let owner = if referenceAssemblies {
-            runtimeReference
-        } else {
-            runtime
-        }
+        let owner = if referenceAssemblies { runtimeReference } else { runtime }
         let runtimeBytes = File.ReadAllBytes(runtime)
         let runtimeReferenceBytes = File.ReadAllBytes(runtimeReference)
         let producerReference = Path.Combine(referenceDirectory, "BridgeProducer.dll")
@@ -70,16 +66,8 @@ class FixedArrayCopyBridgeTests {
             "BridgeConsumer",
             true,
             "/reference:" + owner,
-            "/reference:" + if referenceAssemblies {
-                producerReference
-            } else {
-                producer
-            },
-            "/reference:" + if referenceAssemblies {
-                foreignReference
-            } else {
-                foreign
-            }
+            "/reference:" + if referenceAssemblies { producerReference } else { producer },
+            "/reference:" + if referenceAssemblies { foreignReference } else { foreign }
         )
         fixture.Compile(
             runtimeSource,
@@ -135,16 +123,7 @@ class FixedArrayCopyBridgeTests {
     shared {
         private func Carrier(length int32, element string = "T") string {
             if length < 2 {
-                return (
-                    if length == 0 {
-                        "Empty"
-                    } else {
-                        "Leaf"
-                    }
-                ) +
-                    "[" +
-                    element +
-                    "]"
+                return (if length == 0 { "Empty" } else { "Leaf" }) + "[" + element + "]"
             }
             let left = length / 2
             return "Branch[" + element + ", " + Carrier(left, element) + ", " + Carrier(length - left, element) + "]"

@@ -597,11 +597,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         holeLeading ImmutableArray[BoundStatement] = default(ImmutableArray[BoundStatement])
     ) BoundStatement {
         let returnsBool = MetadataTypeSymbolQueries.IsBoolType(appendCall.Type)
-        let leading = if holeLeading.IsDefault {
-            ImmutableArray[BoundStatement].Empty
-        } else {
-            holeLeading
-        }
+        let leading = if holeLeading.IsDefault { ImmutableArray[BoundStatement].Empty } else { holeLeading }
         if continueLocal == nil {
             if leading.IsEmpty {
                 return BoundExpressionStatement(syntax, appendCall)

@@ -51,16 +51,8 @@ class Backdrop : Renderable, IRenderable {
 
     protected override func Render(options RenderOptions, maxWidth int32) IEnumerable[Segment] {
         let bg = Style(background: background)
-        let barStyle = if accent is {} a {
-            Style(foreground: a, background: background)
-        } else {
-            bg
-        }
-        let barWidth = if accent == nil {
-            0
-        } else {
-            1
-        }
+        let barStyle = if accent is {} a { Style(foreground: a, background: background) } else { bg }
+        let barWidth = if accent == nil { 0 } else { 1 }
         let innerWidth = Math.Max(1, maxWidth - barWidth - padLeft - padRight)
         let lines = Segment.SplitLines(child.Render(options, innerWidth))
         let outLines = List[List[Segment]]()

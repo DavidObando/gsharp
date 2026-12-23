@@ -109,11 +109,7 @@ internal shared class ByRefStorageMatching {
             case BoundVariableExpression{Type: ByRefTypeSymbol byRef}: byRef.PointeeType
             default: default(TypeSymbol?)
         }
-        return if storageType == TypeSymbol.Error {
-            default(TypeSymbol?)
-        } else {
-            storageType
-        }
+        return if storageType == TypeSymbol.Error { default(TypeSymbol?) } else { storageType }
     }
 
     /// Issue #4422: how well a by-reference argument's storage fits a candidate
@@ -335,11 +331,7 @@ internal shared class ByRefStorageMatching {
         if clrType == nil {
             return pointeeType
         }
-        let elementClr = if clrType.IsByRef {
-            clrType.GetElementType()
-        } else {
-            clrType
-        }
+        let elementClr = if clrType.IsByRef { clrType.GetElementType() } else { clrType }
         return if elementClr == nil {
             pointeeType
         } else {
@@ -360,11 +352,7 @@ internal shared class ByRefStorageMatching {
         preserveNominalArray bool = true
     ) TypeSymbol {
         if typeSymbol is ByRefTypeSymbol byRef {
-            let pointeeClr = if clrType.IsByRef {
-                clrType.GetElementType() ?? clrType
-            } else {
-                clrType
-            }
+            let pointeeClr = if clrType.IsByRef { clrType.GetElementType() ?? clrType } else { clrType }
             let inner = PreserveNominalClrTypeCore(pointeeClr, byRef.PointeeType, preserveNominalArray)
             return if object.ReferenceEquals(inner, byRef.PointeeType) {
                 typeSymbol
@@ -401,11 +389,7 @@ internal shared class ByRefStorageMatching {
             }
         }
         if clrType.IsGenericType {
-            let openDef = if clrType.IsGenericTypeDefinition {
-                clrType
-            } else {
-                clrType.GetGenericTypeDefinition()
-            }
+            let openDef = if clrType.IsGenericTypeDefinition { clrType } else { clrType.GetGenericTypeDefinition() }
             if openDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true &&
                 typeSymbol is TupleTypeSymbol tuple &&
                 ReconstructReferenceTupleFromFlattenedElements(
@@ -504,21 +488,13 @@ internal shared class ByRefStorageMatching {
         if !clrType.IsGenericType {
             return nil
         }
-        let openDef = if clrType.IsGenericTypeDefinition {
-            clrType
-        } else {
-            clrType.GetGenericTypeDefinition()
-        }
+        let openDef = if clrType.IsGenericTypeDefinition { clrType } else { clrType.GetGenericTypeDefinition() }
         if openDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) != true {
             return nil
         }
         let clrArgs = clrType.GetGenericArguments()
         let remaining = elements.Length - offset
-        let closedOrOpen = if clrType.ContainsGenericParameters {
-            openDef
-        } else {
-            clrType
-        }
+        let closedOrOpen = if clrType.ContainsGenericParameters { openDef } else { clrType }
         if clrArgs.Length == 8 && remaining >= 8 && IsTupleRestClrType(clrArgs[7]) {
             let restSymbol = ReconstructTupleRestFromFlattenedElements(
                 clrArgs[7],
@@ -566,11 +542,7 @@ internal shared class ByRefStorageMatching {
         if openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
             let remaining = elements.Length - offset
             if remaining == 1 && restClrType.GetGenericArguments() is {Length: 1} singleRestArgs {
-                let closedOrOpen = if restClrType.ContainsGenericParameters {
-                    openDef
-                } else {
-                    restClrType
-                }
+                let closedOrOpen = if restClrType.ContainsGenericParameters { openDef } else { restClrType }
                 return ImportedTypeSymbol.GetConstructed(
                     closedOrOpen,
                     openDef,
@@ -598,11 +570,7 @@ internal shared class ByRefStorageMatching {
         if !clrType.IsGenericType {
             return false
         }
-        let openDef = if clrType.IsGenericTypeDefinition {
-            clrType
-        } else {
-            clrType.GetGenericTypeDefinition()
-        }
+        let openDef = if clrType.IsGenericTypeDefinition { clrType } else { clrType.GetGenericTypeDefinition() }
         return openDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
             openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
     }
@@ -611,11 +579,7 @@ internal shared class ByRefStorageMatching {
         if !clrType.IsGenericType {
             return false
         }
-        let openDef = if clrType.IsGenericTypeDefinition {
-            clrType
-        } else {
-            clrType.GetGenericTypeDefinition()
-        }
+        let openDef = if clrType.IsGenericTypeDefinition { clrType } else { clrType.GetGenericTypeDefinition() }
         if openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) != true {
             return false
         }
@@ -804,9 +768,5 @@ internal shared class ByRefStorageMatching {
     private func StripReferenceWrapper(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
     private func StripValueWrapper(type TypeSymbol) TypeSymbol ->
-    if type.TryGetStatedNullableUnderlying(out var underlying) {
-        underlying
-    } else {
-        type
-    }
+    if type.TryGetStatedNullableUnderlying(out var underlying) { underlying } else { type }
 }

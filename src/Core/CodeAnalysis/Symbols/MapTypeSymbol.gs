@@ -344,11 +344,7 @@ class MapTypeSymbol : TypeSymbol {
                     return nil
                 }
                 let closed = openDefinition.MakeGenericType(projectedElement!!)
-                return if closed.GetMethod(probeMethodName) == nil {
-                    default(Type?)
-                } else {
-                    closed
-                }
+                return if closed.GetMethod(probeMethodName) == nil { default(Type?) } else { closed }
             } catch (e Exception) when e is ArgumentException ||
                 e is InvalidOperationException ||
                 e is NotSupportedException ||
@@ -489,11 +485,7 @@ class MapTypeSymbol : TypeSymbol {
         ) Type? {
             // Whichever side is NOT host-provided names the context both must be
             // projected into; when both are, the caller already took the host path.
-            let carrier = if keyClrType.IsRuntimeProvidedType() {
-                valueClrType
-            } else {
-                keyClrType
-            }
+            let carrier = if keyClrType.IsRuntimeProvidedType() { valueClrType } else { keyClrType }
             if carrier.Assembly is not{} carrierAssembly ||
                 !ReferenceProjectors.TryGetValue(carrierAssembly, out var project) {
                 return nil
@@ -521,11 +513,7 @@ class MapTypeSymbol : TypeSymbol {
                 // answering member lookups is the entire reason this type is built,
                 // and a `TypeBuilderInstantiation` that slipped through throws here
                 // (caught below) instead of failing much later inside the binder.
-                return if closed.GetMethod("ContainsKey") == nil {
-                    default(Type?)
-                } else {
-                    closed
-                }
+                return if closed.GetMethod("ContainsKey") == nil { default(Type?) } else { closed }
             } catch (e Exception) when e is ArgumentException ||
                 e is InvalidOperationException ||
                 e is NotSupportedException ||

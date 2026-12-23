@@ -39,11 +39,7 @@ class CodeFix {
         Title = title
         EquivalenceKey = equivalenceKey
         Applicability = applicability
-        Diagnostics = if diagnostics.IsDefault {
-            ImmutableArray[Diagnostic].Empty
-        } else {
-            diagnostics
-        }
+        Diagnostics = if diagnostics.IsDefault { ImmutableArray[Diagnostic].Empty } else { diagnostics }
         ProviderId = providerId
         this.compute = compute
     }

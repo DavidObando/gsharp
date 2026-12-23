@@ -689,11 +689,7 @@ class MissingGetterBox : MissingGetterBase, IValue { }`
                 Assert.True(File.Exists(outputPath), "gsc did not emit the expected assembly.")
                 IlVerifier.Verify(
                     outputPath,
-                    if referencePath == nil {
-                        default([]?string)
-                    } else {
-                        []string{referencePath}
-                    }
+                    if referencePath == nil { default([]?string) } else { []string{referencePath} }
                 )
                 let loaded = if referencePath != nil {
                     EmittedFixture.LoadTogether(referencePath, outputPath)[1]

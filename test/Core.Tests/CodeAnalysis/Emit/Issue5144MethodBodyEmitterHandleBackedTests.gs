@@ -2524,21 +2524,13 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                     let tr = reader.GetTypeReference(TypeReferenceHandle(handle))
                     let ns = reader.GetString(tr.Namespace)
                     let name = reader.GetString(tr.Name)
-                    return if string.IsNullOrEmpty(ns) {
-                        name
-                    } else {
-                        "$ns.$name"
-                    }
+                    return if string.IsNullOrEmpty(ns) { name } else { "$ns.$name" }
                 }
                 case HandleKind.TypeDefinition {
                     let td = reader.GetTypeDefinition(TypeDefinitionHandle(handle))
                     let ns = reader.GetString(td.Namespace)
                     let name = reader.GetString(td.Name)
-                    return if string.IsNullOrEmpty(ns) {
-                        name
-                    } else {
-                        "$ns.$name"
-                    }
+                    return if string.IsNullOrEmpty(ns) { name } else { "$ns.$name" }
                 }
                 case HandleKind.TypeSpecification {
                     let ts = reader.GetTypeSpecification(TypeSpecificationHandle(handle))

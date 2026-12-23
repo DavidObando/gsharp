@@ -102,11 +102,7 @@ internal shared class DocumentationXmlWriter {
                 writer.WriteStartElement("list")
                 writer.WriteAttributeString(
                     "type",
-                    if string.IsNullOrEmpty(list.ListType) {
-                        "bullet"
-                    } else {
-                        list.ListType
-                    }
+                    if string.IsNullOrEmpty(list.ListType) { "bullet" } else { list.ListType }
                 )
                 for item in list.Items {
                     writer.WriteStartElement("item")

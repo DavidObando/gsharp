@@ -33,11 +33,7 @@ open class Issue4219GenericLocalRecursionTests {
             var text = File.ReadAllText(Path.Combine(rootPath!!, "samples", "GenericLocalRecursion.gs"))
             if interfaceOwner {
                 text = text.Replace("class Example", "interface Example", StringComparison.Ordinal)
-                let nestedReturn = if capture {
-                    "return Value() + \"$${x}\".Length - 7"
-                } else {
-                    "return Value()"
-                }
+                let nestedReturn = if capture { "return Value() + \"$${x}\".Length - 7" } else { "return Value()" }
                 text = text.Replace(
                     "return Value()",
                     "let nested = func() int32 { " + nestedReturn + " }\nreturn nested()",

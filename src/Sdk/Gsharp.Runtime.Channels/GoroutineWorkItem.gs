@@ -59,15 +59,7 @@ abstract class GoroutineWorkItem : IThreadPoolWorkItem {
             Observe()
             return
         }
-        awaiter.UnsafeOnCompleted(
-            (
-                if observe == nil {
-                    (observe = Observe)
-                } else {
-                    observe
-                }
-            )!!
-        )
+        awaiter.UnsafeOnCompleted((if observe == nil { (observe = Observe) } else { observe })!!)
     }
 
     /// The goroutine body.

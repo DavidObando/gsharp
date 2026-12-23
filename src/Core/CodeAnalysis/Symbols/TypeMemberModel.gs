@@ -463,11 +463,7 @@ shared class TypeMemberModel {
         for owner in owners {
             var candidates IEnumerable[PropertySymbol]
             if owner is StructSymbol aggregate {
-                candidates = if boundProperty.IsStatic {
-                    aggregate.StaticProperties
-                } else {
-                    aggregate.Properties
-                }
+                candidates = if boundProperty.IsStatic { aggregate.StaticProperties } else { aggregate.Properties }
             } else if owner is InterfaceSymbol contract {
                 contract.EnsureMembersResolved()
                 candidates = (contract.Definition ?? contract).Properties
@@ -563,11 +559,7 @@ shared class TypeMemberModel {
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) &&
             MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(
                 expectedOwner,
-                if legacyClr.IsGenericType {
-                    legacyClr.GetGenericTypeDefinition()
-                } else {
-                    legacyClr
-                }
+                if legacyClr.IsGenericType { legacyClr.GetGenericTypeDefinition() } else { legacyClr }
             )
     }
 
@@ -1859,16 +1851,8 @@ shared class TypeMemberModel {
         for c in GetHierarchy(structSymbol) {
             if (query.Kinds & MemberKinds.Property) != 0 &&
                 TryFirst(
-                    if query.IncludeInstance {
-                        c.Properties
-                    } else {
-                        ImmutableArray[PropertySymbol].Empty
-                    },
-                    if query.IncludeStatic {
-                        c.StaticProperties
-                    } else {
-                        ImmutableArray[PropertySymbol].Empty
-                    },
+                    if query.IncludeInstance { c.Properties } else { ImmutableArray[PropertySymbol].Empty },
+                    if query.IncludeStatic { c.StaticProperties } else { ImmutableArray[PropertySymbol].Empty },
                     name,
                     out var property
                 ) {
@@ -1876,16 +1860,8 @@ shared class TypeMemberModel {
             }
             if (query.Kinds & MemberKinds.Field) != 0 &&
                 TryFirst(
-                    if query.IncludeInstance {
-                        c.Fields
-                    } else {
-                        ImmutableArray[FieldSymbol].Empty
-                    },
-                    if query.IncludeStatic {
-                        c.StaticFields
-                    } else {
-                        ImmutableArray[FieldSymbol].Empty
-                    },
+                    if query.IncludeInstance { c.Fields } else { ImmutableArray[FieldSymbol].Empty },
+                    if query.IncludeStatic { c.StaticFields } else { ImmutableArray[FieldSymbol].Empty },
                     name,
                     out var field
                 ) {
@@ -1893,16 +1869,8 @@ shared class TypeMemberModel {
             }
             if (query.Kinds & MemberKinds.Event) != 0 &&
                 TryFirst(
-                    if query.IncludeInstance {
-                        c.Events
-                    } else {
-                        ImmutableArray[EventSymbol].Empty
-                    },
-                    if query.IncludeStatic {
-                        c.StaticEvents
-                    } else {
-                        ImmutableArray[EventSymbol].Empty
-                    },
+                    if query.IncludeInstance { c.Events } else { ImmutableArray[EventSymbol].Empty },
+                    if query.IncludeStatic { c.StaticEvents } else { ImmutableArray[EventSymbol].Empty },
                     name,
                     out var event
                 ) {
@@ -1910,16 +1878,8 @@ shared class TypeMemberModel {
             }
             if (query.Kinds & MemberKinds.Method) != 0 &&
                 TryFirst(
-                    if query.IncludeInstance {
-                        c.GetMethods(name)
-                    } else {
-                        ImmutableArray[FunctionSymbol].Empty
-                    },
-                    if query.IncludeStatic {
-                        c.StaticMethods
-                    } else {
-                        ImmutableArray[FunctionSymbol].Empty
-                    },
+                    if query.IncludeInstance { c.GetMethods(name) } else { ImmutableArray[FunctionSymbol].Empty },
+                    if query.IncludeStatic { c.StaticMethods } else { ImmutableArray[FunctionSymbol].Empty },
                     name,
                     out var method
                 ) {

@@ -141,11 +141,7 @@ internal class ProjectedBaseCompilationIndex {
             .ConditionalWeakTable[object, ProjectedBaseCompilationIndex]()
 
         internal func For(graph object) ProjectedBaseCompilationIndex ->
-        if ByCompilation.TryGetValue(graph, out var index) {
-            index
-        } else {
-            ProjectedBaseCompilationIndex()
-        }
+        if ByCompilation.TryGetValue(graph, out var index) { index } else { ProjectedBaseCompilationIndex() }
 
         internal func Publish(graph object, index ProjectedBaseCompilationIndex) {
             ByCompilation.GetValue(graph, (key object) -> index)

@@ -776,11 +776,7 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(b.Left)
             this.il.OpCode(ILOpCode.Dup)
             this.il.Branch(
-                if b.Op.Kind == BoundBinaryOperatorKind.LogicalAnd {
-                    ILOpCode.Brfalse
-                } else {
-                    ILOpCode.Brtrue
-                },
+                if b.Op.Kind == BoundBinaryOperatorKind.LogicalAnd { ILOpCode.Brfalse } else { ILOpCode.Brtrue },
                 endLabel
             )
             this.il.OpCode(ILOpCode.Pop)
@@ -811,13 +807,7 @@ internal partial class MethodBodyEmitter {
                 // plain opcode regardless of the checked context.
                 this.il.OpCode(
                     if b.IsChecked && !isFloat {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Add_ovf_un
-                            } else {
-                                ILOpCode.Add_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Add_ovf_un } else { ILOpCode.Add_ovf })
                     } else {
                         ILOpCode.Add
                     }
@@ -826,13 +816,7 @@ internal partial class MethodBodyEmitter {
             case BoundBinaryOperatorKind.Difference {
                 this.il.OpCode(
                     if b.IsChecked && !isFloat {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Sub_ovf_un
-                            } else {
-                                ILOpCode.Sub_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Sub_ovf_un } else { ILOpCode.Sub_ovf })
                     } else {
                         ILOpCode.Sub
                     }
@@ -841,47 +825,23 @@ internal partial class MethodBodyEmitter {
             case BoundBinaryOperatorKind.Product {
                 this.il.OpCode(
                     if b.IsChecked && !isFloat {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Mul_ovf_un
-                            } else {
-                                ILOpCode.Mul_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Mul_ovf_un } else { ILOpCode.Mul_ovf })
                     } else {
                         ILOpCode.Mul
                     }
                 )
             }
             case BoundBinaryOperatorKind.Quotient {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Div_un
-                    } else {
-                        ILOpCode.Div
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Div_un } else { ILOpCode.Div })
             }
             case BoundBinaryOperatorKind.Remainder {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Rem_un
-                    } else {
-                        ILOpCode.Rem
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Rem_un } else { ILOpCode.Rem })
             }
             case BoundBinaryOperatorKind.ShiftLeft {
                 this.il.OpCode(ILOpCode.Shl)
             }
             case BoundBinaryOperatorKind.ShiftRight {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Shr_un
-                    } else {
-                        ILOpCode.Shr
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Shr_un } else { ILOpCode.Shr })
             }
             case BoundBinaryOperatorKind.UnsignedShiftRight {
                 this.il.OpCode(ILOpCode.Shr_un)
@@ -909,42 +869,18 @@ internal partial class MethodBodyEmitter {
                 this.il.OpCode(ILOpCode.Ceq)
             }
             case BoundBinaryOperatorKind.Less {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Clt_un
-                    } else {
-                        ILOpCode.Clt
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Clt_un } else { ILOpCode.Clt })
             }
             case BoundBinaryOperatorKind.LessOrEquals {
-                this.il.OpCode(
-                    if isUnsigned || isFloat {
-                        ILOpCode.Cgt_un
-                    } else {
-                        ILOpCode.Cgt
-                    }
-                )
+                this.il.OpCode(if isUnsigned || isFloat { ILOpCode.Cgt_un } else { ILOpCode.Cgt })
                 this.il.LoadConstantI4(0)
                 this.il.OpCode(ILOpCode.Ceq)
             }
             case BoundBinaryOperatorKind.Greater {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Cgt_un
-                    } else {
-                        ILOpCode.Cgt
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Cgt_un } else { ILOpCode.Cgt })
             }
             case BoundBinaryOperatorKind.GreaterOrEquals {
-                this.il.OpCode(
-                    if isUnsigned || isFloat {
-                        ILOpCode.Clt_un
-                    } else {
-                        ILOpCode.Clt
-                    }
-                )
+                this.il.OpCode(if isUnsigned || isFloat { ILOpCode.Clt_un } else { ILOpCode.Clt })
                 this.il.LoadConstantI4(0)
                 this.il.OpCode(ILOpCode.Ceq)
             }
@@ -1427,42 +1363,18 @@ internal partial class MethodBodyEmitter {
         let isFloat = underlying == TypeSymbol.Float32 || underlying == TypeSymbol.Float64
         switch kind {
             case BoundBinaryOperatorKind.Less {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Clt_un
-                    } else {
-                        ILOpCode.Clt
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Clt_un } else { ILOpCode.Clt })
             }
             case BoundBinaryOperatorKind.LessOrEquals {
-                this.il.OpCode(
-                    if isUnsigned || isFloat {
-                        ILOpCode.Cgt_un
-                    } else {
-                        ILOpCode.Cgt
-                    }
-                )
+                this.il.OpCode(if isUnsigned || isFloat { ILOpCode.Cgt_un } else { ILOpCode.Cgt })
                 this.il.LoadConstantI4(0)
                 this.il.OpCode(ILOpCode.Ceq)
             }
             case BoundBinaryOperatorKind.Greater {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Cgt_un
-                    } else {
-                        ILOpCode.Cgt
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Cgt_un } else { ILOpCode.Cgt })
             }
             case BoundBinaryOperatorKind.GreaterOrEquals {
-                this.il.OpCode(
-                    if isUnsigned || isFloat {
-                        ILOpCode.Clt_un
-                    } else {
-                        ILOpCode.Clt
-                    }
-                )
+                this.il.OpCode(if isUnsigned || isFloat { ILOpCode.Clt_un } else { ILOpCode.Clt })
                 this.il.LoadConstantI4(0)
                 this.il.OpCode(ILOpCode.Ceq)
             }
@@ -1492,13 +1404,7 @@ internal partial class MethodBodyEmitter {
                 // same as the non-lifted path — see EmitBinary below.
                 this.il.OpCode(
                     if isChecked && !isFloatUnderlying {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Add_ovf_un
-                            } else {
-                                ILOpCode.Add_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Add_ovf_un } else { ILOpCode.Add_ovf })
                     } else {
                         ILOpCode.Add
                     }
@@ -1507,13 +1413,7 @@ internal partial class MethodBodyEmitter {
             case BoundBinaryOperatorKind.Difference {
                 this.il.OpCode(
                     if isChecked && !isFloatUnderlying {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Sub_ovf_un
-                            } else {
-                                ILOpCode.Sub_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Sub_ovf_un } else { ILOpCode.Sub_ovf })
                     } else {
                         ILOpCode.Sub
                     }
@@ -1522,35 +1422,17 @@ internal partial class MethodBodyEmitter {
             case BoundBinaryOperatorKind.Product {
                 this.il.OpCode(
                     if isChecked && !isFloatUnderlying {
-                        (
-                            if isUnsigned {
-                                ILOpCode.Mul_ovf_un
-                            } else {
-                                ILOpCode.Mul_ovf
-                            }
-                        )
+                        (if isUnsigned { ILOpCode.Mul_ovf_un } else { ILOpCode.Mul_ovf })
                     } else {
                         ILOpCode.Mul
                     }
                 )
             }
             case BoundBinaryOperatorKind.Quotient {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Div_un
-                    } else {
-                        ILOpCode.Div
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Div_un } else { ILOpCode.Div })
             }
             case BoundBinaryOperatorKind.Remainder {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Rem_un
-                    } else {
-                        ILOpCode.Rem
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Rem_un } else { ILOpCode.Rem })
             }
             case BoundBinaryOperatorKind.BitwiseAnd {
                 this.il.OpCode(ILOpCode.And)
@@ -1569,13 +1451,7 @@ internal partial class MethodBodyEmitter {
                 this.il.OpCode(ILOpCode.Shl)
             }
             case BoundBinaryOperatorKind.ShiftRight {
-                this.il.OpCode(
-                    if isUnsigned {
-                        ILOpCode.Shr_un
-                    } else {
-                        ILOpCode.Shr
-                    }
-                )
+                this.il.OpCode(if isUnsigned { ILOpCode.Shr_un } else { ILOpCode.Shr })
             }
             case BoundBinaryOperatorKind.UnsignedShiftRight {
                 this.il.OpCode(ILOpCode.Shr_un)
@@ -1713,13 +1589,7 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(getHasValueRhs)
         this.il.Branch(ILOpCode.Beq, flagsAgreeLabel)
-        this.il.LoadConstantI4(
-            if mismatchResult {
-                1
-            } else {
-                0
-            }
-        )
+        this.il.LoadConstantI4(if mismatchResult { 1 } else { 0 })
         this.il.Branch(ILOpCode.Br, end)
         // Agreed: either both absent (fixed value) or both present (call
         // the resolved operator on the unwrapped values).
@@ -1733,13 +1603,7 @@ internal partial class MethodBodyEmitter {
         this.EmitCallResolvedClrOrFunctionOperator(op)
         this.il.Branch(ILOpCode.Br, end)
         this.il.MarkLabel(bothAbsentLabel)
-        this.il.LoadConstantI4(
-            if bothAbsentResult {
-                1
-            } else {
-                0
-            }
-        )
+        this.il.LoadConstantI4(if bothAbsentResult { 1 } else { 0 })
         this.il.MarkLabel(end)
     }
 

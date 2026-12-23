@@ -87,16 +87,7 @@ internal class SynthesizedRefDelegateCache {
         if preferGenericShape && CanUseCanonicalGenericShape(parameters, returnType) {
             let isVoid = returnType == TypeSymbol.Void
             let shapeKeyBuilder = StringBuilder()
-            shapeKeyBuilder
-                .Append("CG:")
-                .Append(
-                    if isVoid {
-                        'V'
-                    } else {
-                        'R'
-                    }
-                )
-                .Append(':')
+            shapeKeyBuilder.Append("CG:").Append(if isVoid { 'V' } else { 'R' }).Append(':')
             for var i = 0; i < parameters.Length; i++ {
                 if i > 0 {
                     shapeKeyBuilder.Append(',')
@@ -105,14 +96,7 @@ internal class SynthesizedRefDelegateCache {
             }
             let openKey = shapeKeyBuilder.ToString()
             if !openDefByShape.TryGetValue(openKey, out var openDef) {
-                let tpCount = parameters.Length +
-                    (
-                        if isVoid {
-                            0
-                        } else {
-                            1
-                        }
-                    )
+                let tpCount = parameters.Length + (if isVoid { 0 } else { 1 })
                 let tps = ImmutableArray.CreateBuilder[TypeParameterSymbol](tpCount)
                 for var i = 0; i < parameters.Length; i++ {
                     tps.Add(TypeParameterSymbol("T$i", i, TypeParameterConstraint.Any, TypeParameterVariance.None))
@@ -135,11 +119,7 @@ internal class SynthesizedRefDelegateCache {
                         ParameterSymbol(parameter, builtTps[i], parameter.DeclaringSyntax, name: "arg${i}")
                     )
                 }
-                let openReturnType TypeSymbol = if isVoid {
-                    TypeSymbol.Void
-                } else {
-                    builtTps[parameters.Length]
-                }
+                let openReturnType TypeSymbol = if isVoid { TypeSymbol.Void } else { builtTps[parameters.Length] }
                 openDef = DelegateTypeSymbol(
                     "<>RefFunc${counter++}",
                     packageName ?? string.Empty,
@@ -153,16 +133,7 @@ internal class SynthesizedRefDelegateCache {
                 openDefByShape[openKey] = openDef
                 symbols.Add(openDef)
             }
-            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](
-                parameters.Length +
-                    (
-                        if isVoid {
-                            0
-                        } else {
-                            1
-                        }
-                    )
-            )
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length + (if isVoid { 0 } else { 1 }))
             for parameter in parameters {
                 argBuilder.Add(parameter.Type)
             }

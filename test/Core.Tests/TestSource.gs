@@ -80,11 +80,7 @@ internal shared class TestSource {
                 "'$root' must hold the parser in exactly one language (Parser.cs or Parser.gs)."
             )
         }
-        return if csharp {
-            CSharpExtension
-        } else {
-            GSharpExtension
-        }
+        return if csharp { CSharpExtension } else { GSharpExtension }
     }
 
     /// The absolute path of one compiler source file, given its
@@ -125,11 +121,7 @@ internal shared class TestSource {
         // folded only on Windows; elsewhere (including case-sensitive macOS
         // volumes) two spellings may be two files.
         let files = HashSet[string](
-            if OperatingSystem.IsWindows() {
-                StringComparer.OrdinalIgnoreCase
-            } else {
-                StringComparer.Ordinal
-            }
+            if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal }
         )
         for relative in relativeDirectories {
             let directory = Path.Combine(root, NormalizeRelative(relative))

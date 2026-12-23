@@ -2192,11 +2192,7 @@ internal class WellKnownReferences {
         parameterTypeKeys ImmutableArray[string],
         out handle MemberReferenceHandle
     ) bool {
-        let candidates = if methodName == ".ctor" {
-            definition.Constructors
-        } else {
-            definition.GetMethods(methodName)
-        }
+        let candidates = if methodName == ".ctor" { definition.Constructors } else { definition.GetMethods(methodName) }
         for candidate in candidates {
             let sig = candidate.Signature
             if sig.HasThis == isStatic || sig.Parameters.Length != parameterCount {

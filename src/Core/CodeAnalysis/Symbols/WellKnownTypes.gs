@@ -66,13 +66,7 @@ internal class WellKnownTypes {
                 names.Add("System.ValueTuple`${i}")
             }
             for var i = 0; i <= 16; i++ {
-                names.Add(
-                    if i == 0 {
-                        "System.Action"
-                    } else {
-                        "System.Action`${i}"
-                    }
-                )
+                names.Add(if i == 0 { "System.Action" } else { "System.Action`${i}" })
             }
             for var i = 1; i <= 17; i++ {
                 names.Add("System.Func`${i}")

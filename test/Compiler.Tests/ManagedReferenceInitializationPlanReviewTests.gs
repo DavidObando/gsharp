@@ -101,15 +101,7 @@ class Probe {
         for refout in[]bool{false, true} {
             using let pe = MemoryStream()
             using let reference = MemoryStream()
-            let result = compilation.Emit(
-                pe,
-                nil,
-                if refout {
-                    reference
-                } else {
-                    default(MemoryStream?)
-                }
-            )
+            let result = compilation.Emit(pe, nil, if refout { reference } else { default(MemoryStream?) })
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
             if execute {
                 let assembly = EmittedFixture.Load(pe.ToArray())

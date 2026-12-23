@@ -101,11 +101,7 @@ internal partial class OverloadResolver {
                 if possibleMethod.IsGenericMethodDefinition {
                     continue
                 }
-                let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic {
-                    1
-                } else {
-                    0
-                }
+                let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic { 1 } else { 0 }
                 let candidateParameters = ImportedFunctionSymbol.GetLogicalParameters(possibleMethod, out _)
                 if candidateParameters.Length - candidateOffset != delegateArity {
                     continue
@@ -163,11 +159,7 @@ internal partial class OverloadResolver {
                 ConditionalReturnNarrowing.ApplyForParameterTypes(
                     method,
                     ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
-                        if parameterOffset == 1 {
-                            clrGroup.Receiver?.Type
-                        } else {
-                            default(TypeSymbol?)
-                        },
+                        if parameterOffset == 1 { clrGroup.Receiver?.Type } else { default(TypeSymbol?) },
                         ImmutableArray.CreateRange[TypeSymbol](parameters!!)
                     ),
                     declaredReturn
@@ -189,11 +181,7 @@ internal partial class OverloadResolver {
         }
         var candidate FunctionSymbol? = nil
         for possibleCandidate in userGroup.Candidates {
-            let candidateOffset = if possibleCandidate.IsExtension && userGroup.Receiver != nil {
-                1
-            } else {
-                0
-            }
+            let candidateOffset = if possibleCandidate.IsExtension && userGroup.Receiver != nil { 1 } else { 0 }
             if possibleCandidate.Parameters.Length - candidateOffset != delegateArity {
                 continue
             }
@@ -249,11 +237,7 @@ internal partial class OverloadResolver {
         for candidate in group.Candidates {
             closesExtensionReceiver &= candidate.IsStatic
         }
-        let offset = if closesExtensionReceiver {
-            1
-        } else {
-            0
-        }
+        let offset = if closesExtensionReceiver { 1 } else { 0 }
         let resolutionArguments = [closedInputs.Length + offset]Type
         if closesExtensionReceiver {
             let receiverType = Invariant
@@ -273,11 +257,7 @@ internal partial class OverloadResolver {
         }
         var hasByRefSlot = false
         for var i = 0; i < closedInputs.Length; i++ {
-            let inputType = if closedInputs[i] is ByRefTypeSymbol br {
-                br.PointeeType
-            } else {
-                closedInputs[i]
-            }
+            let inputType = if closedInputs[i] is ByRefTypeSymbol br { br.PointeeType } else { closedInputs[i] }
             if !CallBindingHandleQueries.TryGetUnwrappedReflectionType(
                 inputType,
                 binderCtx.References,
@@ -312,11 +292,7 @@ internal partial class OverloadResolver {
         }
         let closedInputArray = ImmutableArray.CreateRange[TypeSymbol](closedInputs)
         let symbolicMethodGroupArgs = ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
-            if closesExtensionReceiver {
-                group.Receiver?.Type
-            } else {
-                default(TypeSymbol?)
-            },
+            if closesExtensionReceiver { group.Receiver?.Type } else { default(TypeSymbol?) },
             closedInputArray
         )
         let recoverMethodGroupTypeArgs = (
@@ -544,11 +520,7 @@ internal partial class OverloadResolver {
                 effectiveArgsBuilder.Add(symArg)
             }
             let effectiveArgs = effectiveArgsBuilder.MoveToImmutable()
-            let openMethodForSig = if best.IsGenericMethodDefinition {
-                best
-            } else {
-                best.GetGenericMethodDefinition()
-            }
+            let openMethodForSig = if best.IsGenericMethodDefinition { best } else { best.GetGenericMethodDefinition() }
             if declaringOwnerType != nil {
                 MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, best, effectiveArgs)
             } else {
@@ -767,11 +739,7 @@ internal partial class OverloadResolver {
             return nil
         }
         let probe = Scope.CreateImportedClassSymbol(importedBase, nil).WithFamilyAccessBase(importedBase)
-        return if probe.HasVisibleStaticMethod(name) {
-            importedBase
-        } else {
-            nil
-        }
+        return if probe.HasVisibleStaticMethod(name) { importedBase } else { nil }
     }
 
     private func GetConstructorInitializerReceiverType() StructSymbol? {
@@ -1087,11 +1055,7 @@ internal partial class OverloadResolver {
         let callDiagnostics = Diagnostics
         let callFramePushed = callDiagnostics.PushCallFrame(
             syntax,
-            if resolvedType == nil {
-                PrefixCallKind.Name
-            } else {
-                PrefixCallKind.Member
-            }
+            if resolvedType == nil { PrefixCallKind.Name } else { PrefixCallKind.Member }
         )
         try {
             var bound = BindCallExpressionCore(syntax, resolvedType)
@@ -1108,11 +1072,7 @@ internal partial class OverloadResolver {
             // #6179: a later declaration can retarget the call and change the type of its result.
             PrefixRetarget.NoteCall(
                 syntax,
-                if resolvedType == nil {
-                    PrefixCallKind.Name
-                } else {
-                    PrefixCallKind.Member
-                },
+                if resolvedType == nil { PrefixCallKind.Name } else { PrefixCallKind.Member },
                 bound,
                 resolvedType
             )
@@ -2251,11 +2211,7 @@ internal partial class OverloadResolver {
         // oblivious scope) is invoked as its underlying function type;
         // BuildIndirectDelegateCall inserts §4's check on the load.
         let fnType FunctionTypeSymbol? = (
-            if callableType == nil {
-                default(TypeSymbol?)
-            } else {
-                PlatformTypeSymbol.StripTopLevel(callableType)
-            }
+            if callableType == nil { default(TypeSymbol?) } else { PlatformTypeSymbol.StripTopLevel(callableType) }
         ) as FunctionTypeSymbol
         if variable != nil && fnType != nil {
             // ADR-0225 D6.5: no later text changes the signature of a local, parameter, or non-hidden variable.
@@ -2601,11 +2557,7 @@ internal partial class OverloadResolver {
         }
         let isVariadic = function.Parameters.Length > 0 &&
             function.Parameters[function.Parameters.Length - 1].IsVariadic
-        let fixedParamCount = if isVariadic {
-            function.Parameters.Length - 1
-        } else {
-            function.Parameters.Length
-        }
+        let fixedParamCount = if isVariadic { function.Parameters.Length - 1 } else { function.Parameters.Length }
         var requiredFixedParamCount = fixedParamCount
         for var i = fixedParamCount - 1; i >= 0; i-- {
             if function.Parameters[i].HasExplicitDefaultValue {
@@ -2706,11 +2658,7 @@ internal partial class OverloadResolver {
                 boundArguments.ToImmutable(),
                 function.Parameters.Length,
                 functionParameterNameAt,
-                if hasOptional {
-                    functionParameterIsOptional
-                } else {
-                    default(((int32) -> bool)?)
-                },
+                if hasOptional { functionParameterIsOptional } else { default(((int32) -> bool)?) },
                 function.Name,
                 out parameterSyntax,
                 out var permutedBound
@@ -2897,11 +2845,7 @@ internal partial class OverloadResolver {
             boundArguments[i] = (
                 argument = FinalizeBranchyArgument(
                     argument,
-                    if i < parameterSyntax.Length {
-                        parameterSyntax[i]
-                    } else {
-                        default(ExpressionSyntax?)
-                    },
+                    if i < parameterSyntax.Length { parameterSyntax[i] } else { default(ExpressionSyntax?) },
                     expectedType
                 )
             )
@@ -4267,16 +4211,8 @@ internal partial class OverloadResolver {
             if !isAction && !isFunc {
                 return false
             }
-            let args = if clrType.IsGenericType {
-                clrType.GetGenericArguments()
-            } else {
-                Type.EmptyTypes
-            }
-            let parameterCount = if isFunc {
-                args.Length - 1
-            } else {
-                args.Length
-            }
+            let args = if clrType.IsGenericType { clrType.GetGenericArguments() } else { Type.EmptyTypes }
+            let parameterCount = if isFunc { args.Length - 1 } else { args.Length }
             let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameterCount)
             for var i = 0; i < parameterCount; i++ {
                 let mapped TypeSymbol? = TypeSymbol.FromClrTypeWithoutNullability(

@@ -364,11 +364,7 @@ internal shared class UnionTypeOperations {
             false
         }
         wrapTargetNullableValue = isNullableValueWrapper && isUnionValueType
-        info = if unionInfo != nil && unionInfo.IsUnion {
-            unionInfo
-        } else {
-            nil
-        }
+        info = if unionInfo != nil && unionInfo.IsUnion { unionInfo } else { nil }
         let cases = GetUnionCases(targetUnionType, info, references)
         let candidates = List[(Case UnionCaseInfo, IsIdentity bool)]()
         for unionCase in cases {
@@ -564,11 +560,7 @@ internal shared class UnionTypeOperations {
             let importedClass = ImportedClassSymbol(
                 closedDeclaringClr,
                 declaration: nil,
-                symbolicReceiver: if isConstructedGenericContainer {
-                    containerSymbol
-                } else {
-                    nil
-                }
+                symbolicReceiver: if isConstructedGenericContainer { containerSymbol } else { nil }
             )
             let functionSymbol = ImportedFunctionSymbol(
                 resolvedMethod.Name,
@@ -583,11 +575,7 @@ internal shared class UnionTypeOperations {
                 ImmutableArray.Create(finalArg),
                 refKinds,
                 typeArgumentSymbols: default(ImmutableArray[TypeSymbol?]),
-                staticContainerType: if isConstructedGenericContainer {
-                    containerSymbol
-                } else {
-                    nil
-                }
+                staticContainerType: if isConstructedGenericContainer { containerSymbol } else { nil }
             )
         } else {
             throw InvalidOperationException("Unexpected union creation member kind.")
@@ -621,11 +609,7 @@ internal shared class UnionTypeOperations {
             return nil
         }
         let memberDeclaringInUnion = (
-            if useHasValue {
-                info.HasValueGetterDeclaringType
-            } else {
-                info.ValueGetterDeclaringType
-            }
+            if useHasValue { info.HasValueGetterDeclaringType } else { info.ValueGetterDeclaringType }
         ) ??
             info.UnionDefinition
         let containerSymbol = ResolveMemberDeclaringContainerSymbol(unionType, info, memberDeclaringInUnion, references)
@@ -639,11 +623,7 @@ internal shared class UnionTypeOperations {
         } else {
             default(TypeSymbol?)
         }
-        let openProperty = if useHasValue {
-            info.HasValueProperty
-        } else {
-            info.ValueProperty
-        }
+        let openProperty = if useHasValue { info.HasValueProperty } else { info.ValueProperty }
         let targetClr = containerSymbol.Type ??
             GetUnionReflectionTypeOrNull(unionType, references) ??
             info.UnionDefinition
@@ -1177,11 +1157,7 @@ internal shared class UnionTypeOperations {
             }
         }
         let paramType = ClrNullability.GetParameterTypeSymbol(targetParameter)
-        return if paramType is ByRefTypeSymbol byRef {
-            byRef.PointeeType
-        } else {
-            paramType
-        }
+        return if paramType is ByRefTypeSymbol byRef { byRef.PointeeType } else { paramType }
     }
 
     private func CanCaseTypeBeNull(paramType TypeSymbol) bool {
@@ -1226,11 +1202,7 @@ internal shared class UnionTypeOperations {
     ) int32 {
         // Exact identity beats non-identity.
         if left.IsIdentity != right.IsIdentity {
-            return if left.IsIdentity {
-                -1
-            } else {
-                1
-            }
+            return if left.IsIdentity { -1 } else { 1 }
         }
         let leftParam = left.Case.ParameterType
         let rightParam = right.Case.ParameterType
@@ -1246,11 +1218,7 @@ internal shared class UnionTypeOperations {
         }
         // Prefer by-value over `in` when `in` is omitted at the conversion site (matches ClrOverloadResolution).
         if left.Case.IsInParameter != right.Case.IsInParameter {
-            return if !left.Case.IsInParameter {
-                -1
-            } else {
-                1
-            }
+            return if !left.Case.IsInParameter { -1 } else { 1 }
         }
         return 0
     }
@@ -1307,11 +1275,7 @@ internal shared class UnionTypeOperations {
             return signTie
         }
         if left.IsIn != right.IsIn {
-            return if !left.IsIn {
-                -1
-            } else {
-                1
-            }
+            return if !left.IsIn { -1 } else { 1 }
         }
         return 0
     }
@@ -1346,26 +1310,14 @@ internal shared class UnionTypeOperations {
         }
         if type.IsGenericParameter && type.DeclaringMethod == nil {
             let pos = type.GenericParameterPosition
-            return if pos >= 0 && pos < typeArgs.Length {
-                typeArgs[pos]
-            } else {
-                type
-            }
+            return if pos >= 0 && pos < typeArgs.Length { typeArgs[pos] } else { type }
         }
         if type.IsArray {
             let elem = SubstituteRawClrType(type.GetElementType()!!, typeArgs)
-            return if type.IsSZArray {
-                elem.MakeArrayType()
-            } else {
-                elem.MakeArrayType(type.GetArrayRank())
-            }
+            return if type.IsSZArray { elem.MakeArrayType() } else { elem.MakeArrayType(type.GetArrayRank()) }
         }
         if type.IsGenericType {
-            let def = if type.IsGenericTypeDefinition {
-                type
-            } else {
-                type.GetGenericTypeDefinition()
-            }
+            let def = if type.IsGenericTypeDefinition { type } else { type.GetGenericTypeDefinition() }
             let rawArgs = type.GetGenericArguments()
             let mapped = [rawArgs.Length]Type
             for var i = 0; i < rawArgs.Length; i++ {
@@ -1413,11 +1365,7 @@ internal shared class UnionTypeOperations {
     ) bool -> TryGetUnionReflectionType(type, references: nil, out clrType)
 
     private func GetUnionReflectionTypeOrNull(type TypeSymbol?, references ReferenceResolver? = nil) Type? ->
-    if TryGetUnionReflectionType(type, references, out var clrType) {
-        clrType
-    } else {
-        nil
-    }
+    if TryGetUnionReflectionType(type, references, out var clrType) { clrType } else { nil }
 
     private func GetDefiningImportedTypeSymbol(
         unionType TypeSymbol,

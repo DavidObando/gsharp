@@ -203,11 +203,7 @@ open class MapGsharpSourceRootsTask : Task {
     }
 
     shared {
-        private func FormatTopLevelPrefix(index int32) string -> if index == 0 {
-            "/_/"
-        } else {
-            "/_$index/"
-        }
+        private func FormatTopLevelPrefix(index int32) string -> if index == 0 { "/_/" } else { "/_$index/" }
 
         private func EnsureTrailingSeparator(path string) string {
             if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ||

@@ -225,11 +225,7 @@ internal shared class MetadataTypeKeys {
         if isVector {
             return "[]"
         }
-        return if rank == 1 {
-            "[*]"
-        } else {
-            "[" + string.Concat(Enumerable.Repeat(",", rank - 1)) + "]"
-        }
+        return if rank == 1 { "[*]" } else { "[" + string.Concat(Enumerable.Repeat(",", rank - 1)) + "]" }
     }
 
     // The one spelling of a function pointer: the return type, then the parameters. The calling convention modifiers are

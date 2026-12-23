@@ -329,16 +329,8 @@ internal class ChannelRuntimeBinder {
         arm int32,
         selectable bool = false
     ) BoundExpression {
-        let name = if value == nil {
-            "AddReceive"
-        } else {
-            "AddSend"
-        }
-        let carrier = if selectable {
-            "ISelectable`1"
-        } else {
-            CarrierFor(direction)
-        }
+        let name = if value == nil { "AddReceive" } else { "AddSend" }
+        let carrier = if selectable { "ISelectable`1" } else { CarrierFor(direction) }
         let open_ = Required(selectWaiterType)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance)
             .Single(
@@ -1213,11 +1205,7 @@ internal class ChannelRuntimeBinder {
         /// @returns The direction.
         func DirectionOf(call BoundImportedCallExpression) ChannelDirection {
             let carrier = call.Function.Method.GetParameters()[0].ParameterType
-            let name = if carrier.IsGenericType {
-                carrier.GetGenericTypeDefinition().Name
-            } else {
-                carrier.Name
-            }
+            let name = if carrier.IsGenericType { carrier.GetGenericTypeDefinition().Name } else { carrier.Name }
             return switch name {
                 case "ChannelReader`1": ChannelDirection.In
                 case "ChannelWriter`1": ChannelDirection.Out
