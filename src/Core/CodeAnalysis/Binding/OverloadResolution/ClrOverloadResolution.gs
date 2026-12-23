@@ -8718,7 +8718,7 @@ internal shared class ClrOverloadResolution {
     // `System.Private.Xml.Linq`, or a contract and CoreLib). Both copies are
     // the same definition when both assemblies are framework assemblies.
     private func AreFrameworkContractAndImplementation(a Assembly, b Assembly) bool ->
-        IsFrameworkAssembly(a.GetName()) && IsFrameworkAssembly(b.GetName())
+    IsFrameworkAssembly(a.GetName()) && IsFrameworkAssembly(b.GetName())
 
     private func IsFrameworkAssembly(name AssemblyName) bool {
         let token = name.GetPublicKeyToken()

@@ -83,23 +83,20 @@ Console.WriteLine(Use.Name(COpts().With([]string{"a"})))
     @Fact
     func FrameworkContractAndImplementationCopies_AreOneCandidate() {
         let refDir = Path.GetDirectoryName(
-            ReferenceClosure.RefPackAssemblies().First(
-                (path string) -> Path.GetFileName(path) == "System.Xml.XDocument.dll"
-            )
+            ReferenceClosure
+                .RefPackAssemblies()
+                .First((path string) -> Path.GetFileName(path) == "System.Xml.XDocument.dll")
         )!!
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(
-                `import System
+            let (exit, log) = fixture.Compile(`import System
 import System.Linq
 import System.Xml.Linq
 let doc = XDocument.Parse("<a><b><c>1</c><d>2</d></b></a>")
 let values = doc.Descendants("b").Elements().ToDictionary((e XElement) -> e.Name.LocalName, (e XElement) -> e.Value)
 Console.WriteLine(values.Count)
-`,
-                []string{Path.Combine(refDir, "System.Xml.Linq.dll"), Path.Combine(refDir, "System.Xml.XDocument.dll")}
-            )
+`, []string{Path.Combine(refDir, "System.Xml.Linq.dll"), Path.Combine(refDir, "System.Xml.XDocument.dll")})
             Assert.True(exit == 0, "$mode: $log")
         }
     }
@@ -132,7 +129,12 @@ Console.WriteLine(values.Count)
         func Compile(source string, references IEnumerable[string]? = nil)(int32, string) {
             let sourcePath = Path.Combine(root, "App.gs")
             File.WriteAllText(sourcePath, source)
-            let args = List[string]{"/out:" + OutputPath, "/assemblyname:App", "/target:exe", "/targetframework:net10.0"}
+            let args = List[string]{
+                "/out:" + OutputPath,
+                "/assemblyname:App",
+                "/target:exe",
+                "/targetframework:net10.0"
+            }
             if references != nil {
                 args.AddRange(references.Select((path string) -> "/reference:" + path))
             } else {
