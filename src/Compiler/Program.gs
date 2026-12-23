@@ -11,6 +11,7 @@ import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection.Metadata
+import System.Runtime.Loader
 import System.Text
 import System.Threading
 import GSharp.Core.CodeAnalysis
@@ -385,6 +386,7 @@ open class Program {
                 using let warmup = Timer((_ object?) -> fired.Set(), nil, 1, Timeout.Infinite)
                 let _ = fired.Wait(5000)
                 WarmAsyncFileIo()
+                WarmInMemoryAssemblyLoad()
                 runtimeInfrastructureWarmed = true
             }
             using let process = Process.GetCurrentProcess()
@@ -414,6 +416,22 @@ open class Program {
                 let buffer = [1]uint8
                 let _ = stream.ReadAsync(buffer, 0, 1).GetAwaiter().GetResult()
             } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        // On Windows the first assembly that is loaded from memory, as every analyzer is, initializes the
+        // antimalware scan interface, and a native thread starts that the analyzer did not create.
+        private func WarmInMemoryAssemblyLoad() {
+            let location = typeof(Program).Assembly.Location
+            if !OperatingSystem.IsWindows() || string.IsNullOrEmpty(location) || !File.Exists(location) {
+                return
+            }
+            let context = AssemblyLoadContext("gsc-warmup", isCollectible: true)
+            try {
+                using let image = MemoryStream(File.ReadAllBytes(location), writable: false)
+                let _ = context.LoadFromStream(image)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { } finally {
+                context.Unload()
+            }
         }
 
         private func HasLeakedActiveTimers() bool -> analyzerBaselineThreadIds != nil &&

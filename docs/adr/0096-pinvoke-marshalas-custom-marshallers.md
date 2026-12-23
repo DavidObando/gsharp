@@ -92,7 +92,7 @@ The binder enforces a strict compatibility table per `UnmanagedType` value. Mism
 
 | `UnmanagedType`                                         | Compatible G# parameter types                                                                 |
 |---------------------------------------------------------|-----------------------------------------------------------------------------------------------|
-| `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `ByValTStr`     | `string`                                                                                      |
+| `LPStr`, `LPWStr`, `LPTStr`, `LPUTF8Str`, `BStr`, `ByValTStr`, and the legacy `AnsiBStr`, `TBStr`, `VBByRefStr` | `string` only (#6639) |
 | `Bool`, `VariantBool`                                   | `bool`                                                                                        |
 | `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`          | `bool`, `char`, and every integer type (`int8`…`int64`, `uint8`…`uint64`, `nint`, `nuint`)   |
 | `SysInt`, `SysUInt`                                     | integer types (`int8`…`int64`, `uint8`…`uint64`, `nint`, `nuint`)                            |
