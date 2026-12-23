@@ -190,6 +190,33 @@ open class Adr0227BodyLocalDeltaTests {
     }
 
     @Fact
+    func EditInAFileWithAnInterceptedCall_FallsBack() {
+        // #6696: the edit changes the file-wide interception key, so the full query reports a stale interceptor (GS0650).
+        let trees = Parse(
+            ImmutableArray.Create(
+                "package P\n\nshared class Origin {\n    public func Original(value int32) int32 -> value\n}\n\nfunc Run() int32 -> Origin.Original(1)\n\nfunc F() int32 {\n    return 1\n}\n",
+                "package System.Runtime.CompilerServices\n\nimport System\n\nclass InterceptsLocationAttribute : Attribute {\n    init(version int32, data string) { }\n}\n"
+            )
+        )
+        let call = trees[0].Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]().Single()
+        trees.Add(
+            SyntaxTree.Parse(
+                SourceText.From(
+                    "package G\n\nshared class Interceptor {\n    @System.Runtime.CompilerServices.InterceptsLocation(1, \"${InvocationInterception.Key(call)}\")\n    public func Replace(value int32) int32 -> value + 1\n}\n",
+                    "f2.gs"
+                )
+            )
+        )
+        let compilation = Compilation(trees.ToArray())
+        Assert.DoesNotContain(compilation.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0650")
+        let (full, local) = BothOn(compilation, trees[0], "    return 1\n", "    return 2\n")
+        Assert.Contains(full.Added, (d Diagnostic) -> d.Id == "GS0650")
+        Assert.False(local.BodyLocal)
+        Assert.Equal("the compilation declares interceptors", local.BodyLocalFallbackReason)
+        AssertSameDelta(full, local, "interception key")
+    }
+
+    @Fact
     func EditThatCallsASuspendingFunction_FallsBack() {
         const source = "package P\n\nsuspend func S() int32 -> 1\n\nfunc F() int32 {\n    return 1\n}\n"
         let (full, local) = Both(ImmutableArray.Create(source), 0, "    return 1\n", "    return S()\n")
