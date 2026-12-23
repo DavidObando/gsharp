@@ -260,9 +260,9 @@ func Take(b Box[string?]) {
             .CodeAnalysis
             .Compilation
             .Compilation(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))){
-            IsLibrary = true,
-            Nullability = NullabilityMode.PlatformTypes
-        }
+                IsLibrary = true,
+                Nullability = NullabilityMode.PlatformTypes
+            }
         Assert.DoesNotContain(
             compilation.BoundProgram.Diagnostics,
             (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError
@@ -414,9 +414,9 @@ func FindIn[T](xs List[T], match Predicate[T]) T -> xs.Find(match)`
             .CodeAnalysis
             .Compilation
             .Compilation(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(source))){
-            IsLibrary = true,
-            Nullability = NullabilityMode.PlatformTypes
-        }
+                IsLibrary = true,
+                Nullability = NullabilityMode.PlatformTypes
+            }
         Assert.DoesNotContain(compilation.GlobalScope.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
         Assert.DoesNotContain(
             compilation.BoundProgram.Diagnostics,

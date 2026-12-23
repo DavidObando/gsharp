@@ -114,12 +114,12 @@ public partial class Holder {
     private void Use() => Sink(stored);
     private static partial void Sink(Node value);
 ` + (
-                        if prepopulated {
-                            "    private static void Forward(Node value) { }\n"
-                        } else {
-                            ""
-                        }
-                    ) + `
+                if prepopulated {
+                    "    private static void Forward(Node value) { }\n"
+                } else {
+                    ""
+                }
+            ) + `
     private static int Argument() { trace += "a"; return 1; }
     public static void Main() {
         try { new Holder(null!).Use(); }

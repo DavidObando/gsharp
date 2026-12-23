@@ -124,13 +124,13 @@ int Partner(int n) { return Add(n); }`
         }
     }
 }`), if target.StartsWith(
-                "Get",
-                StringComparison.Ordinal
-            ) {
-                "32:123"
-            } else {
-                "32:23"
-            })
+            "Get",
+            StringComparison.Ordinal
+        ) {
+            "32:123"
+        } else {
+            "32:23"
+        })
     }
 
     @Theory
@@ -541,25 +541,25 @@ namespace Demo
         }
     }
 }`), (
-                if present {
-                    "7:42:1"
+            if present {
+                "7:42:1"
+            } else {
+                "7:0:0"
+            }
+        ) +
+            (
+                if returnsValue {
+                    (
+                        if present {
+                            ":42"
+                        } else {
+                            ":-1"
+                        }
+                    )
                 } else {
-                    "7:0:0"
+                    string.Empty
                 }
-            ) +
-                (
-                    if returnsValue {
-                        (
-                            if present {
-                                ":42"
-                            } else {
-                                ":-1"
-                            }
-                        )
-                    } else {
-                        string.Empty
-                    }
-                ))
+            ))
     }
 
     @Theory
@@ -583,10 +583,10 @@ namespace Demo
         }
     }
 }`), if enabled {
-                "7:1:1"
-            } else {
-                "7:0:0"
-            })
+            "7:1:1"
+        } else {
+            "7:0:0"
+        })
     }
 
     @Fact

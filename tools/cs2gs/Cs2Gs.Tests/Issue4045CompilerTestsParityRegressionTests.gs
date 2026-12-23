@@ -62,9 +62,9 @@ Translated G#:
   "runtimeOptions": {
     "tfm": "net10.0",
 ` + "    \"framework\": { \"name\": \"Microsoft.NETCore.App\", \"version\": \"" + Environment
-                    .Version
-                    .Major
-                    .ToString() + `.0.0" }
+            .Version
+            .Major
+            .ToString() + `.0.0" }
   }
 }
 `)

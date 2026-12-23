@@ -176,12 +176,12 @@ public static class Probe {
     }
 }
 ` + (
-                if derivedFirst {
-                    derivedType + baseType
-                } else {
-                    baseType + derivedType
-                }
-            ) + `
+            if derivedFirst {
+                derivedType + baseType
+            } else {
+                baseType + derivedType
+            }
+        ) + `
 class Tail { var Canary int32 = 89 }
 class Trace {
     shared {

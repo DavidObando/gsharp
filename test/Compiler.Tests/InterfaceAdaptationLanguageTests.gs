@@ -497,7 +497,7 @@ func Bad() {
 public interface Reader { func Read() int32; }
 public class Source(Value int32) { public func Read() int32 -> Value }
 public func Make() Reader { return adapt[Reader](Source(42)) }`, "AdapterApi", executable: false, "/refout:" +
-                reference)
+            reference)
         IlVerifier.Verify(implementation)
         Assert.True(File.Exists(reference))
         let consumer = fixture.Compile(`package AdapterApiConsumer

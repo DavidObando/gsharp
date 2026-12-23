@@ -15038,16 +15038,16 @@ internal partial class ExpressionBinder {
                     out var impClr
                 ) &&
                     impClr.IsSZArray: if imp.TypeArguments.Length == 1 {
-                    imp.TypeArguments[0]
-                } else {
-                    ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                        impClr.GetElementType(),
-                        TypeSymbol.FromClrTypeWithoutNullability(
+                        imp.TypeArguments[0]
+                    } else {
+                        ByRefStorageMatching.PreserveReferenceTupleIdentity(
                             impClr.GetElementType(),
-                            NullabilityFreeReason.TypeStructure
+                            TypeSymbol.FromClrTypeWithoutNullability(
+                                impClr.GetElementType(),
+                                NullabilityFreeReason.TypeStructure
+                            )
                         )
-                    )
-                }
+                    }
                 default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotSzArray) &&
                     annotSzArray.IsSZArray &&
                     type.TryGetAnnotatedTypeArgumentForClrType(annotSzArray.GetElementType()!!, out var annotatedElem) {
@@ -15348,16 +15348,16 @@ internal partial class ExpressionBinder {
                 ) &&
                     impClr.IsArray &&
                     impClr.GetArrayRank() == 1: if imp.TypeArguments.Length == 1 {
-                    imp.TypeArguments[0]
-                } else {
-                    ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                        impClr.GetElementType(),
-                        TypeSymbol.FromClrTypeWithoutNullability(
+                        imp.TypeArguments[0]
+                    } else {
+                        ByRefStorageMatching.PreserveReferenceTupleIdentity(
                             impClr.GetElementType(),
-                            NullabilityFreeReason.TypeStructure
+                            TypeSymbol.FromClrTypeWithoutNullability(
+                                impClr.GetElementType(),
+                                NullabilityFreeReason.TypeStructure
+                            )
                         )
-                    )
-                }
+                    }
                 default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotArray) &&
                     annotArray.IsArray &&
                     annotArray.GetArrayRank() == 1 &&

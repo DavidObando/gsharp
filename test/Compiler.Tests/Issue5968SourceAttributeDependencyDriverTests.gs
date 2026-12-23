@@ -24,10 +24,10 @@ class Issue5968SourceAttributeDependencyDriverTests {
             "class ReturnOnlyAttribute(Code int32) : Attribute {}\n" +
             "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\n" +
             if sugar {
-            "@Attribute\nclass TagAttribute(Code int32) {}"
-        } else {
-            "class TagAttribute(Code int32) : Attribute {}"
-        }
+                "@Attribute\nclass TagAttribute(Code int32) {}"
+            } else {
+                "class TagAttribute(Code int32) : Attribute {}"
+            }
         fixture.Compile(declaration + "\n@Tag(17) @Tag(19)\nfunc Value() int32 -> 7", "method-control5968", false)
         let consumer = `import System
 @Tag(Code: 7)

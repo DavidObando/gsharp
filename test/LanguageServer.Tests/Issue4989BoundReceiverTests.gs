@@ -48,9 +48,9 @@ namespace CompletionContracts {
         public string Read(string value) => "decoy";
     }
 }`, []string{
-                    Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "System.Runtime.dll"),
-                    typeof(Gsharp.Concurrency.SuspendingAttribute).Assembly.Location
-                })
+                Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "System.Runtime.dll"),
+                typeof(Gsharp.Concurrency.SuspendingAttribute).Assembly.Location
+            })
             let source = `package Repro
 BASE_DECLARATION
 class Holder BASE_TYPE {

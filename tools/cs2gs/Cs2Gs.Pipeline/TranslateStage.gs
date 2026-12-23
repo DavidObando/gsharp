@@ -654,8 +654,8 @@ class TranslateStage : IMigrationStage {
                         context
                             .Options
                             .RepositoryEmittedOutputs ??= Dictionary[string, (Source string, Text string)](
-                            StringComparer.OrdinalIgnoreCase
-                        )
+                                StringComparer.OrdinalIgnoreCase
+                            )
                         let fullGsPath = Path.GetFullPath(gsPath)
                         let fullSourcePath = Path.GetFullPath(document.FilePath)
                         if context.Options.RepositoryEmittedOutputs!!.TryGetValue(fullGsPath, out var prior) {

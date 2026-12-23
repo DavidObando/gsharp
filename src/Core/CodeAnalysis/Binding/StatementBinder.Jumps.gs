@@ -1931,19 +1931,19 @@ internal partial class StatementBinder {
             this
                 .binderCtx
                 .RetriedTypeParameters = Dictionary[TypeParameterListSyntax, ImmutableArray[TypeParameterSymbol]](
-                ReferenceEqualityComparer.Instance
-            )
+                    ReferenceEqualityComparer.Instance
+                )
             this
                 .binderCtx
                 .RetriedLocalFunctions = Dictionary[VariableDeclarationSyntax, FunctionSymbol](
-                ReferenceEqualityComparer.Instance
-            )
+                    ReferenceEqualityComparer.Instance
+                )
             this
                 .binderCtx
                 .RetriedFunctionLiterals = Dictionary[
-                LambdaBinder.RetriedFunctionLiteralKey,
-                LambdaBinder.RetriedFunctionLiteralEntry
-            ]()
+                    LambdaBinder.RetriedFunctionLiteralKey,
+                    LambdaBinder.RetriedFunctionLiteralEntry
+                ]()
         }
         let savedFrameWatermark = currentSpeculativeFrameWatermark
         let savedLabelWatermark = currentSpeculativeLabelWatermark

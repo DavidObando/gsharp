@@ -641,7 +641,7 @@ let first = R{Count: 0, 1}
 let second = R{Items: {2}, 3}
 Console.WriteLine(first.X.ToString() + "/" + first.Count.ToString())
 Console.WriteLine(second.X.ToString() + "/" + second.Count.ToString() + "/" + second.Items.Count.ToString())`, "consumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("7/1\n7/3/1\n"), fixture.RunBytes(consumer))
         let rejectedReference = Path.Combine(fixture.Directory, "rejected.ref.dll")
@@ -656,7 +656,7 @@ let bad = R{X: 9, 1}`, "rejected", executable: true, "/r:" + selected, "/refout:
 import System
 let primary = Positional{X: 4, 1}
 Console.WriteLine(primary.X.ToString() + "/" + primary.Count.ToString())`, "primaryconsumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(primaryConsumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("4/1\n"), fixture.RunBytes(primaryConsumer))
     }
@@ -758,7 +758,7 @@ Console.WriteLine(primaryCall.Value.N.ToString() + "/" + primaryCall.Stamp.ToStr
 let input = Source[Local]{Value: local}
 let nonrecord = Ordinary[Local]{...input}
 Console.WriteLine(nonrecord.Value.N.ToString() + "/" + nonrecord.Stamp.ToString())`, "consumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(
             ExpectedConsoleBytes(
@@ -1290,7 +1290,7 @@ Console.WriteLine(Effects.Trace + ":" + primary.A.ToString() + "/" + primary.B.T
 Effects.Trace = ""
 let rawTree Expression[Func[S]] = () -> default(S)
 Console.WriteLine(rawTree.Compile()().X.ToString() + ":" + Effects.Trace)`, "consumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(
             ExpectedConsoleBytes("DE:9\nDE:9\ntree:\nD:7\n7\ntree:\n9:DE\ntree:\nQADE:3/2/9\n0:\n"),
@@ -1677,7 +1677,7 @@ Console.WriteLine(Effects.Trace + ":" + own.X.ToString())
 Effects.Trace = ""
 let friend = Friend{}
 Console.WriteLine(Effects.Trace + ":" + friend.X.ToString())`, "consumer", executable: true, "/assemblyname:consumer", "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("DB:8\nDB:8\n"), fixture.RunBytes(consumer))
         let rejectedReference = Path.Combine(fixture.Directory, "rejected.ref.dll")
@@ -1804,7 +1804,7 @@ data struct Local { public var N int32 }
 data struct Source(Value Local)
 let source = Source{Value: Local{N: 1}}
 let bad = GenericLegacy[Local]{...source}`, "genericlegacy", executable: true, "/r:" +
-                selected, "/refout:" + genericLegacyReference)
+            selected, "/refout:" + genericLegacyReference)
         Assert.NotEqual(0, genericLegacyCode)
         Assert.True(
             genericLegacyOutput.Contains("genericlegacy.gs(5,11,5,24): error GS0267:", StringComparison.Ordinal),
@@ -1816,7 +1816,7 @@ let bad = GenericLegacy[Local]{...source}`, "genericlegacy", executable: true, "
         let rejectedCollectionReference = Path.Combine(fixture.Directory, "rejectedcollection.ref.dll")
         let (collectionCode, collectionOutput) = fixture.TryCompile(`import legacy5296
 let bad = Collection{}`, "rejectedcollection", executable: true, "/r:" +
-                selected, "/refout:" + rejectedCollectionReference)
+            selected, "/refout:" + rejectedCollectionReference)
         Assert.NotEqual(0, collectionCode)
         Assert.True(
             collectionOutput.Contains("rejectedcollection.gs(2,11,2,21): error GS0267:", StringComparison.Ordinal),
@@ -1877,7 +1877,7 @@ let projected = Collection{...original}
 Console.WriteLine(projected.Items.Length.ToString() + "/" + projected.Items[0].ToString())
 let overridden = Collection{...original, Items: []int32{8}}
 Console.WriteLine(overridden.Items.Length.ToString() + "/" + overridden.Items[0].ToString())` + projectedSource, "consumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         let projectedOutput = switch projection {
             case 1: "6\n6\n"
@@ -1953,7 +1953,7 @@ let raw = default(Target)
 let array = [1]Target{}
 Console.WriteLine(bare.X.ToString() + "/" + bare.Nested.X.ToString() + "/" + bare.Nested.Items.Length.ToString())
 Console.WriteLine(raw.X.ToString() + "/" + array[0].X.ToString() + ":" + Effects.Trace)`, "consumer", executable: true, "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(
             ExpectedConsoleBytes("D:3/7/0/0\nDEB:3/9/2\nD:3/7\nEC:8/9/7\n0/0/0\n0/0:\n"),
@@ -2181,7 +2181,7 @@ Console.WriteLine(Effects.Trace + ":" + local.Tag.ToString() + "," + local.Items
 Effects.Trace = ""
 let imported = Basket{Tag: 0, 1, Items: Effects.ExplicitItems()}
 Console.WriteLine(Effects.Trace + ":" + imported.Tag.ToString() + "," + imported.Items.Length.ToString())`, "FriendConsumer", executable: true, "/assemblyname:FriendConsumer", "/r:" +
-                selected)
+            selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("AE:1,3\nAE:1,3\n"), fixture.RunBytes(consumer))
         let (code, output) = fixture.TryCompile(`import i5296friend

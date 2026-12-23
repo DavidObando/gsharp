@@ -662,18 +662,16 @@ open class GsharpTestProjectRunner {
                 `
   <ItemGroup>
 ` + string.Concat(
-                        project.LibraryFriendAssemblies.Select(
-                            (name string) -> "    <InternalsVisibleTo Include=\"" +
-                                SecurityElement.Escape(name) +
-                                "\" />\n"
-                        )
-                    ) + "  </ItemGroup>\n"
+                    project.LibraryFriendAssemblies.Select(
+                        (name string) -> "    <InternalsVisibleTo Include=\"" + SecurityElement.Escape(name) + "\" />\n"
+                    )
+                ) + "  </ItemGroup>\n"
             }
             return (`<Project Sdk="` + "$SdkPackageId" + `/` + "$sdkVersion" + `">
 `) + "\n" + "  <PropertyGroup>\n" + "    <OutputType>Library</OutputType>\n" + "    <TargetFramework>net10.0</TargetFramework>\n" + (
-                    `    <RootNamespace>` + "${project.LibraryRootNamespace}" + `</RootNamespace>
+                `    <RootNamespace>` + "${project.LibraryRootNamespace}" + `</RootNamespace>
 `
-                ) + "  </PropertyGroup>\n" + friendAssemblies + "\n" + "</Project>\n"
+            ) + "  </PropertyGroup>\n" + friendAssemblies + "\n" + "</Project>\n"
         }
 
         private func TestsProject(project GsharpTestProject, sdkVersion string) string -> (

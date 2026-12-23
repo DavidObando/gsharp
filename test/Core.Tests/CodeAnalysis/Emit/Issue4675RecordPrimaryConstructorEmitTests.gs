@@ -53,10 +53,10 @@ KIND Pair(A int32) {
 }
 let pair = Pair{Extra: Counter.Next(), A: Counter.Next()SUFFIX}
 pair.A * 10 + pair.Extra`.Replace(
-                    "KIND",
-                    kind,
-                    StringComparison.Ordinal
-                ).Replace(
+                "KIND",
+                kind,
+                StringComparison.Ordinal
+            ).Replace(
                 "SUFFIX",
                 if braced {
                     ", Items: {1}"
@@ -211,10 +211,10 @@ func Get(item Item[int32]) Item[int32] {
 let original = Item[int32](7)
 let copy = Get(original) with { Extra = 2 }
 Counter.Count * 1000 + copy.ReadMarker() * 100 + copy.Saved * 10 + copy.Extra`.Replace(
-                "KIND",
-                kind,
-                StringComparison.Ordinal
-            ))
+            "KIND",
+            kind,
+            StringComparison.Ordinal
+        ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(101172, result.Value)
@@ -317,14 +317,14 @@ Item{Count: 42}`)
         let compilation = Compilation(SyntaxTree.Parse(`open class Outer[T] {
     public data class Item(Value int32) : IEquatable[SELF]
 }`.Replace(
-                    "SELF",
-                    if argument.Length == 0 {
-                        "Item"
-                    } else {
-                        "Outer[$argument].Item"
-                    },
-                    StringComparison.Ordinal
-                )))
+            "SELF",
+            if argument.Length == 0 {
+                "Item"
+            } else {
+                "Outer[$argument].Item"
+            },
+            StringComparison.Ordinal
+        )))
         let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
         if requiresImplementation {
             let missing = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0187")
@@ -414,23 +414,23 @@ class Counter {
 let counter = Counter{}
 let item = Item(ARGUMENTS)
 counter.Count`.Replace(
-                "DECLARATION",
+            "DECLARATION",
+            if variadic {
+                "data struct Item(Values ...int32) { public prop Values []int32 -> []int32{42} }"
+            } else {
+                "data struct Item(Value int32) { public prop Value int32 -> 42 }"
+            },
+            StringComparison.Ordinal
+        )
+            .Replace(
+                "ARGUMENTS",
                 if variadic {
-                    "data struct Item(Values ...int32) { public prop Values []int32 -> []int32{42} }"
+                    "counter.Next(), counter.Next()"
                 } else {
-                    "data struct Item(Value int32) { public prop Value int32 -> 42 }"
+                    "counter.Next()"
                 },
                 StringComparison.Ordinal
-            )
-                .Replace(
-                    "ARGUMENTS",
-                    if variadic {
-                        "counter.Next(), counter.Next()"
-                    } else {
-                        "counter.Next()"
-                    },
-                    StringComparison.Ordinal
-                ))
+            ))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(
@@ -480,10 +480,10 @@ Box(7).ReadMarker()`)
     public func ReadMarker() int32 -> Marker
 }
 Box{Value: 7}.ReadMarker()`.Replace(
-                    "INITIALIZER",
-                    initializer,
-                    StringComparison.Ordinal
-                ).Replace("KIND", kind, StringComparison.Ordinal))
+                "INITIALIZER",
+                initializer,
+                StringComparison.Ordinal
+            ).Replace("KIND", kind, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(11, result.Value)

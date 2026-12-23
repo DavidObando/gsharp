@@ -667,10 +667,10 @@ public static class Consumer {
         Result callback = value => ` + expression + `;
         var result = callback("x");
         ` + switch shape {
-                    case "array": "if (result.Length != 2 || result[0] != null || result[1] != \"x\") throw new Exception(\"array\");"
-                    case "tuple": "if (result.Value != null || result.Code != 7) throw new Exception(\"tuple\");"
-                    default: "if (result != null) throw new Exception(\"nullable\");"
-                } + `
+                case "array": "if (result.Length != 2 || result[0] != null || result[1] != \"x\") throw new Exception(\"array\");"
+                case "tuple": "if (result.Value != null || result.Code != 7) throw new Exception(\"tuple\");"
+                default: "if (result != null) throw new Exception(\"nullable\");"
+            } + `
         var invoke = typeof(Result).GetMethod("Invoke") ?? throw new Exception("Invoke");
         var context = new NullabilityInfoContext();
         if (context.Create(invoke.GetParameters()[0]).ReadState != NullabilityState.NotNull)
