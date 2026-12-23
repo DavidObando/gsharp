@@ -46,6 +46,7 @@ class GSharpAnalyzerDriver {
         (Owner GSharpDiagnosticAnalyzer, Id string)
     ]()
     private var suppressions DiagnosticSuppressionMap?
+    private var suppressMessages SuppressMessageMap?
     // Issue #6165: the function or field whose body the driver is dispatching, and for each report that
     // entered the bag, in order, the dispatch that made it. An analyzer can report one Diagnostic object
     // more than once, so the origin belongs to the occurrence, not to the object.
@@ -306,6 +307,11 @@ class GSharpAnalyzerDriver {
         // GSharpAnalyzerVerifier all honour the same scoping rule.
         suppressions ??= compilation.DiagnosticSuppressions
         if suppressions!!.IsSuppressed(diagnostic) {
+            return
+        }
+        // Issue #6716: a `[SuppressMessage]` of the compilation covering it drops it too.
+        suppressMessages ??= SuppressMessageMap.Get(compilation, cancellationToken)
+        if suppressMessages!!.IsSuppressed(diagnostic) {
             return
         }
         Record(diagnostic)
