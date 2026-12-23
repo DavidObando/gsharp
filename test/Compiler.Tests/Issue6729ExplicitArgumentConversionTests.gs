@@ -83,7 +83,7 @@ open class Issue6729ExplicitArgumentConversionTests {
     class Issue6729ConsoleCollection { }
 
     shared {
-        private const FirstBodyLine int32 = 12
+        private const FirstBodyLine int32 = 13
 
         private const Prelude string = `package P
 import System
@@ -95,6 +95,7 @@ class Holder { prop Item D? -> D() }
 enum Hue { Red, Green }
 interface ISrc { }
 class Src : ISrc { }
+class SourceDerived : Base { }
 
 `
 
@@ -157,6 +158,16 @@ class Src : ISrc { }
             yield []object{"fitting-constant", "Console.WriteLine(Calls.Byte(42))", "42"}
             yield []object{"enum-widening", "Console.WriteLine(Calls.Long(Hue.Green))", "1"}
             yield []object{
+                "covariant-array",
+                "Console.WriteLine(Calls.Elements[Base]([]SourceDerived{SourceDerived()}))",
+                "Base"
+            }
+            yield []object{
+                "nongeneric-covariant-array",
+                "Console.WriteLine(Calls.Bases([]SourceDerived{SourceDerived()}))",
+                "bases"
+            }
+            yield []object{
                 "reference-nullability",
                 "let xs = HashSet[B]()\nxs.Add(Holder().Item)\nConsole.WriteLine(xs.Count)",
                 "1"
@@ -177,6 +188,8 @@ public static class Calls
     public static string Exact(Derived d) => "derived";
     public static string Long(long x) => x.ToString();
     public static string Byte(byte x) => x.ToString();
+    public static string Elements<T>(T[] xs) => typeof(T).Name;
+    public static string Bases(Base[] xs) => "bases";
 }
 `
 

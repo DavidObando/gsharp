@@ -5575,7 +5575,8 @@ internal class ConversionClassifier {
     /// Issue #6729: tells whether the CLR-argument leniency (#481/#4012) may apply
     /// an explicit [`argument`](paramref) → [`target`](paramref) conversion. Only
     /// conversions that cannot fail at run time qualify: dropping reference
-    /// nullability, a pointer to `*void` (C# §23.5.1), an integer constant that fits the target (C# §10.2.11), and an enum that widens
+    /// nullability, a pointer to `*void` (C# §23.5.1), a covariant array reference upcast (C# §10.2.8),
+    /// an integer constant that fits the target (C# §10.2.11), and an enum that widens
     /// through its underlying type. Reference downcasts, unboxing, interface → class,
     /// nullable-value unwrapping, non-constant numeric narrowing and explicit
     /// user-defined conversions do not, so they report GS0156 like any other argument.
@@ -5589,6 +5590,11 @@ internal class ConversionClassifier {
             return true
         }
         if source is PointerTypeSymbol && TypeSymbol.IsVoidPointer(destination) {
+            return true
+        }
+        // G# arrays are invariant (#2516), but a CLR array reference upcast never fails
+        // at the conversion site, and C# accepts it implicitly (§10.2.8).
+        if Conversion.IsCovariantArrayUpcast(source, destination) {
             return true
         }
         if ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, destination) {
