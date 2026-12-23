@@ -247,9 +247,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         func Lower(program BoundProgram, globalFunctions ImmutableArray[FunctionSymbol]) BoundProgram {
             let rewriter = InvocationInterceptorLowerer()
             let declared = HashSet[FunctionSymbol](globalFunctions)
-            for pair in BoundProgramOrder.Functions(program) {
-                declared.Add(pair.Key)
-            }
+            // #6696: diagnostics queries run this too, so collection must not force the ordered function view.
+            declared.UnionWith(program.Functions.Keys)
             for type in program.Structs {
                 declared.UnionWith(type.Methods)
                 declared.UnionWith(type.StaticMethods)
@@ -260,7 +259,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 declared.UnionWith(type.PrivateMethods)
                 declared.UnionWith(type.StaticPrivateMethods)
             }
-            for function in declared.OrderBy(
+            for function in CandidateFunctions(declared).OrderBy(
                 (function FunctionSymbol) -> function,
                 SymbolSourceOrderComparer.Instance
             ) {

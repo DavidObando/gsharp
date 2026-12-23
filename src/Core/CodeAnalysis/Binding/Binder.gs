@@ -7462,32 +7462,34 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
-        if UseSiteClrTarget(target) is MemberInfo member {
-            let cache = binderCtx.Services.AttributeUseSiteCache
-            if cache.TryGetValue((member, kind), out info) {
-                return info != nil
-            }
-            let found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-            if !found {
-                info = nil
-            }
-            cache[(member, kind)] = info
-            return found
+        // #6703: a built-in type such as `int32` is a singleton whose attributes never change, so cache it like a CLR member.
+        let cacheable = target is MemberInfo || (target is TypeSymbol type && type.IsBuiltInSingleton)
+        let cache = binderCtx.Services.AttributeUseSiteCache
+        if cacheable && cache.TryGetValue((target, kind), out info) {
+            return info != nil
         }
-        if target is Symbol symbol {
-            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
+        var found = false
+        if target is MemberInfo member {
+            found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+        } else if target is Symbol symbol {
+            found = KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
         }
-        return false
+        if !found {
+            info = nil
+        }
+        if cacheable {
+            cache[(target, kind)] = info
+        }
+        return found
     }
 
-    // #6703: a built-in type such as `int32` reads its attributes from its CLR type, through the member caches.
-    private func UseSiteClrTarget(target object) object -> if target is TypeSymbol type &&
-        type.IsBuiltInSingleton &&
-        type.ClrType is {} clrType {
-        clrType
-    } else {
-        target
-    }
+    // #6703: a built-in type such as `int32` is checked once per kind through the use-site cache.
+    private func HasBuiltInUseSiteAttribute(type TypeSymbol) bool ->
+    TryGetUseSiteAttribute(type, UseSiteAttributeKind.Obsolete, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.Experimental, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresUnreferencedCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresDynamicCode, out _) ||
+        TryGetUseSiteAttribute(type, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
 
     private func HasUseSiteAttribute(member MemberInfo) bool {
         let options = binderCtx.Services.AttributeUseSiteOptions
@@ -7585,10 +7587,12 @@ partial class Binder {
             case field is FieldSymbol when field.ImportedMember is {} member: member
             case property is PropertySymbol when property.ImportedMember is {} member: member
             case function is FunctionSymbol when function.ImportedMember is {} member: member
-            default: UseSiteClrTarget(target)
+            default: target
         }
-        if pendingTarget is MemberInfo member &&
-            !HasUseSiteAttribute(member) &&
+        if (
+            (pendingTarget is MemberInfo member && !HasUseSiteAttribute(member)) ||
+                (pendingTarget is TypeSymbol type && type.IsBuiltInSingleton && !HasBuiltInUseSiteAttribute(type))
+        ) &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
