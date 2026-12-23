@@ -182,6 +182,16 @@ C# lets a maybe-null value reach non-null storage with only a compile-time warni
 
 Otherwise, `cs2gs` inserts `!!` and reports `CS2GS-INSERTED-NULL-ASSERTION` at the value's source location. Unlike the C# program, the translated program throws if the value is null. Review each reported site. The warning is non-fatal, and the generated G# is unchanged. To fail a gate on it, check standard error for the ID, as shown in the previous section.
 
+`cs2gs` records why it inserts each `!!` and reports only the reasons that can make it throw:
+
+| Reason | Reported |
+| --- | --- |
+| C# flow analysis or a nullability attribute (such as `[NotNullWhen(true)]`) proves the value non-null. | No |
+| The value is nullable only in the G# analyzer API, and C# proves it non-null. | No |
+| The `!!` checks the nullable result of a user-defined conversion. | Yes |
+| `cs2gs` widened the value's source storage to `T?` in oblivious code. | Yes |
+| C# flow says maybe-null. Without flow analysis (nullable warnings disabled), the declared type or a `null` or `default` branch says maybe-null, or nothing proves the value non-null. | Yes |
+
 ### Cross-project task-envelope return contracts
 
 Each project in a migration emits its own member signatures independently. A downstream consumer cannot retroactively widen an upstream source project's already-emitted non-nullable `Task` or `Task[T]` return contract.
