@@ -1549,10 +1549,7 @@ public class C {
     }
 }
 `
-        let (output, translation, _) = TranslateAndEmit(
-            [](string, string){("Program.cs", source)},
-            []string{}
-        )
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
         Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
         Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
     }
@@ -1671,10 +1668,7 @@ public class C {
     }
 }
 `
-        let (output, translation, _) = TranslateAndEmit(
-            [](string, string){("Program.cs", source)},
-            []string{}
-        )
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
         Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
         Assert.DoesNotContain("CS2GS-PRAGMA-WIDENED", translation)
     }
@@ -1832,7 +1826,10 @@ public class C {
     }
 }
 `
-        let (output, translation, diagnostics) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
         Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
         Assert.True(diagnostics.Count == 0, output)
     }
