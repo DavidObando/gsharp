@@ -292,6 +292,9 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            if this.HasHiddenSelections(moved) {
+                ids.Clear()
+            }
             ids.RemoveAll(
                 (id string) -> !this.IsEmittedScopeSafe(moved, id) ||
                     calls.Any(
@@ -713,10 +716,15 @@ partial class CSharpToGSharpTranslator {
             }
             let fallback = List[string]()
             this.memberFallbackSuppressions[key] = fallback
+            let emittedScope = this.EmittedScope(source)
+            // Member-wide fallback is opt-in by construction: only a member whose
+            // operations all show every member they select may widen.
+            if this.HasHiddenSelections(emittedScope) {
+                return
+            }
             let root = tree.GetRoot()
             let directives = GetCachedPragmaWarningDirectives(root)
             var widened = false
-            let emittedScope = this.EmittedScope(source)
             for var i = 0; i < directives.Count; i++ {
                 let directive = directives[i]
                 if !directive.IsDisable {
@@ -936,6 +944,15 @@ partial class CSharpToGSharpTranslator {
                 get;
                 set;
             }
+
+            /// An operation that selects members its child operations do not
+            /// show (enumerator and await patterns, Deconstruct, Dispose, lock,
+            /// query methods, pattern members, user-defined conversions). A
+            /// member that contains one is not eligible for member-wide fallback.
+            prop HiddenSelections bool {
+                get;
+                set;
+            }
         }
 
         /// Issue #6665: the one inventory of the diagnostic uses in
@@ -958,7 +975,10 @@ partial class CSharpToGSharpTranslator {
                 return cached
             }
             let uses = List[PragmaUse]()
-            let model = compilation.GetSemanticModel(tree)
+            // Raw type queries below go through the context's model, which
+            // must belong to this tree.
+            using let modelScope = this.context.UseSemanticModelFor(tree)
+            let model = this.context.SemanticModel
             let root = tree.GetRoot()
             let walked = HashSet[SyntaxNode]()
             for node in root.DescendantNodesAndSelf() {
@@ -969,6 +989,7 @@ partial class CSharpToGSharpTranslator {
                 // still give it a use.
                 if (node is TypeSyntax || node is MemberAccessExpressionSyntax) &&
                     !IsResolvedByParent(node) &&
+                    !IsImplicitlyTypedVar(model, node) &&
                     model.GetSymbolInfo(node).Symbol is ITypeSymbol referencedType {
                     this.AddAttributeUses(tree, referencedType, node.Span, false, uses)
                 }
@@ -1049,6 +1070,9 @@ partial class CSharpToGSharpTranslator {
             let span = DiagnosticAnchor(operation.Syntax)
             if !this.AddMemberUses(tree, operation, span, uses) {
                 uses.Add(PragmaUse(span.Start, span, "", "", false, false, false){Unknown = true})
+            }
+            if HasHiddenMemberSelections(operation) {
+                uses.Add(PragmaUse(span.Start, span, "", "", false, false, false){HiddenSelections = true})
             }
             for child in operation.ChildOperations {
                 this.AddOperationUses(tree, child, uses, walked)
@@ -1500,6 +1524,17 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
+        private func HasHiddenSelections(spans List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]) bool {
+            for (tree, span) in spans {
+                for use in this.GetPragmaUses(tree) {
+                    if use.HiddenSelections && span.Contains(use.Start) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func RemoveUnmatchedSuppressions(
             source SyntaxNode,
             ids List[string],
@@ -1735,6 +1770,35 @@ partial class CSharpToGSharpTranslator {
                     AddDeconstructMethods(nested, members)
                 }
             }
+
+            // Issue #6665: the operations whose selected members are not all
+            // child operations, so their inventory cannot be trusted for a
+            // member-wide annotation.
+            private func HasHiddenMemberSelections(operation IOperation) bool -> switch operation {
+                case _ is IForEachLoopOperation: true
+                case _ is ISpreadOperation: true
+                case _ is IDeconstructionAssignmentOperation: true
+                case _ is IUsingOperation: true
+                case _ is IUsingDeclarationOperation: true
+                case _ is IAwaitOperation: true
+                case _ is ILockOperation: true
+                case _ is ITranslatedQueryOperation: true
+                case _ is IRecursivePatternOperation: true
+                case _ is IListPatternOperation: true
+                case _ is ISlicePatternOperation: true
+                case _ is IPropertySubpatternOperation: true
+                case conversion is IConversionOperation: conversion.OperatorMethod != nil
+                case compound is ICompoundAssignmentOperation: compound.InConversion.IsUserDefined ||
+                    compound.OutConversion.IsUserDefined
+                case coalesce is ICoalesceOperation: coalesce.ValueConversion.IsUserDefined
+                default: false
+            }
+
+            // `var` that infers its type, rather than a type named `var`: the
+            // inferred type is not referenced by the source.
+            private func IsImplicitlyTypedVar(model SemanticModel, node SyntaxNode) bool -> node is TypeSyntax type &&
+                type.IsVar &&
+                model.LookupNamespacesAndTypes(type.SpanStart, nil, "var").IsEmpty
 
             private func IsResolvedByParent(node SyntaxNode) bool -> switch node.Parent {
                 case access is MemberAccessExpressionSyntax: access.Name == node

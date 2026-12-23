@@ -1526,9 +1526,10 @@ public class C {
         Assert.True(diagnostics.Count == 0, output)
     }
 
-    // Issue #6665: `foreach` calls the pattern-based GetEnumerator.
+    // Issue #6665: `foreach` calls the pattern-based GetEnumerator, a hidden
+    // member selection, so the member is not eligible for widening.
     @Fact
-    func ForEachGetEnumerator_IsAUse() {
+    func ForEachGetEnumerator_MakesTheMemberIneligibleForFallback() {
         let source = `
 using System;
 using System.Collections.Generic;
@@ -1548,13 +1549,12 @@ public class C {
     }
 }
 `
-        let (output, translation, diagnostics) = TranslateAndEmit(
+        let (output, translation, _) = TranslateAndEmit(
             [](string, string){("Program.cs", source)},
             []string{}
         )
-        Assert.True(output.Contains("@SuppressDiagnostic(\"CS0618\"", StringComparison.Ordinal), output + translation)
-        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
-        Assert.True(diagnostics.Count == 0, output)
+        Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
     }
 
     // Issue #6641: a type annotation on a part that does not emit the
@@ -1649,10 +1649,10 @@ public class C {
         Assert.True(diagnostics.Count == 0, output)
     }
 
-    // Issue #6665: a discard element reads no element, so the indexer's
-    // attributes do not block a safe widening.
+    // Issue #6665: a list pattern selects Length and the indexer without
+    // child operations, so the member is not eligible for widening.
     @Fact
-    func ListPatternDiscard_DoesNotReadTheIndexer() {
+    func ListPattern_MakesTheMemberIneligibleForFallback() {
         let source = `
 using System.Diagnostics.CodeAnalysis;
 public class Box {
@@ -1671,13 +1671,12 @@ public class C {
     }
 }
 `
-        let (output, translation, diagnostics) = TranslateAndEmit(
+        let (output, translation, _) = TranslateAndEmit(
             [](string, string){("Program.cs", source)},
             []string{}
         )
-        Assert.Contains("CS2GS-PRAGMA-WIDENED", translation)
-        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
-        Assert.True(diagnostics.Count == 0, output)
+        Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
+        Assert.DoesNotContain("CS2GS-PRAGMA-WIDENED", translation)
     }
 
     // Issue #6665: an operation kind whose member targets the inventory does
@@ -1702,6 +1701,146 @@ public class C {
         let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
         Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
         Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
+    // Issue #6641: the implicit-base inventory of another partial part runs
+    // its raw type queries through that part's semantic model.
+    @Fact
+    func ImplicitBaseConstructor_OtherPartWithFixedStatementIsInventoried() {
+        let first = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public partial class Derived : Base
+#pragma warning restore CS0618
+{
+    public int A() => 1;
+}
+`
+        let second = `
+public partial class Derived {
+    public static unsafe void Pin(int[] values) { fixed (int* p = values) { *p = 1; } }
+}
+`
+        let (output, translation, _) = TranslateAndEmitParts(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{},
+            true
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(output.Contains("@SuppressDiagnostic(\"GS0204\")", StringComparison.Ordinal), output)
+    }
+
+    // Issue #6665: a spread selects GetEnumerator without a child operation,
+    // so its member is not eligible for member-wide fallback.
+    @Fact
+    func Spread_MakesTheMemberIneligibleForFallback() {
+        AssertMemberFallbackDropped(`
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+public class Bag : IEnumerable<int> {
+    [RequiresUnreferencedCode("e")] public IEnumerator<int> GetEnumerator() => new List<int>().GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+public class C {
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static List<int> Use(Bag items) {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        return [..items];
+    }
+}
+`)
+    }
+
+    // Issue #6665: foreach selects its element conversion outside the child
+    // operations.
+    @Fact
+    func ForEachElementConversion_MakesTheMemberIneligibleForFallback() {
+        AssertMemberFallbackDropped(`
+using System;
+public class Wrapper {
+    [Obsolete("conv", true, DiagnosticId = "CS0618")] public static explicit operator Wrapper(int v) => new Wrapper();
+}
+public class C {
+    [Obsolete("warn", DiagnosticId = "CS0618")] public static int Warn() => 1;
+    public static int Use(int[] values) {
+        var x =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+        foreach (Wrapper w in values) { }
+        return x;
+    }
+}
+`)
+    }
+
+    // Issue #6665: a nested deconstruction selects element conversions that
+    // only its DeconstructionInfo shows.
+    @Fact
+    func NestedDeconstructionConversion_MakesTheMemberIneligibleForFallback() {
+        AssertMemberFallbackDropped(`
+using System;
+public class Wrapper {
+    [Obsolete("conv", true, DiagnosticId = "CS0618")] public static implicit operator Wrapper(int v) => new Wrapper();
+}
+public class Pair { public void Deconstruct(out int x, out int y) { x = 1; y = 2; } }
+public class Outer { public void Deconstruct(out int x, out Pair p) { x = 0; p = new Pair(); } }
+public class C {
+    [Obsolete("warn", DiagnosticId = "CS0618")] public static int Warn() => 1;
+    public static int Use() {
+        Wrapper a;
+        Wrapper b;
+        int c;
+        var x =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+        (a, (b, c)) = new Outer();
+        return x + c;
+    }
+}
+`)
+    }
+
+    // Issue #6665: an implicitly typed `var` names no type, so an obsolete
+    // inferred type is not a use that blocks a safe fallback.
+    @Fact
+    func ImplicitlyTypedVar_IsNotAUseOfTheInferredType() {
+        let source = `
+using System;
+[Obsolete("s")] public struct Old { }
+public class C {
+#pragma warning disable CS0618
+    public static Old Make() => default;
+#pragma warning restore CS0618
+    [Obsolete("w")] public static int Warn() => 1;
+    public static int Use() {
+        var value = Make();
+        return
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    private func AssertMemberFallbackDropped(source string) {
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
+        Assert.True(!translation.Contains("CS2GS-PRAGMA-WIDENED", StringComparison.Ordinal), output)
     }
 
     private func TranslateAndEmit(sources [](string, string), packages []string)(
