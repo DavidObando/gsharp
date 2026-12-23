@@ -145,7 +145,9 @@ shared class DocumentSyncHandler {
                             severityOptions
                         )
                     ).GetAnalyzerDiagnostics()
-                    for d in analyzerLoadDiagnostics.Concat(produced) {
+                    // gsc's ApplySuppressPromote: the same severity function over every analyzer
+                    // diagnostic, load diagnostics (GS9301/GS9303) included.
+                    for d in severityOptions.Apply(analyzerLoadDiagnostics.Concat(produced)) {
                         if d.Severity == GSharp.Core.CodeAnalysis.DiagnosticSeverity.Hidden {
                             continue
                         }
