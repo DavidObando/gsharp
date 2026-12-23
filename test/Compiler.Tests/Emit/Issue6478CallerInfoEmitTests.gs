@@ -1109,7 +1109,7 @@ class Driver {
                 }
             }
             Assert.False(string.IsNullOrEmpty(cscDll), "Could not locate SDK csc.dll for C# 15 fixture")
-            let psi = ProcessStartInfo("dotnet", "\"" + cscDll!!+ "\" @\"" + rspPath + "\""){
+            let psi = ProcessStartInfo("dotnet", "\"" + cscDll!! + "\" @\"" + rspPath + "\""){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,

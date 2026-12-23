@@ -788,6 +788,7 @@ shared class GSharpFormatter {
                         left == SyntaxKind.DefaultKeyword ||
                         left == SyntaxKind.CloseParenthesisToken ||
                         left == SyntaxKind.CloseSquareBracketToken ||
+                        left == SyntaxKind.BangBangToken ||
                         left == SyntaxKind.FuncKeyword &&
                         current.Parent is FunctionLiteralExpressionSyntax
                 ) {
@@ -818,7 +819,8 @@ shared class GSharpFormatter {
                         left == SyntaxKind.MapKeyword ||
                         left == SyntaxKind.SequenceKeyword ||
                         left == SyntaxKind.CloseParenthesisToken ||
-                        left == SyntaxKind.CloseSquareBracketToken
+                        left == SyntaxKind.CloseSquareBracketToken ||
+                        left == SyntaxKind.BangBangToken
                 ) {
                 return Doc.Empty
             }
@@ -1151,6 +1153,10 @@ shared class GSharpFormatter {
                 )
 
             private func IsPrefix(token LayoutToken) bool {
+                // `!!` is a postfix operator that the parser stores in a UnaryExpressionSyntax (issue #6767).
+                if token.Token.Kind == SyntaxKind.BangBangToken {
+                    return false
+                }
                 if (
                     token.Parent is UnaryExpressionSyntax or
                         FromEndIndexExpressionSyntax or
