@@ -33,6 +33,14 @@ open class Issue6747LambdaPerCandidateBindingTests {
         public static string T(Func<uint, long> f) => "T long";
         public static string C(Func<Task<int>> f) => "C Task";
         public static string C(Func<ValueTask<int>> f) => "C ValueTask";
+        public static string W(Func<int, ValueTask<int>> f) => "W " + f.Method.ReturnType.Name + " " + f(6).Result;
+        public static string W(Func<int, Task<long>> f) => "W Task<long> " + f(6).Result;
+        public static string P(Func<string, int> f, long n) => "P string " + f("abc");
+        public static string P(Func<int, int> f, int n) => "P int " + f(n);
+        public static string X(Action<int> a, Func<int, int> f) => "X AF";
+        public static string X(Func<int, int> f, Action<int> a) => "X FA";
+        public static string Y(Func<int, int> f, long n) => "Y IL";
+        public static string Y(Func<int, long> f, int n) => "Y LI";
     }
 }`
 
@@ -136,6 +144,55 @@ func C(f ()->ValueTask[int32]) string -> "C ValueTask"
 let r = C(async () -> { return 7 })`, "percandidate6747sourcetaskvaluetask", true)
         Assert.NotEqual(0, code)
         AssertDiagnosticAt(output, "(4,9,", "GS0266")
+    }
+
+    // The async lambda converts to its winner's ValueTask delegate itself, not to a Task-returning delegate.
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedAsyncLambda_BuildsSelectedValueTaskDelegate(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let consumer = fixture.Compile(`import System
+import PerCandidate6747
+Console.WriteLine(Api.W(async (x int32) -> { return x }))`, "percandidate6747valuetask", true, "/r:" + producer)
+        Assert.Equal("W ValueTask`1 6\n", fixture.Run(consumer))
+    }
+
+    // A literal that binds only against one candidate keeps that candidate, whatever the other arguments prefer.
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ImportedLambda_ApplicabilityPrecedesRankingOnOtherArguments(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let consumer = fixture.Compile(`import System
+import PerCandidate6747
+Console.WriteLine(Api.P(s -> s.Length, 0))`, "percandidate6747applicability", true, "/r:" + producer)
+        Assert.Equal("P string 3\n", fixture.Run(consumer))
+    }
+
+    // Roslyn: CS0121, since the argument positions prefer different candidates.
+    @Theory
+    @InlineData("Api.X(x -> { throw Exception() }, y -> { throw Exception() })", MetadataModelMode.Mlc)
+    @InlineData("Api.X(x -> { throw Exception() }, y -> { throw Exception() })", MetadataModelMode.Handles)
+    @InlineData("Api.Y(x -> x, 0)", MetadataModelMode.Mlc)
+    @InlineData("Api.Y(x -> x, 0)", MetadataModelMode.Handles)
+    func ImportedLambda_CrossedPreferences_AreAmbiguous(call string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(ImportedApi, "PerCandidate6747")
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport PerCandidate6747\nlet r = " + call,
+            "percandidate6747crossed",
+            true,
+            "/r:" + producer
+        )
+        Assert.NotEqual(0, code)
+        AssertDiagnosticAt(output, "(3,13,", "GS0160")
+        Assert.DoesNotContain("GS0159", output)
     }
 
     private func AssertDiagnosticAt(output string, location string, id string) {
