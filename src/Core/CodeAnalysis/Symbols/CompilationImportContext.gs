@@ -125,13 +125,7 @@ internal class CompilationImportContext {
         let required = StringBuilder()
         for modifier in modifiers {
             types.Add(modifier.Type)
-            required.Append(
-                if modifier.IsRequired {
-                    'r'
-                } else {
-                    'o'
-                }
-            )
+            required.Append(if modifier.IsRequired { 'r' } else { 'o' })
         }
         return modifiedTypes.GetOrAdd(
             (unmodified, TypeArgsKey(types.ToImmutable()), required.ToString()),
@@ -172,11 +166,7 @@ internal class CompilationImportContext {
                 }
                 modifiersBuilder.Add(MetadataCustomModifier(substitutedModifierType, modifier.IsRequired))
             }
-            return if changed {
-                GetModified(substitutedUnmodified, modifiersBuilder.MoveToImmutable())
-            } else {
-                type
-            }
+            return if changed { GetModified(substitutedUnmodified, modifiersBuilder.MoveToImmutable()) } else { type }
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let substituted = SubstituteType(nullableUnderlying, definition, typeArguments)
@@ -204,22 +194,14 @@ internal class CompilationImportContext {
                 }
                 argsBuilder.Add(substituted)
             }
-            return if changed {
-                GetConstructed(constructed.Definition, argsBuilder.MoveToImmutable())
-            } else {
-                type
-            }
+            return if changed { GetConstructed(constructed.Definition, argsBuilder.MoveToImmutable()) } else { type }
         }
         if type is MetadataArrayTypeSymbol array {
             let substituted = SubstituteType(array.ElementType, definition, typeArguments)
             if object.ReferenceEquals(substituted, array.ElementType) {
                 return type
             }
-            return if array.IsVector {
-                GetArray(substituted)
-            } else {
-                GetNonVectorArray(substituted)
-            }
+            return if array.IsVector { GetArray(substituted) } else { GetNonVectorArray(substituted) }
         }
         if type is RectangularArrayTypeSymbol rectangular {
             let substituted = SubstituteType(rectangular.ElementType, definition, typeArguments)

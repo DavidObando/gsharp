@@ -973,11 +973,7 @@ partial class CSharpToGSharpTranslator {
                 receiverSyntax,
                 RawRoslynTypeReason.SyntaxDispatch
             )
-            let sourceType = if chainedReceiver == nil {
-                UnwrapNullable(rawReceiverType)
-            } else {
-                rawReceiverType
-            }
+            let sourceType = if chainedReceiver == nil { UnwrapNullable(rawReceiverType) } else { rawReceiverType }
             let TranslateCallWith = func(callReceiver GExpression?) GExpression {
                 let prologue = List[GStatement]()
                 let bridged = this.BridgeInExtensionReceiver(
@@ -1758,11 +1754,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             let snapshot GExpression? = this.SpillOperand(target!!, forceNonTrivial: true)
-            return if assertTarget {
-                cast[GExpression](NonNullAssertionExpression(snapshot))
-            } else {
-                snapshot
-            }
+            return if assertTarget { cast[GExpression](NonNullAssertionExpression(snapshot)) } else { snapshot }
         }
 
         /// Normalizes delegate and claimed-local-function calls to positional
@@ -1823,11 +1815,7 @@ partial class CSharpToGSharpTranslator {
                 let temp = this.NewSpillName()
                 this.state.PendingSpillPrologue!!.Add(
                     LocalDeclarationStatement(
-                        if isReadOnlyAlias {
-                            BindingKind.Let
-                        } else {
-                            BindingKind.Var
-                        },
+                        if isReadOnlyAlias { BindingKind.Let } else { BindingKind.Var },
                         temp,
                         this.typeMapper.Map(
                             TranslationContext.GetRawCSharpParameterType(
@@ -3129,13 +3117,7 @@ partial class CSharpToGSharpTranslator {
                 out var methodGroupInvoke,
                 out var isImplicitGroupConversion
             ) &&
-                (
-                    if effectiveInvoke == nil {
-                        (effectiveInvoke = methodGroupInvoke)
-                    } else {
-                        effectiveInvoke
-                    }
-                ) != nil {
+                (if effectiveInvoke == nil { (effectiveInvoke = methodGroupInvoke) } else { effectiveInvoke }) != nil {
                 method = this.ProjectMethodGroupThroughInvoke(
                     argument,
                     method,
@@ -3399,11 +3381,7 @@ partial class CSharpToGSharpTranslator {
                 typeArguments[typeIndex] = observedProjection
                 changed = true
             }
-            return if changed {
-                projectedMethod!!.ConstructedFrom.Construct(typeArguments)
-            } else {
-                method
-            }
+            return if changed { projectedMethod!!.ConstructedFrom.Construct(typeArguments) } else { method }
         }
 
         private func TryGetMethodGroupArgument(
@@ -6397,11 +6375,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     this.effectiveTypes.SetProjectedMethodByCall(call, nil)
                 }
-                let storageKind = if call is BaseObjectCreationExpressionSyntax {
-                    "destination"
-                } else {
-                    "receiver"
-                }
+                let storageKind = if call is BaseObjectCreationExpressionSyntax { "destination" } else { "receiver" }
                 let message = "managed-reference array widening cannot change fixed $storageKind storage " +
                     "'${method.ContainingType}'; a nil argument has no exact G# translation."
                 this.ReportManagedReferenceProjectionUnsupported(call, message)
@@ -7609,11 +7583,7 @@ partial class CSharpToGSharpTranslator {
             }
             this.effectiveTypes.SetProjectedLocalType(
                 local,
-                if matches {
-                    projectedType
-                } else {
-                    default(ITypeSymbol?)
-                }
+                if matches { projectedType } else { default(ITypeSymbol?) }
             )
             return matches
         }
@@ -9479,11 +9449,7 @@ partial class CSharpToGSharpTranslator {
             }
             if directParent!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
                 coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
-                let otherArm = if coalesce.Left == directParent {
-                    coalesce.Right
-                } else {
-                    coalesce.Left
-                }
+                let otherArm = if coalesce.Left == directParent { coalesce.Right } else { coalesce.Left }
                 let effectiveOther ITypeSymbol? = this
                     .effectiveTypes
                     .GetExpressionType(otherArm)
@@ -11525,11 +11491,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         this.SubstituteBaseTypeInType(compositeType, projectedExpressionBase)
                     }
-                    let otherArm = if coalesce.Left == current {
-                        coalesce.Right
-                    } else {
-                        coalesce.Left
-                    }
+                    let otherArm = if coalesce.Left == current { coalesce.Right } else { coalesce.Left }
                     let effectiveOther ITypeSymbol? = this
                         .effectiveTypes
                         .GetExpressionType(otherArm)
@@ -13437,11 +13399,7 @@ partial class CSharpToGSharpTranslator {
                                     let aliasName = this.NewHandlerTempName()
                                     prologue.Add(
                                         LocalDeclarationStatement(
-                                            if isReadOnlyRecv {
-                                                BindingKind.Let
-                                            } else {
-                                                BindingKind.Var
-                                            },
+                                            if isReadOnlyRecv { BindingKind.Let } else { BindingKind.Var },
                                             aliasName,
                                             type: nil,
                                             WithoutNonNullAssertion(translatedRecv),
@@ -13484,11 +13442,7 @@ partial class CSharpToGSharpTranslator {
                                     let snapExpr = IdentifierExpression(snapName)
                                     prologue.Add(
                                         LocalDeclarationStatement(
-                                            if isReadOnlyRecv {
-                                                BindingKind.Let
-                                            } else {
-                                                BindingKind.Var
-                                            },
+                                            if isReadOnlyRecv { BindingKind.Let } else { BindingKind.Var },
                                             recvName,
                                             type: nil,
                                             IfExpression(isValExpr, aliasExpr, snapExpr),
@@ -13499,11 +13453,7 @@ partial class CSharpToGSharpTranslator {
                                 } else {
                                     prologue.Add(
                                         LocalDeclarationStatement(
-                                            if isReadOnlyRecv {
-                                                BindingKind.Let
-                                            } else {
-                                                BindingKind.Var
-                                            },
+                                            if isReadOnlyRecv { BindingKind.Let } else { BindingKind.Var },
                                             recvName,
                                             type: nil,
                                             WithoutNonNullAssertion(translatedRecv),
@@ -14573,14 +14523,7 @@ partial class CSharpToGSharpTranslator {
             let refKind = parameter.RefKind
             if refKind == RefKind.Ref || refKind == RefKind.Out {
                 if captured is ThisExpression {
-                    return OutArgumentExpression(
-                        if refKind == RefKind.Out {
-                            "out"
-                        } else {
-                            "ref"
-                        },
-                        "this"
-                    )
+                    return OutArgumentExpression(if refKind == RefKind.Out { "out" } else { "ref" }, "this")
                 }
                 return UnaryExpression("&", WithoutNonNullAssertion(captured))
             }
@@ -14725,11 +14668,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 target = MemberAccessExpression(handlerId, this.EmittedName(method, method.Name))
             }
-            let startIndex = if isExtension {
-                1
-            } else {
-                0
-            }
+            let startIndex = if isExtension { 1 } else { 0 }
             var lastExplicit = startIndex - 1
             for var idx = startIndex; idx < appendCall.Arguments.Length; idx++ {
                 if appendCall.Arguments[idx].ArgumentKind != ArgumentKind.DefaultValue {
@@ -15532,14 +15471,7 @@ partial class CSharpToGSharpTranslator {
                 let refKind = original!!.Parameters[0].RefKind
                 if refKind == RefKind.Ref || refKind == RefKind.Out {
                     if WithoutNonNullAssertion(receiver) is ThisExpression {
-                        return OutArgumentExpression(
-                            if refKind == RefKind.Out {
-                                "out"
-                            } else {
-                                "ref"
-                            },
-                            "this"
-                        )
+                        return OutArgumentExpression(if refKind == RefKind.Out { "out" } else { "ref" }, "this")
                     }
                     return AddressOf(receiver)
                 }
@@ -16025,11 +15957,7 @@ partial class CSharpToGSharpTranslator {
             }
 
             private func UnwrapNamedArgument(argument GExpression) GExpression -> (
-                if argument is NamedArgumentExpression named {
-                    named.Value
-                } else {
-                    argument
-                }
+                if argument is NamedArgumentExpression named { named.Value } else { argument }
             )
 
             /// Builds the canonical G# construction expression for a C# `new`:

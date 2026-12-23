@@ -161,11 +161,7 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
     }
 }`.Replace(
             "__WRITER__",
-            if stderr {
-                "System.Console.Error"
-            } else {
-                "System.Console"
-            }
+            if stderr { "System.Console.Error" } else { "System.Console" }
         ), "RawDiagnosticGenerator", executable: false)
         let projectFile = Path.Combine(directory, "Generators.proj")
         let project = XDocument.Load(projectFile)
@@ -386,13 +382,7 @@ class BlockingTool {
         }
         start.ArgumentList.Add(compiler)
         start.ArgumentList.Add("/nologo")
-        start.ArgumentList.Add(
-            if executable {
-                "/target:exe"
-            } else {
-                "/target:library"
-            }
-        )
+        start.ArgumentList.Add(if executable { "/target:exe" } else { "/target:library" })
         start.ArgumentList.Add("/out:$tool")
         let references = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty).Split(
             Path.PathSeparator,

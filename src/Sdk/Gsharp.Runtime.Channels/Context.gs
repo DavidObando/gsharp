@@ -138,19 +138,7 @@ class Context : IDisposable {
     override func ToString() string -> if object.ReferenceEquals(this, None) {
         "Context.None"
     } else {
-        (
-            if IsShielded {
-                "Context(shielded)"
-            } else {
-                (
-                    if IsCancelled {
-                        "Context(cancelled)"
-                    } else {
-                        "Context"
-                    }
-                )
-            }
-        )
+        (if IsShielded { "Context(shielded)" } else { (if IsCancelled { "Context(cancelled)" } else { "Context" }) })
     }
 
     shared {

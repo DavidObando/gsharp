@@ -433,15 +433,7 @@ namespace Corpus.Issue4350
             }
         )
         let printed = GSharpPrinter.Print(unit)
-        Assert.Contains(
-            if rangeHead {
-                "(1..3)\n"
-            } else {
-                "(^index)\n"
-            },
-            printed,
-            StringComparison.Ordinal
-        )
+        Assert.Contains(if rangeHead { "(1..3)\n" } else { "(^index)\n" }, printed, StringComparison.Ordinal)
         let result = TranslationTestValidation.ValidateRoundTripOnly(
             printed,
             "Printer-only expression fixture deliberately uses undefined placeholder identifiers."

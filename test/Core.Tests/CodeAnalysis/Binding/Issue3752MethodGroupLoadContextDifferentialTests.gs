@@ -176,11 +176,7 @@ import System
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy((id string) -> id, StringComparer.Ordinal)
                     .ToArray()
-                return if ids.Length == 0 {
-                    "<none>"
-                } else {
-                    string.Join(", ", ids)
-                }
+                return if ids.Length == 0 { "<none>" } else { string.Join(", ", ids) }
             } finally {
                 resolver?.Dispose()
             }

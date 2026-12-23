@@ -1098,13 +1098,7 @@ partial data class Point(X int32) {
                         ) {
                             "42"
                         } else {
-                            (
-                                if names.Count == 1 {
-                                    names[0] + " * 2"
-                                } else {
-                                    names[0] + " - " + names[1]
-                                }
-                            )
+                            (if names.Count == 1 { names[0] + " * 2" } else { names[0] + " - " + names[1] })
                         }
                         let typeParameters = if method.ContainingType.TypeParameters.Length == 0 {
                             string.Empty

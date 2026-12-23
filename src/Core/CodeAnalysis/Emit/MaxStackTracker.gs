@@ -139,11 +139,7 @@ internal shared class MaxStackTracker {
                     pos++
                     if switchBytes == 4 {
                         skip = int64(checked(int32((switchCount * uint32(4)))))
-                        state = if skip == 0 {
-                            StateOpcode
-                        } else {
-                            StateOperand
-                        }
+                        state = if skip == 0 { StateOpcode } else { StateOperand }
                     }
                     continue
                 }
@@ -249,11 +245,7 @@ internal shared class MaxStackTracker {
         }
         for pair in table {
             let info = pair.Value
-            flat[FlatIndex(pair.Key)] = if info.IsSwitch {
-                SwitchOperand
-            } else {
-                info.OperandSize
-            }
+            flat[FlatIndex(pair.Key)] = if info.IsSwitch { SwitchOperand } else { info.OperandSize }
         }
         return flat
     }

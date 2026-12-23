@@ -558,10 +558,6 @@ open class BoundNodeKindExhaustivenessTests {
 
         // Issue #4656: each switch-hosting method is located by its signature in
         // the tree's own language (C# before the cut-over, G# after).
-        private func Signature(csharp string, gsharp string) string -> if TestSource.IsGSharp {
-            gsharp
-        } else {
-            csharp
-        }
+        private func Signature(csharp string, gsharp string) string -> if TestSource.IsGSharp { gsharp } else { csharp }
     }
 }

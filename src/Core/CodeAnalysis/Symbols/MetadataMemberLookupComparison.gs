@@ -154,7 +154,9 @@ internal shared class MetadataMemberLookupComparison {
                     continue
                 }
                 let subject = module.Identity.Name + "!" + fullName
-                CompareTypeAccessibility(result, subject, type, symbol, selfConsumer)
+                if !MetadataModelComparison.IsRuntimeComProjection(type) {
+                    CompareTypeAccessibility(result, subject, type, symbol, selfConsumer)
+                }
                 CompareDelegateQuery(result, subject, type, symbol)
                 CompareMemberIndexAndAccessibility(result, subject, module, type, symbol, selfConsumer)
             }
@@ -765,11 +767,7 @@ internal shared class MetadataMemberLookupComparison {
 
     private func LookupGroup(grouped Dictionary[string, List[MemberInfo]], name string) List[
         MemberInfo
-    ] -> if grouped.TryGetValue(name, out var list) {
-        list
-    } else {
-        List[MemberInfo]()
-    }
+    ] -> if grouped.TryGetValue(name, out var list) { list } else { List[MemberInfo]() }
 
     private func CollectNames[T](items List[T], seen HashSet[string], ordered List[string]) {
         for item in items {
@@ -816,11 +814,7 @@ internal shared class MetadataMemberLookupComparison {
         Row(method.Handle).ToString()
     }
 
-    private func Row(handle EntityHandle) int32 -> if handle.IsNil {
-        0
-    } else {
-        MetadataTokens.GetRowNumber(handle)
-    }
+    private func Row(handle EntityHandle) int32 -> if handle.IsNil { 0 } else { MetadataTokens.GetRowNumber(handle) }
 
     private func Row(token int32) int32 -> token & 0x00FFFFFF
 }

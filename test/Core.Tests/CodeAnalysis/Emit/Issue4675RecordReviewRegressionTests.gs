@@ -136,16 +136,8 @@ class Node0 { public var Marker int32 = 1 }
     @InlineData(false)
     @InlineData(true)
     func ConstructorInitializerCache_PreservesSameNamedPackageTypeIdentity(safeFirst bool) {
-        let firstType = if safeFirst {
-            "Safe.Payload"
-        } else {
-            "Required.Payload"
-        }
-        let secondType = if safeFirst {
-            "Required.Payload"
-        } else {
-            "Safe.Payload"
-        }
+        let firstType = if safeFirst { "Safe.Payload" } else { "Required.Payload" }
+        let secondType = if safeFirst { "Required.Payload" } else { "Safe.Payload" }
         let compilation = Compilation(
             SyntaxTree.Parse("package Safe\npublic struct Payload { public var Value int32 }"),
             SyntaxTree.Parse("package Required\npublic struct Payload { public var Handle readonly managed[int32] }"),
@@ -197,29 +189,13 @@ open class MiddlePARAM : BasePARENT
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
 Child(7)`.Replace(
                 "TYPE",
-                if generic {
-                    "[int32]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[int32]" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "PARAM",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[T]" } else { string.Empty },
                 StringComparison.Ordinal
-            ).Replace(
-                "PARENT",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
-                StringComparison.Ordinal
-            ))
+            ).Replace("PARENT", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
@@ -456,27 +432,15 @@ open class BasePARAM { public var Value FIELD }
 data class Child(Value int32) : BaseTYPE
 CONSTRUCTION`.Replace(
                 "PARAM",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[T]" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "FIELD",
-                if generic {
-                    "T"
-                } else {
-                    "string"
-                },
+                if generic { "T" } else { "string" },
                 StringComparison.Ordinal
             ).Replace(
                 "TYPE",
-                if generic {
-                    "[string]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[string]" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "CONSTRUCTION",
@@ -523,35 +487,19 @@ data class Child(Value int32) : BaseTYPE {
 }
 Child{ENTRY, Value: Counter.Next()}`.Replace(
                 "PARAM",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[T]" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "FIELD",
-                if generic {
-                    "T"
-                } else {
-                    "int32"
-                },
+                if generic { "T" } else { "int32" },
                 StringComparison.Ordinal
             ).Replace(
                 "TYPE",
-                if generic {
-                    "[int32]"
-                } else {
-                    string.Empty
-                },
+                if generic { "[int32]" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "ENTRY",
-                if content {
-                    "Items: List[int32](), Counter.Next()"
-                } else {
-                    "Items: {Counter.Next()}"
-                },
+                if content { "Items: List[int32](), Counter.Next()" } else { "Items: {Counter.Next()}" },
                 StringComparison.Ordinal
             )
         let result = EmittedOracle.Evaluate(source)
@@ -602,11 +550,7 @@ data struct Item(Value int32) {
 let item = Item{Value: 7SUFFIX}
 Counter.Count * 100 + item.Marker * 10 + Counter.Values[0]`.Replace(
             "SUFFIX",
-            if ordered {
-                ", Items: {1}"
-            } else {
-                string.Empty
-            },
+            if ordered { ", Items: {1}" } else { string.Empty },
             StringComparison.Ordinal
         ))
         Assert.Empty(result.Diagnostics)
@@ -621,23 +565,10 @@ Counter.Count * 100 + item.Marker * 10 + Counter.Values[0]`.Replace(
         let result = EmittedOracle.Evaluate(`data class Child(Own int32) : BaseTYPE
 open data class BasePARAM : IEquatable[BasePARAM] { public var BaseValue int32 }
 Child(7)`.Replace(
-            "TYPE",
-            if generic {
-                "[int32]"
-            } else {
-                string.Empty
-            },
-            StringComparison.Ordinal
-        )
-            .Replace(
-                "PARAM",
-                if generic {
-                    "[T]"
-                } else {
-                    string.Empty
-                },
+                "TYPE",
+                if generic { "[int32]" } else { string.Empty },
                 StringComparison.Ordinal
-            ))
+            ).Replace("PARAM", if generic { "[T]" } else { string.Empty }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
@@ -714,14 +645,7 @@ before * 1000000 + first.Read() * 1000 + second.Read()`.Replace("KIND", kind, St
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         // Data structs evaluate B and A, construct Marker, then evaluate Extra.
-        Assert.Equal(
-            if kind == "data struct" {
-                313646
-            } else {
-                421754
-            },
-            result.Value
-        )
+        Assert.Equal(if kind == "data struct" { 313646 } else { 421754 }, result.Value)
     }
 
     @Theory
@@ -758,13 +682,6 @@ before * 1000000 + first.Read() * 1000 + second.Read() + first.A * 10 + second.A
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         // Data structs evaluate A, construct Marker, then evaluate Extra.
-        Assert.Equal(
-            if kind == "data struct" {
-                203520
-            } else {
-                301629
-            },
-            result.Value
-        )
+        Assert.Equal(if kind == "data struct" { 203520 } else { 301629 }, result.Value)
     }
 }

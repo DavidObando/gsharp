@@ -13,16 +13,8 @@ class Issue5263UnsafeConstructorTests {
     func MetadataOwner_DoesNotSupplyLexicalUnsafeContext(kind string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let isExtension = kind == "extension"
-        let owner = if isExtension {
-            "class"
-        } else {
-            "struct"
-        }
-        let annotation = if isExtension {
-            "@ExtensionOwner(typeof(Owner))\n"
-        } else {
-            ""
-        }
+        let owner = if isExtension { "class" } else { "struct" }
+        let annotation = if isExtension { "@ExtensionOwner(typeof(Owner))\n" } else { "" }
         let declaration = if kind == "conversion" {
             "func operator implicit(value Owner) int32"
         } else if kind == "receiver" {
@@ -52,11 +44,7 @@ func Main() {
             if modifier.Length == 0 {
                 let (code, output) = fixture.TryCompile(source, "MetadataSafe5263", true)
                 Assert.NotEqual(0, code)
-                let line = if isExtension {
-                    6
-                } else {
-                    5
-                }
+                let line = if isExtension { 6 } else { 5 }
                 Assert.Contains(
                     "MetadataSafe5263.gs($line,5,$line,10): error GS0400:",
                     output,

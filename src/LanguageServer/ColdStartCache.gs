@@ -248,16 +248,8 @@ internal shared class ColdStartCache {
             // Verify descriptor integrity over the recorded stamps. Live manifest changes
             // are evaluated directly against disk by ReferenceResolver so pack policy is
             // preserved rather than falling back to host discovery (#6371).
-            let sourceFingerprint = if fields.TryGetValue("sourceFingerprint", out var sf) {
-                sf
-            } else {
-                string.Empty
-            }
-            let targetFramework = if fields.TryGetValue("targetFramework", out var tfm) {
-                tfm
-            } else {
-                string.Empty
-            }
+            let sourceFingerprint = if fields.TryGetValue("sourceFingerprint", out var sf) { sf } else { string.Empty }
+            let targetFramework = if fields.TryGetValue("targetFramework", out var tfm) { tfm } else { string.Empty }
             let expectedFingerprint = ComputeFingerprintFromRecordedStamps(
                 recorded,
                 recordedPacks,

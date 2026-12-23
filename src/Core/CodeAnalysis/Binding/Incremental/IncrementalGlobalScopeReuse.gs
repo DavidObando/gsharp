@@ -1174,11 +1174,7 @@ internal shared class IncrementalGlobalScopeReuse {
 
     private func GetAccessorBody(property PropertyDeclarationSyntax, isGetter bool) BlockStatementSyntax? {
         for accessor in property.Accessors {
-            if if isGetter {
-                accessor.IsGetter
-            } else {
-                accessor.IsSetter
-            } {
+            if if isGetter { accessor.IsGetter } else { accessor.IsSetter } {
                 return accessor.Body
             }
         }

@@ -34,11 +34,7 @@ class CompilationWithAnalyzers {
     ) {
         ArgumentNullException.ThrowIfNull(compilation, paramName: "compilation")
         Compilation = compilation
-        Analyzers = if analyzers.IsDefault {
-            ImmutableArray[GSharpDiagnosticAnalyzer].Empty
-        } else {
-            analyzers
-        }
+        Analyzers = if analyzers.IsDefault { ImmutableArray[GSharpDiagnosticAnalyzer].Empty } else { analyzers }
         AnalysisOptions = options ?? CompilationWithAnalyzersOptions.Default
     }
 

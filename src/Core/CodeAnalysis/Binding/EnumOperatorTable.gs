@@ -208,11 +208,7 @@ internal shared class EnumOperatorTable {
     /// @param enumType The enum type symbol.
     /// @returns The underlying primitive type symbol, or `null`.
     internal func GetUnderlyingType(enumType TypeSymbol?) TypeSymbol? ->
-    if ConversionMetadataHelpers.TryGetEnumUnderlyingType(enumType, out var underlying) {
-        underlying
-    } else {
-        nil
-    }
+    if ConversionMetadataHelpers.TryGetEnumUnderlyingType(enumType, out var underlying) { underlying } else { nil }
 
     private func TryMatchBinaryShape(
         shape OperandShape,

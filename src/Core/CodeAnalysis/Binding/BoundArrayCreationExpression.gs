@@ -139,16 +139,8 @@ class BoundArrayCreationExpression : BoundExpression {
             syntax,
             containerType,
             dimensionExpressions,
-            if elements.IsDefault {
-                ImmutableArray[BoundExpression].Empty
-            } else {
-                elements
-            },
-            if rectangularLengths.IsDefault {
-                ImmutableArray[int32].Empty
-            } else {
-                rectangularLengths
-            }
+            if elements.IsDefault { ImmutableArray[BoundExpression].Empty } else { elements },
+            if rectangularLengths.IsDefault { ImmutableArray[int32].Empty } else { rectangularLengths }
         )
     }
 }

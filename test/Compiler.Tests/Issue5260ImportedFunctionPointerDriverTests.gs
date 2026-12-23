@@ -137,13 +137,7 @@ func Main() { System.Console.Write(Derived().Exercise()) }`
             default: "*Payload"
         }
         let source = "import EventOverrides\nimport System\n" +
-            (
-                if kind == "Symbolic" {
-                    "struct Payload { var Value uint32 }\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if kind == "Symbolic" { "struct Payload { var Value uint32 }\n" } else { "" }) +
             "unsafe class Derived : " +
             baseType +
             ` {
@@ -236,13 +230,7 @@ unsafe class Derived : VirtualBase {
             signature +
             " { return [2]unmanaged[Cdecl]() -> void{} }\n}\n" +
             "func Main() { System.Console.Write(AsyncBase.Invoke(Derived(), " +
-            (
-                if valueTask {
-                    "true"
-                } else {
-                    "false"
-                }
-            ) +
+            (if valueTask { "true" } else { "false" }) +
             ")) }"
         let consumer = Compile(fixture.DirectoryPath, "Consumer", source, fixture.AssemblyPath)
         Assert.True(consumer.Code == 0, consumer.Diagnostics)
@@ -385,13 +373,7 @@ unsafe func Main() {
             "package Forwarder\nimport NestedTuples\npublic unsafe func Get() " +
                 signature +
                 " -> Tuples." +
-                (
-                    if hasReturnTuple {
-                        "Order"
-                    } else {
-                        "FunctionPointer"
-                    }
-                ) +
+                (if hasReturnTuple { "Order" } else { "FunctionPointer" }) +
                 "()",
             fixture.AssemblyPath,
             executable: false
@@ -434,13 +416,7 @@ unsafe func Main() {
         let source = "import ObliviousTuples\nunsafe func Main() {\n" +
             "    let field = Tuples.Field.Value\n    let property = Tuples.Property.Value\n" +
             "    let box = Tuples." +
-            (
-                if longTuple {
-                    "GetLong"
-                } else {
-                    "Get"
-                }
-            ) +
+            (if longTuple { "GetLong" } else { "Get" }) +
             "()\n    let result = box.Value\n    let pointer unmanaged[Cdecl]() -> void = result.Pointers[0]\n" +
             "    System.Console.Write(field.Tag + property.Tag + result.Tag)\n" +
             "    System.Console.Write(pointer == nil)\n    System.Console.Write(box == nil)\n}"
@@ -454,11 +430,7 @@ unsafe func Main() {
             "(Tag int32, Pointers []unmanaged[Cdecl]() -> void)"
         }
         let target = "Box[" + tupleType + "]"
-        let expression = if longTuple {
-            "Tuples.GetLong()"
-        } else {
-            "Tuples.Get()"
-        }
+        let expression = if longTuple { "Tuples.GetLong()" } else { "Tuples.Get()" }
         let rejected = Compile(
             fixture.DirectoryPath,
             "Rejected",
@@ -493,16 +465,7 @@ func Main() { System.Console.Write(Ordinary.M(1)) }`
         let consumer = Compile(fixture.DirectoryPath, "Consumer", source, fixture.AssemblyPath)
         Assert.True(consumer.Code == 0, consumer.Diagnostics)
         IlVerifier.Verify(consumer.Path, []string{fixture.AssemblyPath})
-        Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                if expanded {
-                    "3"
-                } else {
-                    "2"
-                }
-            ),
-            Run(consumer.Path)
-        )
+        Assert.Equal(Encoding.UTF8.GetBytes(if expanded { "3" } else { "2" }), Run(consumer.Path))
     }
 
     @Theory
@@ -554,13 +517,7 @@ func Main() { System.Console.Write(Ordinary.M(1)) }`
     func NamedTupleMerge_PreservesPointerArraysAndRestLayout(longTuple bool) {
         using let fixture = CSharpFixture(ReviewContract, allowUnsafe: true)
         let source = "import Review4\nunsafe func Main() {\n    let tuple = Tuples." +
-            (
-                if longTuple {
-                    "GetLong"
-                } else {
-                    "Get"
-                }
-            ) +
+            (if longTuple { "GetLong" } else { "Get" }) +
             "().Value\n" +
             "    let pointer unmanaged[Cdecl](int32) -> void = tuple.Pointers[0]\n" +
             "    System.Console.Write(tuple.Tag)\n    System.Console.Write(pointer == nil)\n}"
@@ -1105,11 +1062,7 @@ unsafe func Main() {
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
             let arguments = List[string]{
-                if executable {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                },
+                if executable { "/target:exe" } else { "/target:library" },
                 "/targetframework:net10.0",
                 "/deterministic+",
                 "/debug:none",

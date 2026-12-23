@@ -115,11 +115,7 @@ internal shared class ManagedReferenceOrigins {
             case block is BoundBlockExpression: Rejection(block.Expression)
             case BoundDereferenceExpression{Operand: BoundImportedInstanceCallExpression call} when IsHandleBorrow(
                 call
-            ): if IsScopedHandle(call.Receiver) {
-                "scoped handles cannot escape their scope"
-            } else {
-                default(string?)
-            }
+            ): if IsScopedHandle(call.Receiver) { "scoped handles cannot escape their scope" } else { default(string?) }
             case dereference is BoundDereferenceExpression: PointerRejection(dereference.Operand)
             default: "this origin has no supported stable owner (static, temporary, property, or unknown borrowed storage)"
         }
@@ -326,11 +322,7 @@ internal shared class ManagedReferenceOrigins {
     private func PointerRejection(pointer BoundExpression) string? -> switch pointer {
         case BoundVariableExpression{
             Variable: LocalVariableSymbol{IsReadOnly: true, ManagedReferenceOrigin: {} origin} local
-        }: if ExplicitlyScoped(local) {
-            "scoped borrowed storage cannot be retained"
-        } else {
-            Rejection(origin)
-        }
+        }: if ExplicitlyScoped(local) { "scoped borrowed storage cannot be retained" } else { Rejection(origin) }
         case block is BoundBlockExpression: PointerRejection(block.Expression)
         case index is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
             index.Target.Type,

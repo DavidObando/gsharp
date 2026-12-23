@@ -826,11 +826,7 @@ class ImportedClassSymbol : Symbol {
             declaringType
         }
         for var current Type? = familyAccessBase; current != nil; current = GetBaseTypeSafe(current!!) {
-            let currentDefinition = if current.IsGenericType {
-                current.GetGenericTypeDefinition()
-            } else {
-                current
-            }
+            let currentDefinition = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
             if current.IsSameAs(declaringType) || currentDefinition.IsSameAs(declaringDefinition) {
                 return true
             }
@@ -1034,11 +1030,7 @@ class ImportedClassSymbol : Symbol {
             if type is EnumSymbol {
                 return typeof(int32)
             }
-            return if MemberLookup.TryProjectErasedClrType(type, out var erased) {
-                erased
-            } else {
-                default(Type?)
-            }
+            return if MemberLookup.TryProjectErasedClrType(type, out var erased) { erased } else { default(Type?) }
         }
 
         private func GetNearestImportedBaseReflectionType(userClass StructSymbol, references ReferenceResolver?) Type? {

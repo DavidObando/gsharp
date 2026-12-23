@@ -50,11 +50,7 @@ open class Issue3902SelectAllocationTests {
                 w.Return()
                 // The arm the select did not take keeps its buffered value, so
                 // drain it to keep both channels at the same depth.
-                let other = if won == 0 {
-                    b
-                } else {
-                    a
-                }
+                let other = if won == 0 { b } else { a }
                 other.TryReceive(out _, out _)
             }
             return observed

@@ -39,11 +39,7 @@ partial class CSharpToGSharpTranslator {
         /// @param directive The `#if` or `#elif` directive.
         /// @returns The message, naming the directive and its condition.
         func ConditionalCompilationMessage(directive ConditionalDirectiveTriviaSyntax) string {
-            let keyword = if directive.IsKind(SyntaxKind.ElifDirectiveTrivia) {
-                "#elif"
-            } else {
-                "#if"
-            }
+            let keyword = if directive.IsKind(SyntaxKind.ElifDirectiveTrivia) { "#elif" } else { "#if" }
             return "'$keyword ${directive.Condition}': G# has no conditional compilation. " +
                 "cs2gs would translate only the arm active under this build's preprocessor " +
                 "symbols and silently drop the others. Rewrite it as a runtime check, or " +

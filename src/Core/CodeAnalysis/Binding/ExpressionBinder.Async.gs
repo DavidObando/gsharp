@@ -172,11 +172,7 @@ internal partial class ExpressionBinder {
         // a base class's private members through a derived type.
         let name = eventName.IdentifierToken.ValueText
         let declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | (
-            if receiver == nil {
-                BindingFlags.Static
-            } else {
-                BindingFlags.Instance
-            }
+            if receiver == nil { BindingFlags.Static } else { BindingFlags.Instance }
         )
         var hidden EventInfo? = nil
         for var level Type? = receiverClrType;
@@ -190,11 +186,7 @@ internal partial class ExpressionBinder {
         // The accessor this subscription calls decides, not the one the
         // visible-member probe filtered on (metadata may give add and remove
         // different accessibilities).
-        let accessor = if isAdd {
-            hidden.AddMethod
-        } else {
-            hidden.RemoveMethod
-        }
+        let accessor = if isAdd { hidden.AddMethod } else { hidden.RemoveMethod }
         if IsCallableClrEventAccessor(accessor, hidden.DeclaringType, receiver) {
             return hidden
         }
@@ -1134,11 +1126,7 @@ internal partial class ExpressionBinder {
         // accessor; `-=` calls the remove accessor, which metadata can declare
         // with a different accessibility. The same predicate as the
         // non-public path decides, for the accessor this subscription calls.
-        let subscriptionAccessor = if isAdd {
-            eventInfo.AddMethod
-        } else {
-            eventInfo.RemoveMethod
-        }
+        let subscriptionAccessor = if isAdd { eventInfo.AddMethod } else { eventInfo.RemoveMethod }
         if !IsCallableClrEventAccessor(subscriptionAccessor, eventInfo.DeclaringType, boundReceiver) {
             Diagnostics.ReportMemberInaccessible(
                 eventNameSyntax.Location,
@@ -1645,17 +1633,9 @@ internal partial class ExpressionBinder {
 
     shared {
         private func IsSameOrDerivedClrType(type Type, ancestor Type) bool {
-            let ancestorDefinition = if ancestor.IsGenericType {
-                ancestor.GetGenericTypeDefinition()
-            } else {
-                ancestor
-            }
+            let ancestorDefinition = if ancestor.IsGenericType { ancestor.GetGenericTypeDefinition() } else { ancestor }
             for var current Type? = type; current != nil; current = current!!.BaseType {
-                let currentDefinition = if current.IsGenericType {
-                    current.GetGenericTypeDefinition()
-                } else {
-                    current
-                }
+                let currentDefinition = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
                 if current.IsSameAs(ancestor) || currentDefinition.IsSameAs(ancestorDefinition) {
                     return true
                 }

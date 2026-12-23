@@ -347,11 +347,7 @@ open class Adr0227BuiltInFixTests {
             let target = compilation.GetDiagnostics().First((d Diagnostic) -> d.Id == "GS0130")
             let service = CodeFixService(CodeFixRegistry.CreateDefault())
             let fix = Assert.Single(service.GetFixes(compilation, target))
-            let expected = if word == "and" {
-                "&&"
-            } else {
-                "||"
-            }
+            let expected = if word == "and" { "&&" } else { "||" }
             Assert.Contains("return a " + expected + " (b)\n", Assert.Single(service.Apply(fix)).Text.ToString())
         }
     }
@@ -372,11 +368,7 @@ open class Adr0227BuiltInFixTests {
     @Fact
     func LogicalWords_BeforeEmptyParentheses_HaveNoFix() {
         for word in[]string{"and", "or", "not"} {
-            let prefix = if word == "not" {
-                ""
-            } else {
-                "a "
-            }
+            let prefix = if word == "not" { "" } else { "a " }
             let source = "package P\n\nfunc F(a bool) bool {\n    return " + prefix + word + "()\n}\n"
             let tree = SyntaxTree.Parse(source)
             let compilation = Compilation(tree)

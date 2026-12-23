@@ -272,11 +272,7 @@ abstract class BoundTreeRewriter {
         let rewrittenClauses = ImmutableArray.CreateBuilder[BoundCatchClause]()
         var clausesChanged = false
         for clause in node.CatchClauses {
-            let filter = if clause.Filter == nil {
-                default(BoundExpression?)
-            } else {
-                RewriteExpression(clause.Filter)
-            }
+            let filter = if clause.Filter == nil { default(BoundExpression?) } else { RewriteExpression(clause.Filter) }
             let body = RewriteStatement(clause.Body)
             let rewritten = clause.Update(filter, body)
             rewrittenClauses.Add(rewritten)
@@ -578,11 +574,7 @@ abstract class BoundTreeRewriter {
     /// @param node The default expression to rewrite.
     /// @returns The rewritten default expression.
     protected open func RewriteDefaultExpression(node BoundDefaultExpression) BoundExpression {
-        return if ForceClone {
-            node.WithType(node.Type)
-        } else {
-            node
-        }
+        return if ForceClone { node.WithType(node.Type) } else { node }
     }
 
     /// Issue #988: rewrites a (cref:BoundTypeParameterConstructionExpression) (a leaf).
@@ -591,11 +583,7 @@ abstract class BoundTreeRewriter {
     protected open func RewriteTypeParameterConstructionExpression(
         node BoundTypeParameterConstructionExpression
     ) BoundExpression {
-        return if ForceClone {
-            BoundTypeParameterConstructionExpression(node.Syntax, node.TypeParameter)
-        } else {
-            node
-        }
+        return if ForceClone { BoundTypeParameterConstructionExpression(node.Syntax, node.TypeParameter) } else { node }
     }
 
     /// Rewrites a variable expression.
@@ -828,16 +816,8 @@ abstract class BoundTreeRewriter {
         var builder ImmutableArray[BoundSwitchExpressionArm].Builder? = nil
         for var i = 0; i < node.Arms.Length; i++ {
             let arm = node.Arms[i]
-            let pattern = if arm.Pattern == nil {
-                default(BoundPattern?)
-            } else {
-                RewritePattern(arm.Pattern)
-            }
-            let guard_ = if arm.Guard == nil {
-                default(BoundExpression?)
-            } else {
-                RewriteExpression(arm.Guard)
-            }
+            let pattern = if arm.Pattern == nil { default(BoundPattern?) } else { RewritePattern(arm.Pattern) }
+            let guard_ = if arm.Guard == nil { default(BoundExpression?) } else { RewriteExpression(arm.Guard) }
             let result = RewriteExpression(arm.Result)
             if builder == nil && (pattern != arm.Pattern || guard_ != arm.Guard || result != arm.Result) {
                 builder = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](node.Arms.Length)
@@ -872,16 +852,8 @@ abstract class BoundTreeRewriter {
         var builder ImmutableArray[BoundPatternSwitchArm].Builder? = nil
         for var i = 0; i < node.Arms.Length; i++ {
             let arm = node.Arms[i]
-            let pattern = if arm.Pattern == nil {
-                default(BoundPattern?)
-            } else {
-                RewritePattern(arm.Pattern)
-            }
-            let guard_ = if arm.Guard == nil {
-                default(BoundExpression?)
-            } else {
-                RewriteExpression(arm.Guard)
-            }
+            let pattern = if arm.Pattern == nil { default(BoundPattern?) } else { RewritePattern(arm.Pattern) }
+            let guard_ = if arm.Guard == nil { default(BoundExpression?) } else { RewriteExpression(arm.Guard) }
             let body = RewriteStatement(arm.Body)
             if builder == nil && (pattern != arm.Pattern || guard_ != arm.Guard || body != arm.Body) {
                 builder = ImmutableArray.CreateBuilder[BoundPatternSwitchArm](node.Arms.Length)
@@ -1108,11 +1080,7 @@ abstract class BoundTreeRewriter {
     /// @returns The rewritten go statement.
     protected open func RewriteGoStatement(node BoundGoStatement) BoundStatement {
         let expression = RewriteExpression(node.Expression)
-        let sink = if node.Sink == nil {
-            default(BoundExpression?)
-        } else {
-            RewriteExpression(node.Sink)
-        }
+        let sink = if node.Sink == nil { default(BoundExpression?) } else { RewriteExpression(node.Sink) }
         let resultCell = if node.ResultCell == nil {
             default(BoundExpression?)
         } else {
@@ -1592,11 +1560,7 @@ abstract class BoundTreeRewriter {
     /// @returns The rewritten node.
     protected open func RewriteLenExpression(node BoundLenExpression) BoundExpression {
         let operand = RewriteExpression(node.Operand)
-        return if operand == node.Operand {
-            node
-        } else {
-            BoundLenExpression(node.Syntax, operand)
-        }
+        return if operand == node.Operand { node } else { BoundLenExpression(node.Syntax, operand) }
     }
 
     /// Rewrites a struct composite literal.
@@ -1618,11 +1582,7 @@ abstract class BoundTreeRewriter {
             let constructorOwnsValue = !ForceClone &&
                 init.IsDeclarationInitializer &&
                 node.StructType.NeedsSynthesizedValueStructDefaultCtor
-            let newValue = if constructorOwnsValue {
-                init.Value
-            } else {
-                RewriteExpression(init.Value)
-            }
+            let newValue = if constructorOwnsValue { init.Value } else { RewriteExpression(init.Value) }
             if (constructorOwnsValue || newValue != init.Value) && builder == nil {
                 builder = ImmutableArray.CreateBuilder[BoundFieldInitializer](node.Initializers.Length)
                 for var j = 0; j < i; j++ {
@@ -1630,13 +1590,7 @@ abstract class BoundTreeRewriter {
                 }
             }
             if builder != nil && !constructorOwnsValue {
-                builder.Add(
-                    if newValue == init.Value {
-                        init
-                    } else {
-                        init with { Value = newValue }
-                    }
-                )
+                builder.Add(if newValue == init.Value { init } else { init with { Value = newValue } })
             }
         }
         return if !ForceClone && builder == nil && copySource == node.CopySource {
@@ -1754,11 +1708,7 @@ abstract class BoundTreeRewriter {
                 builder.Add(newArg)
             }
         }
-        return if builder == nil {
-            node
-        } else {
-            node.WithArguments(builder.ToImmutable())
-        }
+        return if builder == nil { node } else { node.WithArguments(builder.ToImmutable()) }
     }
 
     /// Rewrites a CLR static method call expression.
@@ -1798,11 +1748,7 @@ abstract class BoundTreeRewriter {
             return node
         }
         let receiver = RewriteExpression(node.Receiver)
-        return if receiver == node.Receiver {
-            node
-        } else {
-            node.WithReceiver(receiver)
-        }
+        return if receiver == node.Receiver { node } else { node.WithReceiver(receiver) }
     }
 
     // Issue #5594: preserve reference identity when a compound assignment shares its receiver with the value read.
@@ -1834,11 +1780,7 @@ abstract class BoundTreeRewriter {
     protected open func RewriteClrPropertyAssignmentExpression(
         node BoundClrPropertyAssignmentExpression
     ) BoundExpression {
-        let receiver = if node.Receiver == nil {
-            default(BoundExpression?)
-        } else {
-            RewriteExpression(node.Receiver)
-        }
+        let receiver = if node.Receiver == nil { default(BoundExpression?) } else { RewriteExpression(node.Receiver) }
         let value = RewriteWithSharedReceiver(node.Value, node.Receiver, receiver)
         if receiver == node.Receiver && value == node.Value {
             return node
@@ -1861,11 +1803,7 @@ abstract class BoundTreeRewriter {
     protected open func RewriteClrEventSubscriptionExpression(
         node BoundClrEventSubscriptionExpression
     ) BoundExpression {
-        let receiver = if node.Receiver == nil {
-            default(BoundExpression?)
-        } else {
-            RewriteExpression(node.Receiver)
-        }
+        let receiver = if node.Receiver == nil { default(BoundExpression?) } else { RewriteExpression(node.Receiver) }
         let handler = RewriteExpression(node.Handler)
         if receiver == node.Receiver && handler == node.Handler {
             return node
@@ -1886,11 +1824,7 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteEventSubscriptionExpression(node BoundEventSubscriptionExpression) BoundExpression {
-        let receiver = if node.Receiver == nil {
-            default(BoundExpression?)
-        } else {
-            RewriteExpression(node.Receiver)
-        }
+        let receiver = if node.Receiver == nil { default(BoundExpression?) } else { RewriteExpression(node.Receiver) }
         let handler = RewriteExpression(node.Handler)
         if receiver == node.Receiver && handler == node.Handler {
             return node
@@ -2288,11 +2222,7 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewritePropertyAssignmentExpression(node BoundPropertyAssignmentExpression) BoundExpression {
-        let receiver = if node.Receiver != nil {
-            RewriteExpression(node.Receiver)
-        } else {
-            default(BoundExpression?)
-        }
+        let receiver = if node.Receiver != nil { RewriteExpression(node.Receiver) } else { default(BoundExpression?) }
         let value = RewriteWithSharedReceiver(node.Value, node.Receiver, receiver)
         // receiver is null for a STATIC property assignment -- the line above
 
@@ -2505,13 +2435,7 @@ abstract class BoundTreeRewriter {
                     builder.Add(node.Parts[j])
                 }
             }
-            builder?.Add(
-                if newValue == oldPart.Value {
-                    oldPart
-                } else {
-                    oldPart.WithValue(newValue)
-                }
-            )
+            builder?.Add(if newValue == oldPart.Value { oldPart } else { oldPart.WithValue(newValue) })
         }
         // Issue #368: rewrite the forwarded handler arguments as well.
 

@@ -112,11 +112,7 @@ internal shared class IteratorTryDispatchPlanner {
             // label itself when this try is the innermost containing one.
             for var idx = stackArr.Length - 1; idx >= 0; idx-- {
                 let tryAtLevel = stackArr[idx]
-                let target = if idx == 0 {
-                    resumeLabel
-                } else {
-                    GetOrCreateEntryLabel(stackArr[idx - 1])
-                }
+                let target = if idx == 0 { resumeLabel } else { GetOrCreateEntryLabel(stackArr[idx - 1]) }
                 if !internalDispatch.TryGetValue(tryAtLevel, out var list) {
                     list = List[IteratorTryDispatchEntry]()
                     internalDispatch[tryAtLevel] = list
@@ -227,11 +223,7 @@ internal class IteratorTryDispatchPlan {
     /// @param state The yield suspension state number.
     /// @returns The entry-label target, or null.
     func GetOuterDispatchTarget(state int32) BoundLabel? {
-        return if outerDispatchTargets.TryGetValue(state, out var lbl) {
-            lbl
-        } else {
-            default(BoundLabel?)
-        }
+        return if outerDispatchTargets.TryGetValue(state, out var lbl) { lbl } else { default(BoundLabel?) }
     }
 
     /// Gets the entry label placed immediately before the given user try,
@@ -240,11 +232,7 @@ internal class IteratorTryDispatchPlan {
     /// @param tryStmt The user try statement (pre-rewrite identity).
     /// @returns The synthesized entry label, or null.
     func GetEntryLabel(tryStmt BoundTryStatement) BoundLabel? {
-        return if entryLabels.TryGetValue(tryStmt, out var lbl) {
-            lbl
-        } else {
-            default(BoundLabel?)
-        }
+        return if entryLabels.TryGetValue(tryStmt, out var lbl) { lbl } else { default(BoundLabel?) }
     }
 
     /// Gets the internal dispatch entries to prepend to the given user
@@ -275,11 +263,7 @@ internal class IteratorTryDispatchPlan {
     /// @param state The yield state.
     /// @returns The resume label, or null if no yield with that state was recorded.
     func GetResumeLabel(state int32) BoundLabel? {
-        return if resumeLabels.TryGetValue(state, out var lbl) {
-            lbl
-        } else {
-            default(BoundLabel?)
-        }
+        return if resumeLabels.TryGetValue(state, out var lbl) { lbl } else { default(BoundLabel?) }
     }
 
     /// Gets the user try-finally statements that contain yields, in

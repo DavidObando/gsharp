@@ -405,11 +405,7 @@ public class Runner {
                 if rva >= section.VirtualAddress && rva < section.VirtualAddress + section.SizeOfRawData {
                     let headerOffset = rva - section.VirtualAddress + section.PointerToRawData
                     let isTiny = (int32(bytes[headerOffset]) & 0x3) == 0x2
-                    let headerSize = if isTiny {
-                        1
-                    } else {
-                        (int32(bytes[headerOffset + 1]) >> 4) * 4
-                    }
+                    let headerSize = if isTiny { 1 } else { (int32(bytes[headerOffset + 1]) >> 4) * 4 }
                     return headerOffset + headerSize
                 }
             }

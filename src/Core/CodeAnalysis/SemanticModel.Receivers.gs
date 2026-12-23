@@ -159,11 +159,7 @@ partial class SemanticModel {
             return named
         }
         let expression = ExpressionNamedBy(token)
-        return if expression == nil {
-            default(BoundExpression?)
-        } else {
-            FindBoundExpression(expression)
-        }
+        return if expression == nil { default(BoundExpression?) } else { FindBoundExpression(expression) }
     }
 
     /// Reports whether [`expression`](paramref) is a non-head segment of a member-access chain (#6276).
@@ -384,16 +380,8 @@ partial class SemanticModel {
         captureEnvironment Dictionary[VariableSymbol, BoundExpression]? = nil,
         startIdx int32 = -1
     ) BoundExpression? {
-        let top = if startIdx >= 0 {
-            startIdx
-        } else {
-            segments.Count - 1
-        }
-        let lastSyntax = if idx == top {
-            expression
-        } else {
-            segments[top]
-        }
+        let top = if startIdx >= 0 { startIdx } else { segments.Count - 1 }
+        let lastSyntax = if idx == top { expression } else { segments[top] }
         var node BoundExpression? = PeelConversions(anchored, lastSyntax)
         // A `?.` hop binds its access over a synthetic capture of the receiver;
         // the walk maps each capture back to the receiver it stands for.
@@ -404,11 +392,7 @@ partial class SemanticModel {
                 captures[hop.Capture] = hop.Receiver
                 member = PeelConversions(hop.WhenNotNull, segments[depth])
             }
-            let receiverSyntax = if depth - 1 == idx {
-                expression
-            } else {
-                segments[depth - 1]
-            }
+            let receiverSyntax = if depth - 1 == idx { expression } else { segments[depth - 1] }
             if segments[depth] is UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.BangBangToken}} {
                 let operand = if member is BoundUnaryExpression{
                     Op: {Kind: BoundUnaryOperatorKind.NullAssertion}
@@ -774,11 +758,7 @@ partial class SemanticModel {
         case dereference is BoundDereferenceExpression when dereference.Operand.Type is ByRefTypeSymbol &&
             IsSynthesizedWrapper(dereference, dereference.Operand): IndexTargetOf(dereference.Operand, capturedOnly)
         case block is BoundBlockExpression: CapturedIndexTarget(block)
-        default: if capturedOnly {
-            default(BoundExpression?)
-        } else {
-            ReceiverOf(node)
-        }
+        default: if capturedOnly { default(BoundExpression?) } else { ReceiverOf(node) }
     }
 
     private func CapturedIndexTarget(block BoundBlockExpression) BoundExpression? {
@@ -1308,11 +1288,7 @@ partial class SemanticModel {
         // declaring type.
         if AssignmentTokenSymbol(token) is {} assigned &&
             !(token.Parent is AssignmentExpressionSyntax && IsImportedMemberSymbol(assigned)) {
-            return if SpellsName(assigned, token.ValueText) {
-                assigned
-            } else {
-                default(Symbol?)
-            }
+            return if SpellsName(assigned, token.ValueText) { assigned } else { default(Symbol?) }
         }
         let node = Unwrap(FindReferencedNode(token))
         let symbol = if node == nil {
@@ -1325,11 +1301,7 @@ partial class SemanticModel {
         if symbol is FieldSymbol{IsEventBackingField: true} {
             return nil
         }
-        return if symbol != nil && SpellsName(symbol, token.ValueText) {
-            symbol
-        } else {
-            default(Symbol?)
-        }
+        return if symbol != nil && SpellsName(symbol, token.ValueText) { symbol } else { default(Symbol?) }
     }
 
     /// Gets the symbol of an assignment's target token (`N` in `N = 1` or `c.N = 1`), or of the

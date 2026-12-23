@@ -153,13 +153,7 @@ class FunctionSymbol : Symbol {
         ReceiverType = receiverType
         ExplicitReceiverParameter = explicitReceiverParameter
         ThisParameter = explicitReceiverParameter ??
-            (
-                if receiverType != nil {
-                    ParameterSymbol("this", receiverType)
-                } else {
-                    default(ParameterSymbol?)
-                }
-            )
+            (if receiverType != nil { ParameterSymbol("this", receiverType) } else { default(ParameterSymbol?) })
         // ADR-0184: mark whichever parameter is the receiver, so the static
         // ref-capability classifiers (which have no enclosing-function context)
         // can tell the CLR's writable, caller-scoped `ref S` receiver apart
@@ -224,11 +218,7 @@ class FunctionSymbol : Symbol {
             if IsLocalFunction || LocalDeclaration != nil {
                 return MethodKind.LocalFunction
             }
-            return if IsFunctionLiteral {
-                MethodKind.AnonymousFunction
-            } else {
-                MethodKind.Ordinary
-            }
+            return if IsFunctionLiteral { MethodKind.AnonymousFunction } else { MethodKind.Ordinary }
         }
     }
 

@@ -61,14 +61,7 @@ internal class AnonymousTypeCache {
         useFields bool,
         mapClrType((Type) -> Type)? = nil
     ) StructSymbol {
-        let key = (
-            if useFields {
-                "data;"
-            } else {
-                "plain;"
-            }
-        ) +
-            BuildKey(members)
+        let key = (if useFields { "data;" } else { "plain;" }) + BuildKey(members)
         if byShape.TryGetValue(key, out var existing) {
             return existing
         }

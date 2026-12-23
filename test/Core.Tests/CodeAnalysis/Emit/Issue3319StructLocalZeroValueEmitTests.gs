@@ -431,73 +431,33 @@ GET
 let values = []int32{s.Value, s.Count, s.Effect, Counter.Count, s.ItemsLength()}
 values`.Replace(
                 "SDECL",
-                if generic {
-                    "S[T]"
-                } else {
-                    "S"
-                },
+                if generic { "S[T]" } else { "S" },
                 StringComparison.Ordinal
             ).Replace(
                 "ELEMENT",
-                if generic {
-                    "T"
-                } else {
-                    "int32"
-                },
+                if generic { "T" } else { "int32" },
                 StringComparison.Ordinal
             ).Replace(
                 "VISIBILITY",
-                if privateCollection {
-                    "private"
-                } else {
-                    "public"
-                },
+                if privateCollection { "private" } else { "public" },
                 StringComparison.Ordinal
             ).Replace(
                 "RETURN",
                 if iterator {
-                    (
-                        if generic {
-                            "sequence[S[int32]]"
-                        } else {
-                            "sequence[S]"
-                        }
-                    )
+                    (if generic { "sequence[S[int32]]" } else { "sequence[S]" })
                 } else {
-                    (
-                        if generic {
-                            "S[int32]"
-                        } else {
-                            "S"
-                        }
-                    )
+                    (if generic { "S[int32]" } else { "S" })
                 },
                 StringComparison.Ordinal
             ).Replace(
                 "PRODUCE",
-                if iterator {
-                    "yield s"
-                } else {
-                    "return s"
-                },
+                if iterator { "yield s" } else { "return s" },
                 StringComparison.Ordinal
             ).Replace(
                 "GET",
-                if iterator {
-                    "var s INSTANCE\nfor item in make() { s = item }"
-                } else {
-                    "let s = make()"
-                },
+                if iterator { "var s INSTANCE\nfor item in make() { s = item }" } else { "let s = make()" },
                 StringComparison.Ordinal
-            ).Replace(
-                "INSTANCE",
-                if generic {
-                    "S[int32]"
-                } else {
-                    "S"
-                },
-                StringComparison.Ordinal
-            ))
+            ).Replace("INSTANCE", if generic { "S[int32]" } else { "S" }, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal([]int32{0, 0, 0, 0, 0}, Assert.IsType[[]int32](result.Value))
@@ -538,19 +498,11 @@ values`.Replace(
                 StringComparison.Ordinal
             ).Replace(
                 "BODY",
-                if declaration == "struct S" {
-                    "public var Value int32"
-                } else {
-                    string.Empty
-                },
+                if declaration == "struct S" { "public var Value int32" } else { string.Empty },
                 StringComparison.Ordinal
             ).Replace(
                 "VISIBILITY",
-                if privateCollection {
-                    "private"
-                } else {
-                    "public"
-                },
+                if privateCollection { "private" } else { "public" },
                 StringComparison.Ordinal
             ).Replace("CONSTRUCTION", construction, StringComparison.Ordinal))
         Assert.Empty(result.Diagnostics)

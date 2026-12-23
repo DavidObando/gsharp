@@ -209,11 +209,7 @@ internal class PortablePdbEmitter {
                     EncodeSequencePoints(blobBuilder, rec.Points!!, primaryDoc, rec.LocalSignatureToken, multiDoc)
                     let blobHandle = this.pdbMetadata.GetOrAddBlob(blobBuilder)
                     this.pdbMetadata.AddMethodDebugInformation(
-                        if multiDoc {
-                            default(DocumentHandle)
-                        } else {
-                            primaryDoc
-                        },
+                        if multiDoc { default(DocumentHandle) } else { primaryDoc },
                         blobHandle
                     )
                 }
@@ -439,13 +435,7 @@ internal class PortablePdbEmitter {
         switch value {
             case b is bool {
                 blob.WriteByte(0x02) // ELEMENT_TYPE_BOOLEAN
-                blob.WriteByte(
-                    if b {
-                        uint8(1)
-                    } else {
-                        uint8(0)
-                    }
-                )
+                blob.WriteByte(if b { uint8(1) } else { uint8(0) })
             }
             case ch is char {
                 blob.WriteByte(0x03) // ELEMENT_TYPE_CHAR
@@ -619,11 +609,7 @@ internal class PortablePdbEmitter {
             // because the reader masks high bits, but is non-conforming and
             // wastes 3 bytes per method versus a 1-byte rowId. Roslyn writes the
             // row id only; we match that to be spec-compliant.
-            let rowId = if localSignatureToken.IsNil {
-                0
-            } else {
-                MetadataTokens.GetRowNumber(localSignatureToken)
-            }
+            let rowId = if localSignatureToken.IsNil { 0 } else { MetadataTokens.GetRowNumber(localSignatureToken) }
             blob.WriteCompressedInteger(rowId)
             if includeInitialDocument {
                 blob.WriteCompressedInteger(MetadataTokens.GetRowNumber(primaryDocument))
@@ -664,11 +650,7 @@ internal class PortablePdbEmitter {
                 // delta from the previous record. The spec forbids two records
                 // sharing the same IL offset; the BodyEmitter is responsible for
                 // collapsing consecutive entries before reaching this point.
-                let deltaIl = if firstRecord {
-                    p.IlOffset
-                } else {
-                    p.IlOffset - prevIl
-                }
+                let deltaIl = if firstRecord { p.IlOffset } else { p.IlOffset - prevIl }
                 blob.WriteCompressedInteger(deltaIl)
                 prevIl = p.IlOffset
                 firstRecord = false

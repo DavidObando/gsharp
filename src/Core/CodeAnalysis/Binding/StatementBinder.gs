@@ -1772,11 +1772,7 @@ internal partial class StatementBinder {
                 return variable
             }
             let clrType = NullableTypeSymbol.GetEffectiveClrType(variable.Type)
-            return if clrType != nil && clrType.IsValueType == true {
-                default(VariableSymbol?)
-            } else {
-                variable
-            }
+            return if clrType != nil && clrType.IsValueType == true { default(VariableSymbol?) } else { variable }
         }
     }
 }

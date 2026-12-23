@@ -259,11 +259,7 @@ import Right
 
 public partial class Holder[T IConstraint[Marker[T]] class init()] {
 }`, "Holder.Right.gs"))
-        let parts = if leftPartFirst {
-            []SyntaxTree{leftPart, rightPart}
-        } else {
-            []SyntaxTree{rightPart, leftPart}
-        }
+        let parts = if leftPartFirst { []SyntaxTree{leftPart, rightPart} } else { []SyntaxTree{rightPart, leftPart} }
         using let peStream = MemoryStream()
         let result = Compilation([]SyntaxTree{contract, leftMarker, rightMarker}.Concat(parts).ToArray()){
             IsLibrary = true

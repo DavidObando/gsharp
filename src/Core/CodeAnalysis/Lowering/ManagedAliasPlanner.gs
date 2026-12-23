@@ -58,11 +58,7 @@ internal class ManagedAliasPlanner : BoundTreeRewriter {
 
     protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
         let literal = cast[BoundFunctionLiteralExpression](this.RewriteFunctionLiteralExpression(node.Literal))
-        return if literal == node.Literal {
-            node
-        } else {
-            BoundLocalFunctionDeclaration(node.Syntax, literal)
-        }
+        return if literal == node.Literal { node } else { BoundLocalFunctionDeclaration(node.Syntax, literal) }
     }
 
     shared {

@@ -114,11 +114,7 @@ Console.WriteLine((value & 1) == 0)
             let otherRight = GenerateExpression(random, depth: 1, variables)
             let comparison = []string{"<", "<=", "==", "!=", ">=", ">"} [random.Next(6)]
             let otherComparison = []string{"<", "<=", "==", "!=", ">=", ">"} [random.Next(6)]
-            let junction = if random.Next(2) == 0 {
-                "&&"
-            } else {
-                "||"
-            }
+            let junction = if random.Next(2) == 0 { "&&" } else { "||" }
             return "(($left $comparison $right) $junction ($otherLeft $otherComparison $otherRight))"
         }
     }

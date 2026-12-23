@@ -157,11 +157,7 @@ shared class WorkspaceInitializer {
             return
         }
         let defaultConcurrency = Math.Min(DefaultMaxWarmUpConcurrency, Math.Max(1, Environment.ProcessorCount))
-        let concurrency = if maxWarmUpConcurrency > 0 {
-            maxWarmUpConcurrency
-        } else {
-            defaultConcurrency
-        }
+        let concurrency = if maxWarmUpConcurrency > 0 { maxWarmUpConcurrency } else { defaultConcurrency }
         let workerCount = Math.Min(concurrency, projectsToWarm.Count)
         let queue = projectsToWarm.ToArray()
         let cursor = WarmUpCursor()

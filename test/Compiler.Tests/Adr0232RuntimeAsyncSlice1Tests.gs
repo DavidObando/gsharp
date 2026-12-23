@@ -1044,22 +1044,14 @@ public async func Work(x int32) int32 {
             let d = reader.GetTypeDefinition(handle)
             let ns = reader.GetString(d.Namespace)
             let name = reader.GetString(d.Name)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string {
             let r = reader.GetTypeReference(handle)
             let ns = reader.GetString(r.Namespace)
             let name = reader.GetString(r.Name)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(

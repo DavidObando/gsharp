@@ -91,11 +91,7 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         for name in[]string{"slice", "array"} {
             for kind in[]string{"field", "property", "method"} {
-                let invocation = if kind == "method" {
-                    "$name[int32](42)"
-                } else {
-                    "$name[index](41)"
-                }
+                let invocation = if kind == "method" { "$name[int32](42)" } else { "$name[index](41)" }
                 let sourceMember = switch kind {
                     case "field": "public var $name []Func[int32, int32] = []Func[int32, int32]{func(value int32) int32 { return value + 1 } }"
                     case "property": (`private var items []Func[int32, int32] = []Func[int32, int32]{func(value int32) int32 { return value + 1 } }
@@ -481,11 +477,7 @@ True
             try {
                 let args = []string{
                     "/out:" + Path.Combine(Directory, name + ".dll"),
-                    if executable {
-                        "/target:exe"
-                    } else {
-                        "/target:library"
-                    },
+                    if executable { "/target:exe" } else { "/target:library" },
                     "/targetframework:net10.0",
                     sourceFile
                 }

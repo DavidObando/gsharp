@@ -297,14 +297,7 @@ public func Run() string {
     let second = nested.Value.Length.ToString() + "/" + nested.Value.X.ToString() + "/" + Effects.Count.ToString()
     let fresh = Parent{}
     return first + "\n" + second + "\n" + fresh.Length.ToString() + "/" + fresh.X.ToString() + "/" + Effects.Count.ToString()
-}`.Replace(
-            "OWNER_FIELD",
-            if readonlyParent {
-                "public let"
-            } else {
-                "private var"
-            }
-        )
+}`.Replace("OWNER_FIELD", if readonlyParent { "public let" } else { "private var" })
         Assert.Equal(
             System.Text.Encoding.UTF8.GetBytes("0/0/0\n0/0/0\n0/7/1" + Environment.NewLine),
             CompileAndRunExact(
@@ -336,15 +329,7 @@ public class Effects {
 public data DECLARATION_KIND S[T](Value T) { public var X int32 = Effects.Next() }
 public data struct Holder[T] {
     public var Value S[List[int32]] = S[List[int32]]{Value: List[int32]()}
-}`.Replace(
-            "DECLARATION_KIND",
-            if isClass {
-                "class"
-            } else {
-                "struct"
-            },
-            StringComparison.Ordinal
-        )
+}`.Replace("DECLARATION_KIND", if isClass { "class" } else { "struct" }, StringComparison.Ordinal)
         const source = `import reifiedcopy5296
 import System
 let holder = Holder[string?]{}
@@ -372,11 +357,7 @@ public data struct Child[T] { public var Items []T }
 public data struct Middle[T](Value Child[T])
 public data struct Box[T](Value Middle[T])`, "privatezero5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let rejectedReference = Path.Combine(fixture.Directory, "rejected.ref.dll")
         let (code, output) = fixture.TryCompile(
             "import privatezero5296\nlet bad = Box[int32]{}",
@@ -476,11 +457,7 @@ public data struct Secondary(A int32) {
     }
 }`, "required5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import required5296
 import System
 Console.WriteLine(Optional().A)
@@ -493,11 +470,7 @@ Console.WriteLine(Effects.Trace)`, "consumer", executable: true, "/r:" + selecte
         Assert.Equal(ExpectedConsoleBytes("17\n0\n6\n0\n8\nDDDDDB\n"), fixture.RunBytes(consumer))
         for var i = 0; i < 2; i++ {
             let name = "rejected" + i.ToString()
-            let call = if i == 0 {
-                "Required()"
-            } else {
-                "required5296.Required()"
-            }
+            let call = if i == 0 { "Required()" } else { "required5296.Required()" }
             let rejectedReference = Path.Combine(fixture.Directory, name + ".ref.dll")
             let (code, output) = fixture.TryCompile(
                 "import required5296\nlet bad = " + call,
@@ -509,29 +482,14 @@ Console.WriteLine(Effects.Trace)`, "consumer", executable: true, "/r:" + selecte
             Assert.NotEqual(0, code)
             Assert.True(
                 output.Contains(
-                    name +
-                        (
-                            if i == 0 {
-                                ".gs(2,20,2,21): error GS0144:"
-                            } else {
-                                ".gs(2,24,2,32): error GS0267:"
-                            }
-                        ),
+                    name + (if i == 0 { ".gs(2,20,2,21): error GS0144:" } else { ".gs(2,24,2,32): error GS0267:" }),
                     StringComparison.Ordinal
                 ),
                 output
             )
             Assert.Equal(
                 1,
-                output.Split(
-                    if i == 0 {
-                        "error GS0144:"
-                    } else {
-                        "error GS0267:"
-                    },
-                    StringSplitOptions.None
-                )
-                    .Length - 1
+                output.Split(if i == 0 { "error GS0144:" } else { "error GS0267:" }, StringSplitOptions.None).Length - 1
             )
             Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))
             Assert.False(File.Exists(rejectedReference))
@@ -630,11 +588,7 @@ public data struct Positional(X int32) {
     public func Add(value int32) { Count = Count + value }
 }`, "ordered5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import ordered5296
 import System
 let first = R{Count: 0, 1}
@@ -700,11 +654,7 @@ public struct Ordinary<T> {
     public Ordinary(T Value) { this.Value = Value; Stamp = 11; }
 }`, "qualified5296", reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import qualified5296
 import System
 let first = qualified5296.Foreign{}
@@ -820,11 +770,7 @@ catch (ex Exception) { Console.WriteLine(Effects.Trace + ":" + ex.GetType().Name
         let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let producer = fixture.Compile(library, "population5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(source, "consumer", executable: true, "/r:" + selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(
@@ -1009,11 +955,7 @@ Console.WriteLine(second.X.ToString() + ":" + Effects.Trace)`
         fixture.Compile(library, "chaining5296", executable: false, "/refout:" + reference)
         Assert.Equal(implementationBytes, File.ReadAllBytes(producer))
         Assert.Equal(referenceBytes, File.ReadAllBytes(reference))
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(source, "consumer", executable: true, "/r:" + selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("7/4:DB\n9:DB\n"), fixture.RunBytes(consumer))
@@ -1072,11 +1014,7 @@ Console.WriteLine(raw.Value.X.ToString() + "/" + array[0].Value.X.ToString() + "
         let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let producer = fixture.Compile(library, "nestedreadonly5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(source, "consumer", executable: true, "/r:" + selected)
         IlVerifier.Verify(consumer, []string{producer})
         Assert.Equal(ExpectedConsoleBytes("7/0:PDA\n0/0:\n"), fixture.RunBytes(consumer))
@@ -1199,11 +1137,7 @@ public data struct S() {
     public var X int32 = Effects.Next()
 }`, "constructor5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import constructor5296
 import System
 data struct Local() {
@@ -1253,11 +1187,7 @@ public data struct Primary(A int32, B int32 = 5) {
     public var X int32 = Effects.Value("D", 7)
 }`, "phases5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import phases5296
 import System
 import System.Linq.Expressions
@@ -1309,11 +1239,7 @@ public data struct R {
     public let X int32 = 7
 }`, "readonly5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import readonly5296
 class Holder {
     public var Value R = R{}
@@ -1406,11 +1332,7 @@ public data struct Generic[T](Value T) {
 public data struct Required(Value managed[int32]) {
 }`, "policy5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import policy5296
 import System
 func Make[T](value T) int32 {
@@ -1515,11 +1437,7 @@ public data struct StaticPrimary(A int32) {
     shared { init { Effects.Trace = Effects.Trace + "S" } }
 }`, "throws5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import throws5296
 import System
 try {
@@ -1577,11 +1495,7 @@ public data struct Generic[T](Value T, Other int32 = 5) {
         AssertOrdinaryConstructorMetadata(reference, "S")
         AssertOrdinaryConstructorMetadata(producer, "Empty")
         AssertOrdinaryConstructorMetadata(reference, "Empty")
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let native = fixture.CompileCSharp(`using native5296;
 namespace Native5296Consumer;
 public static class NativeConsumer {
@@ -1665,11 +1579,7 @@ public data struct Friend {
     }
 }`, "access5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import access5296
 import System
 let own = Secret.Create()
@@ -1786,11 +1696,7 @@ public struct GenericLegacy<T> { public readonly T Value; }`
             reference
         )
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let rejectedReference = Path.Combine(fixture.Directory, "rejected.ref.dll")
         let (code, output) = fixture.TryCompile(`import legacy5296
 let bad = Legacy{}`, "rejected", executable: true, "/r:" + selected, "/refout:" + rejectedReference)
@@ -1921,11 +1827,7 @@ public data struct Positional(A int32) {
     public var X int32 = Effects.Mark("D", 7)
 }`, "storage5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import storage5296
 import System
 data struct Source {
@@ -1987,11 +1889,7 @@ public data struct NonPrimary {
     public var X int32 = Effects.Next("I", 1)
 }`, "i5296primary", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import System
 import i5296primary
 data struct LocalPrimary() {
@@ -2055,11 +1953,7 @@ public data struct MutableOuter {
     public var Child MutableItems
 }`, "i5296anchors", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let rejectedReference = Path.Combine(fixture.Directory, "rejected.ref.dll")
         let (code, output) = fixture.TryCompile(`import i5296anchors
 class Holder {
@@ -2103,11 +1997,7 @@ public data struct Mutable {
     public var X int32 = 7
 }`, "i5296projection", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let projected = fixture.Compile(`import i5296projection
 data struct Source { public var A int32 }
 let source = Source{A: 3}
@@ -2161,11 +2051,7 @@ public data struct Basket {
         let field = imported!!.GetField("Items", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
         Assert.True(field!!.IsAssembly)
         Assert.Null(imported!!.GetField("Items", BindingFlags.Instance | BindingFlags.Public))
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import System
 import i5296friend
 data struct LocalBasket {
@@ -2202,11 +2088,7 @@ public data struct Readonly {
     public let X int32 = 7
 }`, "i5296readonly", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
-        let selected = if useReferenceAssembly {
-            reference
-        } else {
-            producer
-        }
+        let selected = if useReferenceAssembly { reference } else { producer }
         let consumer = fixture.Compile(`import i5296readonly
 System.Console.WriteLine(Readonly{}.X)
 System.Console.WriteLine(default(Readonly).X)`, "consumer", executable: true, "/r:" + selected)
@@ -2859,14 +2741,7 @@ func Main() {
                 source,
                 "consumer",
                 executable: true,
-                "/r:" +
-                    (
-                        if useReferenceAssembly {
-                            reference
-                        } else {
-                            producer
-                        }
-                    )
+                "/r:" + (if useReferenceAssembly { reference } else { producer })
             )
             IlVerifier.Verify(consumer, []string{producer})
             return fixture.RunBytes(consumer)
@@ -2981,14 +2856,7 @@ func Main() {
   }
 }`)
                 }
-                IlVerifier.Verify(
-                    dllPath,
-                    if libDll != nil {
-                        []string{libDll}
-                    } else {
-                        default([]?string)
-                    }
-                )
+                IlVerifier.Verify(dllPath, if libDll != nil { []string{libDll} } else { default([]?string) })
                 let psi = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,

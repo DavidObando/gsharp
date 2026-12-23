@@ -571,11 +571,7 @@ internal shared class ImportedAssemblySemantics {
         FieldTokens ImmutableArray[int32],
         Properties ImmutableArray[PropertyInfo]
     ) {
-        let definition = if type.IsGenericType {
-            type.GetGenericTypeDefinition()
-        } else {
-            type
-        }
+        let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
         let autoProperties = Dictionary[string, PropertyInfo](StringComparer.Ordinal)
         for property in ClrTypeUtilities.SafeGetNearestProperties(
             definition,
@@ -791,13 +787,7 @@ internal shared class ImportedAssemblySemantics {
                     continue
                 }
                 namesBuilder.Add(entry.Substring(0, colon))
-                tokensBuilder.Add(
-                    if int32.TryParse(entry.Substring(colon + 1), out var token) {
-                        token
-                    } else {
-                        0
-                    }
-                )
+                tokensBuilder.Add(if int32.TryParse(entry.Substring(colon + 1), out var token) { token } else { 0 })
             }
             primaryParameterNames = namesBuilder.ToImmutable()
             primaryParameterFieldTokens = tokensBuilder.ToImmutable()

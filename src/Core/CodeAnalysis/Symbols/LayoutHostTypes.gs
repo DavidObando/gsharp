@@ -165,11 +165,7 @@ internal shared class LayoutHostTypes {
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let underlyingHost = TryResolveHostType(nullableUnderlying)
-            return if underlyingHost != nil {
-                TryMakeHostNullableType(underlyingHost)
-            } else {
-                nil
-            }
+            return if underlyingHost != nil { TryMakeHostNullableType(underlyingHost) } else { nil }
         }
         if TryGetBuiltInHostType(type, out var builtIn) {
             return builtIn
@@ -278,11 +274,7 @@ internal shared class LayoutHostTypes {
             if exactUnderlying == nil {
                 return nil
             }
-            return if exactUnderlying.IsValueType {
-                TryMakeHostNullableType(exactUnderlying)
-            } else {
-                exactUnderlying
-            }
+            return if exactUnderlying.IsValueType { TryMakeHostNullableType(exactUnderlying) } else { exactUnderlying }
         }
         if TryGetBuiltInHostType(type, out var builtIn) {
             return builtIn
@@ -451,11 +443,7 @@ internal shared class LayoutHostTypes {
             return clr
         }
         let aqn = clr.AssemblyQualifiedName
-        return if aqn != nil {
-            TryGetHostType(aqn)
-        } else {
-            nil
-        }
+        return if aqn != nil { TryGetHostType(aqn) } else { nil }
     }
 
     private func TryMakeHostNullableType(underlyingHost Type) Type? {
@@ -481,11 +469,7 @@ internal shared class LayoutHostTypes {
             return nil
         }
         try {
-            return if isVector {
-                elemHost.MakeArrayType()
-            } else {
-                elemHost.MakeArrayType(rank)
-            }
+            return if isVector { elemHost.MakeArrayType() } else { elemHost.MakeArrayType(rank) }
         } catch (ex Exception) when ex is ArgumentException || ex is TypeLoadException {
             return nil
         }

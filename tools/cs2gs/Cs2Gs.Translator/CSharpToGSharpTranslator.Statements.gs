@@ -211,11 +211,7 @@ partial class CSharpToGSharpTranslator {
                     declaredCellLocal != nil &&
                     declarator.Initializer != nil &&
                     this.InitializerReferencesSymbol(declarator.Initializer!!.Value, declaredCellLocal)
-                let selfRefInitPrologue List[GStatement]? = if selfReferencingCell {
-                    List[GStatement]()
-                } else {
-                    nil
-                }
+                let selfRefInitPrologue List[GStatement]? = if selfReferencingCell { List[GStatement]() } else { nil }
                 var localAcceptsNil = false
                 var bridgeTarget ILocalSymbol? = nil
                 var bridgeTargetType ITypeSymbol? = nil
@@ -2383,13 +2379,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     let elements = ImmutableArray.CreateBuilder[ITypeSymbol](tuple.Arguments.Count)
                     for var i = 0; i < tuple.Arguments.Count; i++ {
-                        elements.Add(
-                            if i == idx {
-                                currentPattern
-                            } else {
-                                objectType
-                            }
-                        )
+                        elements.Add(if i == idx { currentPattern } else { objectType })
                     }
                     currentPattern = this.context.Compilation.CreateTupleTypeSymbol(elements.MoveToImmutable())
                     wrapped = true
@@ -2398,11 +2388,7 @@ partial class CSharpToGSharpTranslator {
                     current = current.Parent
                 }
             }
-            return if wrapped {
-                (currentPattern, baseTp)
-            } else {
-                nil
-            }
+            return if wrapped { (currentPattern, baseTp) } else { nil }
         }
 
         private func RecordGenericLocalStorageConsumer(
@@ -3259,11 +3245,7 @@ partial class CSharpToGSharpTranslator {
             let key = (source, FormatTupleProjection(path.ToList()))
             // Recursive callback fixed points require stable syntax identities, including projected deconstruction leaves.
             if !this.defaultOriginProjections.TryGetValue(key, out var projected) {
-                projected = if path.Count == 0 {
-                    source
-                } else {
-                    this.PreserveReachingTupleProjection(source, path)!!
-                }
+                projected = if path.Count == 0 { source } else { this.PreserveReachingTupleProjection(source, path)!! }
                 this.defaultOriginProjections.Add(key, projected)
             }
             return projected
@@ -3412,11 +3394,7 @@ partial class CSharpToGSharpTranslator {
         ) {
             var current = from
             for var i = path.Count - 1; i >= 0; i-- {
-                let next = if i == 0 {
-                    this.GetDefaultOriginQuery(source)
-                } else {
-                    DefaultOriginQuery(nil)
-                }
+                let next = if i == 0 { this.GetDefaultOriginQuery(source) } else { DefaultOriginQuery(nil) }
                 this.AddDefaultOriginPush(current, next, path[i])
                 current = next
             }
@@ -4364,11 +4342,7 @@ partial class CSharpToGSharpTranslator {
             cycleFlags List[bool]? = nil
         ) bool {
             let decl = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
-            let declExec = if decl != nil {
-                FindEnclosingExecutable(decl)
-            } else {
-                default(SyntaxNode?)
-            }
+            let declExec = if decl != nil { FindEnclosingExecutable(decl) } else { default(SyntaxNode?) }
             if decl is VariableDeclaratorSyntax && !this.LocalHasNonDirectWrite(local, declExec) {
                 return this
                     .DelegateLocalReachingStates(
@@ -6101,11 +6075,7 @@ partial class CSharpToGSharpTranslator {
                                 state,
                                 storage,
                                 anonymousFunction,
-                                if calleeContext != nil {
-                                    assignment.SpanStart
-                                } else {
-                                    storageUsePosition
-                                },
+                                if calleeContext != nil { assignment.SpanStart } else { storageUsePosition },
                                 enclosingExecutable,
                                 localFunction,
                                 activeVisited,
@@ -6805,11 +6775,7 @@ partial class CSharpToGSharpTranslator {
                     targets.Add(candidate)
                 }
             }
-            return if targets.Count > 0 {
-                targets
-            } else {
-                []IMethodSymbol{localFunction}
-            }
+            return if targets.Count > 0 { targets } else { []IMethodSymbol{localFunction} }
         }
 
         private func CanShareDelegateBlockOutputsAcrossPositions(
@@ -7006,11 +6972,7 @@ partial class CSharpToGSharpTranslator {
             }
             if receiverSymbol is ILocalSymbol local {
                 let decl = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
-                let declExec = if decl != nil {
-                    FindEnclosingExecutable(decl)
-                } else {
-                    default(SyntaxNode?)
-                }
+                let declExec = if decl != nil { FindEnclosingExecutable(decl) } else { default(SyntaxNode?) }
                 if declExec != nil && declExec != calleeExecutable {
                     mappedReceiverOverride = effectiveReceiver
                     return true
@@ -7217,20 +7179,8 @@ partial class CSharpToGSharpTranslator {
             if right == 0 {
                 return left
             }
-            let leftTargets = if left <= 0 {
-                0
-            } else if left == 3 {
-                1
-            } else {
-                left
-            }
-            let rightTargets = if right <= 0 {
-                0
-            } else if right == 3 {
-                1
-            } else {
-                right
-            }
+            let leftTargets = if left <= 0 { 0 } else if left == 3 { 1 } else { left }
+            let rightTargets = if right <= 0 { 0 } else if right == 3 { 1 } else { right }
             let totalTargets = leftTargets + rightTargets
             if totalTargets == 0 {
                 return -1
@@ -7246,18 +7196,10 @@ partial class CSharpToGSharpTranslator {
                 return left
             }
             if left == 1 {
-                return if right == 1 {
-                    0
-                } else {
-                    1
-                }
+                return if right == 1 { 0 } else { 1 }
             }
             if left == 3 {
-                return if right == 1 {
-                    -1
-                } else {
-                    3
-                }
+                return if right == 1 { -1 } else { 3 }
             }
             return 2
         }
@@ -8335,11 +8277,7 @@ partial class CSharpToGSharpTranslator {
                 // original C# (e.g. `r = 20;`) exactly like a normal local, so the
                 // existing reassignment heuristic decides `let ref` vs `var ref`
                 // the same way it decides `let` vs `var` for any other local.
-                let binding = if this.IsLocalReassigned(localSymbol) {
-                    BindingKind.Var
-                } else {
-                    BindingKind.Let
-                }
+                let binding = if this.IsLocalReassigned(localSymbol) { BindingKind.Var } else { BindingKind.Let }
                 results.Add(
                     LocalDeclarationStatement(
                         binding,
@@ -9919,17 +9857,9 @@ partial class CSharpToGSharpTranslator {
             var contract GTypeReference? = nil
             if sinkPositions.Count > 0 {
                 mapped = PromoteNestedPositions(mapped, effective, sinkPositions, "")
-                contract = if isReference {
-                    mapped
-                } else {
-                    default(GTypeReference?)
-                }
+                contract = if isReference { mapped } else { default(GTypeReference?) }
             }
-            let nullArm = if canAnnotate {
-                MakeNullable(mapped)
-            } else {
-                default(GTypeReference?)
-            }
+            let nullArm = if canAnnotate { MakeNullable(mapped) } else { default(GTypeReference?) }
             return (projected, contract, nullArm)
         }
 
@@ -10208,13 +10138,7 @@ partial class CSharpToGSharpTranslator {
             operand = if IsNullOrSuppressedNull(binary.Right) {
                 binary.Left
             } else {
-                (
-                    if IsNullOrSuppressedNull(binary.Left) {
-                        binary.Right
-                    } else {
-                        default(ExpressionSyntax?)
-                    }
-                )
+                (if IsNullOrSuppressedNull(binary.Left) { binary.Right } else { default(ExpressionSyntax?) })
             }
             return this.IsParamsArrayOperand(operand) && !this.NullComparisonUsesUserOperator(binary)
         }
@@ -10222,11 +10146,7 @@ partial class CSharpToGSharpTranslator {
         private func BuildParamsArrayNullTest(receiver GExpression?, nonNull bool) GExpression ->
         BinaryExpression(
             ConversionExpression(NamedTypeReference("object"), receiver),
-            if nonNull {
-                "!="
-            } else {
-                "=="
-            },
+            if nonNull { "!=" } else { "==" },
             LiteralExpression.Null()
         )
 
@@ -10290,11 +10210,7 @@ partial class CSharpToGSharpTranslator {
         /// targets it ((cref:ResolveGotoCaseOrDefaultTarget) callers) —
         /// consistent through the per-scope ordinal allocation (issue #3467).
         private func GotoCaseOrDefaultLabelName(label SwitchLabelSyntax?) string -> this.SyntheticLabelName(
-            if label is DefaultSwitchLabelSyntax {
-                "gotoDefault"
-            } else {
-                "gotoCase"
-            },
+            if label is DefaultSwitchLabelSyntax { "gotoDefault" } else { "gotoCase" },
             label
         )
 

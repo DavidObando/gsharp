@@ -57,11 +57,7 @@ for enabled in []bool{true, false} {
     }
     Console.Write("after;")
 }`
-        let caught = if fail {
-            "caught:body;"
-        } else {
-            ""
-        }
+        let caught = if fail { "caught:body;" } else { "" }
         let expected = "body:True;disposed;" + caught + "after;body:False;" + caught + "after;"
         Assert.Equal(
             Encoding.UTF8.GetBytes(expected),

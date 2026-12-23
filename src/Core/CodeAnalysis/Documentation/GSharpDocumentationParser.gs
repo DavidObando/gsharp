@@ -170,11 +170,7 @@ internal shared class GSharpDocumentationParser {
             // Fenced code block detection.
             if lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal) {
                 let fenceLine = lines[i].TrimStart()
-                let lang = if fenceLine.Length > 3 {
-                    fenceLine.Substring(3).Trim()
-                } else {
-                    string.Empty
-                }
+                let lang = if fenceLine.Length > 3 { fenceLine.Substring(3).Trim() } else { string.Empty }
                 if string.Equals(lang, "xmldoc", StringComparison.OrdinalIgnoreCase) {
                     // XML escape hatch: collect raw XML until closing ```.
                     i++
@@ -270,21 +266,13 @@ internal shared class GSharpDocumentationParser {
         let items = ImmutableArray.CreateBuilder[DocListItem]()
         let first = lines[i].TrimStart()
         let isOrdered = char.IsDigit(first[0])
-        let listType = if isOrdered {
-            "number"
-        } else {
-            "bullet"
-        }
+        let listType = if isOrdered { "number" } else { "bullet" }
         while i < lines.Length && IsListItem(lines[i]) {
             let trimmed = lines[i].TrimStart()
             var itemText string
             if isOrdered {
                 let dotIdx = trimmed.IndexOf(". ", StringComparison.Ordinal)
-                itemText = if dotIdx >= 0 {
-                    trimmed.Substring(dotIdx + 2)
-                } else {
-                    trimmed
-                }
+                itemText = if dotIdx >= 0 { trimmed.Substring(dotIdx + 2) } else { trimmed }
             } else {
                 itemText = trimmed.Substring(2) // skip "- " or "* "
 
@@ -310,11 +298,7 @@ internal shared class GSharpDocumentationParser {
                     codeEnd = text.Length
                 }
                 result.Add(DocInline.Code(text.Substring(pos, codeEnd - pos)))
-                pos = if codeEnd < text.Length {
-                    codeEnd + 1
-                } else {
-                    codeEnd
-                }
+                pos = if codeEnd < text.Length { codeEnd + 1 } else { codeEnd }
                 continue
             }
             // Link/ref forms: [text](target) or [`name`](paramref)

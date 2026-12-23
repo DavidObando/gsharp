@@ -35,16 +35,8 @@ open class Issue4214ImportedParameterModifierTests {
             let field = type.DefineField("Value", typeof(int32), FieldAttributes.Public)
             let parameterTypes = []Type{typeof(int32)}
             let modifiers = [][]Type{[]Type{typeof(IsConst)}}
-            let requiredModifiers []?[]Type = if required {
-                modifiers
-            } else {
-                default([]?[]Type)
-            }
-            let optionalModifiers []?[]Type = if required {
-                default([]?[]Type)
-            } else {
-                modifiers
-            }
+            let requiredModifiers []?[]Type = if required { modifiers } else { default([]?[]Type) }
+            let optionalModifiers []?[]Type = if required { default([]?[]Type) } else { modifiers }
             let constructor = type.DefineConstructor(
                 MethodAttributes.Public,
                 CallingConventions.Standard,
@@ -121,11 +113,7 @@ class Runner {
                 Assert.Equal(1, signature.ReadCompressedInteger())
                 signature.ReadSignatureTypeCode()
                 Assert.Equal(
-                    if required {
-                        SignatureTypeCode.RequiredModifier
-                    } else {
-                        SignatureTypeCode.OptionalModifier
-                    },
+                    if required { SignatureTypeCode.RequiredModifier } else { SignatureTypeCode.OptionalModifier },
                     signature.ReadSignatureTypeCode()
                 )
                 checkedMembers++

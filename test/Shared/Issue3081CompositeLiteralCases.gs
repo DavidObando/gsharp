@@ -124,11 +124,7 @@ let plainShadowed = Plain[string]{ shadowed: OFFSET32 }
 Console.WriteLine(plainShadowed.shadowed)
 let plainInherited = Plain[string]{ inherited: OFFSET33 }
 Console.WriteLine(plainInherited.inherited)`
-        let offset = if inFunction {
-            200
-        } else {
-            100
-        }
+        let offset = if inFunction { 200 } else { 100 }
         for var tens = 1; tens <= 3; tens++ {
             for var ones = 1; ones <= 3; ones++ {
                 body = body.Replace(

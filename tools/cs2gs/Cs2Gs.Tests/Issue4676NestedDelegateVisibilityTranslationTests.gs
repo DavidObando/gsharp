@@ -176,18 +176,10 @@ namespace Corpus.Issue4676
                     type.Name is "Outer_Inner_D" or "Outer_Inner_Identity`1" or "Outer_Inner_Middle_Leaf_Deep"
                 )
                 Assert.Equal(
-                    if publicDeclaration {
-                        expectedVisibility
-                    } else {
-                        TypeAttributes.NotPublic
-                    },
+                    if publicDeclaration { expectedVisibility } else { TypeAttributes.NotPublic },
                     type.Attributes & TypeAttributes.VisibilityMask
                 )
-                let constructed = if type.IsGenericTypeDefinition {
-                    type.MakeGenericType(typeof(int32))
-                } else {
-                    type
-                }
+                let constructed = if type.IsGenericTypeDefinition { type.MakeGenericType(typeof(int32)) } else { type }
                 let invoke MethodInfo? = constructed.GetMethod("Invoke")
                 Assert.NotNull(invoke)
                 Assert.Equal(typeof(int32), invoke!!.ReturnType)

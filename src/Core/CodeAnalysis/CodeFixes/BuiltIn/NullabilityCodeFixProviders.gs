@@ -429,11 +429,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
 
         let viewName = info.ReadOnlyViewTypeName!!
         let elemDisplay = info.ReadOnlyViewElementDisplay!!
-        let outerSuffix = if info.ReadOnlyViewIsOuterNullable {
-            "?"
-        } else {
-            ""
-        }
+        let outerSuffix = if info.ReadOnlyViewIsOuterNullable { "?" } else { "" }
         let typeToReplace = paramSyntax.Type!!
         let shortView = "$viewName[$elemDisplay]$outerSuffix"
         let fullView = if HasSystemCollectionsGenericImport(declTree) &&
@@ -740,11 +736,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
                     binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
             ) {
-            let other = if object.ReferenceEquals(binary.Left, current) {
-                binary.Right
-            } else {
-                binary.Left
-            }
+            let other = if object.ReferenceEquals(binary.Left, current) { binary.Right } else { binary.Left }
             return other is LiteralExpressionSyntax lit && lit.LiteralToken.Kind == SyntaxKind.NilKeyword
         }
         return false

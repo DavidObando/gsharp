@@ -136,10 +136,6 @@ shared class TestDiscoveryComputer {
             return dottedName
         }
         let lastDot = dottedName.LastIndexOf('.')
-        return if lastDot < 0 {
-            dottedName
-        } else {
-            dottedName.Substring(lastDot + 1)
-        }
+        return if lastDot < 0 { dottedName } else { dottedName.Substring(lastDot + 1) }
     }
 }

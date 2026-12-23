@@ -977,11 +977,7 @@ internal shared class ImportedExtensionBlockMetadata {
         }
         let expectedGenericArity = groupingArity + skeletonMethodArity
         let skeletonParams = skeletonMethod.GetParameters()
-        let receiverOffset = if isStatic {
-            0
-        } else {
-            1
-        }
+        let receiverOffset = if isStatic { 0 } else { 1 }
         let expectedParamCount = receiverOffset + skeletonParams.Length
         let markerParams = markerMethod.GetParameters()
         if !isStatic && markerParams.Length != 1 {
@@ -993,11 +989,7 @@ internal shared class ImportedExtensionBlockMetadata {
             if !string.Equals(candidate.Name, skeletonMethod.Name, StringComparison.Ordinal) {
                 continue
             }
-            let candidateArity = if candidate.IsGenericMethod {
-                candidate.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let candidateArity = if candidate.IsGenericMethod { candidate.GetGenericArguments().Length } else { 0 }
             if candidateArity != expectedGenericArity {
                 continue
             }
@@ -1115,11 +1107,7 @@ internal shared class ImportedExtensionBlockMetadata {
             let provider = RawExtensionSignatureProvider.Instance
             let skelSig = skelDef.DecodeSignature(provider, (IsSkeleton: true, GroupingArity: groupingArity))
             let candSig = candDef.DecodeSignature(provider, (IsSkeleton: false, GroupingArity: 0))
-            let receiverOffset = if isStatic {
-                0
-            } else {
-                1
-            }
+            let receiverOffset = if isStatic { 0 } else { 1 }
             if candSig.ParameterTypes.Length != receiverOffset + skelSig.ParameterTypes.Length {
                 return true
             }
@@ -1198,11 +1186,7 @@ internal shared class ImportedExtensionBlockMetadata {
         func GetGenericTypeParameter(
             genericContext(IsSkeleton bool, GroupingArity int32),
             index int32
-        ) string -> if genericContext.IsSkeleton {
-            "!!" + index.ToString()
-        } else {
-            "!" + index.ToString()
-        }
+        ) string -> if genericContext.IsSkeleton { "!!" + index.ToString() } else { "!" + index.ToString() }
 
         func GetGenericMethodParameter(
             genericContext(IsSkeleton bool, GroupingArity int32),
@@ -1322,16 +1306,8 @@ internal shared class ImportedExtensionBlockMetadata {
             if !skeletonType.IsGenericType || !implType.IsGenericType {
                 return false
             }
-            let sDef = if sLeaf.IsGenericTypeDefinition {
-                sLeaf
-            } else {
-                sLeaf.GetGenericTypeDefinition()
-            }
-            let iDef = if iLeaf.IsGenericTypeDefinition {
-                iLeaf
-            } else {
-                iLeaf.GetGenericTypeDefinition()
-            }
+            let sDef = if sLeaf.IsGenericTypeDefinition { sLeaf } else { sLeaf.GetGenericTypeDefinition() }
+            let iDef = if iLeaf.IsGenericTypeDefinition { iLeaf } else { iLeaf.GetGenericTypeDefinition() }
             if !ClrTypeUtilities.AreSame(sDef, iDef) {
                 return false
             }
@@ -1364,16 +1340,8 @@ internal shared class ImportedExtensionBlockMetadata {
         if !sModified && !iModified {
             return true
         }
-        let sOpt = if sModified {
-            s.GetOptionalCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
-        let iOpt = if iModified {
-            i.GetOptionalCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
+        let sOpt = if sModified { s.GetOptionalCustomModifiers() } else { Array.Empty[Type]() }
+        let iOpt = if iModified { i.GetOptionalCustomModifiers() } else { Array.Empty[Type]() }
         if sOpt.Length != iOpt.Length {
             return false
         }
@@ -1382,16 +1350,8 @@ internal shared class ImportedExtensionBlockMetadata {
                 return false
             }
         }
-        let sReq = if sModified {
-            s.GetRequiredCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
-        let iReq = if iModified {
-            i.GetRequiredCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
+        let sReq = if sModified { s.GetRequiredCustomModifiers() } else { Array.Empty[Type]() }
+        let iReq = if iModified { i.GetRequiredCustomModifiers() } else { Array.Empty[Type]() }
         if sReq.Length != iReq.Length {
             return false
         }
@@ -1551,11 +1511,7 @@ internal shared class ImportedExtensionBlockMetadata {
         let expectedGenericArity = groupingArity + skeletonMethod.GenericParameters.Parameters.Length
         let skeletonSig = skeletonMethod.Signature
         let markerSig = markerMethod.Signature
-        let receiverOffset = if isStatic {
-            0
-        } else {
-            1
-        }
+        let receiverOffset = if isStatic { 0 } else { 1 }
         let expectedParamCount = receiverOffset + skeletonSig.Parameters.Length
         if !isStatic && markerSig.Parameters.Length != 1 {
             return nil
@@ -1680,11 +1636,7 @@ internal shared class ImportedExtensionBlockMetadata {
             if i is not TypeParameterSymbol itp || !itp.IsMethodTypeParameter {
                 return false
             }
-            let expectedOrdinal = if !stp.IsMethodTypeParameter {
-                stp.Ordinal
-            } else {
-                groupingArity + stp.Ordinal
-            }
+            let expectedOrdinal = if !stp.IsMethodTypeParameter { stp.Ordinal } else { groupingArity + stp.Ordinal }
             return itp.Ordinal == expectedOrdinal
         }
         if i is TypeParameterSymbol {

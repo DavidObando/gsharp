@@ -55,11 +55,7 @@ shared class BoundSemantics {
             return nil
         }
         let symbol = bound.Model.GetSymbolInfo(bound.Token).Symbol
-        return if IsImportedMember(symbol) {
-            symbol
-        } else {
-            default(Symbol?)
-        }
+        return if IsImportedMember(symbol) { symbol } else { default(Symbol?) }
     }
 
     /// Gets the candidates the call or member name at [`token`](paramref) resolved among.
@@ -138,11 +134,7 @@ shared class BoundSemantics {
         // The token may declare a symbol that is not yet visible at its own position (a stale local).
         let declared = bound.Model.GetSymbolInfo(bound.Token).Symbol
         if declared != nil {
-            return if declared is TypeAliasSymbol declaredAlias {
-                declaredAlias.Target
-            } else {
-                declared
-            }
+            return if declared is TypeAliasSymbol declaredAlias { declaredAlias.Target } else { declared }
         }
         let symbols = bound.Model.LookupSymbols(bound.Token.Span.Start, bound.Token.ValueText)
         return if symbols.IsDefaultOrEmpty {

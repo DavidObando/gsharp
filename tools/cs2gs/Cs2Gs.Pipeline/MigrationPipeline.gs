@@ -652,11 +652,7 @@ class MigrationPipeline {
         let treePin string? = SdkPin.ReadGlobalJsonScopePin(migratedRoot)
         let projectPin string? = SdkPin.ReadProjectPin(
             SdkPin.BuildableSdkFilePaths(migratedRoot),
-            if treePin == nil {
-                SdkPinLocation.ProjectFile
-            } else {
-                SdkPinLocation.GlobalJson
-            }
+            if treePin == nil { SdkPinLocation.ProjectFile } else { SdkPinLocation.GlobalJson }
         )
         if treePin != nil && projectPin != nil {
             throw InvalidOperationException(
@@ -679,11 +675,7 @@ class MigrationPipeline {
                     ")."
             )
         }
-        let location = if treePin == nil {
-            SdkPinLocation.ProjectFile
-        } else {
-            SdkPinLocation.GlobalJson
-        }
+        let location = if treePin == nil { SdkPinLocation.ProjectFile } else { SdkPinLocation.GlobalJson }
         let requestedVersion string? = recordedPin ?? this.options.SdkVersion
         let sdkVersion string? = SdkCompileRunner.ResolveSdkVersion(this.options.Config, requestedVersion)
         // A null version is not thrown here: each app's compile reports the
@@ -870,11 +862,7 @@ class MigrationPipeline {
         // the exception that was actually thrown, so messages and fingerprints
         // are unchanged by its presence.
         let csFile string? = (ex as TranslationCrashException)?.SourceFilePath
-        let crash Exception? = if ex is TranslationCrashException wrapped {
-            wrapped.InnerException
-        } else {
-            ex
-        }
+        let crash Exception? = if ex is TranslationCrashException wrapped { wrapped.InnerException } else { ex }
         return triage.StageCrash(stage, TriageCategory.PipelineCrash, diagnosticId, crash, csFile)
     }
 
@@ -1015,11 +1003,7 @@ class MigrationPipeline {
             } else {
                 fingerprint
             }
-            return if hex.Length <= 12 {
-                hex
-            } else {
-                hex.Substring(0, 12)
-            }
+            return if hex.Length <= 12 { hex } else { hex.Substring(0, 12) }
         }
 
         private func LoadPriorRetryEntries(outputRoot string, currentRunId string) IReadOnlyDictionary[

@@ -49,11 +49,7 @@ namespace HoldersB5122 {
             .ToArray()
         Assert.Equal(2, expected.Length)
         for first in[]string{"HoldersA5122", "HoldersB5122"} {
-            let second = if first == "HoldersA5122" {
-                "HoldersB5122"
-            } else {
-                "HoldersA5122"
-            }
+            let second = if first == "HoldersA5122" { "HoldersB5122" } else { "HoldersA5122" }
             let both = BoundScope(nil, resolver)
             Assert.True(both.TryImport(ImportSymbol(first, first, nil)))
             Assert.True(both.TryImport(ImportSymbol(second, second, nil)))

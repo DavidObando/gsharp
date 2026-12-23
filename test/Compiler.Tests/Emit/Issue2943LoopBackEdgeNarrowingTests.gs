@@ -833,11 +833,7 @@ async func Numbers() IAsyncEnumerable[int32] {
             } else {
                 string.Empty
             }
-            let functionKeyword = if shape == "await-range" {
-                "async func"
-            } else {
-                "func"
-            }
+            let functionKeyword = if shape == "await-range" { "async func" } else { "func" }
             return ("" + "$asyncPrefix" + `class C {
     func M() { }
 }

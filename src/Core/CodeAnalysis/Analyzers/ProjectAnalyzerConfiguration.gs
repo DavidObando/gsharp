@@ -17,11 +17,7 @@ class ProjectAnalyzerConfiguration {
     /// @param analyzerPaths The configured G# analyzer assembly paths.
     /// @param severityOptions The diagnostic severity configuration; `null` uses defaults.
     init(analyzerPaths ImmutableArray[string], severityOptions DiagnosticSeverityOptions? = nil) {
-        AnalyzerPaths = if analyzerPaths.IsDefault {
-            ImmutableArray[string].Empty
-        } else {
-            analyzerPaths
-        }
+        AnalyzerPaths = if analyzerPaths.IsDefault { ImmutableArray[string].Empty } else { analyzerPaths }
         SeverityOptions = severityOptions ?? DiagnosticSeverityOptions.Default
     }
 

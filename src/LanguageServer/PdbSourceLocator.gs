@@ -407,10 +407,6 @@ shared class PdbSourceLocator {
             return path
         }
         let candidate = Path.Combine(parent, Path.GetFileName(path))
-        return if File.Exists(candidate) {
-            candidate
-        } else {
-            path
-        }
+        return if File.Exists(candidate) { candidate } else { path }
     }
 }

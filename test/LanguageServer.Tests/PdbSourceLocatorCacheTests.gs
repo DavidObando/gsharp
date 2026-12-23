@@ -165,11 +165,7 @@ open class PdbSourceLocatorCacheTests {
             // System.Reflection.Metadata's disposed-state guard and reflective invoke).
             let getReader MethodInfo? = firstProvider!!.GetType().GetMethod("GetMetadataReader", Type.EmptyTypes)
             let ex = Record.Exception(() -> getReader!!.Invoke(firstProvider, nil)!!)!!
-            let actual Exception? = if ex is TargetInvocationException tie {
-                tie.InnerException
-            } else {
-                ex
-            }
+            let actual Exception? = if ex is TargetInvocationException tie { tie.InnerException } else { ex }
             Assert.True(
                 actual is ObjectDisposedException || actual is NullReferenceException,
                 "Expected a disposed-state failure but got ${actual?.GetType()}."

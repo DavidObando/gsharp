@@ -180,11 +180,7 @@ open class WriteGsharpAssemblyInfoTask : Task {
                 }
                 let isLiteral = metadata.TryGetValue(entry.Key + LiteralSuffix, out var literalFlag) &&
                     string.Equals(literalFlag, "true", StringComparison.OrdinalIgnoreCase)
-                let rendered = if isLiteral {
-                    entry.Value
-                } else {
-                    QuoteGsharpString(entry.Value)
-                }
+                let rendered = if isLiteral { entry.Value } else { QuoteGsharpString(entry.Value) }
                 if entry.Key.StartsWith(ParameterPrefix, StringComparison.OrdinalIgnoreCase) &&
                     int32.TryParse(
                         entry.Key.Substring(ParameterPrefix.Length),

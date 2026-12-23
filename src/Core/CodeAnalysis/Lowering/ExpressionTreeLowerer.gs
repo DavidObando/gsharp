@@ -393,11 +393,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         let isField = property.Member is FieldInfo
         let access = BoundClrStaticCallExpression(
             property.Syntax,
-            if isField {
-                ExpressionFieldInfoMethod
-            } else {
-                ExpressionPropertyAccessorMethod
-            },
+            if isField { ExpressionFieldInfoMethod } else { ExpressionPropertyAccessorMethod },
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
                 if property.Receiver == nil {
@@ -408,11 +404,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 BoundLiteralExpression(
                     nil,
                     property,
-                    if isField {
-                        ReflectionFieldInfoTypeSymbol
-                    } else {
-                        ReflectionMethodInfoTypeSymbol
-                    }
+                    if isField { ReflectionFieldInfoTypeSymbol } else { ReflectionMethodInfoTypeSymbol }
                 )
             )
         )
@@ -1862,11 +1854,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) ImmutableArray[BoundExpression] {
         let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
         for var i = 0; i < arguments.Length; i++ {
-            let expectedType = if i < parameters.Length {
-                parameters[i].Type
-            } else {
-                default(TypeSymbol?)
-            }
+            let expectedType = if i < parameters.Length { parameters[i].Type } else { default(TypeSymbol?) }
             builder.Add(this.TranslateArgument(arguments[i], expectedType, parameterMap))
         }
         return builder.MoveToImmutable()
@@ -1879,11 +1867,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) ImmutableArray[BoundExpression] {
         let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
         for var i = 0; i < arguments.Length; i++ {
-            let expectedType = if i < parameterTypes.Length {
-                parameterTypes[i]
-            } else {
-                default(TypeSymbol?)
-            }
+            let expectedType = if i < parameterTypes.Length { parameterTypes[i] } else { default(TypeSymbol?) }
             builder.Add(this.TranslateArgument(arguments[i], expectedType, parameterMap))
         }
         return builder.MoveToImmutable()

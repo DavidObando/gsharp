@@ -293,11 +293,7 @@ class ControlFlowGraph {
             }
             for var i = 0; i < blocks.Count; i++ {
                 let current = blocks[i]
-                let next = if i == blocks.Count - 1 {
-                    end
-                } else {
-                    blocks[i + 1]
-                }
+                let next = if i == blocks.Count - 1 { end } else { blocks[i + 1] }
                 for statement in current.Statements {
                     let isLastStatementInBlock = statement == current.Statements.Last()
                     switch statement.Kind {
@@ -310,16 +306,8 @@ class ControlFlowGraph {
                             let thenBlock = ResolveLabelTarget(cgs.Label, blockFromLabel, end)
                             let elseBlock = next
                             let negatedCondition = Negate(cgs.Condition)
-                            let thenCondition = if cgs.JumpIfTrue {
-                                cgs.Condition
-                            } else {
-                                negatedCondition
-                            }
-                            let elseCondition = if cgs.JumpIfTrue {
-                                negatedCondition
-                            } else {
-                                cgs.Condition
-                            }
+                            let thenCondition = if cgs.JumpIfTrue { cgs.Condition } else { negatedCondition }
+                            let elseCondition = if cgs.JumpIfTrue { negatedCondition } else { cgs.Condition }
                             Connect(current, thenBlock, thenCondition)
                             Connect(current, elseBlock, elseCondition)
                         }
@@ -581,11 +569,7 @@ class ControlFlowGraph {
                 blockFromLabel Dictionary[BoundLabel, BasicBlock],
                 end BasicBlock
             ) BasicBlock {
-                return if blockFromLabel.TryGetValue(label, out var block) {
-                    block
-                } else {
-                    end
-                }
+                return if blockFromLabel.TryGetValue(label, out var block) { block } else { end }
             }
         }
     }
@@ -621,11 +605,7 @@ class ControlFlowGraph {
             node BoundConditionalGotoStatement
         ) BoundStatement -> BoundConditionalGotoStatement(
             nil,
-            if labels.TryGetValue(node.Label, out var label) {
-                label
-            } else {
-                node.Label
-            },
+            if labels.TryGetValue(node.Label, out var label) { label } else { node.Label },
             RewriteExpression(node.Condition),
             node.JumpIfTrue
         )
@@ -896,11 +876,7 @@ class ControlFlowGraph {
                     builder.Add(
                         BoundGotoStatement(
                             nil,
-                            if defaultArm == nil || defaultLabel == nil {
-                                endLabel
-                            } else {
-                                defaultLabel
-                            }
+                            if defaultArm == nil || defaultLabel == nil { endLabel } else { defaultLabel }
                         )
                     )
                 }

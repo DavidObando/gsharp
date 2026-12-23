@@ -17,11 +17,7 @@ class Issue5815OptionalAndHeaderLiteralDriverTests {
         } else {
             "var Callback ((int32) -> int32) -> int32 = func(f (int32) -> int32) int32 { return f(7) }"
         }
-        let baseType = if inherited {
-            " : List[string?]"
-        } else {
-            ""
-        }
+        let baseType = if inherited { " : List[string?]" } else { "" }
         let dll = fixture.Compile(
             "package TypedCallback5892\nimport System.Collections.Generic\nclass Holder$baseType {\n$member\n}\n" +
                 "System.Console.Write(Holder().Callback((x int32) -> x + 1))",

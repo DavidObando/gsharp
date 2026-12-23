@@ -27,14 +27,7 @@ open class Issue6199FunctionValueCalleeGapTests {
     func MemberCallee_AnswersTheField(statement string, diagnostic string) {
         let (model, tree, compilation) = CreateModel(MemberSource.Replace("@@CALL", statement))
         AssertDiagnostic(compilation, diagnostic)
-        let callee = Callee(
-            tree,
-            if statement.StartsWith("c.H", StringComparison.Ordinal) {
-                "H"
-            } else {
-                "G"
-            }
-        )
+        let callee = Callee(tree, if statement.StartsWith("c.H", StringComparison.Ordinal) { "H" } else { "G" })
         Assert.Equal(callee.ValueText, Assert.IsType[FieldSymbol](model.GetSymbolInfo(callee).Symbol).Name)
         Assert.Equal("(int32) -> int32", model.GetTypeInfo(callee).Type?.ToString())
     }

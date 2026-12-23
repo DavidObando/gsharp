@@ -88,11 +88,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                 if offset < maxCount {
                     let w = CountNullabilityWidthBounded(args[i], maxCount, depth: 0, &memo)
                     let remaining = maxCount - offset
-                    offset += if w >= remaining {
-                        remaining
-                    } else {
-                        w
-                    }
+                    offset += if w >= remaining { remaining } else { w }
                 }
             }
             let width = CountNullabilityWidthBounded(position, maxCount, depth: 0, &memo)
@@ -328,11 +324,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             }
             if offset < maxCount {
                 let remaining = maxCount - offset
-                offset += if width >= remaining {
-                    remaining
-                } else {
-                    width
-                }
+                offset += if width >= remaining { remaining } else { width }
             }
         }
         return builder.MoveToImmutable()
@@ -343,11 +335,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             return ImmutableArray[uint8].Empty
         }
         let available = NullableFlags.Length - offset
-        let take = if width < available {
-            width
-        } else {
-            available
-        }
+        let take = if width < available { width } else { available }
         return ImmutableArray.CreateRange(NullableFlags.Skip(offset).Take(take))
     }
 
@@ -445,11 +433,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         if current is PointerTypeSymbol ptr {
             // C# nullable metadata emits an explicit oblivious (`0`) placeholder byte for every pointer position.
             let pointee = CountNullabilityWidthBounded(ptr.PointeeType, maxCount, depth + 1, &memo)
-            return if pointee >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + pointee
-            }
+            return if pointee >= maxCount - 1 { maxCount } else { 1 + pointee }
         }
         if current is FunctionPointerTypeSymbol fp {
             // Function pointers occupy an explicit oblivious (`0`) placeholder byte followed by return & parameter positions.
@@ -458,21 +442,13 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                 return maxCount
             }
             let retWidth = CountNullabilityWidthBounded(fp.ReturnType, maxCount, depth + 1, &memo)
-            total = if retWidth >= maxCount - total {
-                maxCount
-            } else {
-                total + retWidth
-            }
+            total = if retWidth >= maxCount - total { maxCount } else { total + retWidth }
             for p in fp.ParameterTypes {
                 if total >= maxCount {
                     return maxCount
                 }
                 let child = CountNullabilityWidthBounded(p, maxCount, depth + 1, &memo)
-                total = if child >= maxCount - total {
-                    maxCount
-                } else {
-                    total + child
-                }
+                total = if child >= maxCount - total { maxCount } else { total + child }
             }
             return total
         }
@@ -487,21 +463,13 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                     return maxCount
                 }
                 let child = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
-                total = if child >= maxCount - total {
-                    maxCount
-                } else {
-                    total + child
-                }
+                total = if child >= maxCount - total { maxCount } else { total + child }
             }
             return total
         }
         if current is MetadataArrayTypeSymbol metaArr {
             let elem = CountNullabilityWidthBounded(metaArr.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is MetadataFunctionPointerTypeSymbol metaFp {
             // Function pointers occupy an explicit oblivious (`0`) placeholder byte followed by return & parameter positions.
@@ -510,89 +478,49 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                 return maxCount
             }
             let retWidth = CountNullabilityWidthBounded(metaFp.ReturnType, maxCount, depth + 1, &memo)
-            total = if retWidth >= maxCount - total {
-                maxCount
-            } else {
-                total + retWidth
-            }
+            total = if retWidth >= maxCount - total { maxCount } else { total + retWidth }
             for p in metaFp.ParameterTypes {
                 if total >= maxCount {
                     return maxCount
                 }
                 let child = CountNullabilityWidthBounded(p, maxCount, depth + 1, &memo)
-                total = if child >= maxCount - total {
-                    maxCount
-                } else {
-                    total + child
-                }
+                total = if child >= maxCount - total { maxCount } else { total + child }
             }
             return total
         }
         if current is SliceTypeSymbol slice {
             let elem = CountNullabilityWidthBounded(slice.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is ArrayTypeSymbol arr {
             let elem = CountNullabilityWidthBounded(arr.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is RectangularArrayTypeSymbol rect {
             let elem = CountNullabilityWidthBounded(rect.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is SequenceTypeSymbol seq {
             let elem = CountNullabilityWidthBounded(seq.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is AsyncSequenceTypeSymbol aseq {
             let elem = CountNullabilityWidthBounded(aseq.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is ChannelTypeSymbol ch {
             let elem = CountNullabilityWidthBounded(ch.ElementType, maxCount, depth + 1, &memo)
-            return if elem >= maxCount - 1 {
-                maxCount
-            } else {
-                1 + elem
-            }
+            return if elem >= maxCount - 1 { maxCount } else { 1 + elem }
         }
         if current is MapTypeSymbol map_ {
             var total = 1
             let kw = CountNullabilityWidthBounded(map_.KeyType, maxCount, depth + 1, &memo)
-            total = if kw >= maxCount - total {
-                maxCount
-            } else {
-                total + kw
-            }
+            total = if kw >= maxCount - total { maxCount } else { total + kw }
             if total >= maxCount {
                 return maxCount
             }
             let vw = CountNullabilityWidthBounded(map_.ValueType, maxCount, depth + 1, &memo)
-            return if vw >= maxCount - total {
-                maxCount
-            } else {
-                total + vw
-            }
+            return if vw >= maxCount - total { maxCount } else { total + vw }
         }
         if current is TupleTypeSymbol tuple {
             // Each 7-element ValueTuple chunk contributes 1 leading 0-placeholder byte plus its elements.
@@ -608,11 +536,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                     }
                 }
                 let ew = CountNullabilityWidthBounded(tuple.ElementTypes[i], maxCount, depth + 1, &memo)
-                total = if ew >= maxCount - total {
-                    maxCount
-                } else {
-                    total + ew
-                }
+                total = if ew >= maxCount - total { maxCount } else { total + ew }
                 if total >= maxCount {
                     return maxCount
                 }
@@ -626,28 +550,16 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                     return maxCount
                 }
                 let pw = CountNullabilityWidthBounded(p, maxCount, depth + 1, &memo)
-                total = if pw >= maxCount - total {
-                    maxCount
-                } else {
-                    total + pw
-                }
+                total = if pw >= maxCount - total { maxCount } else { total + pw }
             }
             if total < maxCount && !MetadataTypeSymbolQueries.IsVoidType(fn.ReturnType) {
                 let rw = CountNullabilityWidthBounded(fn.ReturnType, maxCount, depth + 1, &memo)
-                total = if rw >= maxCount - total {
-                    maxCount
-                } else {
-                    total + rw
-                }
+                total = if rw >= maxCount - total { maxCount } else { total + rw }
             }
             return total
         }
         if current is MetadataTypeSymbol metaLeaf {
-            return if metaLeaf.Kinds.IsValueType {
-                0
-            } else {
-                1
-            }
+            return if metaLeaf.Kinds.IsValueType { 0 } else { 1 }
         }
         if current is TypeParameterSymbol {
             // Every generic parameter (including `struct`-constrained ones) occupies 1 metadata flag slot.
@@ -655,22 +567,14 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         }
         if current is StructSymbol s {
             let isGeneric = !s.TypeArguments.IsDefaultOrEmpty || !s.TypeParameters.IsDefaultOrEmpty
-            var total = if s.IsClass || isGeneric {
-                1
-            } else {
-                0
-            }
+            var total = if s.IsClass || isGeneric { 1 } else { 0 }
             if !s.TypeArguments.IsDefaultOrEmpty {
                 for arg in s.TypeArguments {
                     if total >= maxCount {
                         return maxCount
                     }
                     let aw = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
-                    total = if aw >= maxCount - total {
-                        maxCount
-                    } else {
-                        total + aw
-                    }
+                    total = if aw >= maxCount - total { maxCount } else { total + aw }
                 }
             } else if !s.TypeParameters.IsDefaultOrEmpty {
                 for tp in s.TypeParameters {
@@ -678,11 +582,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                         return maxCount
                     }
                     let tw = CountNullabilityWidthBounded(tp, maxCount, depth + 1, &memo)
-                    total = if tw >= maxCount - total {
-                        maxCount
-                    } else {
-                        total + tw
-                    }
+                    total = if tw >= maxCount - total { maxCount } else { total + tw }
                 }
             }
             return total
@@ -695,11 +595,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                     return maxCount
                 }
                 let aw = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
-                total = if aw >= maxCount - total {
-                    maxCount
-                } else {
-                    total + aw
-                }
+                total = if aw >= maxCount - total { maxCount } else { total + aw }
             }
             return total
         }
@@ -711,11 +607,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                         return maxCount
                     }
                     let aw = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
-                    total = if aw >= maxCount - total {
-                        maxCount
-                    } else {
-                        total + aw
-                    }
+                    total = if aw >= maxCount - total { maxCount } else { total + aw }
                 }
             }
             return total
@@ -732,20 +624,12 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                         return maxCount
                     }
                     let aw = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
-                    total = if aw >= maxCount - total {
-                        maxCount
-                    } else {
-                        total + aw
-                    }
+                    total = if aw >= maxCount - total { maxCount } else { total + aw }
                 }
                 return total
             }
             let clrCount = ClrNullability.CountNullabilityBytes(clr)
-            return if clrCount >= maxCount {
-                maxCount
-            } else {
-                clrCount
-            }
+            return if clrCount >= maxCount { maxCount } else { clrCount }
         }
         if current is EnumSymbol {
             return 0
@@ -754,18 +638,10 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             return 0
         }
         if LayoutHostTypes.TryGetSpecialType(current) != SpecialType.None {
-            return if MetadataTypeSymbolQueries.IsValueType(current) {
-                0
-            } else {
-                1
-            }
+            return if MetadataTypeSymbolQueries.IsValueType(current) { 0 } else { 1 }
         }
         let fallback = NullableFlagsBuilder.Build(current).Length
-        return if fallback >= maxCount {
-            maxCount
-        } else {
-            fallback
-        }
+        return if fallback >= maxCount { maxCount } else { fallback }
     }
 
     shared {

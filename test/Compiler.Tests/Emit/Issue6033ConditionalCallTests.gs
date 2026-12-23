@@ -99,11 +99,7 @@ shared class Consumer { func Run() string -> Holder().Read() }`
                     SourceText.From(
                         source.Replace(
                             "CONDITIONAL",
-                            if mode == "ordinary" {
-                                ""
-                            } else {
-                                "@Conditional(\"ACTIVE_6033\")"
-                            }
+                            if mode == "ordinary" { "" } else { "@Conditional(\"ACTIVE_6033\")" }
                         )
                     )
                 )
@@ -134,29 +130,14 @@ shared class Consumer { func Run() string -> Holder().Read() }`
         for enabled in[]bool{false, true} {
             // C# rejects elided calls in expression-tree syntax; a delegate witnesses their deferred-call effects.
             let nativePath = fixture.CompileCSharp(
-                (
-                    if enabled {
-                        "#define ACTIVE_6033\n"
-                    } else {
-                        ""
-                    }
-                ) +
+                (if enabled { "#define ACTIVE_6033\n" } else { "" }) +
                     CSharpDeclarations +
                     "System.Action callback = () => " +
                     csharpCall +
                     "; var before = Trace; callback(); Trace += \"O\"; return before + \":\" + Trace; } }",
                 "NativeExpressionEffects6033"
             )
-            let expected = Encoding.UTF8.GetBytes(
-                ":" +
-                    (
-                        if enabled {
-                            enabledOutput
-                        } else {
-                            "O"
-                        }
-                    )
-            )
+            let expected = Encoding.UTF8.GetBytes(":" + (if enabled { enabledOutput } else { "O" }))
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = "import System.Linq.Expressions\n" +
                 GSharpDeclarations +
@@ -236,32 +217,12 @@ Consumer.Run()`
             let assembly = EmittedFixture.Load(image.ToArray())
             let consumer = assembly.GetTypes().Single((t Type) -> t.Name == "Consumer")
             Assert.Equal(
-                if asyncCaller {
-                    typeof(Task)
-                } else if enabled {
-                    typeof(ValueTask)
-                } else {
-                    typeof(void)
-                },
+                if asyncCaller { typeof(Task) } else if enabled { typeof(ValueTask) } else { typeof(void) },
                 consumer.GetMethod("Run")!!.ReturnType
             )
             let entry = assembly.EntryPoint!!
-            entry.Invoke(
-                nil,
-                if entry.GetParameters().Length == 0 {
-                    nil
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
-            )
-            Assert.Equal(
-                if enabled {
-                    7
-                } else {
-                    0
-                },
-                cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil))
-            )
+            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object? {Array.Empty[string]()} })
+            Assert.Equal(if enabled { 7 } else { 0 }, cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil)))
         }
     }
 
@@ -285,30 +246,14 @@ Consumer.Run()`
         for enabled in[]bool{false, true} {
             // C# owns the #define state; G# exposes compilation-wide symbols through its existing embedding API.
             let nativePath = fixture.CompileCSharp(
-                (
-                    if enabled {
-                        "#define ACTIVE_6033\n"
-                    } else {
-                        ""
-                    }
-                ) +
+                (if enabled { "#define ACTIVE_6033\n" } else { "" }) +
                     CSharpDeclarations +
                     csharpCall +
                     "; Trace += \"O\"; return Trace; } }",
-                if enabled {
-                    "NativeEnabled6033"
-                } else {
-                    "NativeDisabled6033"
-                }
+                if enabled { "NativeEnabled6033" } else { "NativeDisabled6033" }
             )
             let native = EmittedFixture.Load(nativePath)
-            let expected = Encoding.UTF8.GetBytes(
-                if enabled {
-                    enabledOutput
-                } else {
-                    "O"
-                }
-            )
+            let expected = Encoding.UTF8.GetBytes(if enabled { enabledOutput } else { "O" })
             Assert.Equal(expected, Run(native))
             let source = GSharpDeclarations + gsharpCall + "\nTrace += \"O\"\nreturn Trace\n} }"
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source))){

@@ -60,17 +60,9 @@ data class BoundFieldInitializer : IEquatable[BoundFieldInitializer] {
     // Field and Property are an either-or pair: every constructor sets exactly
     // one, so a null Field implies a non-null Property.
     /// Gets the name of the targeted member (field or property).
-    prop MemberName string -> if Field != nil {
-        Field.Name
-    } else {
-        Property!!.Name
-    }
+    prop MemberName string -> if Field != nil { Field.Name } else { Property!!.Name }
 
     // Either-or, as for MemberName above.
     /// Gets the declared type of the targeted member (field or property).
-    prop MemberType TypeSymbol -> if Field != nil {
-        Field.Type
-    } else {
-        Property!!.Type
-    }
+    prop MemberType TypeSymbol -> if Field != nil { Field.Type } else { Property!!.Type }
 }

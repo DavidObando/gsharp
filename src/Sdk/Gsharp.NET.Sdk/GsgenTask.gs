@@ -418,11 +418,7 @@ open class GsgenTask : Task, ICancelableTask {
         // GS9998 at the first Compile item so the IDE navigates to a source
         // file, not gsgen.dll.
         if exitCode != 0 && !this.Log.HasLoggedErrors {
-            let anchorFile = if this.Compile?.Length > 0 {
-                this.Compile!![0].ItemSpec!!
-            } else {
-                gsgenToolFullPath
-            }
+            let anchorFile = if this.Compile?.Length > 0 { this.Compile!![0].ItemSpec!! } else { gsgenToolFullPath }
             let lastOutput = lastStderrLine ?? lastStdoutLine
             let breadcrumb = if string.IsNullOrWhiteSpace(lastOutput) {
                 string.Empty!!
@@ -460,16 +456,8 @@ open class GsgenTask : Task, ICancelableTask {
         let message = match!!.Groups["msg"].Value
         let startLine = int32.Parse(match!!.Groups["l1"].Value)
         let startColumn = int32.Parse(match!!.Groups["c1"].Value)
-        let endLine = if match!!.Groups["l2"].Success {
-            int32.Parse(match!!.Groups["l2"].Value)
-        } else {
-            0
-        }
-        let endColumn = if match!!.Groups["c2"].Success {
-            int32.Parse(match!!.Groups["c2"].Value)
-        } else {
-            0
-        }
+        let endLine = if match!!.Groups["l2"].Success { int32.Parse(match!!.Groups["l2"].Value) } else { 0 }
+        let endColumn = if match!!.Groups["c2"].Success { int32.Parse(match!!.Groups["c2"].Value) } else { 0 }
         switch match!!.Groups["sev"].Value {
             case "error" {
                 this.Log.LogError(nil, code, nil, file, startLine, startColumn, endLine, endColumn, message)

@@ -758,11 +758,7 @@ class Container {
     }
 }
 func Other() { Trimmed() }
-` + if native {
-            "protocol P {}\n"
-        } else {
-            ""
-        }
+` + if native { "protocol P {}\n" } else { "" }
         let declarations = BindSource(source)
         let program = Binder.BindProgram(
             declarations,

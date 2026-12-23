@@ -43,13 +43,7 @@ shared class ResxIdentifier {
         }
         let builder = StringBuilder(resourceKey.Length)
         for c in resourceKey {
-            builder.Append(
-                if char.IsLetterOrDigit(c) || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            )
+            builder.Append(if char.IsLetterOrDigit(c) || c == '_' { c } else { '_' })
         }
         if builder.Length == 0 || char.IsDigit(builder[0]) {
             builder.Insert(0, '_')

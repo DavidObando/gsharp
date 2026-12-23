@@ -34,11 +34,7 @@ open class Issue2922FixedSwitchIlTests {
             program.AssemblyPath,
             additionalReferences: nil,
             ignoredErrorCodes: ignoredVerificationErrors,
-            ignoredErrorScope: if ignoredVerificationErrors.Length == 0 {
-                default(string?)
-            } else {
-                "<Program>\\.F$$"
-            }
+            ignoredErrorScope: if ignoredVerificationErrors.Length == 0 { default(string?) } else { "<Program>\\.F$$" }
         )
         program.AssertLoadable()
         Assert.Equal(expectedOutput.Replace("\n", Environment.NewLine, StringComparison.Ordinal), program.Run())

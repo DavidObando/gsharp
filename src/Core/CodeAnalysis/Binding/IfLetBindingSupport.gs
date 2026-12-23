@@ -154,13 +154,7 @@ internal shared class IfLetBindingSupport {
                 )
             }
             let errorVarType = declaredUnderlying ??
-                (
-                    if TypeSymbol.ContainsNeverType(initializerType) {
-                        TypeSymbol.Error
-                    } else {
-                        initializerType
-                    }
-                )
+                (if TypeSymbol.ContainsNeverType(initializerType) { TypeSymbol.Error } else { initializerType })
             let errorVar = declareLocal(binding.Identifier, true, errorVarType)
             return BoundIfLetBinding(errorVar, nil, initializerExpr)
         }
