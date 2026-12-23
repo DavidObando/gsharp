@@ -320,7 +320,6 @@ class CompileStage : IMigrationStage {
                 File.WriteAllText(Path.Combine(context.ArtifactDir, "polish.log"), summary + Environment.NewLine)
             } catch (e Exception) when e is IOException || e is UnauthorizedAccessException {
                 // The artifact is advisory; never fail the stage over it.
-
             }
             if polish.RemainingReports > 0 {
                 Console.Error.WriteLine(

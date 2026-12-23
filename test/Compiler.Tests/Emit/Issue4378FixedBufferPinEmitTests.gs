@@ -120,7 +120,6 @@ run()`
                 Directory.Delete(tempDir, recursive: true)
             } catch {
                 // ignored
-
             }
         }
         Assert.Equal(Lines("11", "22", "33", "44", "55", "66"), CompileAndRun(source))
@@ -466,7 +465,6 @@ run()`
                 Directory.Delete(tempDir, recursive: true)
             } catch {
                 // ignored
-
             }
         }
         let validSource = BoneInfoPrelude + `unsafe func run() {
@@ -536,7 +534,6 @@ run()`
                 Directory.Delete(tempDir, recursive: true)
             } catch {
                 // ignored
-
             }
         }
     }
@@ -664,7 +661,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch {
                     // ignored
-
                 }
             }
         }

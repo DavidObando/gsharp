@@ -48,10 +48,8 @@ class Adr0186ObliviousMetadataReadTranslationTests : IDisposable {
             Directory.Delete(this.directory, recursive: true)
         } catch (IOException) {
             // Best effort: a loaded assembly can keep the file open on some hosts.
-
         } catch (UnauthorizedAccessException) {
             // Best effort, as above.
-
         }
     }
 

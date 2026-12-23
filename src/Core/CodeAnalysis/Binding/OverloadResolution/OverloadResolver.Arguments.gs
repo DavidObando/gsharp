@@ -1076,7 +1076,6 @@ internal partial class OverloadResolver {
             // #4400: the CLR argument conversions have already rewritten a
             // plain value into a readonly reference (the lvalue's own address,
             // or a spilled temp's); the emitter has no value fallback.
-
         }
     }
 

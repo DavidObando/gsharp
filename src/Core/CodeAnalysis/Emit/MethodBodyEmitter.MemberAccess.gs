@@ -332,7 +332,6 @@ internal partial class MethodBodyEmitter {
                 setItem = dictType.GetMethod("set_Item")
             } catch (NotSupportedException) {
                 // `setItem` stays null: fall through to the symbolic MemberRef.
-
             }
         }
         let setItemRef = if setItem == nil {
@@ -438,7 +437,6 @@ internal partial class MethodBodyEmitter {
             fa.Receiver is BoundVariableExpression bv &&
             this.TryLoadStructVariableAddress(bv) {
             // address is on the stack
-
         } else if !this.TryEmitCachedReceiver(fa.Receiver!!, needAddress: false) {
             // Issue #1688: TryEmitCachedReceiver returns false when this
             // receiver isn't the shared receiver of a compound assignment
@@ -1897,7 +1895,6 @@ internal partial class MethodBodyEmitter {
             fa.Receiver is BoundVariableExpression bv &&
             this.TryLoadStructVariableAddress(bv) {
             // address already on stack
-
         } else if !receiverIsClass &&
             fa.Receiver is BoundFieldAccessExpression nested &&
             this.IsAddressableFieldAccess(nested) {
@@ -1907,7 +1904,6 @@ internal partial class MethodBodyEmitter {
             this.TryEmitAddressableClrFieldAddress(clrChainReceiver) {
             // Issue #3185: the receiver is a prior-cell submission global (or
             // a CLR field chain rooted at one); its address is on the stack.
-
         } else if !receiverIsClass &&
             fa.Receiver is BoundIndexExpression elementReceiver &&
             elementReceiver.IsArrayBackedElementAccess {
