@@ -1049,7 +1049,7 @@ partial class CSharpToGSharpTranslator {
                             isReadOnlyRefAlias: true
                         )
                     )
-                    let handled = this.TranslateWithCoordinatedHandlers(
+                    return this.TranslateWithCoordinatedHandlers(
                         invocation!!,
                         nil,
                         invocationOp.Arguments,
@@ -1061,9 +1061,9 @@ partial class CSharpToGSharpTranslator {
                             invocationOp.Arguments[0].Parameter!!,
                             RawRoslynTypeReason.OverloadResolution
                         ),
-                        overrideExtReceiverIsReadOnlyAlias: true
+                        overrideExtReceiverIsReadOnlyAlias: true,
+                        receiverPrologue: bridgePrologue
                     )
-                    return BlockExpression(bridgePrologue, handled)
                 }
                 call = if hostLocalAssignmentSeam && this.RequiresLocalAssignmentSeam(conditionalAccess.WhenNotNull) {
                     this.TranslateWithLocalAssignmentSeam(conditionalAccess.WhenNotNull, coordinated)
@@ -13260,7 +13260,8 @@ partial class CSharpToGSharpTranslator {
             overrideExtReceiver GExpression? = nil,
             overrideExtReceiverType ITypeSymbol? = nil,
             deferReceiverAssertion bool = false,
-            overrideExtReceiverIsReadOnlyAlias bool = false
+            overrideExtReceiverIsReadOnlyAlias bool = false,
+            receiverPrologue IReadOnlyList[GStatement]? = nil
         ) GExpression {
             let prologue = List[GStatement]()
             let callExpr = this.BuildCoordinatedHandlerCall(
@@ -13276,6 +13277,10 @@ partial class CSharpToGSharpTranslator {
                 deferReceiverAssertion,
                 overrideExtReceiverIsReadOnlyAlias
             )
+            // The receiver bridge precedes the handlers, inside any top-level wrapper lambda.
+            if receiverPrologue != nil {
+                prologue.InsertRange(0, receiverPrologue)
+            }
             if prologue.Count == 0 {
                 return callExpr
             }
@@ -15309,7 +15314,14 @@ partial class CSharpToGSharpTranslator {
                 ref targetNullable bool
             ) bool {
                 if storage is TupleTypeReference storageTuple && target is TupleTypeReference targetTuple {
-                    let rawElements = (rawTarget as INamedTypeSymbol)?.TupleElements ??
+                    // A `(T1, T2)?` maps to a nullable tuple reference; its elements are on `Nullable<T>`'s argument.
+                    let rawTuple ITypeSymbol? = if rawTarget is INamedTypeSymbol nullableTarget &&
+                        nullableTarget.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
+                        nullableTarget.TypeArguments[0]
+                    } else {
+                        rawTarget
+                    }
+                    let rawElements = (rawTuple as INamedTypeSymbol)?.TupleElements ??
                         ImmutableArray[IFieldSymbol].Empty
                     if storageTuple.IsNullable != targetTuple.IsNullable ||
                         storageTuple.ElementTypes.Count != targetTuple.ElementTypes.Count ||

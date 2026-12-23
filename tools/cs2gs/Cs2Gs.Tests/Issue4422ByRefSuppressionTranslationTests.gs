@@ -328,6 +328,16 @@ public class Runner {
         "(string?, int) pair = (null, 0); Use(ref key!, out pair); System.Console.Write((pair.Item1 ?? \"nil\") + \"|\" + pair.Item2);",
         "k|1"
     )
+    @InlineData(
+        "private static void Use(ref string key, ref (int, int)? pair) { pair = (key.Length, 2); }",
+        "(int, int)? pair = null; Use(ref key!, ref pair); System.Console.Write(pair.Value.Item1 + \"|\" + pair.Value.Item2);",
+        "1|2"
+    )
+    @InlineData(
+        "private static void Use(ref string key, ref (string, (int, int)?) pair) { pair = (key, (1, 2)); }",
+        "(string, (int, int)?) pair = (\"x\", null); Use(ref key!, ref pair); System.Console.Write(pair.Item1 + \"|\" + pair.Item2.Value.Item2);",
+        "k|2"
+    )
     func MatchingAliasAndTupleLeaves_PreserveSuppression(use string, body string, expected string) {
         let source = `
 #nullable enable

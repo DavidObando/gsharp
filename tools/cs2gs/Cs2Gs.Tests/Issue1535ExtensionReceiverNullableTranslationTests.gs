@@ -188,6 +188,32 @@ public static class Demo {
 `.Replace("BODY", body), strictIl: true, expectedOutput: expected)
     }
 
+    /// Issue #6689: at top level, the receiver bridge's readonly alias and the ref-struct handler
+    /// share the wrapper lambda, so the alias is not a top-level ref local (GS0258).
+    @Fact
+    func TopLevelConditionalHandlerInExtensionReceiver_BridgesInsideTheWrapper() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System.Runtime.CompilerServices;
+Row<string?>? row = new Row<string?> { Count = 3 };
+var result = row?.Touch($"{1}");
+row = null;
+var missing = row?.Touch($"{1}");
+System.Console.Write(result + ":" + (missing ?? "none"));
+public struct Row<T> { public int Count; public T Value; }
+[InterpolatedStringHandler]
+public ref struct Handler {
+    public readonly int Seen;
+    public Handler(int literalLength, int formattedCount, in Row<string> row) { Seen = row.Count; }
+    public void AppendFormatted(int value) { }
+}
+public static class Extensions {
+    public static string Touch(this in Row<string> row, [InterpolatedStringHandlerArgument("row")] Handler handler)
+        => handler.Seen + ":" + row.Count;
+}
+`, verifyIL: true, expectedOutput: "3:3:none")
+    }
+
     @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`
