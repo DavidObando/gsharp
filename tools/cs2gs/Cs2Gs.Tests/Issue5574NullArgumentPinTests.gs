@@ -1533,6 +1533,127 @@ namespace Demo
         }
     }
 
+    /// Issue #6730: a hierarchy parameter handed to a fixed non-null slot through any
+    /// flow position stays pinned, so the translation asserts nothing that C# lets
+    /// through. Each row names its (cref:NullFlowPosition); the enumeration below
+    /// keeps a new position from going untested. `External` is imported when given.
+    @Theory
+    @InlineData(
+        "Argument",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(string x) => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept(x); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Argument",
+        nil,
+        "public class Node { }\npublic static class Sinks { public static bool Accept(params Node[] xs) => xs == null; }\npublic interface ICheck { bool Check(Node[] x); }\npublic sealed class Checker : ICheck { public bool Check(Node[] x) => Sinks.Accept(x); }",
+        "new Checker().Check(default(Node[]))"
+    )
+    @InlineData(
+        "ExpandedParamsElement",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(params string[] xs) => xs[0] == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept(x, \"sentinel\"); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "ConversionOperand",
+        nil,
+        "#nullable enable\npublic sealed class Box\n{\n    public Box(bool empty) { Empty = empty; }\n    public bool Empty { get; }\n    public static implicit operator Box(string s) => new Box(s == null);\n}\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { Box b = x; return b.Empty; } }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "OperatorOperand",
+        nil,
+        "#nullable enable\npublic sealed class Box\n{\n    public static bool operator +(Box b, string s) => s == null;\n}\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => new Box() + x; }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "ExtensionReceiver",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool IsNil(this string s) => s == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => x.IsNil(); }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Return",
+        "#nullable enable\n    public interface ICheck { string Check(string? x); }\n#nullable restore",
+        "public sealed class Checker : ICheck { public string Check(string x) => x; }",
+        "new Checker().Check(default(string)) == null"
+    )
+    @InlineData(
+        "Return",
+        nil,
+        "#nullable enable\npublic interface ICheck { string Check(string? x); }\n#nullable restore\npublic sealed class Checker : ICheck { public string Check(string x) => x; }",
+        "new Checker().Check(default(string)) == null"
+    )
+    @InlineData(
+        "AssignmentTarget",
+        nil,
+        "#nullable enable\npublic sealed class Holder { public string Value = \"\"; }\n#nullable restore\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { var h = new Holder(); h.Value = x; return h.Value == null; } }",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Initializer",
+        nil,
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck\n{\n    public bool Check(string x)\n    {\n#nullable enable\n        string y = x;\n#nullable restore\n        return y == null;\n    }\n}",
+        "new Checker().Check(default(string))"
+    )
+    @InlineData(
+        "Unmodelled",
+        nil,
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept(string x) => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) { System.Func<bool> f = () => Sinks.Accept(x); return f(); } }",
+        "new Checker().Check(default(string))"
+    )
+    func AHierarchyValueInAnyFlowPositionIntoAFixedSlot_IsPinnedAndDoesNotThrow(
+        position string,
+        external string?,
+        types string,
+        probe string
+    ) {
+        Assert.Contains(position, Enum.GetNames[NullFlowPosition]())
+        let references = List[MetadataReference]()
+        if external is {} imported {
+            let (_, image) = Compile(
+                "namespace Demo\n{\n    " + imported + "\n}",
+                "External",
+                NullableContextOptions.Enable,
+                Array.Empty[MetadataReference]()
+            )
+            references.Add(image)
+        }
+        let (app, _) = Compile(
+            "namespace Demo\n{\n" +
+                types +
+                "\n    public static class Probe\n    {\n        public static bool Run() => " +
+                probe +
+                ";\n    }\n}",
+            "App",
+            NullableContextOptions.Disable,
+            references.ToArray()
+        )
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        if external == nil {
+            Assert.Equal("True", CompileAndRun([]string{printed}, "Demo.Probe.Run()").Trim())
+        }
+    }
+
+    @Fact
+    func EveryNullFlowPosition_HasAFixedSlotRegression() {
+        let theory = typeof(Issue5574NullArgumentPinTests).GetMethod(
+            nameof(AHierarchyValueInAnyFlowPositionIntoAFixedSlot_IsPinnedAndDoesNotThrow)
+        )!!
+        let covered = theory
+            .GetCustomAttributes(typeof(InlineDataAttribute), false)
+            .Cast[InlineDataAttribute]()
+            .SelectMany((data InlineDataAttribute) -> data.GetData(theory))
+            .Select((row []object?) -> row[0] as string)
+            .ToHashSet()
+        for position in Enum.GetNames[NullFlowPosition]() {
+            Assert.Contains(position, covered)
+        }
+    }
+
     shared {
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)
