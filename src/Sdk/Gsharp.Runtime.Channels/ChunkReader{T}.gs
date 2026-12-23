@@ -62,11 +62,7 @@ class ChunkReader[T] : ChannelReader[ReadOnlyMemory[T]] {
     /// conservative answer keeps the old behaviour rather than skipping a read.
     private prop Available int32 -> switch source {
         case owned is Chan[T].ChanReader: owned.Owner.Length()
-        default: if source.CanCount {
-            source.Count
-        } else {
-            size
-        }
+        default: if source.CanCount { source.Count } else { size }
     }
 
     /// @remarks Issue #3902 (S3): the array is sized to what is actually there, and is

@@ -99,11 +99,7 @@ internal shared class TriageCommand {
         for entry in classification.Stale {
             Console.WriteLine("  STALE #${entry.Issue,-5} ${entry.Fingerprint} ${entry.Stage} ${entry.DiagnosticId}")
         }
-        return if classification.PassesGate {
-            0
-        } else {
-            1
-        }
+        return if classification.PassesGate { 0 } else { 1 }
     }
 
     /// The `file-issues` subcommand: file NEW fingerprints as GitHub
@@ -171,20 +167,8 @@ internal shared class TriageCommand {
             .ToList()
         Console.WriteLine(
             "cs2gs triage: ${classification.New.Count} new fingerprints in ${clusters.Count} clusters" +
-                (
-                    if clusters.Count > limit {
-                        " (capped at $limit this invocation)"
-                    } else {
-                        string.Empty
-                    }
-                ) +
-                (
-                    if file {
-                        "."
-                    } else {
-                        " — DRY RUN (pass --file to create issues)."
-                    }
-                )
+                (if clusters.Count > limit { " (capped at $limit this invocation)" } else { string.Empty }) +
+                (if file { "." } else { " — DRY RUN (pass --file to create issues)." })
         )
         for cluster in clusters.Take(limit) {
             let primary = cluster[0]
@@ -222,23 +206,13 @@ internal shared class TriageCommand {
             for artifact in cluster {
                 let entry = GapLedgerEntry{
                     Fingerprint: artifact.Fingerprint,
-                    Issue: if file {
-                        issueNumber
-                    } else {
-                        nil
-                    },
+                    Issue: if file { issueNumber } else { nil },
                     Status: if artifact == primary {
                         GapLedgerEntry.StatusOpen
                     } else {
                         GapLedgerEntry.StatusSuperseded
                     },
-                    SupersededBy: (
-                        if artifact == primary {
-                            default(string?)
-                        } else {
-                            primary.Fingerprint
-                        }
-                    )!!,
+                    SupersededBy: (if artifact == primary { default(string?) } else { primary.Fingerprint })!!,
                     Title: title,
                     Stage: artifact.Stage,
                     DiagnosticId: artifact.Diagnostic?.Id!!,
@@ -313,20 +287,8 @@ internal shared class TriageCommand {
             }
             Console.WriteLine(
                 "  #${entry.Issue} closed → ${entry.Fingerprint} resolved" +
-                    (
-                        if hasTest {
-                            " (regression test present)"
-                        } else {
-                            " (no test: $noTestReason)"
-                        }
-                    ) +
-                    (
-                        if write {
-                            string.Empty
-                        } else {
-                            " [dry-run]"
-                        }
-                    )
+                    (if hasTest { " (regression test present)" } else { " (no test: $noTestReason)" }) +
+                    (if write { string.Empty } else { " [dry-run]" })
             )
             if write {
                 entry.Status = GapLedgerEntry.StatusResolved

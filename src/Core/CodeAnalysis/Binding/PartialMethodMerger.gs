@@ -102,11 +102,7 @@ internal shared class PartialMethodMerger {
                     method.Parameters.Select(
                         (parameter ParameterSyntax) -> {
                             let refKind = parameter.RefKindModifier?.Text ?? string.Empty
-                            let variadic = if parameter.IsVariadic {
-                                "..."
-                            } else {
-                                string.Empty
-                            }
+                            let variadic = if parameter.IsVariadic { "..." } else { string.Empty }
                             let type = TypeKey(parameter.Type, typeParameterNames)
                             return "$refKind $variadic$type"
                         }
@@ -312,11 +308,7 @@ internal shared class PartialMethodMerger {
             // still gets GS0608 alongside GS0609/GS0610. Anchored at the
             // declaring part when one exists, else the group's first part.
             if !enclosingTypeIsPartial {
-                let anchor = if declaringParts.Count > 0 {
-                    declaringParts[0]
-                } else {
-                    group[0]
-                }
+                let anchor = if declaringParts.Count > 0 { declaringParts[0] } else { group[0] }
                 diagnostics.ReportPartialMethodRequiresPartialType(anchor.Identifier.Location, name)
             }
             if declaringParts.Count == 1 && implementingParts.Count == 1 {
@@ -358,11 +350,7 @@ internal shared class PartialMethodMerger {
             // (no "no such member" cascade on top of the real diagnostic) and
             // drop the rest so the duplicate-overload check does not also fire.
             // Prefer an implementing part — it is the one that can be emitted.
-            let survivor = if implementingParts.Count > 0 {
-                implementingParts[0]
-            } else {
-                declaringParts[0]
-            }
+            let survivor = if implementingParts.Count > 0 { implementingParts[0] } else { declaringParts[0] }
             for part in group {
                 replacementByPart[part] = if object.ReferenceEquals(part, survivor) {
                     part
@@ -585,11 +573,7 @@ internal shared class PartialMethodMerger {
             // so every OTHER token kind (crucially, a string-literal
             // token's raw quoted text) keeps the exact Text comparison
             // round 5 relied on to preserve a literal's own content.
-            let text = if token.Kind == SyntaxKind.IdentifierToken {
-                token.ValueText
-            } else {
-                token.Text
-            }
+            let text = if token.Kind == SyntaxKind.IdentifierToken { token.ValueText } else { token.Text }
             builder.Append(int32(token.Kind)).Append('\u0001').Append(text).Append('\u0002')
             return
         }

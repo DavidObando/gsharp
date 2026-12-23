@@ -88,11 +88,7 @@ internal shared class ManagedReferenceTypes {
         @NotNullWhen(true) out type Type?
     ) bool {
         if references.TryResolveType(
-            if readOnly {
-                "Gsharp.Values.ReadOnlyManagedRef`1"
-            } else {
-                "Gsharp.Values.ManagedRef`1"
-            },
+            if readOnly { "Gsharp.Values.ReadOnlyManagedRef`1" } else { "Gsharp.Values.ManagedRef`1" },
             out type
         ) &&
             IsCompatible(type) {
@@ -178,16 +174,8 @@ internal shared class ManagedReferenceTypes {
     }
 
     internal func HaveIncompatibleElements(from TypeSymbol, to TypeSymbol) bool {
-        let unwrappedFrom = if from.TryGetStatedNullableUnderlying(out var nf) {
-            nf
-        } else {
-            from
-        }
-        let unwrappedTo = if to.TryGetStatedNullableUnderlying(out var nt) {
-            nt
-        } else {
-            to
-        }
+        let unwrappedFrom = if from.TryGetStatedNullableUnderlying(out var nf) { nf } else { from }
+        let unwrappedTo = if to.TryGetStatedNullableUnderlying(out var nt) { nt } else { to }
         return TryGetElement(unwrappedFrom, out var left, out _) &&
             TryGetElement(unwrappedTo, out var right, out _) &&
             (
@@ -372,13 +360,7 @@ internal shared class ManagedReferenceTypes {
             []string{"GetManagedReference", "GetReadOnlyManagedReference"}
         } {
             let methods = slice.GetMethods().Where((method MethodInfo) -> method.Name == name).ToArray()
-            let result = (
-                if name == "GetManagedReference" {
-                    writable
-                } else {
-                    readOnly
-                }
-            ).MakeGenericType(element)
+            let result = (if name == "GetManagedReference" { writable } else { readOnly }).MakeGenericType(element)
             for parameters in[][]Type{
                 []Type{typeof(int32)},
                 []Type{typeof(Index)},
@@ -394,11 +376,7 @@ internal shared class ManagedReferenceTypes {
 
     private func UniqueMethod(type Type, name string) MethodInfo? {
         let methods = type.GetMethods().Where((method MethodInfo) -> method.Name == name).ToArray()
-        return if methods.Length == 1 {
-            methods[0]
-        } else {
-            default(MethodInfo?)
-        }
+        return if methods.Length == 1 { methods[0] } else { default(MethodInfo?) }
     }
 
     private func Matches(method MethodInfo?, isStatic bool, result Type, parameters ...Type) bool -> method != nil &&

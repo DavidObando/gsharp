@@ -18,11 +18,7 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
         Name = name
         Version = version
         CultureName = cultureName
-        PublicKeyToken = if publicKeyToken.IsDefault {
-            ImmutableArray[uint8].Empty
-        } else {
-            publicKeyToken
-        }
+        PublicKeyToken = if publicKeyToken.IsDefault { ImmutableArray[uint8].Empty } else { publicKeyToken }
     }
 
     /// Gets the simple name.
@@ -53,11 +49,7 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
 
     /// Spells the identity as an assembly display name.
     override func ToString() string {
-        let culture = if CultureName.Length == 0 {
-            "neutral"
-        } else {
-            CultureName
-        }
+        let culture = if CultureName.Length == 0 { "neutral" } else { CultureName }
         let token = if PublicKeyToken.IsEmpty {
             "null"
         } else {
@@ -84,11 +76,7 @@ internal class AssemblyIdentity : IEquatable[AssemblyIdentity] {
                 name.Name ?? string.Empty,
                 name.Version ?? Version(0, 0, 0, 0),
                 name.CultureName ?? string.Empty,
-                if token == nil {
-                    ImmutableArray[uint8].Empty
-                } else {
-                    ImmutableArray.Create(token)
-                }
+                if token == nil { ImmutableArray[uint8].Empty } else { ImmutableArray.Create(token) }
             )
         }
     }

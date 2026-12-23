@@ -418,11 +418,7 @@ internal partial class OverloadResolver {
     /// touched by #2037, and to cover a future imported-generic-arg path
     /// without another audit.
     private prop MapClrType((Type) -> Type)? {
-        get -> if binderCtx.References == nil {
-            default(((Type) -> Type)?)
-        } else {
-            binderCtx.ClrTypeProjector
-        }
+        get -> if binderCtx.References == nil { default(((Type) -> Type)?) } else { binderCtx.ClrTypeProjector }
     }
 
     shared {

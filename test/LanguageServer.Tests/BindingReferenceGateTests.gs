@@ -108,11 +108,7 @@ open class BindingReferenceGateTests {
                 return FullName(reader, outer) + "+" + name
             }
             let ns = reader.GetString(reference.Namespace)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
     }
 }

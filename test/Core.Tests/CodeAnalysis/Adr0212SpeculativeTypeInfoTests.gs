@@ -574,11 +574,7 @@ ShadowedGlobal("hi")
                     let expected = declared.ToString()
                     let actual = speculative?.ToString() ?? "<none>"
                     if expected != actual {
-                        let category = if speculative == nil {
-                            "no answer"
-                        } else {
-                            "different type"
-                        }
+                        let category = if speculative == nil { "no answer" } else { "different type" }
                         mismatches.Add(
                             "${category} @ ${file}:${name.Span.Start} ${name.IdentifierToken.Text} in ${name.Parent?.GetType()?.Name}: declared ${expected}, speculative ${actual}"
                         )
@@ -600,11 +596,7 @@ ShadowedGlobal("hi")
                     let expected = boundType.ToString()
                     let actual = speculative?.ToString() ?? "<none>"
                     if expected != actual {
-                        let category = if speculative == nil {
-                            "no answer"
-                        } else {
-                            "different type"
-                        }
+                        let category = if speculative == nil { "no answer" } else { "different type" }
                         mismatches.Add(
                             "${category} @ ${file}:${call.Span.Start} ${call.Identifier.Text}(...) in ${call.Parent?.GetType()?.Name}: declared ${expected}, speculative ${actual}"
                         )

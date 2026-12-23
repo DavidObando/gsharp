@@ -147,13 +147,7 @@ shared class BoundNodePrinter {
         writer.WriteSpace()
         writer.WriteIdentifier(node.Label.Name)
         writer.WriteSpace()
-        writer.WriteKeyword(
-            if node.JumpIfTrue {
-                "if"
-            } else {
-                "unless"
-            }
-        )
+        writer.WriteKeyword(if node.JumpIfTrue { "if" } else { "unless" })
         writer.WriteSpace()
         BoundNodePrinter.WriteTo(node.Condition, writer)
         writer.WriteLine()
@@ -234,11 +228,7 @@ shared class BoundNodePrinter {
         var value = node.Value?.ToString() ?? string.Empty
         if node.Type == TypeSymbol.Bool {
             writer.WriteKeyword(
-                if object.Equals(node.Value, true) {
-                    SyntaxKind.TrueKeyword
-                } else {
-                    SyntaxKind.FalseKeyword
-                }
+                if object.Equals(node.Value, true) { SyntaxKind.TrueKeyword } else { SyntaxKind.FalseKeyword }
             )
         } else if node.Type == TypeSymbol.String {
             value = "\"" + value.Replace("\"", "\\\"") + "\""
@@ -434,13 +424,7 @@ shared class BoundNodePrinter {
                 let binary = cast[BoundBinaryPattern](pattern)
                 WritePattern(binary.Left, writer)
                 writer.WriteSpace()
-                writer.WriteIdentifier(
-                    if binary.IsConjunction {
-                        "and"
-                    } else {
-                        "or"
-                    }
-                )
+                writer.WriteIdentifier(if binary.IsConjunction { "and" } else { "or" })
                 writer.WriteSpace()
                 WritePattern(binary.Right, writer)
             }
@@ -914,13 +898,7 @@ shared class BoundNodePrinter {
         writer.WritePunctuation(SyntaxKind.DotToken)
         writer.WriteIdentifier(node.Event.Name)
         writer.WriteSpace()
-        writer.WritePunctuation(
-            if node.IsAdd {
-                SyntaxKind.PlusEqualsToken
-            } else {
-                SyntaxKind.MinusEqualsToken
-            }
-        )
+        writer.WritePunctuation(if node.IsAdd { SyntaxKind.PlusEqualsToken } else { SyntaxKind.MinusEqualsToken })
         writer.WriteSpace()
         BoundNodePrinter.WriteTo(node.Handler, writer)
     }
@@ -934,13 +912,7 @@ shared class BoundNodePrinter {
         writer.WritePunctuation(SyntaxKind.DotToken)
         writer.WriteIdentifier(node.Event.Name)
         writer.WriteSpace()
-        writer.WritePunctuation(
-            if node.IsAdd {
-                SyntaxKind.PlusEqualsToken
-            } else {
-                SyntaxKind.MinusEqualsToken
-            }
-        )
+        writer.WritePunctuation(if node.IsAdd { SyntaxKind.PlusEqualsToken } else { SyntaxKind.MinusEqualsToken })
         writer.WriteSpace()
         BoundNodePrinter.WriteTo(node.Handler, writer)
     }
@@ -1021,17 +993,7 @@ shared class BoundNodePrinter {
         writer.WritePunctuation(SyntaxKind.CloseSquareBracketToken)
         writer.WritePunctuation(SyntaxKind.DotToken)
         writer.WriteIdentifier(
-            node.Method?.Name ??
-                (
-                    (
-                        if node.IsSetterAccessor {
-                            "set_"
-                        } else {
-                            "get_"
-                        }
-                    ) +
-                        node.Property?.Name
-                )
+            node.Method?.Name ?? ((if node.IsSetterAccessor { "set_" } else { "get_" }) + node.Property?.Name)
         )
         writer.WritePunctuation(SyntaxKind.OpenParenthesisToken)
         for var i = 0; i < node.Arguments.Length; i++ {
@@ -1348,11 +1310,7 @@ shared class BoundNodePrinter {
     }
 
     private func WriteStateMachineAwaitOnCompleted(node BoundStateMachineAwaitOnCompleted, writer IndentedTextWriter) {
-        let method = if node.UseCritical {
-            "AwaitUnsafeOnCompleted"
-        } else {
-            "AwaitOnCompleted"
-        }
+        let method = if node.UseCritical { "AwaitUnsafeOnCompleted" } else { "AwaitOnCompleted" }
         writer.WriteKeyword("builder.")
         writer.WriteIdentifier(method)
         writer.WritePunctuation(SyntaxKind.OpenParenthesisToken)
@@ -1401,11 +1359,7 @@ shared class BoundNodePrinter {
     }
 
     private func WriteAwaitSequencePoint(node BoundAwaitSequencePoint, writer IndentedTextWriter) {
-        let label = if node.Kind == BoundNodeKind.AwaitYieldPoint {
-            "AwaitYieldPoint"
-        } else {
-            "AwaitResumePoint"
-        }
+        let label = if node.Kind == BoundNodeKind.AwaitYieldPoint { "AwaitYieldPoint" } else { "AwaitResumePoint" }
         writer.WriteKeyword("/* $label(state=${node.State}) */")
         writer.WriteLine()
     }

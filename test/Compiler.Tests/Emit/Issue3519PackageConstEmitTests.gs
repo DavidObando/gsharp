@@ -524,11 +524,7 @@ interface IConstants {
                     sourcePaths.Add(path)
                 }
                 let outputPath = Path.Combine(directory, "Issue3519.dll")
-                let target = if library {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                }
+                let target = if library { "/target:library" } else { "/target:exe" }
                 let arguments = List[string]{"/out:" + outputPath, target, "/targetframework:net10.0"}
                 for reference in references {
                     arguments.Add("/r:" + reference)

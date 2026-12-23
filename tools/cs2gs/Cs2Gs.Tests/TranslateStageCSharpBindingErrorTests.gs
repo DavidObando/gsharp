@@ -102,11 +102,7 @@ public class Consumer { public string Read(Entity e) { string reason = e.Failure
         let appResult = Assert.Single(result.Apps)
         Assert.True(appResult.Succeeded, "A cleanly binding project must pass the Translate stage.")
         let translateLogs = Directory.GetFiles(outRoot, "translate.log", SearchOption.AllDirectories)
-        let logContent = if translateLogs.Length == 0 {
-            string.Empty
-        } else {
-            File.ReadAllText(translateLogs[0])
-        }
+        let logContent = if translateLogs.Length == 0 { string.Empty } else { File.ReadAllText(translateLogs[0]) }
         Assert.DoesNotContain("C# binding errors", logContent)
     }
 

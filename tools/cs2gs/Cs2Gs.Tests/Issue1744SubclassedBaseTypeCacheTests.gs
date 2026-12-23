@@ -108,11 +108,7 @@ public class Derived1 : Base1 { public override void M() { } }`
             let tryGetValue MethodInfo? = table!!.GetType().GetMethod("TryGetValue")
             let args = []object? {compilation, nil}
             let found = bool(tryGetValue!!.Invoke(table, args))
-            return if found {
-                args[1]
-            } else {
-                default(object?)
-            }
+            return if found { args[1] } else { default(object?) }
         }
     }
 }

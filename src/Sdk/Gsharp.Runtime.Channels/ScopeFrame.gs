@@ -137,15 +137,7 @@ class ScopeFrame : IGoroutineSink {
 
     private func RecordFailure(exception Exception) {
         lock gate {
-            (
-                (
-                    if failures == nil {
-                        (failures = List[Exception]())
-                    } else {
-                        failures
-                    }
-                )!!
-            ).Add(exception)
+            ((if failures == nil { (failures = List[Exception]()) } else { failures })!!).Add(exception)
         }
         // Prompt sibling cancellation: inside the failure path, before the join.
         Context.TryCancel()
@@ -164,13 +156,7 @@ class ScopeFrame : IGoroutineSink {
         let real = children.FindAll((e Exception) -> !(e is OperationCanceledException))
         if bodyException != nil && !bodyCancelledOnly {
             let all = List[Exception](1 + real.Count){bodyException}
-            all.AddRange(
-                if real.Count > 0 {
-                    real
-                } else {
-                    children
-                }
-            )
+            all.AddRange(if real.Count > 0 { real } else { children })
             return ScopeException(all)
         }
         if real.Count > 0 {

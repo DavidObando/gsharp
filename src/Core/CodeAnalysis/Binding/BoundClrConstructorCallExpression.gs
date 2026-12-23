@@ -49,11 +49,7 @@ class BoundClrConstructorCallExpression : BoundExpression {
         Constructor = constructor
         Arguments = arguments
         _type = resultType
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            default(ImmutableArray[RefKind])
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { default(ImmutableArray[RefKind]) } else { argumentRefKinds }
     }
 
     internal prop FunctionLocalEscape bool

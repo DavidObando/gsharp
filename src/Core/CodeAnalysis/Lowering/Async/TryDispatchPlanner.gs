@@ -99,11 +99,7 @@ internal shared class TryDispatchPlanner {
             // label itself when this try is the innermost containing one.
             for var idx = stackArr.Length - 1; idx >= 0; idx-- {
                 let tryAtLevel = stackArr[idx]
-                let target = if idx == 0 {
-                    rp.ResumeLabel
-                } else {
-                    GetOrCreateEntryLabel(stackArr[idx - 1])
-                }
+                let target = if idx == 0 { rp.ResumeLabel } else { GetOrCreateEntryLabel(stackArr[idx - 1]) }
                 if !internalDispatch.TryGetValue(tryAtLevel, out var list) {
                     list = List[TryDispatchEntry]()
                     internalDispatch[tryAtLevel] = list
@@ -166,11 +162,7 @@ internal class TryDispatchPlan {
     /// @param state The await suspension state number.
     /// @returns The entry-label target, or null.
     func GetOuterDispatchTarget(state int32) BoundLabel? {
-        return if outerDispatchTargets.TryGetValue(state, out var lbl) {
-            lbl
-        } else {
-            default(BoundLabel?)
-        }
+        return if outerDispatchTargets.TryGetValue(state, out var lbl) { lbl } else { default(BoundLabel?) }
     }
 
     /// Gets the entry label placed immediately before the given user try,
@@ -179,11 +171,7 @@ internal class TryDispatchPlan {
     /// @param tryStmt The user try statement (pre-rewrite identity).
     /// @returns The synthesized entry label, or null.
     func GetEntryLabel(tryStmt BoundTryStatement) BoundLabel? {
-        return if entryLabels.TryGetValue(tryStmt, out var lbl) {
-            lbl
-        } else {
-            default(BoundLabel?)
-        }
+        return if entryLabels.TryGetValue(tryStmt, out var lbl) { lbl } else { default(BoundLabel?) }
     }
 
     /// Gets the internal dispatch entries to prepend to the given user

@@ -724,11 +724,7 @@ namespace LibB
             PrintedB string,
             PrintedA string
         ) {
-            let projectB = if obliviousB {
-                LoadOblivious(sourceB, "LibB")
-            } else {
-                LoadEnabled(sourceB, "LibB")
-            }
+            let projectB = if obliviousB { LoadOblivious(sourceB, "LibB") } else { LoadEnabled(sourceB, "LibB") }
             let projectA = LoadOblivious(
                 sourceA,
                 "LibA",

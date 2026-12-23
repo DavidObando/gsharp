@@ -55,13 +55,7 @@ unsafe func Run(sink Sink) {
     func Driver_ConditionalNoncapturingPointers_PreserveEffectsAndLayouts(shape string, enabled bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
-            (
-                if enabled {
-                    "@file:DefineSymbol(\"A\")\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
             `class Sink {
     @Conditional("A") unsafe func Log(pointer *func(int32) int32) {
         Console.Write("l")
@@ -156,13 +150,7 @@ Consumer.Run()`
         let library = CompileProtectedParent(fixture)
         let frozen = File.ReadAllBytes(library)
         let source = "import System.Diagnostics\nimport Protected6231\n" +
-            (
-                if enabled {
-                    "@file:DefineSymbol(\"A\")\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
             `@Conditional("A") func (self int32) KeepExtension(value int32) {}
 @Conditional("A") func KeepFree(value int32) {}
 class Calls { shared {
@@ -236,13 +224,7 @@ public class GenericCalls<T> {
             .CSharp
             .CSharpParseOptions
             .Default
-            .WithPreprocessorSymbols(
-                if enabled {
-                    []string{"A"}
-                } else {
-                    []string{}
-                }
-            )
+            .WithPreprocessorSymbols(if enabled { []string{"A"} } else { []string{} })
         let tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source, parseOptions)
         let references = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)
             .Split(Path.PathSeparator)
@@ -288,13 +270,7 @@ public class GenericCalls<T> {
     func Driver_RetainedSourceOperands_StillElideEffectsAndCaptures(shape string, enabled bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
-            (
-                if enabled {
-                    "@file:DefineSymbol(\"A\")\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
             `@Conditional("A") func (self int32) KeepCapture(action () -> void) { action() }
 @Conditional("A") func (self slice[int32]) KeepSlice(action () -> void) { action() }
 class C { @Conditional("A") func Keep(action () -> void) { action() } }
@@ -367,13 +343,7 @@ Consumer.Run()`
     func Driver_ConditionalNativeReceivers_PreserveMutableStorage(enabled bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
-            (
-                if enabled {
-                    "@file:DefineSymbol(\"A\")\n"
-                } else {
-                    ""
-                }
-            ) +
+            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
             `struct Cell {
     var Value int32
     @Conditional("A") func Increment() { this.Value++ }
@@ -387,16 +357,7 @@ Console.Write(cells[0].Value)
 Console.Write(data[0])`
         let program = fixture.Compile(source, "ConditionalNativeStorage6231", true)
         IlVerifier.Verify(program)
-        Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                if enabled {
-                    "84"
-                } else {
-                    "73"
-                }
-            ),
-            fixture.RunBytes(program)
-        )
+        Assert.Equal(Encoding.UTF8.GetBytes(if enabled { "84" } else { "73" }), fixture.RunBytes(program))
     }
 
     private func CaptureLayout(program string)(Types[]string, Locals[]string) {
@@ -475,16 +436,8 @@ Console.Write(typeof(State).GetField("Limit")!!.IsDefined(typeof(ObsoleteAttribu
     @InlineData(true)
     func Driver_ConditionalProtectedCalls_PreserveElisionOfReceiverAndArguments(imported bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = if imported {
-            CompileProtectedParent(fixture)
-        } else {
-            nil
-        }
-        let frozen = if library != nil {
-            File.ReadAllBytes(library)
-        } else {
-            nil
-        }
+        let library = if imported { CompileProtectedParent(fixture) } else { nil }
+        let frozen = if library != nil { File.ReadAllBytes(library) } else { nil }
         let source = "import System\n" +
             (
                 if imported {
@@ -512,14 +465,7 @@ Child().Run()`
         } else {
             fixture.Compile(source, "ProtectedEffects6231", true)
         }
-        IlVerifier.Verify(
-            program,
-            if library != nil {
-                []string{library}
-            } else {
-                []string{}
-            }
-        )
+        IlVerifier.Verify(program, if library != nil { []string{library} } else { []string{} })
         Assert.Equal(Encoding.UTF8.GetBytes("ram"), fixture.RunBytes(program))
         if library != nil {
             Assert.Equal(frozen, File.ReadAllBytes(library))
@@ -895,28 +841,8 @@ func Selected() int32 { return 2 }
             Assert.Equal(enabled, compilation.IsActive(declarations[0]))
             Assert.Equal(!enabled, compilation.IsActive(declarations[1]))
             let model = compilation.GetSemanticModel(tree)
-            Assert.NotNull(
-                model.GetDeclaredSymbol(
-                    declarations[
-                        if enabled {
-                            0
-                        } else {
-                            1
-                        }
-                    ]
-                )
-            )
-            Assert.Null(
-                model.GetDeclaredSymbol(
-                    declarations[
-                        if enabled {
-                            1
-                        } else {
-                            0
-                        }
-                    ]
-                )
-            )
+            Assert.NotNull(model.GetDeclaredSymbol(declarations[if enabled { 0 } else { 1 }]))
+            Assert.Null(model.GetDeclaredSymbol(declarations[if enabled { 1 } else { 0 }]))
         }
     }
 

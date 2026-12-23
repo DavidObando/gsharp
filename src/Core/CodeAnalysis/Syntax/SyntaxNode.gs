@@ -201,11 +201,7 @@ abstract class SyntaxNode {
     /// @returns The children in the order of (cref:GetChildren).
     internal open func BuildChildren() ImmutableArray[SyntaxNode] {
         let unsorted = BuildUnsortedChildren()
-        return if (SpanPlan & PlanSourceOrdered) != 0 {
-            SortBySourcePosition(unsorted)
-        } else {
-            unsorted
-        }
+        return if (SpanPlan & PlanSourceOrdered) != 0 { SortBySourcePosition(unsorted) } else { unsorted }
     }
 
     /// Builds the children of this node in property order, before the sort of a class with
@@ -245,14 +241,7 @@ abstract class SyntaxNode {
             return state == 1
         }
         let ordered = PropertyOrderIsSourceOrder()
-        Volatile.Write(
-            &childOrder,
-            if ordered {
-                1
-            } else {
-                2
-            }
-        )
+        Volatile.Write(&childOrder, if ordered { 1 } else { 2 })
         if !ordered {
             // Only the rare inversion is counted: a count for every node would cost more than the check.
             CompilationMeasurements.Count("syntax.child-order-inversions")
@@ -437,39 +426,19 @@ abstract class SyntaxNode {
         } else {
             default(ImmutableArray[SyntaxNode])
         }
-        let items = if box != nil {
-            box.Items
-        } else {
-            unsorted
-        }
-        let count = if inPlace {
-            PropertyChildCount
-        } else if items.IsDefault {
-            ChildCount
-        } else {
-            items.Length
-        }
+        let items = if box != nil { box.Items } else { unsorted }
+        let count = if inPlace { PropertyChildCount } else if items.IsDefault { ChildCount } else { items.Length }
         var hasChild = false
         var start = int32.MaxValue
         var end = int32.MinValue
         for var i = 0; i < count; i++ {
-            let child = if inPlace {
-                PropertyChild(i)
-            } else if items.IsDefault {
-                GetChild(i)
-            } else {
-                items[i]
-            }
+            let child = if inPlace { PropertyChild(i) } else if items.IsDefault { GetChild(i) } else { items[i] }
             let childSpan = child.SpanForParent(depth + 1)
             start = Math.Min(start, childSpan.Start)
             end = Math.Max(end, childSpan.End)
             hasChild = true
         }
-        let computed = if hasChild {
-            TextSpan.FromBounds(start, end)
-        } else {
-            TextSpan(0, 0)
-        }
+        let computed = if hasChild { TextSpan.FromBounds(start, end) } else { TextSpan(0, 0) }
         Volatile.Write(&cachedSpan, SpanBox(computed))
         if !unsorted.IsDefault && Volatile.Read(&childrenBox) == nil {
             // The spans of all children are known now, so the sort does not recurse. Publishing
@@ -626,16 +595,8 @@ abstract class SyntaxNode {
         /// @param nodeType The runtime type of a node.
         /// @returns The bits of (cref:SpanPlan), without `PlanInPlace`.
         internal func ReflectedSpanPlan(nodeType Type) int32 {
-            let baseSpan = if HasBaseSpan(nodeType) {
-                PlanBaseSpan
-            } else {
-                0
-            }
-            let ordered = if IsSourceOrdered(nodeType) {
-                PlanSourceOrdered
-            } else {
-                0
-            }
+            let baseSpan = if HasBaseSpan(nodeType) { PlanBaseSpan } else { 0 }
+            let ordered = if IsSourceOrdered(nodeType) { PlanSourceOrdered } else { 0 }
             return baseSpan | ordered
         }
 
@@ -678,22 +639,14 @@ abstract class SyntaxNode {
         /// @param list The property value.
         /// @returns The number of items.
         internal func SeparatedLength(list SeparatedSyntaxList?) int32 {
-            return if list == nil {
-                0
-            } else {
-                list.GetWithSeparators().Length
-            }
+            return if list == nil { 0 } else { list.GetWithSeparators().Length }
         }
 
         /// Returns the nodes and separators of a separated list; a null list has none.
         /// @param list The property value.
         /// @returns The items in source order.
         internal func SeparatedItems(list SeparatedSyntaxList?) ImmutableArray[SyntaxNode] {
-            return if list == nil {
-                ImmutableArray[SyntaxNode].Empty
-            } else {
-                list.GetWithSeparators()
-            }
+            return if list == nil { ImmutableArray[SyntaxNode].Empty } else { list.GetWithSeparators() }
         }
 
         /// Copies a computed sequence of child nodes. The generated accessors use this for
@@ -805,22 +758,14 @@ abstract class SyntaxNode {
         private func PrettyPrint(writer TextWriter, node SyntaxNode, indent string = "", isLast bool = true) {
             var indent = indent
             let isToConsole = writer == Console.Out
-            let marker = if isLast {
-                "└──"
-            } else {
-                "├──"
-            }
+            let marker = if isLast { "└──" } else { "├──" }
             if isToConsole {
                 Console.ForegroundColor = ConsoleColor.DarkGray
             }
             writer.Write(indent)
             writer.Write(marker)
             if isToConsole {
-                Console.ForegroundColor = if node is SyntaxToken {
-                    ConsoleColor.Blue
-                } else {
-                    ConsoleColor.Cyan
-                }
+                Console.ForegroundColor = if node is SyntaxToken { ConsoleColor.Blue } else { ConsoleColor.Cyan }
             }
             writer.Write(node.Kind)
             if node is SyntaxToken t && t.Value != nil {
@@ -831,11 +776,7 @@ abstract class SyntaxNode {
                 Console.ResetColor()
             }
             writer.WriteLine()
-            indent += if isLast {
-                "   "
-            } else {
-                "│  "
-            }
+            indent += if isLast { "   " } else { "│  " }
             let lastChild = node.GetChildren().LastOrDefault()
             for child in node.GetChildren() {
                 PrettyPrint(writer, child, indent, child == lastChild)

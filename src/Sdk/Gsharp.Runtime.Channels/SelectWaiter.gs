@@ -211,11 +211,7 @@ class SelectWaiter : IValueTaskSource[int32] {
                 Monitor.Enter(gates[taken].Gate)
             }
             let count = armCount
-            let start = if count > 0 {
-                SelectRandom.Next(count)
-            } else {
-                0
-            }
+            let start = if count > 0 { SelectRandom.Next(count) } else { 0 }
             for var k = 0; k < count && !won; k++ {
                 let descriptor = arms[(start + k) % count]
                 if descriptor.RequiresGate && descriptor.TryProbe(this, &completions) {
@@ -236,19 +232,8 @@ class SelectWaiter : IValueTaskSource[int32] {
         // ready channel, so `default` does not win over it (ADR-0174 D8).
         if !won {
             let hasCancelled = cancelledArm >= 0
-            let count = armCount +
-                (
-                    if hasCancelled {
-                        1
-                    } else {
-                        0
-                    }
-                )
-            let start = if count > 0 {
-                SelectRandom.Next(count)
-            } else {
-                0
-            }
+            let count = armCount + (if hasCancelled { 1 } else { 0 })
+            let start = if count > 0 { SelectRandom.Next(count) } else { 0 }
             for var k = 0; k < count && !won; k++ {
                 let slot = (start + k) % count
                 if hasCancelled && slot == armCount {
@@ -272,11 +257,7 @@ class SelectWaiter : IValueTaskSource[int32] {
             fault = nil
             throw captured
         }
-        return if won {
-            winnerArm
-        } else {
-            -1
-        }
+        return if won { winnerArm } else { -1 }
     }
 
     /// The blocking form of (cref:WaitAsync), for the synthesized root
@@ -301,11 +282,7 @@ class SelectWaiter : IValueTaskSource[int32] {
             }
             // Phase 2: re-probe the gated arms under the locks, from a random start.
             let count = armCount
-            let start = if count > 0 {
-                SelectRandom.Next(count)
-            } else {
-                0
-            }
+            let start = if count > 0 { SelectRandom.Next(count) } else { 0 }
             for var k = 0; k < count && !wonSynchronously; k++ {
                 let descriptor = arms[(start + k) % count]
                 if descriptor.RequiresGate && descriptor.TryProbe(this, &completions) {
@@ -335,11 +312,7 @@ class SelectWaiter : IValueTaskSource[int32] {
         }
         completions.Publish()
         if wonSynchronously {
-            return if fault == nil {
-                ValueTask[int32](winnerArm)
-            } else {
-                ValueTask.FromException[int32](fault!!)
-            }
+            return if fault == nil { ValueTask[int32](winnerArm) } else { ValueTask.FromException[int32](fault!!) }
         }
         // Phase 4: arms that lock privately or have no lock (timers, foreign
         // channels, tasks) — they may claim synchronously during registration.
@@ -376,11 +349,7 @@ class SelectWaiter : IValueTaskSource[int32] {
         }
         let taken object? = value
         value = nil
-        return if taken == nil {
-            ReceiveResult[T].ZeroValue()
-        } else {
-            T(taken)
-        }
+        return if taken == nil { ReceiveResult[T].ZeroValue() } else { T(taken) }
     }
 
     /// Deregisters every losing arm, tears down callbacks, and pools the waiter. Call exactly once per

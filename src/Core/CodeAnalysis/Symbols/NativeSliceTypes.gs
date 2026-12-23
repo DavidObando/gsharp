@@ -91,11 +91,7 @@ internal shared class NativeSliceTypes {
             return false
         }
         if references.TryResolveType(
-            if readOnly {
-                "Gsharp.Values.ReadOnlySlice`1"
-            } else {
-                "Gsharp.Values.Slice`1"
-            },
+            if readOnly { "Gsharp.Values.ReadOnlySlice`1" } else { "Gsharp.Values.Slice`1" },
             out var resolved
         ) &&
             IsDefinition(resolved, out _) &&

@@ -158,11 +158,7 @@ open class WorkspaceState {
     /// @returns The (cref:ProjectState), or null if not found.
     func GetProject(projectFilePath string) ProjectState? {
         let normalized = Path.GetFullPath(projectFilePath)
-        return if projects.TryGetValue(normalized, out var project) {
-            project
-        } else {
-            default(ProjectState?)
-        }
+        return if projects.TryGetValue(normalized, out var project) { project } else { default(ProjectState?) }
     }
 
     /// Registers a file-to-project mapping.
@@ -356,11 +352,7 @@ open class WorkspaceState {
                             return cmpOrder
                         }
                         let cmpPath = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path)
-                        return if cmpPath != 0 {
-                            cmpPath
-                        } else {
-                            StringComparer.Ordinal.Compare(a.Path, b.Path)
-                        }
+                        return if cmpPath != 0 { cmpPath } else { StringComparer.Ordinal.Compare(a.Path, b.Path) }
                     }
                 )
 

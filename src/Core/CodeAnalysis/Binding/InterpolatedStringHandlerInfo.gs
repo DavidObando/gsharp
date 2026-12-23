@@ -180,11 +180,7 @@ class InterpolatedStringHandlerInfo {
             allowOpenDeferredLambdaPlaceholder bool = false,
             references ReferenceResolver? = nil
         ) bool {
-            let peeled = if handlerClrType is {IsByRef: true} byRef {
-                byRef.GetElementType()
-            } else {
-                handlerClrType
-            }
+            let peeled = if handlerClrType is {IsByRef: true} byRef { byRef.GetElementType() } else { handlerClrType }
             if peeled == nil || !IsHandlerType(peeled) {
                 return false
             }
@@ -194,16 +190,8 @@ class InterpolatedStringHandlerInfo {
                 ImmutableArray[BoundInterpolatedStringPart].Empty
             }
             let effectiveParameters = parameters ?? []ParameterInfo{parameter}
-            let effectiveArguments = if arguments.IsDefault {
-                ImmutableArray.Create(argument)
-            } else {
-                arguments
-            }
-            let effectiveSourceIndex = if handlerSourceIndex >= 0 {
-                handlerSourceIndex
-            } else {
-                0
-            }
+            let effectiveArguments = if arguments.IsDefault { ImmutableArray.Create(argument) } else { arguments }
+            let effectiveSourceIndex = if handlerSourceIndex >= 0 { handlerSourceIndex } else { 0 }
             try {
                 return TryCreate(
                     peeled,
@@ -311,11 +299,7 @@ class InterpolatedStringHandlerInfo {
             // from `parameter.ParameterType` so the call emitter feeds the
             // constructed handler local by-ref/in/out.
             let paramType = parameter.ParameterType
-            let peeled Type? = if handlerClrType.IsByRef {
-                handlerClrType.GetElementType()
-            } else {
-                handlerClrType
-            }
+            let peeled Type? = if handlerClrType.IsByRef { handlerClrType.GetElementType() } else { handlerClrType }
             if peeled == nil {
                 failure = "the handler parameter has no element type"
                 return nil
@@ -409,20 +393,7 @@ class InterpolatedStringHandlerInfo {
             typeArguments = default(ImmutableArray[TypeSymbol])
             let wantAlign = (part.Alignment != nil)
             let wantFormat = part.Format != nil
-            let extra = (
-                if wantAlign {
-                    1
-                } else {
-                    0
-                }
-            ) +
-                (
-                    if wantFormat {
-                        1
-                    } else {
-                        0
-                    }
-                )
+            let extra = (if wantAlign { 1 } else { 0 }) + (if wantFormat { 1 } else { 0 })
             let contextType = FindCoreContextType(handlerType)
             let intType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(int32), contextType)
             let stringType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(string), contextType)
@@ -559,13 +530,7 @@ class InterpolatedStringHandlerInfo {
                                 if (part.Alignment != nil) {
                                     "(value, int)"
                                 } else {
-                                    (
-                                        if part.Format != nil {
-                                            "(value, string)"
-                                        } else {
-                                            "(value)"
-                                        }
-                                    )
+                                    (if part.Format != nil { "(value, string)" } else { "(value)" })
                                 }
                             )
                         }

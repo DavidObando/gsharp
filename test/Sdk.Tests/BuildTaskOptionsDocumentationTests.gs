@@ -59,11 +59,7 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
                 .Select(SwitchName)
                 .ToArray()
             for property in DocumentationOptionTable.CodeSpans(cells[0]).Where(IsTaskProperty) {
-                let sample = if property == "Features" {
-                    "runtime-async=on"
-                } else {
-                    "true"
-                }
+                let sample = if property == "Features" { "runtime-async=on" } else { "true" }
                 let emitted = Arguments(Set(BaseTask(), property, sample)).Select(SwitchName).ToHashSet()
                 for name in documentedSwitches {
                     Assert.True(
@@ -98,13 +94,7 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
             unquoted
         }
         let end = body.IndexOfAny([]char{':', '='})
-        return (
-            if end < 0 {
-                body
-            } else {
-                body.Substring(0, end)
-            }
-        ).ToLowerInvariant()
+        return (if end < 0 { body } else { body.Substring(0, end) }).ToLowerInvariant()
     }
 
     private func IsTaskProperty(name string) bool -> typeof(BuildTask).GetProperty(name)?.PropertyType == typeof(string)

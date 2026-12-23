@@ -1065,13 +1065,7 @@ internal partial class MethodBodyEmitter {
                                 .Type
                         )
                 }
-                this.il.OpCode(
-                    if isStatic || receiverIsValueType {
-                        ILOpCode.Call
-                    } else {
-                        ILOpCode.Callvirt
-                    }
-                )
+                this.il.OpCode(if isStatic || receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
                 this.il.Token(getterRef)
                 // Issue #1330: when the static read is parented at a symbolic
                 // constructed container (`Comparer[TResult].Default`), the
@@ -1117,13 +1111,7 @@ internal partial class MethodBodyEmitter {
                 } else {
                     this.outer.memberRefs.GetFieldReference(field)
                 }
-                this.il.OpCode(
-                    if isStatic {
-                        ILOpCode.Ldsfld
-                    } else {
-                        ILOpCode.Ldfld
-                    }
-                )
+                this.il.OpCode(if isStatic { ILOpCode.Ldsfld } else { ILOpCode.Ldfld })
                 this.il.Token(fieldRef)
                 this.EmitNarrowingCastIfNeeded(access.EffectiveDeclaredType, access.NarrowedType)
             }
@@ -1200,13 +1188,7 @@ internal partial class MethodBodyEmitter {
                     throw InvalidOperationException(
                         "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public setter."
                     )
-                this.il.OpCode(
-                    if isStatic || receiverIsValueType {
-                        ILOpCode.Call
-                    } else {
-                        ILOpCode.Callvirt
-                    }
-                )
+                this.il.OpCode(if isStatic || receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
                 // Issue #671: route through the receiver-aware overload so the
                 // setter MemberRef parent is the constructed symbolic type when
                 // applicable. Falls back to the plain MemberRef path otherwise.
@@ -1225,13 +1207,7 @@ internal partial class MethodBodyEmitter {
                 )
             }
             case field is FieldInfo {
-                this.il.OpCode(
-                    if isStatic {
-                        ILOpCode.Stsfld
-                    } else {
-                        ILOpCode.Stfld
-                    }
-                )
+                this.il.OpCode(if isStatic { ILOpCode.Stsfld } else { ILOpCode.Stfld })
                 this.il.Token(
                     if assn.StaticContainerType is {} staticContainerType {
                         this.outer.memberRefs.GetFieldReference(field, staticContainerType)
@@ -1386,11 +1362,7 @@ internal partial class MethodBodyEmitter {
             // Span-like value types require a direct call; ref-returning
             // interface indexers still dispatch virtually (#2525).
             this.il.OpCode(
-                if MethodBodyHandleQueries.IsValueType(receiver.Type) {
-                    ILOpCode.Call
-                } else {
-                    ILOpCode.Callvirt
-                }
+                if MethodBodyHandleQueries.IsValueType(receiver.Type) { ILOpCode.Call } else { ILOpCode.Callvirt }
             )
             // Issue #671: receiver-aware MemberRef for symbolic constructed generics.
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(refGetter, receiver.Type))
@@ -1421,13 +1393,7 @@ internal partial class MethodBodyEmitter {
         this.EmitExpression(ixa.Value)
         this.il.OpCode(ILOpCode.Dup)
         this.il.StoreLocal(slot)
-        this.il.OpCode(
-            if targetIsValueType {
-                ILOpCode.Call
-            } else {
-                ILOpCode.Callvirt
-            }
-        )
+        this.il.OpCode(if targetIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
         // Issue #671: receiver-aware MemberRef for symbolic constructed generics.
         this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(setter, targetType))
         this.il.LoadLocal(slot)
@@ -2229,11 +2195,7 @@ internal partial class MethodBodyEmitter {
         }
 
         private func HoldsProperty(type StructSymbol, property PropertySymbol) bool {
-            let declared = if property.IsStatic {
-                type.StaticProperties
-            } else {
-                type.Properties
-            }
+            let declared = if property.IsStatic { type.StaticProperties } else { type.Properties }
             if declared.IsDefaultOrEmpty {
                 return false
             }
@@ -2246,11 +2208,7 @@ internal partial class MethodBodyEmitter {
         }
 
         private func DefDeclaresProperty(def StructSymbol, property PropertySymbol) bool {
-            let set = if property.IsStatic {
-                def.StaticProperties
-            } else {
-                def.Properties
-            }
+            let set = if property.IsStatic { def.StaticProperties } else { def.Properties }
             if set.IsDefaultOrEmpty {
                 return false
             }

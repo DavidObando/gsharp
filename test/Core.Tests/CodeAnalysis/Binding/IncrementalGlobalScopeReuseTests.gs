@@ -96,23 +96,11 @@ func B() int32 {
         var program = Binder.BindProgram(scope_, references: nil, cache)
         AssertImportedLocals(program)
         for fileName in[]string{"A.gs", "B.gs", "A.gs"} {
-            let previous = if fileName == "A.gs" {
-                fileA
-            } else {
-                fileB
-            }
+            let previous = if fileName == "A.gs" { fileA } else { fileB }
             let edited = Parse(fileName, previous.Text.ToString().Replace("    return", "\n    return"))
-            let unchanged = if fileName == "A.gs" {
-                fileB
-            } else {
-                fileA
-            }
+            let unchanged = if fileName == "A.gs" { fileB } else { fileA }
             let unchangedFunction = scope_.Functions.Single(
-                (f FunctionSymbol) -> f.Name == if fileName == "A.gs" {
-                    "B"
-                } else {
-                    "A"
-                }
+                (f FunctionSymbol) -> f.Name == if fileName == "A.gs" { "B" } else { "A" }
             )
             let unchangedBody = program.Functions[unchangedFunction]
             Assert.True(IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(scope_, previous, edited))
@@ -809,11 +797,7 @@ func (r TrackInfo) Describe(suffix string) string {
                 let function = program.Functions.Keys.Single((f FunctionSymbol) -> f.Name == name)
                 let local = Assert.Single(program.Functions[function].Statements.OfType[BoundVariableDeclaration]())
                 Assert.Equal(
-                    if name == "A" {
-                        typeof(System.Text.StringBuilder)
-                    } else {
-                        typeof(MemoryStream)
-                    },
+                    if name == "A" { typeof(System.Text.StringBuilder) } else { typeof(MemoryStream) },
                     local.Variable.Type.ClrType
                 )
             }

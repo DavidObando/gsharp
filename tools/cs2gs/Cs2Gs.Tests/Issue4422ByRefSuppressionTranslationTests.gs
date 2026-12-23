@@ -234,14 +234,7 @@ public class Runner {
     private static void Use(ref string key, ref List<string> values) { }
     private static void Reverse(ref List<string> values, ref string key) { }
     public void Go() { CALL; }
-}`.Replace(
-            "CALL",
-            if reverse {
-                "Reverse(ref values!, ref key!)"
-            } else {
-                "Use(ref key!, ref values!)"
-            }
-        )
+}`.Replace("CALL", if reverse { "Reverse(ref values!, ref key!)" } else { "Use(ref key!, ref values!)" })
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -284,14 +277,7 @@ public class Runner {
         System.Console.Write((_ ?? "nil") + "|" + (this._ ?? "nil"));
     }
     public static void Main() { new Runner().Go(); }
-}`.Replace(
-            "LOCAL",
-            if localStorage {
-                "string? _ = null;"
-            } else {
-                ""
-            }
-        )
+}`.Replace("LOCAL", if localStorage { "string? _ = null;" } else { "" })
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -301,11 +287,7 @@ public class Runner {
         LiteralConstructionRuntimeParity.AssertMatches(
             source,
             verifyIL: true,
-            expectedOutput: if localStorage {
-                "ok|field"
-            } else {
-                "ok|ok"
-            }
+            expectedOutput: if localStorage { "ok|field" } else { "ok|ok" }
         )
     }
 
@@ -403,14 +385,7 @@ public class Runner {
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Equal(
-            if suppress {
-                2
-            } else {
-                0
-            },
-            CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")")
-        )
+        Assert.Equal(if suppress { 2 } else { 0 }, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
         if suppress {
             AssertCompilesWithoutGS0612(printed)
             Assert.DoesNotContain(

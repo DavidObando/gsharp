@@ -315,11 +315,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     hoistName = this.AllocateScopedSynthesizedLocalName("scrutinee", clause)
                 }
-                let hoistBinding = if separateMainBinder {
-                    BindingKind.Let
-                } else {
-                    binding
-                }
+                let hoistBinding = if separateMainBinder { BindingKind.Let } else { binding }
                 var hoistType GTypeReference? = nil
                 if !separateMainBinder && mainBinder != nil && this.InferredLocalDeclarationIsNullable(mainBinder) {
                     hoistType = MakeNullable(
@@ -366,18 +362,10 @@ partial class CSharpToGSharpTranslator {
                 scrutineeType,
                 scrutineeIsNullable,
                 isPattern.Pattern,
-                if separateMainBinder {
-                    default(ILocalSymbol?)
-                } else {
-                    mainBinder
-                },
+                if separateMainBinder { default(ILocalSymbol?) } else { mainBinder },
                 guards,
                 negated,
-                if deferScrutineeCapture {
-                    isPattern.Expression
-                } else {
-                    default(ExpressionSyntax?)
-                }
+                if deferScrutineeCapture { isPattern.Expression } else { default(ExpressionSyntax?) }
             )
             into.AddRange(this.RecordPatternCacheResets(isPattern))
             into.AddRange(guards)
@@ -479,11 +467,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     TranslationContext.GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
                 }
-                let nestedBinding = if this.IsLocalReassigned(nestedBinder) {
-                    BindingKind.Var
-                } else {
-                    BindingKind.Let
-                }
+                let nestedBinding = if this.IsLocalReassigned(nestedBinder) { BindingKind.Var } else { BindingKind.Let }
                 let nestedName = this.EmittedName(nestedBinder, nestedBinder.Name)
                 var nestedType = this.PromoteIfUsedAsNullable(
                     this.typeMapper.MapExplicitType(nestedSymbolType, this.context, clause.GetLocation()),
@@ -626,28 +610,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 case declaration is DeclarationPatternSyntax {
                     let typeTest = this.BuildTypeTestExpression(idExpr, declaration.Type, declaration)
-                    into.Add(
-                        BreakIf(
-                            if negated {
-                                typeTest
-                            } else {
-                                Negate(typeTest)
-                            }
-                        )
-                    )
+                    into.Add(BreakIf(if negated { typeTest } else { Negate(typeTest) }))
                     return
                 }
                 default {
                     let patternTest = this.TranslatePatternTest(idExpr, pattern, scrutineeType, scrutineeSyntax)
-                    into.Add(
-                        BreakIf(
-                            if negated {
-                                patternTest
-                            } else {
-                                Negate(patternTest)
-                            }
-                        )
-                    )
+                    into.Add(BreakIf(if negated { patternTest } else { Negate(patternTest) }))
                     return
                 }
             }
@@ -853,11 +821,7 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateStatementAsBlock(statement)
             }
             let translated = this.TranslateIfStatements(elseIf)!!.ToList()
-            return if translated.Count == 1 {
-                translated[0]
-            } else {
-                cast[GStatement](BlockStatement(translated))
-            }
+            return if translated.Count == 1 { translated[0] } else { cast[GStatement](BlockStatement(translated)) }
         }
 
         /// Lowers a C# positive type-pattern guard `if (receiver is T t) { … }`
@@ -1020,11 +984,7 @@ partial class CSharpToGSharpTranslator {
             this.state.HoistedNullableGuardLocals.Add(patternSymbol)
             // `var t T? = receiver as T` when the leaked variable is reassigned
             // anywhere in the body (C# allows it); otherwise an immutable `let`.
-            let binding = if this.IsLocalReassigned(patternSymbol) {
-                BindingKind.Var
-            } else {
-                BindingKind.Let
-            }
+            let binding = if this.IsLocalReassigned(patternSymbol) { BindingKind.Var } else { BindingKind.Let }
             let local = IdentifierExpression(localName)
             let localType GTypeReference? = MakeNullable(targetType)
             let initializer GExpression? = if isSharedNode {
@@ -1171,11 +1131,7 @@ partial class CSharpToGSharpTranslator {
                 IfStatement(
                     guard_,
                     BlockStatement(thenStatements),
-                    if guards.Count == 0 {
-                        elseBranch
-                    } else {
-                        default(GStatement?)
-                    }
+                    if guards.Count == 0 { elseBranch } else { default(GStatement?) }
                 )
             )
             if elseBranch != nil {
@@ -1297,11 +1253,7 @@ partial class CSharpToGSharpTranslator {
                 if !isSharedNode && !CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(targetSymbol) {
                     return false
                 }
-                targetType = if isSharedNode {
-                    sharedTargetType
-                } else {
-                    this.MapTypeSyntax(typeSyntax)
-                }
+                targetType = if isSharedNode { sharedTargetType } else { this.MapTypeSyntax(typeSyntax) }
                 if isSharedNode {
                     hoistInitializer = sharedInitializer
                 } else if targetSymbol.IsValueType {
@@ -1347,11 +1299,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 BindingKind.Let
             }
-            let hoistType = if canAnnotateHoistType {
-                MakeNullable(targetType)
-            } else {
-                targetType
-            }
+            let hoistType = if canAnnotateHoistType { MakeNullable(targetType) } else { targetType }
             let hoist = LocalDeclarationStatement(binding, localName, hoistType, hoistInitializer)
             this.RecordEmittedLocalNullability(designationSymbol as ILocalSymbol, hoist.Type, nil, nil)
             // `if t == nil { <then> }` reproduces the negated guard: when the cast
@@ -1658,11 +1606,7 @@ partial class CSharpToGSharpTranslator {
                     if !isSharedNode && !CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(targetSymbol) {
                         return false
                     }
-                    targetType = if isSharedNode {
-                        sharedTargetType
-                    } else {
-                        this.MapTypeSyntax(typeSyntax)
-                    }
+                    targetType = if isSharedNode { sharedTargetType } else { this.MapTypeSyntax(typeSyntax) }
                     if isSharedNode {
                         initializer = sharedInitializer
                     } else if targetSymbol.IsValueType {
@@ -1699,11 +1643,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     BindingKind.Let
                 }
-                let localType = if canAnnotateHoistType {
-                    MakeNullable(targetType)
-                } else {
-                    targetType
-                }
+                let localType = if canAnnotateHoistType { MakeNullable(targetType) } else { targetType }
                 this.RecordEmittedLocalNullability(designationSymbol as ILocalSymbol, localType, nil, nil)
                 statements.Add(LocalDeclarationStatement(binding, localName, localType, initializer))
                 var guard_ GExpression = BinaryExpression(
@@ -1734,11 +1674,7 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateIf(ifStatement IfStatementSyntax) GStatement {
             let translated = this.TranslateIfWithConditionPrologue(ifStatement)
-            return if translated.Count == 1 {
-                translated[0]
-            } else {
-                cast[GStatement](BlockStatement(translated))
-            }
+            return if translated.Count == 1 { translated[0] } else { cast[GStatement](BlockStatement(translated)) }
         }
 
         private func TranslateIfWithConditionPrologue(ifStatement IfStatementSyntax) IReadOnlyList[GStatement] {

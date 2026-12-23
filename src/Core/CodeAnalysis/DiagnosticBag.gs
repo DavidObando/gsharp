@@ -637,11 +637,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         promoteToError bool,
         messageArguments ...object?
     ) {
-        let severity = if promoteToError {
-            DiagnosticSeverity.Error
-        } else {
-            descriptor.Severity
-        }
+        let severity = if promoteToError { DiagnosticSeverity.Error } else { descriptor.Severity }
         Report(location, descriptor, severity, messageArguments)
     }
 
@@ -692,13 +688,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
         let premise = GetReportPremise(location, descriptor)
-        Add(
-            if premise == nil {
-                created
-            } else {
-                created.WithPrefixFinality(premise.Finality, premise.Reason)
-            }
-        )
+        Add(if premise == nil { created } else { created.WithPrefixFinality(premise.Finality, premise.Reason) })
     }
 
     internal func GetReportPremise(location TextLocation, descriptor DiagnosticDescriptor) PrefixPremise? {
@@ -1359,11 +1349,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 diagnostic.Id,
                 diagnostic.Severity,
                 diagnostic.Message,
-                if diagnostic.Location.Text is {} text {
-                    RuntimeHelpers.GetHashCode(text)
-                } else {
-                    0
-                },
+                if diagnostic.Location.Text is {} text { RuntimeHelpers.GetHashCode(text) } else { 0 },
                 diagnostic.Location.Span.Start,
                 diagnostic.Location.Span.Length
             )

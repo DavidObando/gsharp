@@ -12,11 +12,7 @@ open class ClampedGauge {
 
     prop Level int32 {
         get -> _level
-        set -> _level = if value < 0 {
-            0
-        } else {
-            value
-        }
+        set -> _level = if value < 0 { 0 } else { value }
     }
 }
 
@@ -28,11 +24,7 @@ open class ClampedGaugeWithInit {
         get {
             return _level2
         }
-        set -> _level2 = if value < 0 {
-            0
-        } else {
-            value
-        }
+        set -> _level2 = if value < 0 { 0 } else { value }
     }
 }
 
@@ -41,13 +33,7 @@ open class LazyLabel {
     private var _name string?
 
     prop Name string {
-        get -> (
-            if _name == nil {
-                (_name = "default")
-            } else {
-                _name
-            }
-        )!!
+        get -> (if _name == nil { (_name = "default") } else { _name })!!
         set {
             _name = value
         }

@@ -1199,11 +1199,7 @@ defer Cleanup()
                     if sp.IsHidden {
                         sb.Append("  SP|${sp.Offset}|HIDDEN\n")
                     } else {
-                        let docName = if docNames.TryGetValue(sp.Document, out var n) {
-                            n
-                        } else {
-                            ""
-                        }
+                        let docName = if docNames.TryGetValue(sp.Document, out var n) { n } else { "" }
                         sb.Append(
                             "  SP|${sp.Offset}|${docName}|${sp.StartLine}:${sp.StartColumn}-${sp.EndLine}:${sp.EndColumn}\n"
                         )

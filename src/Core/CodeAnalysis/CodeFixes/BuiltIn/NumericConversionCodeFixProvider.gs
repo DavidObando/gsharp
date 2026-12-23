@@ -114,11 +114,7 @@ internal class NumericConversionCodeFixProvider : GSharpCodeFixProvider {
         if bound is BoundExpression boundExpression && boundExpression.ConstantValue.HasValue {
             return true
         }
-        let named SyntaxNode = if node is ParenthesizedExpressionSyntax p {
-            p.Expression
-        } else {
-            node
-        }
+        let named SyntaxNode = if node is ParenthesizedExpressionSyntax p { p.Expression } else { node }
         let symbol Symbol? = context.SemanticModel.GetSymbolInfo(named, context.CancellationToken).Symbol
         return switch symbol {
             case g is GlobalVariableSymbol: g.IsConst

@@ -185,11 +185,7 @@ shared class Fingerprint {
         text = IdentifierPattern.Replace(
             text,
             func(m Match) string {
-                return if m.Value == "lit" {
-                    "lit"
-                } else {
-                    "id"
-                }
+                return if m.Value == "lit" { "lit" } else { "id" }
             }
         )
         text = WhitespacePattern.Replace(text, " ")

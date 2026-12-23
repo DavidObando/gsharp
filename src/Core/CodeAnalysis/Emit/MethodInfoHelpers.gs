@@ -255,11 +255,7 @@ internal shared class MethodInfoHelpers {
             baseType,
             baseHasGetter: true,
             baseHasSetter: property.ExternalOverriddenSetter != nil,
-            baseReturnRefKind: if externalGetter.ReturnType.IsByRef {
-                RefKind.Ref
-            } else {
-                RefKind.None
-            },
+            baseReturnRefKind: if externalGetter.ReturnType.IsByRef { RefKind.Ref } else { RefKind.None },
             property.Type,
             property.HasGetter,
             property.HasSetter,
@@ -548,11 +544,7 @@ internal shared class MethodInfoHelpers {
     /// @returns The "as-called" parameter list.
     func CallableParameters(method FunctionSymbol) ImmutableArray[
         ParameterSymbol
-    ] -> if method.ExplicitReceiverParameter == nil {
-        method.Parameters
-    } else {
-        method.Parameters.RemoveAt(0)
-    }
+    ] -> if method.ExplicitReceiverParameter == nil { method.Parameters } else { method.Parameters.RemoveAt(0) }
 
     /// Issue #1071: compares an interface method's declared return type against
     /// the implementing method's <em>effective</em> return type, normalizing for
@@ -962,11 +954,7 @@ internal shared class MethodInfoHelpers {
         if stripped is not ByRefTypeSymbol {
             return RefKind.None
         }
-        return if HasRequiredInModifier(returnType) {
-            RefKind.RefReadOnly
-        } else {
-            RefKind.Ref
-        }
+        return if HasRequiredInModifier(returnType) { RefKind.RefReadOnly } else { RefKind.Ref }
     }
 
     private func HasRequiredInModifier(type TypeSymbol) bool {
@@ -993,21 +981,13 @@ internal shared class MethodInfoHelpers {
         }
         let key = MetadataTypeKeys.Of(stripped)
         let sep = key.IndexOf('!')
-        let fullName = if sep >= 0 {
-            key.Substring(sep + 1)
-        } else {
-            key
-        }
+        let fullName = if sep >= 0 { key.Substring(sep + 1) } else { key }
         return string.Equals(fullName, expectedFullName, StringComparison.Ordinal)
     }
 
     private func PeelMetadataByRef(type TypeSymbol) TypeSymbol {
         let stripped = MetadataModifiers.Strip(type)
-        return if stripped is ByRefTypeSymbol byRef {
-            MetadataModifiers.Strip(byRef.PointeeType)
-        } else {
-            stripped
-        }
+        return if stripped is ByRefTypeSymbol byRef { MetadataModifiers.Strip(byRef.PointeeType) } else { stripped }
     }
 
     internal func MetadataTypeMatchesSourceType(
@@ -1093,19 +1073,11 @@ internal shared class MethodInfoHelpers {
             return true
         }
         if a is MetadataArrayTypeSymbol mdArrA && mdArrA.IsVector && (b is SliceTypeSymbol or ArrayTypeSymbol) {
-            let elemB = if b is SliceTypeSymbol sl {
-                sl.ElementType
-            } else {
-                (cast[ArrayTypeSymbol](b)).ElementType
-            }
+            let elemB = if b is SliceTypeSymbol sl { sl.ElementType } else { (cast[ArrayTypeSymbol](b)).ElementType }
             return MetadataTypeMatchesSourceType(set, mdArrA.ElementType, elemB, context)
         }
         if b is MetadataArrayTypeSymbol mdArrB && mdArrB.IsVector && (a is SliceTypeSymbol or ArrayTypeSymbol) {
-            let elemA = if a is SliceTypeSymbol sl {
-                sl.ElementType
-            } else {
-                (cast[ArrayTypeSymbol](a)).ElementType
-            }
+            let elemA = if a is SliceTypeSymbol sl { sl.ElementType } else { (cast[ArrayTypeSymbol](a)).ElementType }
             return MetadataTypeMatchesSourceType(set, elemA, mdArrB.ElementType, context)
         }
         if a is ConstructedMetadataTypeSymbol cmdA && b is ConstructedMetadataTypeSymbol cmdB {

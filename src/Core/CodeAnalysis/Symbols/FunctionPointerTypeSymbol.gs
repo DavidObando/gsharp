@@ -96,11 +96,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](ParameterTypes.Length)
         for var i = 0; i < ParameterTypes.Length; i++ {
             let type = ParameterTypes[i]
-            let pointee = if type is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                type
-            }
+            let pointee = if type is ByRefTypeSymbol byRef { byRef.PointeeType } else { type }
             parameters.Add(ParameterSymbol("arg${i + 1}", pointee, refKind: GetParameterRefKind(i)))
         }
         return parameters.MoveToImmutable()
@@ -399,11 +395,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             return pointer.WithRefKinds(
                 kinds.MoveToImmutable(),
                 resultKind,
-                if unsupported.Length == 0 {
-                    nil
-                } else {
-                    unsupported.ToString()
-                }
+                if unsupported.Length == 0 { nil } else { unsupported.ToString() }
             )
         }
 
@@ -413,11 +405,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             unsupported StringBuilder,
             position int32
         ) RefKind {
-            var kind = if type.IsByRef {
-                RefKind.Ref
-            } else {
-                RefKind.None
-            }
+            var kind = if type.IsByRef { RefKind.Ref } else { RefKind.None }
             for modifier in type.GetRequiredCustomModifiers() {
                 ApplyPositionModifier(
                     &kind,
@@ -449,11 +437,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             unsupported StringBuilder,
             position int32
         ) RefKind {
-            var kind = if MetadataModifiers.Strip(type) is ByRefTypeSymbol {
-                RefKind.Ref
-            } else {
-                RefKind.None
-            }
+            var kind = if MetadataModifiers.Strip(type) is ByRefTypeSymbol { RefKind.Ref } else { RefKind.None }
             let modifiers = MetadataModifiers.Of(type)
             for required in[]bool{true, false} {
                 for modifier in modifiers {
@@ -462,11 +446,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                     }
                     let identity = MetadataTypeKeys.Of(modifier.Type)
                     let separator = identity.IndexOf('!')
-                    let name = if separator >= 0 {
-                        identity.Substring(separator + 1)
-                    } else {
-                        identity
-                    }
+                    let name = if separator >= 0 { identity.Substring(separator + 1) } else { identity }
                     ApplyPositionModifier(&kind, name, identity, required, isReturn, unsupported, position)
                 }
             }
@@ -483,11 +463,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             position int32
         ) {
             if required && kind == RefKind.Ref && name == "System.Runtime.InteropServices.InAttribute" {
-                kind = if isReturn {
-                    RefKind.RefReadOnly
-                } else {
-                    RefKind.In
-                }
+                kind = if isReturn { RefKind.RefReadOnly } else { RefKind.In }
             } else if required &&
                 kind == RefKind.Ref &&
                 !isReturn &&
@@ -577,11 +553,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             returnType TypeSymbol?
         ) FunctionPointerTypeSymbol {
             let effectiveReturn = returnType ?? TypeSymbol.Void
-            let normalizedConventions = if conventions.IsDefault {
-                ImmutableArray[string].Empty
-            } else {
-                conventions
-            }
+            let normalizedConventions = if conventions.IsDefault { ImmutableArray[string].Empty } else { conventions }
             let normalizedClrTypes = if conventionClrTypes.IsDefault {
                 ImmutableArray[Type].Empty
             } else {
@@ -743,11 +715,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 }
             }
             if !needsStructural {
-                return if callingConventionTag == nil {
-                    kindTag
-                } else {
-                    kindTag + ":" + callingConventionTag
-                }
+                return if callingConventionTag == nil { kindTag } else { kindTag + ":" + callingConventionTag }
             }
             return BuildIdentityKey(kindTag, callingConventionTag, parameterTypes, returnType)
         }
@@ -821,13 +789,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 sb.Append(parameterTypes[i]?.Name ?? "?")
             }
             sb.Append(") -> ")
-            sb.Append(
-                if returnType == TypeSymbol.Void {
-                    "void"
-                } else {
-                    returnType?.Name ?? "?"
-                }
-            )
+            sb.Append(if returnType == TypeSymbol.Void { "void" } else { returnType?.Name ?? "?" })
             return sb.ToString()
         }
 
@@ -847,13 +809,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 sb.Append(parameterTypes[i]?.Name ?? "?")
             }
             sb.Append(") -> ")
-            sb.Append(
-                if returnType == TypeSymbol.Void {
-                    "void"
-                } else {
-                    returnType?.Name ?? "?"
-                }
-            )
+            sb.Append(if returnType == TypeSymbol.Void { "void" } else { returnType?.Name ?? "?" })
             return sb.ToString()
         }
     }

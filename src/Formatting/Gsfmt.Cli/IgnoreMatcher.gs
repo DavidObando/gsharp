@@ -75,13 +75,7 @@ internal shared class IgnoreMatcher {
         pattern = pattern.TrimStart('/')
         let hasSlash = pattern.Contains('/', StringComparison.Ordinal)
         let regex = StringBuilder()
-        regex.Append(
-            if rooted || hasSlash {
-                "^"
-            } else {
-                "(^|.*/)"
-            }
-        )
+        regex.Append(if rooted || hasSlash { "^" } else { "(^|.*/)" })
         for var i = 0; i < pattern.Length; i++ {
             let character = pattern[i]
             if character == '*' {
@@ -98,13 +92,7 @@ internal shared class IgnoreMatcher {
                 regex.Append(Regex.Escape(character.ToString()))
             }
         }
-        regex.Append(
-            if directoryOnly {
-                "(/.*)?$$"
-            } else {
-                "$$"
-            }
-        )
+        regex.Append(if directoryOnly { "(/.*)?$$" } else { "$$" })
         return Regex.IsMatch(relativePath, regex.ToString(), RegexOptions.CultureInvariant)
     }
 }

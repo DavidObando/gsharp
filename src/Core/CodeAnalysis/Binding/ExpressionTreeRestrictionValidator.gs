@@ -554,11 +554,7 @@ internal shared class ExpressionTreeRestrictionValidator {
     ) {
         if method != nil && (method.CallingConvention & CallingConventions.VarArgs) != 0 {
             diagnostics.ReportExpressionTreeUnsupported(
-                if arguments.Length > 0 {
-                    LocationOf(arguments[0].Syntax)
-                } else {
-                    default(TextLocation)
-                },
+                if arguments.Length > 0 { LocationOf(arguments[0].Syntax) } else { default(TextLocation) },
                 "a varargs call"
             )
         }

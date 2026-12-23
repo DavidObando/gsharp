@@ -758,11 +758,7 @@ open partial class TypeSymbol : Symbol {
                 changed |= !object.ReferenceEquals(stripped, item)
                 builder.Add(stripped)
             }
-            return if changed {
-                builder.MoveToImmutable()
-            } else {
-                types
-            }
+            return if changed { builder.MoveToImmutable() } else { types }
         }
 
         /// An eight-argument `ValueTuple` nests elements eight
@@ -777,11 +773,7 @@ open partial class TypeSymbol : Symbol {
             if positions.Length != 8 || !(shape != nil && shape.IsGenericType == true) {
                 return positions
             }
-            let definition = if shape.IsGenericTypeDefinition {
-                shape
-            } else {
-                shape.GetGenericTypeDefinition()
-            }
+            let definition = if shape.IsGenericTypeDefinition { shape } else { shape.GetGenericTypeDefinition() }
             if definition.FullName != "System.ValueTuple`8" {
                 return positions
             }
@@ -806,11 +798,7 @@ open partial class TypeSymbol : Symbol {
                         ).FullName is {} restName &&
                         restName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
                 )
-            return if restIsTuple {
-                positions.RemoveAt(7).AddRange(rest.GetElementPositions())
-            } else {
-                positions
-            }
+            return if restIsTuple { positions.RemoveAt(7).AddRange(rest.GetElementPositions()) } else { positions }
         }
 
         private func SpliceMetadataTupleRest(

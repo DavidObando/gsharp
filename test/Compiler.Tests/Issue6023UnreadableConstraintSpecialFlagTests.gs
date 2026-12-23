@@ -60,11 +60,7 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
         let api = assembly.GetType("Constraint6023.Api")!!
         let parameter = api.GetMethod(methodName)!!.GetGenericArguments()[0]
         let argument = context.LoadFromAssemblyName("System.Private.CoreLib").GetType(argumentName)!!
-        let symbol = if argumentName == "System.Int32" {
-            TypeSymbol.Int32
-        } else {
-            TypeSymbol.String
-        }
+        let symbol = if argumentName == "System.Int32" { TypeSymbol.Int32 } else { TypeSymbol.String }
         Assert.Throws[FileNotFoundException](
             () -> {
                 parameter.GetGenericParameterConstraints()

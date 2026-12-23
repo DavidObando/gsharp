@@ -811,16 +811,7 @@ func Run() {
                         i = i + 4
                     } else if op2 == 0x15 || op2 == 0x12 || op2 == 0x0C || op2 == 0x0D || op2 == 0x0E {
                         // initobj / unaligned / ldloc / ldloca / stloc (2 or 4 bytes; initobj is 4)
-                        i = i +
-                            (
-                                if op2 == 0x15 {
-                                    4
-                                } else if op2 == 0x12 {
-                                    1
-                                } else {
-                                    2
-                                }
-                            )
+                        i = i + (if op2 == 0x15 { 4 } else if op2 == 0x12 { 1 } else { 2 })
                     }
                     continue
                 }
@@ -924,11 +915,7 @@ func Run() {
         }
 
         private func LocateNet11DotnetHost() string {
-            let exeName = if OperatingSystem.IsWindows() {
-                "dotnet.exe"
-            } else {
-                "dotnet"
-            }
+            let exeName = if OperatingSystem.IsWindows() { "dotnet.exe" } else { "dotnet" }
             for root in DotnetRootCandidates() {
                 let candidate = Path.Combine(root, exeName)
                 let sharedDir = Path.Combine(root, "shared", "Microsoft.NETCore.App")

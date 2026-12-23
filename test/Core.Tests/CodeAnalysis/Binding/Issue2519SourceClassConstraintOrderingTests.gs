@@ -46,11 +46,7 @@ open class Entry2519 : Root2519 {
     public prop Count int32 -> 2
     public open func VirtualValue() int32 -> 4
 }`)
-        let trees = if reverse {
-            []SyntaxTree{constraint, constrained}
-        } else {
-            []SyntaxTree{constrained, constraint}
-        }
+        let trees = if reverse { []SyntaxTree{constraint, constrained} } else { []SyntaxTree{constrained, constraint} }
         let compilation = Compilation(trees)
         Assert.Empty(EmittedOracle.CompileDiagnostics(compilation))
     }
@@ -140,11 +136,7 @@ open class GenericBase2519[U] {
 class GenericEntry2519[U] : GenericBase2519[U] {
     public prop Value U -> default(U)
 }`)
-        let trees = if reverse {
-            []SyntaxTree{model, consumers}
-        } else {
-            []SyntaxTree{consumers, model}
-        }
+        let trees = if reverse { []SyntaxTree{model, consumers} } else { []SyntaxTree{consumers, model} }
         let compilation = Compilation(trees)
         Assert.Empty(EmittedOracle.CompileDiagnostics(compilation))
     }

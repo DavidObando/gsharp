@@ -184,11 +184,7 @@ internal partial class MethodBodyEmitter {
             }
             this.EmitFunctionLiteral(
                 literal,
-                overrideDelegateType: if constructSymbolicNaturalShape {
-                    default(Type?)
-                } else {
-                    targetDelegateType
-                }
+                overrideDelegateType: if constructSymbolicNaturalShape { default(Type?) } else { targetDelegateType }
             )
             return
         }
@@ -207,11 +203,7 @@ internal partial class MethodBodyEmitter {
             }
             this.EmitMethodGroup(
                 methodGroup,
-                overrideDelegateType: if constructSymbolicNaturalShape {
-                    default(Type?)
-                } else {
-                    targetDelegateType
-                }
+                overrideDelegateType: if constructSymbolicNaturalShape { default(Type?) } else { targetDelegateType }
             )
             return
         }
@@ -740,11 +732,7 @@ internal partial class MethodBodyEmitter {
             } else {
                 node.Event.RemoveMethodSymbol
             }
-            let accessorHandle = if node.IsAdd {
-                accessorHandles.Add
-            } else {
-                accessorHandles.Remove
-            }
+            let accessorHandle = if node.IsAdd { accessorHandles.Add } else { accessorHandles.Remove }
             if node.Receiver == nil &&
                 node.StructType is StructSymbol staticOwner &&
                 ReflectionMetadataEmitter.IsUserGenericTypeReference(staticOwner) &&
@@ -766,11 +754,7 @@ internal partial class MethodBodyEmitter {
                     .userTokens
                     .ResolveUserInstanceMethodToken(instanceOwner, accessorMethodSymbol, accessorHandle)
                 this.il.OpCode(
-                    if node.IsNonVirtualBaseCall {
-                        ILOpCode.Call
-                    } else {
-                        InstanceAccessorOpCode(node.Receiver!!)
-                    }
+                    if node.IsNonVirtualBaseCall { ILOpCode.Call } else { InstanceAccessorOpCode(node.Receiver!!) }
                 )
                 this.il.Token(accessorToken)
                 return

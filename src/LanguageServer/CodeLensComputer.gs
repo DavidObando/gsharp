@@ -219,11 +219,7 @@ shared class CodeLensComputer {
     }
 
     private func CreateReferenceLens($range Range, refCount int32, uri string?) CodeLens {
-        let title = if refCount == 1 {
-            "1 reference"
-        } else {
-            "$refCount references"
-        }
+        let title = if refCount == 1 { "1 reference" } else { "$refCount references" }
         return CodeLens{
             Range: $range,
             Command: Command{Title: title, Name: "gsharp.showReferences", Arguments: []object? {uri, $range.Start}}

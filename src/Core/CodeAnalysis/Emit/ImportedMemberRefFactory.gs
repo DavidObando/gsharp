@@ -1497,13 +1497,7 @@ internal class ImportedMemberRefFactory {
     ) MemberReferenceHandle {
         let parent = this.GetTupleTypeSpec(tupleType, start, count)
         // Get the open field from the BCL ValueTuple generic definition for signature encoding.
-        let openType = TupleTypeSymbol.GetOpenClrType(
-            if count <= 7 {
-                count
-            } else {
-                8
-            }
-        )
+        let openType = TupleTypeSymbol.GetOpenClrType(if count <= 7 { count } else { 8 })
         let openField = openType.GetField(fieldName, BindingFlags.Instance | BindingFlags.Public) ??
             throw InvalidOperationException("Open ValueTuple type has no field '$fieldName'.")
         let sigBlob = BlobBuilder()
@@ -1524,11 +1518,7 @@ internal class ImportedMemberRefFactory {
     /// `ValueTuple` TypeSpec.
     internal func GetTupleCtorReference(tupleType TupleTypeSymbol, start int32, count int32) MemberReferenceHandle {
         let parent = this.GetTupleTypeSpec(tupleType, start, count)
-        let physicalArity = if count <= 7 {
-            count
-        } else {
-            8
-        }
+        let physicalArity = if count <= 7 { count } else { 8 }
         let openType = TupleTypeSymbol.GetOpenClrType(physicalArity)
         var openCtor ConstructorInfo? = nil
         for c in openType.GetConstructors() {
@@ -1747,14 +1737,7 @@ internal class ImportedMemberRefFactory {
                 }
             )
         } else {
-            let parameterCount = rank +
-                (
-                    if name == "Set" {
-                        1
-                    } else {
-                        0
-                    }
-                )
+            let parameterCount = rank + (if name == "Set" { 1 } else { 0 })
             signature.Parameters(
                 parameterCount,
                 returnType: (r ReturnTypeEncoder) -> {
@@ -2354,11 +2337,7 @@ internal class ImportedMemberRefFactory {
                 field.Name,
                 BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
             )
-            return if openField != nil {
-                TypeBuilder.GetField(declaring, openField)
-            } else {
-                field
-            }
+            return if openField != nil { TypeBuilder.GetField(declaring, openField) } else { field }
         }
 
         internal func GetTypeBuilderSafePropertyAccessor(
@@ -2370,11 +2349,7 @@ internal class ImportedMemberRefFactory {
             if !ContainsTypeBuilderGenericArgument(declaring) ||
                 declaring == nil ||
                 !declaring.IsConstructedGenericType {
-                return if wantSetter {
-                    property?.GetSetMethod(nonPublic)
-                } else {
-                    property?.GetGetMethod(nonPublic)
-                }
+                return if wantSetter { property?.GetSetMethod(nonPublic) } else { property?.GetGetMethod(nonPublic) }
             }
             let openProperty = ResolvePropertyOnOpenDefinition(declaring.GetGenericTypeDefinition(), property)
             let openAccessor MethodInfo? = if wantSetter {
@@ -2596,11 +2571,7 @@ internal class ImportedMemberRefFactory {
                     }
                 }
             }
-            return if ambiguousFallback {
-                method
-            } else {
-                fallback ?? method
-            }
+            return if ambiguousFallback { method } else { fallback ?? method }
         }
 
         internal func ResolvePropertyOnOpenDefinition(openDefinition Type?, property PropertyInfo?) PropertyInfo? {

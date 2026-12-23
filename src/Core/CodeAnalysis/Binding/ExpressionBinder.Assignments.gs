@@ -780,11 +780,7 @@ internal partial class ExpressionBinder {
                 nil,
                 property,
                 converted,
-                if object.ReferenceEquals(propertyType, property.Type) {
-                    default(TypeSymbol?)
-                } else {
-                    propertyType
-                },
+                if object.ReferenceEquals(propertyType, property.Type) { default(TypeSymbol?) } else { propertyType },
                 effectiveInterface
             )
         }
@@ -1242,13 +1238,7 @@ internal partial class ExpressionBinder {
         // (exactly once); non-target-typed forms still bind context-free.
         var value BoundExpression? = nil
         let BindValue = func(targetType TypeSymbol) BoundExpression {
-            return (
-                if value == nil {
-                    (value = BindAssignmentRhs(syntax.Value, targetType))
-                } else {
-                    value
-                }
-            )!!
+            return (if value == nil { (value = BindAssignmentRhs(syntax.Value, targetType)) } else { value })!!
         }
         // Issue #689 (follow-up to #655): when the receiver name resolves to an
         // implicit field on `this` (e.g. `Tracker.Value = v` where Tracker is a
@@ -3055,11 +3045,7 @@ internal partial class ExpressionBinder {
             nil,
             property,
             converted,
-            if object.ReferenceEquals(propertyType, property.Type) {
-                default(TypeSymbol?)
-            } else {
-                propertyType
-            },
+            if object.ReferenceEquals(propertyType, property.Type) { default(TypeSymbol?) } else { propertyType },
             effectiveInterface
         )
     }
@@ -4110,13 +4096,7 @@ internal partial class ExpressionBinder {
         syntax IndirectCompoundAssignmentExpressionSyntax
     ) BoundExpression {
         let incrementOperatorText string? = if syntax.IsIncrementDecrement {
-            (
-                if syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken {
-                    "++"
-                } else {
-                    "--"
-                }
-            )
+            (if syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken { "++" } else { "--" })
         } else {
             default(string?)
         }
@@ -5010,13 +4990,7 @@ internal partial class ExpressionBinder {
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
         let BindValue = func(targetType TypeSymbol) BoundExpression {
-            return (
-                if value == nil {
-                    (value = BindAssignmentRhs(syntax.Value, targetType))
-                } else {
-                    value
-                }
-            )!!
+            return (if value == nil { (value = BindAssignmentRhs(syntax.Value, targetType)) } else { value })!!
         }
         // User-defined struct/class receiver → field or property write.
         if receiverType is StructSymbol structSym {
@@ -5869,13 +5843,7 @@ internal partial class ExpressionBinder {
         let fieldName = syntax.FieldIdentifier.ValueText
         var value BoundExpression? = nil
         let BindValue = func(targetType TypeSymbol) BoundExpression {
-            return (
-                if value == nil {
-                    (value = BindAssignmentRhs(syntax.Value, targetType))
-                } else {
-                    value
-                }
-            )!!
+            return (if value == nil { (value = BindAssignmentRhs(syntax.Value, targetType)) } else { value })!!
         }
         // User class/struct → static field or static property write.
         if constructedStruct != nil {
@@ -5981,11 +5949,7 @@ internal partial class ExpressionBinder {
                         structType: nil,
                         prop,
                         propConverted,
-                        if object.ReferenceEquals(propType, prop.Type) {
-                            default(TypeSymbol?)
-                        } else {
-                            propType
-                        },
+                        if object.ReferenceEquals(propType, prop.Type) { default(TypeSymbol?) } else { propType },
                         constructedInterface
                     )
                 }
@@ -6053,11 +6017,7 @@ internal partial class ExpressionBinder {
                 fieldName,
                 syntax.Receiver.Span,
                 importedTargetType,
-                clrReceiverType: if importedTargetType == nil {
-                    constructedImported?.ClassType
-                } else {
-                    default(Type?)
-                }
+                clrReceiverType: if importedTargetType == nil { constructedImported?.ClassType } else { default(Type?) }
             )
         )
         return BoundErrorExpression(nil)

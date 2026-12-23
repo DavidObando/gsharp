@@ -119,22 +119,14 @@ unsafe class C {
             let def = metadataReader.GetTypeDefinition(handle)
             let ns = metadataReader.GetString(def.Namespace)
             let name = metadataReader.GetString(def.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromReference(metadataReader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string {
             let typeRef = metadataReader.GetTypeReference(handle)
             let ns = metadataReader.GetString(typeRef.Namespace)
             let name = metadataReader.GetString(typeRef.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(

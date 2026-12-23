@@ -118,11 +118,7 @@ namespace App
             consumer,
             "App",
             []MetadataReference{
-                if throughMetadata {
-                    image
-                } else {
-                    cast[MetadataReference](library.ToMetadataReference())
-                }
+                if throughMetadata { image } else { cast[MetadataReference](library.ToMetadataReference()) }
             }
         )
         let producer = Translate(library, []CSharpCompilation{library, app})

@@ -292,11 +292,7 @@ shared class ClrNullability {
     private func DecodeReturnTypeSymbol(method MethodInfo) TypeSymbol {
         let signatureType = GetSignatureType(method.ReturnParameter)
         // ReturnType.IsByRef guarantees a non-null reflected element type on that branch.
-        let returnType = if signatureType.IsByRef {
-            signatureType.GetElementType()!!
-        } else {
-            signatureType
-        }
+        let returnType = if signatureType.IsByRef { signatureType.GetElementType()!! } else { signatureType }
         let baseSymbol = TypeSymbol.FromClrType(returnType)
         let definition = GetMetadataDefinition(method) as MethodInfo
         var layoutType = definition?.ReturnType
@@ -316,11 +312,7 @@ shared class ClrNullability {
             returnParameter,
             layoutType
         )
-        return if method.ReturnType.IsByRef {
-            cast[TypeSymbol](ByRefTypeSymbol.Get(result))
-        } else {
-            result
-        }
+        return if method.ReturnType.IsByRef { cast[TypeSymbol](ByRefTypeSymbol.Get(result)) } else { result }
     }
 
     /// Returns the GSharp (cref:TypeSymbol) for a parameter, with
@@ -347,11 +339,7 @@ shared class ClrNullability {
     @NullabilityFunnel
     private func DecodeParameterTypeSymbol(parameter ParameterInfo) TypeSymbol {
         let signatureType = GetSignatureType(parameter)
-        let parameterType = if signatureType.IsByRef {
-            signatureType.GetElementType()
-        } else {
-            signatureType
-        }
+        let parameterType = if signatureType.IsByRef { signatureType.GetElementType() } else { signatureType }
         // ADR-0193 §4: an indexer's parameter needs its open declaration as
         // the layout too, exactly as a method's does — without one an
         // oblivious `TKey` index parameter read through a closed
@@ -598,13 +586,7 @@ shared class ClrNullability {
         let mark = MarkMetadataReadFailures()
         let found = TryGetBoolAttributeValue(parameter, NotNullWhenAttributeFullName, out returnValue)
         if !MetadataReadFailedSince(mark) {
-            let encoded = if !found {
-                1
-            } else if returnValue {
-                3
-            } else {
-                2
-            }
+            let encoded = if !found { 1 } else if returnValue { 3 } else { 2 }
             Volatile.Write(&GetMemberCacheEntry(parameter).NotNullWhenState, encoded)
         }
         return found
@@ -621,13 +603,7 @@ shared class ClrNullability {
         let mark = MarkMetadataReadFailures()
         let found = TryGetBoolAttributeValue(parameter, MaybeNullWhenAttributeFullName, out returnValue)
         if !MetadataReadFailedSince(mark) {
-            let encoded = if !found {
-                1
-            } else if returnValue {
-                3
-            } else {
-                2
-            }
+            let encoded = if !found { 1 } else if returnValue { 3 } else { 2 }
             Volatile.Write(&GetMemberCacheEntry(parameter).MaybeNullWhenState, encoded)
         }
         return found
@@ -652,14 +628,7 @@ shared class ClrNullability {
                     HasAttributeByFullName(parameter, AllowNullAttributeFullName)
             )
         if !MetadataReadFailedSince(mark) {
-            Volatile.Write(
-                &GetMemberCacheEntry(parameter).AllowNullState,
-                if result {
-                    2
-                } else {
-                    1
-                }
-            )
+            Volatile.Write(&GetMemberCacheEntry(parameter).AllowNullState, if result { 2 } else { 1 })
         }
         return result
     }
@@ -754,11 +723,7 @@ shared class ClrNullability {
         if actual == nil {
             return nil
         }
-        let definition = if declaration.IsGenericType {
-            declaration.GetGenericTypeDefinition()
-        } else {
-            declaration
-        }
+        let definition = if declaration.IsGenericType { declaration.GetGenericTypeDefinition() } else { declaration }
         let layout = ClrTypeUtilities.SafeGetBaseType(definition) ?? actual
         let flags = NormalizeRelationshipFlags(layout, ReadNullableFlags(definition, definition))
         let baseSymbol = if project is {} projector {
@@ -933,19 +898,9 @@ shared class ClrNullability {
             // Failed metadata reads remain retryable, unlike a successfully decoded absence.
             return default(ImmutableArray[uint8])
         }
-        CompilationMeasurements.Count(
-            if context {
-                "metadata.context-decodes"
-            } else {
-                "metadata.nullable-decodes"
-            }
-        )
+        CompilationMeasurements.Count(if context { "metadata.context-decodes" } else { "metadata.nullable-decodes" })
         var flags = default(ImmutableArray[uint8])
-        let attributeName = if context {
-            NullableContextAttributeFullName
-        } else {
-            NullableAttributeFullName
-        }
+        let attributeName = if context { NullableContextAttributeFullName } else { NullableAttributeFullName }
         for ad in attrs {
             if ad.AttributeType?.FullName != attributeName || ad.ConstructorArguments.Count != 1 {
                 continue
@@ -1019,11 +974,7 @@ shared class ClrNullability {
                 )
         }
         let isClosedGeneric = type.IsGenericType && !type.IsGenericTypeDefinition
-        var count = if !ClrTypeUtilities.SafeIsValueType(type) || isClosedGeneric {
-            1
-        } else {
-            0
-        }
+        var count = if !ClrTypeUtilities.SafeIsValueType(type) || isClosedGeneric { 1 } else { 0 }
         if isClosedGeneric {
             for arg in type.GetGenericArguments() {
                 count += CountNullabilityBytes(arg)
@@ -1105,11 +1056,7 @@ shared class ClrNullability {
             if flags.Length == 1 {
                 return flags[0]
             }
-            return if position < flags.Length {
-                flags[position]
-            } else {
-                absentFill
-            }
+            return if position < flags.Length { flags[position] } else { absentFill }
         }
         let builder = ImmutableArray.CreateBuilder[uint8](CountNullabilityBytes(type))
         var index = 0
@@ -1119,13 +1066,7 @@ shared class ClrNullability {
                 return
             }
             if current.IsGenericParameter {
-                builder.Add(
-                    if IsNotNullableValueTypeParameter(current) {
-                        uint8(0)
-                    } else {
-                        GetFlag(index)
-                    }
-                )
+                builder.Add(if IsNotNullableValueTypeParameter(current) { uint8(0) } else { GetFlag(index) })
                 index++
                 return
             }
@@ -1250,11 +1191,7 @@ shared class ClrNullability {
         }
         // Per-position array: index directly; beyond-length positions were
         // never described, which is obliviousness by another route.
-        return if index < flags.Length {
-            ClassifyFlag(flags[index])
-        } else {
-            ClrNullabilityState.Oblivious
-        }
+        return if index < flags.Length { ClassifyFlag(flags[index]) } else { ClrNullabilityState.Oblivious }
     }
 
     /// ADR-0186 §2: maps one C# nullable-metadata byte onto what it says. The
@@ -1599,13 +1536,7 @@ shared class ClrNullability {
                     // No substitution happened (see IsUnsubstitutedSlot):
                     // this arm's pre-ADR-0193 answer, which only an
                     // explicit `2` widens.
-                    builder.Add(
-                        if ClassifyFlag(flag) == ClrNullabilityState.Annotated {
-                            uint8(2)
-                        } else {
-                            uint8(1)
-                        }
-                    )
+                    builder.Add(if ClassifyFlag(flag) == ClrNullabilityState.Annotated { uint8(2) } else { uint8(1) })
                     return
                 }
                 builder.AddRange(NullabilityImportRule.ApplyOpenSlotToFlags(actual, ClassifyFlag(flag)))
@@ -1653,13 +1584,7 @@ shared class ClrNullability {
                     actual.UnderlyingSystemType.GetGenericTypeDefinition(),
                     layout.UnderlyingSystemType.GetGenericTypeDefinition()
                 ) {
-                builder.Add(
-                    if ClrTypeUtilities.SafeIsValueType(actual) {
-                        uint8(0)
-                    } else {
-                        layoutFlags[layoutOffset]
-                    }
-                )
+                builder.Add(if ClrTypeUtilities.SafeIsValueType(actual) { uint8(0) } else { layoutFlags[layoutOffset] })
                 layoutOffset++
                 let actualArguments = actual.GetGenericArguments()
                 let layoutArguments = layout.GetGenericArguments()
@@ -1671,11 +1596,7 @@ shared class ClrNullability {
             let actualCount = CountNullabilityBytes(actual)
             let layoutCount = CountNullabilityBytes(layout)
             if actualCount > 0 {
-                let flag = if layoutCount > 0 {
-                    layoutFlags[layoutOffset]
-                } else {
-                    uint8(1)
-                }
+                let flag = if layoutCount > 0 { layoutFlags[layoutOffset] } else { uint8(1) }
                 builder.AddRange(ExpandNullableFlags(actual, ImmutableArray.Create(flag)))
             }
             layoutOffset += layoutCount
@@ -1732,11 +1653,7 @@ shared class ClrNullability {
         let AppendElements = func(tupleType Type) {
             position++ // Generic value-type placeholder.
             let arguments = tupleType.GetGenericArguments()
-            let directCount = if arguments.Length == 8 {
-                7
-            } else {
-                arguments.Length
-            }
+            let directCount = if arguments.Length == 8 { 7 } else { arguments.Length }
             for var i = 0; i < directCount; i++ {
                 let argument = arguments[i]
                 elements.Add(project(argument, position))
@@ -1797,11 +1714,7 @@ shared class ClrNullability {
                 CollectStringOrArray(arg, &builder)
             }
         }
-        return if builder == nil {
-            Array.Empty[string]()
-        } else {
-            builder.ToArray()
-        }
+        return if builder == nil { Array.Empty[string]() } else { builder.ToArray() }
     }
 
     /// ADR-0193 §4: the open declaration of a field or property reached
@@ -1876,27 +1789,13 @@ shared class ClrNullability {
 
     private func CollectStringOrArray(arg CustomAttributeTypedArgument, ref builder ImmutableArray[string].Builder?) {
         if arg.Value is string s && !string.IsNullOrEmpty(s) {
-            (
-                (
-                    if builder == nil {
-                        (builder = ImmutableArray.CreateBuilder[string]())
-                    } else {
-                        builder
-                    }
-                )!!
-            ).Add(s)
+            ((if builder == nil { (builder = ImmutableArray.CreateBuilder[string]()) } else { builder })!!).Add(s)
         } else if arg.Value is ReadOnlyCollection[CustomAttributeTypedArgument]arr {
             for elem in arr {
                 if elem.Value is string es && !string.IsNullOrEmpty(es) {
-                    (
-                        (
-                            if builder == nil {
-                                (builder = ImmutableArray.CreateBuilder[string]())
-                            } else {
-                                builder
-                            }
-                        )!!
-                    ).Add(es)
+                    ((if builder == nil { (builder = ImmutableArray.CreateBuilder[string]()) } else { builder })!!).Add(
+                        es
+                    )
                 }
             }
         }

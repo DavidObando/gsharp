@@ -819,16 +819,8 @@ class Lexer {
                     )
                 }
                 case 'x', 'u', 'U' {
-                    let maximum = if escape == 'U' {
-                        8
-                    } else {
-                        4
-                    }
-                    let minimum = if escape == 'x' {
-                        1
-                    } else {
-                        maximum
-                    }
+                    let maximum = if escape == 'U' { 8 } else { 4 }
+                    let minimum = if escape == 'x' { 1 } else { maximum }
                     var scalar int64 = 0
                     var digits = 0
                     while digits < maximum && IsHexDigit(Current) {
@@ -939,13 +931,7 @@ class Lexer {
                         continue
                     }
                     case 'x', 'u', 'U' {
-                        let count = if escape == 'x' {
-                            2
-                        } else if escape == 'u' {
-                            4
-                        } else {
-                            8
-                        }
+                        let count = if escape == 'x' { 2 } else if escape == 'u' { 4 } else { 8 }
                         scalar = 0
                         var consumed = 0
                         while consumed < count && IsHexDigit(Current) {
@@ -1297,11 +1283,7 @@ class Lexer {
                 return false
             }
             if (c == 'b' && Lookahead == '"') || (c == 'u' && Lookahead == '8' && Peek(2) == '"') {
-                position += if c == 'b' {
-                    1
-                } else {
-                    2
-                }
+                position += if c == 'b' { 1 } else { 2 }
                 if !SkipInterpolationNestedLiteral('"', interpolate: false) {
                     return false
                 }
@@ -1820,13 +1802,7 @@ class Lexer {
                     if suffixType == TypeSymbol.UInt64 {
                         object(0UL)
                     } else {
-                        (
-                            if suffixType == TypeSymbol.UInt32 {
-                                object(0U)
-                            } else {
-                                object(0)
-                            }
-                        )
+                        (if suffixType == TypeSymbol.UInt32 { object(0U) } else { object(0) })
                     }
                 )
             }

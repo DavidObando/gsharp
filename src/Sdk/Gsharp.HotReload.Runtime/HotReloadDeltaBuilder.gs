@@ -460,11 +460,7 @@ internal class HotReloadDeltaBuilder {
                 }
             }
             let Changed = func(equivalent bool, table string) string? {
-                return if equivalent {
-                    default(string?)
-                } else {
-                    RestartRequired(table + " metadata changed")
-                }
+                return if equivalent { default(string?) } else { RestartRequired(table + " metadata changed") }
             }
             return Changed(EquivalentModule(previous, current), "module") ??
                 Changed(EquivalentAssembly(previous, current), "assembly") ??
