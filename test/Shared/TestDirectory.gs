@@ -19,11 +19,7 @@ internal shared class TestDirectory {
         }
         let options = EnumerationOptions{RecurseSubdirectories: true, AttributesToSkip: FileAttributes.ReparsePoint}
         for entry in DirectoryInfo(path).EnumerateFileSystemInfos("*", options) {
-            entry.Attributes = if entry is DirectoryInfo {
-                FileAttributes.Directory
-            } else {
-                FileAttributes.Normal
-            }
+            entry.Attributes = if entry is DirectoryInfo { FileAttributes.Directory } else { FileAttributes.Normal }
         }
         Directory.Delete(path, recursive: true)
     }
