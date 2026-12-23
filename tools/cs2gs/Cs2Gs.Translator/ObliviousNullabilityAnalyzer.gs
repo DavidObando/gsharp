@@ -7670,8 +7670,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax,
         model SemanticModel,
         graph NullArgumentGraph,
-        graphs List[NullArgumentGraph],
-        normalFormParams bool = false
+        graphs List[NullArgumentGraph]
     ) bool {
         let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
         for (leaf, boundary, _) in NullArgumentBranchLeaves(value, model) {
@@ -7718,11 +7717,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let symbol = model.GetSymbolInfo(expression).Symbol
             if symbol == nil ||
                 !IsEmittedByRun(symbol, graphs) ||
-                // A params-to-params handoff is linked by ClassifyNullArgumentParamsRead.
-            !IsNullArgumentCollectionElementCandidate(
-                NullArgumentCollectionElementDeclaration(symbol),
-                normalFormParams && symbol is IParameterSymbol{IsParams: true}
-            ) {
+                !IsNullArgumentCollectionElementCandidate(NullArgumentCollectionElementDeclaration(symbol)) {
                 return false
             }
         }
@@ -7741,14 +7736,23 @@ internal shared class ObliviousNullabilityAnalyzer {
         if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration, normalFormParams) {
             return
         }
-        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs, normalFormParams) {
-            // A params parameter's element contract is widened under its own key.
-            let keys = if normalFormParams {
-                NullArgumentKeys(declaration)
-            } else {
-                NullArgumentCollectionElementKeys(declaration)
+        if normalFormParams {
+            // The params argument classification owns every other leaf; a typed default
+            // whose widened contract cannot be recorded pins the parameter's own key.
+            for (leaf, _, _) in NullArgumentBranchLeaves(value, model) {
+                if leaf is DefaultExpressionSyntax typedDefault &&
+                    ArgumentWritesNullValue(model, typedDefault) &&
+                    !AcceptNullArgumentTypedDefault(target, typedDefault, model, graph) {
+                    for key in NullArgumentKeys(declaration) {
+                        graph.Symbols[key] = declaration
+                        graph.UnsafeIncoming.Add(key)
+                    }
+                }
             }
-            for key in keys {
+            return
+        }
+        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
+            for key in NullArgumentCollectionElementKeys(declaration) {
                 graph.Symbols[key] = declaration
                 graph.UnsafeIncoming.Add(key)
             }
