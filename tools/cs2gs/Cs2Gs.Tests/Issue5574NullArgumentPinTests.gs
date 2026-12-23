@@ -1513,6 +1513,42 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
+    /// An oblivious source implementation that forwards its parameter to an imported fixed sink
+    /// keeps the parameter pinned: the imported `Accept(string)` is not an inheritance peer, but it is
+    /// still a contract that a taint widening cannot satisfy without a `!!` the C# lacks, and that
+    /// `!!` would throw before a sink that accepts the null at runtime.
+    @Fact
+    func AForwardToAnImportedFixedSink_PinsTheImplementation() {
+        let (_, image) = Compile(`
+namespace Demo
+{
+    public static class External { public static bool Accept(string x) => x == null; }
+}`, "External", NullableContextOptions.Enable, Array.Empty[MetadataReference]())
+        let (app, _) = Compile(`
+namespace Demo
+{
+    public interface ICheck { bool Check(string x); }
+    public sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }
+    public static class Probe
+    {
+        public static bool Run() => new Checker().Check(default(string));
+    }
+}`, "App", NullableContextOptions.Disable, []MetadataReference{image})
+        let printed = Translate(app, []CSharpCompilation{app})
+        Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
+        let external = `package Demo
+
+class External {
+    shared {
+        func Accept(x string?) bool {
+            return x == nil
+        }
+    }
+}
+`
+        Assert.Equal("True", CompileAndRun([]string{printed, external}, "Demo.Probe.Run()").Trim())
+    }
+
     shared {
         private func TranslateBound(source(Path string, Source string)) string {
             let compilation = CompileFiles("Snippet", nil, source)

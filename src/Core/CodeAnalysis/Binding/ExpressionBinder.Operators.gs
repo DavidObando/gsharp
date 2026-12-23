@@ -674,11 +674,8 @@ internal partial class ExpressionBinder {
         // mistaken for a `*T(expr)` cast and rewrapped as `**T`.
         if binderCtx.InUnsafeContext &&
             syntax.Operand is CallExpressionSyntax &&
-            operand is BoundConversionExpression conv &&
-            conv.Type is {} pointee &&
-            (TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)) {
-            binderCtx.RecordPointerEscapedArgument(conv.Expression)
-            return BoundConversionExpression(nil, PointerTypeSymbol.Get(pointee), conv.Expression)
+            RetargetPointerCast(operand) is {} pointerCast {
+            return pointerCast
         }
         // ADR-0122 §3 / issue #1033: a true `*void` pointer carries no element
         // type and cannot be dereferenced directly; it must first be cast to a
@@ -704,6 +701,26 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundDereferenceExpression(nil, operand)
+    }
+
+    /// Retargets the conversion a `*T(expr)` cast bound to a cast to `*T`.
+    /// Issue #6698: `T({ stmts; tail })` binds as `{ stmts; T(tail) }`, so the
+    /// conversion is the block's tail and is retargeted there.
+    private func RetargetPointerCast(operand BoundExpression) BoundExpression? {
+        if operand is BoundBlockExpression block {
+            return if RetargetPointerCast(block.Expression) is {} tail {
+                BoundBlockExpression(block.Syntax, block.Statements, tail)
+            } else {
+                nil
+            }
+        }
+        if operand is BoundConversionExpression conv &&
+            conv.Type is {} pointee &&
+            (TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)) {
+            binderCtx.RecordPointerEscapedArgument(conv.Expression)
+            return BoundConversionExpression(nil, PointerTypeSymbol.Get(pointee), conv.Expression)
+        }
+        return nil
     }
 
     /// ADR-0122 / issue #1014: lowers a pointer arithmetic or comparison

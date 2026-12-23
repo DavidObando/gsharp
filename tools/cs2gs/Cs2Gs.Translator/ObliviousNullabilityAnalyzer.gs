@@ -810,6 +810,9 @@ internal shared class ObliviousNullabilityAnalyzer {
     // deliberate widening, not a tuning knob.
     private const MaxForwardingHops int32 = 4
 
+    // Marks a read into an imported non-null slot; never a candidate key.
+    private const FixedNullArgumentSink string = "fixed-sink:"
+
     // Keyed by Compilation identity so an edited/new compilation naturally gets
     // a fresh entry and stale ones are collectible — same pattern as the
     // subclassed-base-types / partial-type-parts caches in the translator.
@@ -5472,20 +5475,23 @@ internal shared class ObliviousNullabilityAnalyzer {
         let alreadyNullable = HashSet[string](StringComparer.Ordinal)
         let imported = HashSet[string](StringComparer.Ordinal)
         let hierarchy = CollectNullArgumentHierarchy(run, declarations, blocked, alreadyNullable, imported)
-        let pinned = Stack[string](blocked.Where((key string) -> hierarchy.ContainsKey(key)))
-        while pinned.Count != 0 {
-            let key = pinned.Pop()
-            run.PinnedHierarchy.Add(key)
-            // A pin never crosses an imported member: it would join unrelated
-            // implementations of the same imported contract.
-            if run.ContractPinnedHierarchy.Add(key) &&
-                !imported.Contains(key) &&
-                hierarchy.TryGetValue(key, out var peers) {
-                for peer in peers {
-                    pinned.Push(peer)
+        let PinContract = func(keys IEnumerable[string]) {
+            let pinned = Stack[string](keys.Where((key string) -> hierarchy.ContainsKey(key)))
+            while pinned.Count != 0 {
+                let key = pinned.Pop()
+                run.PinnedHierarchy.Add(key)
+                // A pin never crosses an imported member: it would join unrelated
+                // implementations of the same imported contract.
+                if run.ContractPinnedHierarchy.Add(key) &&
+                    !imported.Contains(key) &&
+                    hierarchy.TryGetValue(key, out var peers) {
+                    for peer in peers {
+                        pinned.Push(peer)
+                    }
                 }
             }
         }
+        PinContract(blocked)
         for seed in nullableHierarchySeeds {
             if hierarchy.ContainsKey(seed) {
                 seeds.Add(seed)
@@ -5633,6 +5639,13 @@ internal shared class ObliviousNullabilityAnalyzer {
         run.Widened.UnionWith(widened)
         considered.ExceptWith(widened)
         run.Pinned.UnionWith(considered)
+        // A value read into an imported non-null slot is a fixed contract, like an imported peer.
+        PinContract(
+            considered.Where(
+                (candidate string) -> reads.TryGetValue(candidate, out var candidateReads) &&
+                    candidateReads.Any((read(Safe bool, Slot string?)) -> read.Slot == FixedNullArgumentSink)
+            )
+        )
         for candidate in considered {
             if hierarchy.ContainsKey(candidate) && !widened.Contains(candidate) {
                 run.PinnedHierarchy.Add(candidate)
@@ -7110,6 +7123,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsEmittedByRun(original, run.Members) &&
             NullArgumentKeys(original) is {Count: > 0} keys {
             return (false, RegisterNullArgumentSlot(original, keys[0], run))
+        }
+        if !IsEmittedByRun(OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition, run.Members) {
+            return (false, FixedNullArgumentSink)
         }
         return (false, default(string?))
     }

@@ -109,6 +109,18 @@ open class Issue3355GeneralBlockExpressionTests {
         "if x == 0 { x = 2 }",
         "(&x)"
     )
+    @InlineData(
+        "unsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "let q = p",
+        "q"
+    )
+    @InlineData(
+        "unsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "let q = p",
+        "(({ q }))"
+    )
     func ConversionCall_BlockTailMatchesPlainConversion(
         template string,
         target string,
@@ -116,6 +128,22 @@ open class Issue3355GeneralBlockExpressionTests {
         tail string
     ) {
         AssertBlockTailMatchesPlainConversion(template, target, statements, tail)
+    }
+
+    /// Issue #6698: a parenthesized block operand of a primitive pointer cast
+    /// is still a pointer cast, not a dereference.
+    @Fact
+    func PrimitivePointerCast_OfParenthesizedBlock_IsAPointerCast() {
+        let result = EmittedOracle.Evaluate(`unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let b *uint8 = *uint8(({ let q = p; q }))
+    return int32(*b)
+}
+run()`)
+        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(1, result.Value)
     }
 
     private func AssertBlockTailMatchesPlainConversion(
