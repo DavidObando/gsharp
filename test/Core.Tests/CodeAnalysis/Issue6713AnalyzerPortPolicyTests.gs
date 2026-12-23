@@ -63,7 +63,10 @@ open class Issue6713AnalyzerPortPolicyTests {
         )
         let diagnostics = Run(source, DiagnosticSeverityOptions.Default)
         Assert.Equal(2, diagnostics.Length)
-        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Message.Contains("Second_Name", StringComparison.Ordinal))
+        Assert.DoesNotContain(
+            diagnostics,
+            (d Diagnostic) -> d.Message.Contains("Second_Name", StringComparison.Ordinal)
+        )
     }
 
     // ADR-0239: [SuppressMessage] and GlobalSuppressions are unsupported until #6716 and must not be
@@ -71,7 +74,11 @@ open class Issue6713AnalyzerPortPolicyTests {
     @Fact
     func SuppressMessage_IsNotHonored() {
         let source = Source
-            .Replace("import System\n", "import System\nimport System.Diagnostics.CodeAnalysis\n\n@assembly:SuppressMessage(\"Naming\", \"PORT6713:Underscores\", Scope = \"member\", Target = \"~M:App.Third_Name\")\n", StringComparison.Ordinal)
+            .Replace(
+                "import System\n",
+                "import System\nimport System.Diagnostics.CodeAnalysis\n\n@assembly:SuppressMessage(\"Naming\", \"PORT6713:Underscores\", Scope = \"member\", Target = \"~M:App.Third_Name\")\n",
+                StringComparison.Ordinal
+            )
             .Replace(
                 "func First_Name()",
                 "@SuppressMessage(\"Naming\", \"PORT6713:Underscores\")\nfunc First_Name()",

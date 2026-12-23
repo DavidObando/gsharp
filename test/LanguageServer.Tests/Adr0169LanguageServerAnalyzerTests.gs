@@ -69,13 +69,15 @@ open class Adr0169LanguageServerAnalyzerTests {
     // /gsdiag: in the rsp) to analyzer diagnostics.
     @Fact
     func AnalyzerDiagnostics_UseRspSeverity() {
-        using let promoted = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/gsdiag:TESTLSA01=error"})
-        let errors = DocumentSyncHandler.ComputeDiagnostics(
+        using let promoted = TempProject(
             Source,
-            skipBinding: false,
-            promoted.Project,
-            promoted.SourcePath
-        ).Diagnostics.Where((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01")
+            includeAnalyzer: true,
+            extraRspLines: []string{"/gsdiag:TESTLSA01=error"}
+        )
+        let errors = DocumentSyncHandler
+            .ComputeDiagnostics(Source, skipBinding: false, promoted.Project, promoted.SourcePath)
+            .Diagnostics
+            .Where((d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01")
         Assert.NotEmpty(errors)
         Assert.All(
             errors,
@@ -84,9 +86,15 @@ open class Adr0169LanguageServerAnalyzerTests {
                 d.Severity
             )
         )
-        using let disabled = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/gsdiag:TESTLSA01=none"})
+        using let disabled = TempProject(
+            Source,
+            includeAnalyzer: true,
+            extraRspLines: []string{"/gsdiag:TESTLSA01=none"}
+        )
         Assert.DoesNotContain(
-            DocumentSyncHandler.ComputeDiagnostics(Source, skipBinding: false, disabled.Project, disabled.SourcePath).Diagnostics,
+            DocumentSyncHandler
+                .ComputeDiagnostics(Source, skipBinding: false, disabled.Project, disabled.SourcePath)
+                .Diagnostics,
             (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code?.Value?.ToString() == "TESTLSA01"
         )
     }
