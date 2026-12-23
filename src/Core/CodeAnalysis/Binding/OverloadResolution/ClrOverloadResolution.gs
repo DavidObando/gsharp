@@ -795,6 +795,8 @@ internal shared class ClrOverloadResolution {
     /// @param trailingParameterCountToIgnore Optional per-candidate count of trailing ABI-only parameters
     /// excluded
     /// from applicability and ranking.
+    /// @param anonymousFunctionArgumentCheck Issue #6705: identifies function-literal arguments, which rank by
+    /// their delegate return types (§12.6.4.5); a stored delegate value keeps ordinary conversion ranking.
     func Resolve[T MethodBase](
         candidates IEnumerable[T],
         argTypes IReadOnlyList[Type?],
@@ -820,7 +822,8 @@ internal shared class ClrOverloadResolution {
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
-        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil
+        symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = nil,
+        anonymousFunctionArgumentCheck((int32) -> bool)? = nil
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1034,7 +1037,8 @@ internal shared class ClrOverloadResolution {
             trailingParameterCountToIgnore,
             symbolicParameterType,
             recoverTypeArgSymbols,
-            symbolicArgTypes
+            symbolicArgTypes,
+            anonymousFunctionArgumentCheck
         )
     }
 
@@ -1403,14 +1407,30 @@ internal shared class ClrOverloadResolution {
     /// Issue #6705: C#'s better conversion from expression for a function argument against two delegate or
     /// `Expression<D>` targets; see `CallBindingHandleQueries.CompareFunctionArgumentTargets`.
     /// @returns `null` when the rule does not apply; otherwise the ranking, where zero is a tie.
-    private func CompareFunctionArgumentTargets(source Type?, paramA Type, paramB Type) int32? {
-        if source == nil ||
-            !MemberLookup.TryGetDelegateFunctionType(source, out var sourceFn) ||
-            !MemberLookup.TryGetLambdaTargetFunctionType(paramA, out var fnA) ||
+    private func CompareFunctionArgumentTargets(
+        source Type?,
+        sourceIsAnonymousFunction bool,
+        symbolicSource TypeSymbol?,
+        paramA Type,
+        paramB Type
+    ) int32? {
+        if !sourceIsAnonymousFunction {
+            return nil
+        }
+        // A metadata-context lambda's natural delegate can have an unreadable `Invoke`, so read the bound
+        // function shape first, as applicability does.
+        var sourceFn FunctionTypeSymbol? = nil
+        if (
+            symbolicSource == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(symbolicSource, out sourceFn)
+        ) &&
+            (source == nil || !MemberLookup.TryGetDelegateFunctionType(source, out sourceFn)) {
+            return nil
+        }
+        if !MemberLookup.TryGetLambdaTargetFunctionType(paramA, out var fnA) ||
             !MemberLookup.TryGetLambdaTargetFunctionType(paramB, out var fnB) {
             return nil
         }
-        return CallBindingHandleQueries.CompareFunctionArgumentShapes(sourceFn, fnA, fnB)
+        return CallBindingHandleQueries.CompareFunctionArgumentShapes(sourceFn, sourceIsAnonymousFunction, fnA, fnB)
     }
 
     /// Compares two candidate conversion targets for the same source type per
@@ -7834,7 +7854,8 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)?,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
-        symbolicArgTypes IReadOnlyList[TypeSymbol]?
+        symbolicArgTypes IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?
     ) Result[T] {
         let ignoredTrailingParameterCounts = Dictionary[MethodBase, int32]()
         let IgnoredTrailingParameterCount = func(method T) int32 {
@@ -7915,7 +7936,8 @@ internal shared class ClrOverloadResolution {
                     argTypes,
                     ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length),
                     ArgumentTargets(c.Method, c.Mapping, c.IsExpanded, c.ParamTypes.Length),
-                    symbolicArgTypes
+                    symbolicArgTypes,
+                    anonymousFunctionArgumentCheck
                 ) {
                     dominated = true
                     break
@@ -8997,7 +9019,8 @@ internal shared class ClrOverloadResolution {
         sources IReadOnlyList[Type?],
         symbolsA ImmutableArray[TypeSymbol],
         symbolsB ImmutableArray[TypeSymbol],
-        symbolicSources IReadOnlyList[TypeSymbol]?
+        symbolicSources IReadOnlyList[TypeSymbol]?,
+        anonymousFunctionArgumentCheck((int32) -> bool)?
     ) bool {
         var hasStrictlyBetter = false
         for var i = 0; i < a.Length; i++ {
@@ -9011,7 +9034,21 @@ internal shared class ClrOverloadResolution {
             // over the Int64/UInt32 overloads and failed to bind at all.
             let kindA = UnwrapDiagnosticConversion(a[i])
             let kindB = UnwrapDiagnosticConversion(b[i])
-            var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i])
+            let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count {
+                symbolicSources[i]
+            } else {
+                nil
+            }
+            let isAnonymousFunction = anonymousFunctionArgumentCheck?(i) == true
+            var cmp = CompareConversions(
+                kindA,
+                paramsA[i],
+                kindB,
+                paramsB[i],
+                sources[i],
+                isAnonymousFunction,
+                symbolicSource
+            )
             if (
                 kindA == kindB &&
                     kindA == ImplicitConversionKind.UserDefinedImplicit ||
@@ -9029,7 +9066,8 @@ internal shared class ClrOverloadResolution {
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 // Issue #6705: a function argument is already ranked by its return type.
-            CompareFunctionArgumentTargets(sources[i], paramsA[i], paramsB[i]) == nil {
+            CompareFunctionArgumentTargets(sources[i], isAnonymousFunction, symbolicSource, paramsA[i], paramsB[i]) ==
+            nil {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsA[i], symbolsB[i])
                 let bToA = Conversion.ClassifyNonStructural(symbolsB[i], symbolsA[i]).IsImplicit ||
@@ -9125,7 +9163,9 @@ internal shared class ClrOverloadResolution {
         paramA Type,
         kb ImplicitConversionKind,
         paramB Type,
-        source Type?
+        source Type?,
+        sourceIsAnonymousFunction bool = false,
+        symbolicSource TypeSymbol? = nil
     ) int32 {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
             kb == ImplicitConversionKind.DelegateRefKindMismatch ||
@@ -9138,7 +9178,13 @@ internal shared class ClrOverloadResolution {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #6705: a function argument ranks by its return type, and a tie stays a tie.
-        if CompareFunctionArgumentTargets(source, paramA, paramB) is {} functionTarget {
+        if CompareFunctionArgumentTargets(
+            source,
+            sourceIsAnonymousFunction,
+            symbolicSource,
+            paramA,
+            paramB
+        ) is {} functionTarget {
             return functionTarget
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4
