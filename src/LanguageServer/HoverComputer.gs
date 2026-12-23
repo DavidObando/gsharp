@@ -1061,21 +1061,22 @@ shared class SignatureHelpComputer {
         if active < 0 && ImportedSymbolQueries.IsImportedMethod(resolved) {
             active = candidates.FindIndex((c Symbol) -> ImportedSymbolQueries.SameImportedMethod(c, resolved))
         }
-        let signatures = candidates.Select(
-            (c Symbol, i int32) -> {
-                let displayCandidate = if i == active &&
-                    resolved is ImportedFunctionSymbol imported &&
-                    SymbolDisplay.RequiresSymbolicSignature(imported) {
-                    cast[Symbol](imported)
-                } else {
-                    c
+        let signatures = candidates
+            .Select(
+                (c Symbol, i int32) -> {
+                    let displayCandidate = if i == active &&
+                        resolved is ImportedFunctionSymbol imported &&
+                        SymbolDisplay.RequiresSymbolicSignature(imported) {
+                        cast[Symbol](imported)
+                    } else {
+                        c
+                    }
+                    return BuildSignature(
+                        displayCandidate,
+                        IsExtensionReceiverCall(compilation, content.SyntaxTree, funcToken, displayCandidate)
+                    )
                 }
-                return BuildSignature(
-                    displayCandidate,
-                    IsExtensionReceiverCall(compilation, content.SyntaxTree, funcToken, displayCandidate)
-                )
-            }
-        )
+            )
             .ToList()
         if activeParameter > 0 &&
             (active < 0 || (boundSymbol == nil && signatures[active].Parameters.Count() <= activeParameter)) {

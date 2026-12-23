@@ -80,7 +80,7 @@ class UserSettings(value int32) : IUserSettings {}
 func Bad() UserSettings ->
     SettingsManager.GetUserSettings[UserSettings]()`
         using let result = Compile(source, target: "library", expectSuccess: false)
-        Assert.Contains("GS0159", result.Stdout + result.Stderr, StringComparison.Ordinal)
+        Assert.Contains("GS0152", result.Stdout + result.Stderr, StringComparison.Ordinal)
     }
 
     private class CompilationResult : IDisposable {
