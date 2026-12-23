@@ -1182,7 +1182,11 @@ internal shared class CallBindingHandleQueries {
         return CompareDelegateReturnTypesForSymbols(fnA.ReturnType, fnB.ReturnType, sourceFn.ReturnType)
     }
 
-    private func CompareDelegateReturnTypesForSymbols(returnA TypeSymbol, returnB TypeSymbol, returnX TypeSymbol) int32 {
+    private func CompareDelegateReturnTypesForSymbols(
+        returnA TypeSymbol,
+        returnB TypeSymbol,
+        returnX TypeSymbol
+    ) int32 {
         let voidA = returnA == TypeSymbol.Void
         let voidB = returnB == TypeSymbol.Void
         if voidA || voidB || returnX == TypeSymbol.Void {
