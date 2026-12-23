@@ -1129,6 +1129,37 @@ public static class C
         Assert.Equal("6:16", Position(Assert.Single(sites)))
     }
 
+    /// Issue #6702: C# flow proves a `[NotNullWhen(true)]`-guarded value non-null, so a `!!` that
+    /// bridges it is not reported; a value with no proof still is.
+    @Fact
+    func InsertedNullAssertion_FlowProvenGuard_IsNotReported() {
+        let (_, sites) = Translate(`using System.Diagnostics.CodeAnalysis;
+
+public static class C
+{
+    private static bool Present([NotNullWhen(true)] string? value) => value is not null;
+
+    private static int Length(string value) => value.Length;
+
+    public static int Direct(string? value)
+    {
+        if (value is null)
+            return 0;
+        return Length(value);
+    }
+
+    public static int Attributed(string? value)
+    {
+        if (!Present(value))
+            return 0;
+        return Length(value);
+    }
+
+    public static int Unproven(string? value) => Length(value);
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.Equal("23:57", Position(Assert.Single(sites)))
+    }
+
     @Fact
     func DelegateInvoke_IsReported() {
         let (printed, sites) = Translate(`using System;

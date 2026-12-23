@@ -30,6 +30,21 @@ import System.Linq
 /// after it has decided, so the generated code is unchanged. A bridge whose
 /// target symbol is unknown reports as `unknown-target`: the list
 /// over-approximates rather than missing a site.
+/// Issue #6702: why cs2gs inserted a `!!` that the C# value lacks. The insertion point decides
+/// it; `CS2GS-INSERTED-NULL-ASSERTION` reporting only reads it.
+enum InsertedNullAssertionJustification {
+    /// C# flow analysis or a nullability attribute proves the value non-null.
+    FlowProvenNonNull,
+    /// The value is nullable only in G#'s analyzer API; C# proves it non-null.
+    AnalyzerOperandOnly,
+    /// The assertion guards the nullable result of a user-defined conversion.
+    NullableConversionResult,
+    /// cs2gs widened the value's source storage to `T?`.
+    TranslatorWidened,
+    /// C# flow says maybe-null, or, without a flow state, the declaration or an authored null branch does.
+    DeclaredOrBranchMaybeNull
+}
+
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         /// Called by every store-position bridge with the value before and after
@@ -64,7 +79,6 @@ partial class CSharpToGSharpTranslator {
                 this.IsWithinExpressionTreeLambda(value) {
                 return bridged
             }
-            this.ReportInsertedNullAssertion(value, targetSymbol)
             var operatorInput = targetSymbol is IParameterSymbol{ContainingSymbol: IMethodSymbol operatorMethod} &&
                 operatorMethod.MethodKind == MethodKind.Conversion
             let materializedResult = this.state.MaterializedConversionResults.ContainsKey(bridged) ||
@@ -95,6 +109,15 @@ partial class CSharpToGSharpTranslator {
                     operatorInput = true
                 }
             }
+            // The asserted value is the converted result unless the assertion guards an operator input.
+            this.ReportInsertedNullAssertion(
+                value,
+                targetSymbol,
+                this.ClassifyInsertedNullAssertion(
+                    value,
+                    nullableConversionResult || (!operatorInput && this.UserDefinedConversionResultMayBeNull(value))
+                )
+            )
             if projection == nil && targetSymbol is IParameterSymbol parameter {
                 this.ReportImportedNonNullBridge(
                     value,
@@ -136,9 +159,15 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Issue #6702: reports a `!!` that cs2gs inserted where the C# value has no `!`, once per
-        /// source span. The emitted code is unchanged (ADR-0115).
-        private func ReportInsertedNullAssertion(value ExpressionSyntax?, targetSymbol ISymbol?) {
-            if value == nil || !this.InsertedNullAssertionIsReportable(value) {
+        /// source span. The emitted code is unchanged (ADR-0115). [`justification`](paramref) is
+        /// decided where the assertion is inserted; this only reads it.
+        private func ReportInsertedNullAssertion(
+            value ExpressionSyntax,
+            targetSymbol ISymbol?,
+            justification InsertedNullAssertionJustification
+        ) {
+            if !this.InsertedNullAssertionIsReportable(justification) ||
+                this.IsWithinExpressionTreeLambda(value) {
                 return
             }
             let target = targetSymbol?.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) ?? "storage"
@@ -152,12 +181,65 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        /// Issue #6702: the one eligibility rule for `CS2GS-INSERTED-NULL-ASSERTION`. gsc erases `!!`
-        /// in an expression tree, and an analyzer-only bridge asserts a value that is nullable only in
-        /// G#'s analyzer API while C# proves it non-null, so neither changes behavior.
-        private func InsertedNullAssertionIsReportable(value ExpressionSyntax) bool ->
-        !this.IsWithinExpressionTreeLambda(value) &&
-            (!this.IsGSharpNullableAnalyzerExpression(value) || this.context.IsFlowMaybeNull(value))
+        /// Issue #6702: the one eligibility rule for `CS2GS-INSERTED-NULL-ASSERTION`. A value that
+        /// C# proves non-null, or that is nullable only in G#'s analyzer API, cannot make the `!!`
+        /// throw. gsc also erases `!!` in an expression tree.
+        private func InsertedNullAssertionIsReportable(justification InsertedNullAssertionJustification) bool ->
+        justification != InsertedNullAssertionJustification.FlowProvenNonNull &&
+            justification != InsertedNullAssertionJustification.AnalyzerOperandOnly
+
+        /// Issue #6702: why cs2gs inserts a `!!` on [`value`](paramref), decided once at insertion.
+        /// [`assertsNullableConversionResult`](paramref) says the assertion guards a user-defined
+        /// conversion's nullable result rather than [`value`](paramref) itself. Without a C# flow
+        /// state (nullable warnings disabled), declared nullability and authored null branches
+        /// decide, and an unproven value is reported (fail-closed).
+        private func ClassifyInsertedNullAssertion(
+            value ExpressionSyntax,
+            assertsNullableConversionResult bool
+        ) InsertedNullAssertionJustification {
+            if assertsNullableConversionResult {
+                return InsertedNullAssertionJustification.NullableConversionResult
+            }
+            if this.context.HasFlowState(value) {
+                if !this.context.IsFlowNonNull(value) {
+                    return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
+                }
+                // C# flow is the contract here; a widened declaration it reads was seeded by an authored `!`.
+                return if this.IsGSharpNullableAnalyzerExpression(value) {
+                    InsertedNullAssertionJustification.AnalyzerOperandOnly
+                } else {
+                    InsertedNullAssertionJustification.FlowProvenNonNull
+                }
+            }
+            if ObliviousNullabilityAnalyzer.HasAuthoredNullBranch(value, this.context.SemanticModel) ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    this.context.GetRawCSharpExpressionType(value, RawRoslynTypeReason.DiagnosticReporting)
+                ) {
+                return InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
+            }
+            if this.IsNullablePromotedValue(value) {
+                return InsertedNullAssertionJustification.TranslatorWidened
+            }
+            return if this.IsGSharpNullableAnalyzerExpression(value) {
+                InsertedNullAssertionJustification.AnalyzerOperandOnly
+            } else {
+                InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
+            }
+        }
+
+        /// Whether [`value`](paramref) reaches its store through a user-defined conversion whose
+        /// result C# does not declare non-null.
+        private func UserDefinedConversionResultMayBeNull(value ExpressionSyntax) bool {
+            let conversion = this.context.SemanticModel.GetConversion(value)
+            if !conversion.IsUserDefined || conversion.MethodSymbol is not{} conversionOperator {
+                return false
+            }
+            let resultType = TranslationContext.GetRawCSharpReturnType(
+                conversionOperator,
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
+            return resultType?.IsValueType != true && !NullabilityImportAdapter.IsDeclaredNonNull(resultType)
+        }
 
         private func ReportImportedNonNullBridge(
             value ExpressionSyntax,

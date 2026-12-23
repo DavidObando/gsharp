@@ -7648,6 +7648,17 @@ internal shared class ObliviousNullabilityAnalyzer {
         return branches
     }
 
+    // Issue #6702: whether a branch of [`value`](paramref) that the branch walk reaches
+    // is an authored null (`null` or a reference-type `default`).
+    func HasAuthoredNullBranch(value ExpressionSyntax, model SemanticModel) bool {
+        for (leaf, _) in NullArgumentBranchLeaves(value, model) {
+            if IsAuthoredNullValue(model, leaf) {
+                return true
+            }
+        }
+        return false
+    }
+
     // Issue #6687: the outermost value that [`leaf`](paramref) reaches through the
     // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
     // conversion boundary on the way there. The boundary reads the conversions on the

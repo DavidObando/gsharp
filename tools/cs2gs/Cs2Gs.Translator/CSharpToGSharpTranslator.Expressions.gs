@@ -13638,8 +13638,12 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?
         ) GExpression? {
             let asserted = EnsureNonNullAssertion(operand)
-            if !object.ReferenceEquals(asserted, operand) {
-                this.ReportInsertedNullAssertion(value, targetSymbol)
+            if value != nil && !object.ReferenceEquals(asserted, operand) {
+                this.ReportInsertedNullAssertion(
+                    value,
+                    targetSymbol,
+                    this.ClassifyInsertedNullAssertion(value, this.UserDefinedConversionResultMayBeNull(value))
+                )
             }
             return asserted
         }
