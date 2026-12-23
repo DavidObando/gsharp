@@ -45,7 +45,7 @@ internal shared class MetadataTypeOperationsComparison {
                 module.TryGetDefinition(fullName, out var handle)
                 let symbol = module.GetTypeSymbol(handle)
                 let clrType = resolver.FindTypeForComparison(module.Identity.Name, fullName)
-                if clrType == nil {
+                if clrType == nil || MetadataModelComparison.IsRuntimeComProjection(clrType) {
                     continue
                 }
                 let subject = module.Identity.Name + "!" + fullName
