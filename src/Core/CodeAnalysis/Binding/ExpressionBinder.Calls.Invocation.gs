@@ -1698,7 +1698,7 @@ internal partial class ExpressionBinder {
         let survivors = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
         let survivorMethods = List[MethodInfo]()
         for method in candidates {
-            // ponytail: an open delegate slot needs method type inference first; generic sets keep the old path.
+            // An open delegate slot needs method type inference first; generic sets keep the old path.
             if method.IsGenericMethod {
                 return false
             }

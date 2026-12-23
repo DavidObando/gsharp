@@ -7384,7 +7384,11 @@ internal partial class ExpressionBinder {
                     rightConv,
                     rightTarget,
                     argTypes[i],
-                    if !left.Item.SymbolicArgs.IsDefault && i < left.Item.SymbolicArgs.Length { left.Item.SymbolicArgs[i] } else { nil }
+                    if !left.Item.SymbolicArgs.IsDefault && i < left.Item.SymbolicArgs.Length {
+                        left.Item.SymbolicArgs[i]
+                    } else {
+                        nil
+                    }
                 )
                 if argCmp < 0 {
                     leftBetter = true

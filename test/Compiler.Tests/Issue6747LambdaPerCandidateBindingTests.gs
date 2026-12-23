@@ -122,14 +122,10 @@ Console.WriteLine(A(async (x) -> { return x }))`, "percandidate6747source", true
     @Fact
     func SourceAsyncLambda_TaskVersusValueTaskSameAwaitedType_IsAmbiguous() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let (code, output) = fixture.TryCompile(
-            `import System.Threading.Tasks
+        let (code, output) = fixture.TryCompile(`import System.Threading.Tasks
 func C(f ()->Task[int32]) string -> "C Task"
 func C(f ()->ValueTask[int32]) string -> "C ValueTask"
-let r = C(async () -> { return 7 })`,
-            "percandidate6747sourcetaskvaluetask",
-            true
-        )
+let r = C(async () -> { return 7 })`, "percandidate6747sourcetaskvaluetask", true)
         Assert.NotEqual(0, code)
         AssertDiagnosticAt(output, "(4,9,", "GS0266")
     }

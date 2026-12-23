@@ -1412,7 +1412,9 @@ internal shared class ClrOverloadResolution {
         // A lambda's natural `Func<...>` over reference-context types is a `TypeBuilderInstantiation`
         // whose `Invoke` can't be reflected, so read the bound symbolic function type first.
         var sourceFn FunctionTypeSymbol? = nil
-        if (symbolicSource == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(symbolicSource, out sourceFn)) &&
+        if (
+            symbolicSource == nil || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(symbolicSource, out sourceFn)
+        ) &&
             (source == nil || !MemberLookup.TryGetDelegateFunctionType(source, out sourceFn)) {
             return nil
         }
@@ -9021,7 +9023,11 @@ internal shared class ClrOverloadResolution {
             // over the Int64/UInt32 overloads and failed to bind at all.
             let kindA = UnwrapDiagnosticConversion(a[i])
             let kindB = UnwrapDiagnosticConversion(b[i])
-            let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count { symbolicSources[i] } else { nil }
+            let symbolicSource = if symbolicSources != nil && i < symbolicSources.Count {
+                symbolicSources[i]
+            } else {
+                nil
+            }
             var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i], symbolicSource)
             if (
                 kindA == kindB &&
