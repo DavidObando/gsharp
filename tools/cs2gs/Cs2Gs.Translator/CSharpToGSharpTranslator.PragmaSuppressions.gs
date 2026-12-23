@@ -394,7 +394,8 @@ partial class CSharpToGSharpTranslator {
         // emitted site; a suppression on the C# declaration that a moved span
         // came from does not reach the code moved out of it.
         private func IsPragmaUseCovered(tree Microsoft.CodeAnalysis.SyntaxTree, use PragmaUse) bool {
-            if use.Unknown || !this.coveredPragmaUses.TryGetValue((tree, use.EmittedId.ToUpperInvariant()), out var spans) {
+            if use.Unknown ||
+                !this.coveredPragmaUses.TryGetValue((tree, use.EmittedId.ToUpperInvariant()), out var spans) {
                 return false
             }
             let position = use.Start
@@ -1206,7 +1207,9 @@ partial class CSharpToGSharpTranslator {
                             )
                             if type != nil {
                                 for member in type.GetMembers("GetPinnableReference") {
-                                    if member is IMethodSymbol method && !method.IsStatic && method.Parameters.Length == 0 {
+                                    if member is IMethodSymbol method &&
+                                        !method.IsStatic &&
+                                        method.Parameters.Length == 0 {
                                         this.AddAttributeUses(tree, method, value.Span, false, uses)
                                     }
                                 }
