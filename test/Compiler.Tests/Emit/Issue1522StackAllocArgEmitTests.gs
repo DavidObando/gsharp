@@ -239,7 +239,10 @@ func Main() {
         Console.WriteLine("overflow")
     }
 }`
-        Assert.Equal("overflow${Environment.NewLine}overflow${Environment.NewLine}", CompileAndRun(source, LocallocIlVerifyIgnored))
+        Assert.Equal(
+            "overflow${Environment.NewLine}overflow${Environment.NewLine}",
+            CompileAndRun(source, LocallocIlVerifyIgnored)
+        )
     }
 
     @Fact
@@ -469,7 +472,7 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(source, "StackAllocHandler6740", executable: false)
         Assert.Equal(1, code)
-        for location in []string{"(4,47,", "(6,17,", "(8,17,"} {
+        for location in[]string{"(4,47,", "(6,17,", "(8,17,"} {
             Assert.Contains(location, output, StringComparison.Ordinal)
         }
         Assert.Equal(3, output.Split("error GS0701:").Length - 1)

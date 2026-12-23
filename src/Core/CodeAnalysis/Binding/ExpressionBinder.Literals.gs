@@ -5229,10 +5229,14 @@ internal partial class ExpressionBinder {
         var child = syntax
         var current = syntax.Parent
         while current is {} node {
-            if node is FunctionDeclarationSyntax || node is FunctionLiteralExpressionSyntax ||
-                node is LambdaExpressionSyntax || node is ConstructorDeclarationSyntax ||
-                node is PropertyAccessorSyntax || node is EventAccessorSyntax ||
-                node is DeinitDeclarationSyntax || node is StaticInitializerBlockSyntax {
+            if node is FunctionDeclarationSyntax ||
+                node is FunctionLiteralExpressionSyntax ||
+                node is LambdaExpressionSyntax ||
+                node is ConstructorDeclarationSyntax ||
+                node is PropertyAccessorSyntax ||
+                node is EventAccessorSyntax ||
+                node is DeinitDeclarationSyntax ||
+                node is StaticInitializerBlockSyntax {
                 return false
             }
             if node is FinallyClauseSyntax {

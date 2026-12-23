@@ -3987,7 +3987,9 @@ shared class SpillSequenceSpiller {
                 )
             )
             for entry in mapLiteral.Entries {
-                let (entryLocals, entrySideEffects, kv) = SpillArgumentList(ImmutableArray.Create(entry.Key, entry.Value))
+                let (entryLocals, entrySideEffects, kv) = SpillArgumentList(
+                    ImmutableArray.Create(entry.Key, entry.Value)
+                )
                 locals.AddRange(entryLocals)
                 sideEffects.AddRange(entrySideEffects)
                 sideEffects.Add(
