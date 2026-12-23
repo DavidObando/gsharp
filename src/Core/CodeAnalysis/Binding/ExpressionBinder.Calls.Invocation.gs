@@ -1386,18 +1386,18 @@ internal partial class ExpressionBinder {
             // Issue #6748: rank with every literal bound against each candidate before any candidate is dropped.
             if methods.Count > 1 &&
                 TryBindDeferredLambdasPerCandidate(
-                methods,
-                offset,
-                receiverType,
-                ce,
-                deferredIndices,
-                boundArgs,
-                collectedTargets,
-                argTypes,
-                explicitTypeArgs,
-                deferredArgumentNames,
-                symbolicArgumentClassifier
-            ) {
+                    methods,
+                    offset,
+                    receiverType,
+                    ce,
+                    deferredIndices,
+                    boundArgs,
+                    collectedTargets,
+                    argTypes,
+                    explicitTypeArgs,
+                    deferredArgumentNames,
+                    symbolicArgumentClassifier
+                ) {
                 return
             }
             let resolution = ClrOverloadResolution.Resolve(
@@ -1840,7 +1840,8 @@ internal partial class ExpressionBinder {
                 argumentNames: argumentNames,
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
-                anonymousFunctionArgumentCheck: (index int32) -> index >= offset && deferredIndices.Contains(index - offset)
+                anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
+                    deferredIndices.Contains(index - offset)
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
