@@ -742,6 +742,27 @@ partial class CSharpToGSharpTranslator {
             return this.semanticOnlyAbstractTypes.TryGetValue(SemanticAbstractTypeKey.Of(type), out declaredOpen)
         }
 
+        /// Tells whether [`prop`](paramref)'s inline initializer moves into the
+        /// type's constructors (see (cref:CollectGetOnlyAutoPropertyInitializers)).
+        internal func IsConstructorMovedPropertyInitializer(
+            prop Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+        ) bool {
+            if prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
+                prop.Initializer == nil ||
+                !IsGetOnlyAutoProperty(prop) {
+                return false
+            }
+            using let modelScope = this.context.UseSemanticModelFor(prop.SyntaxTree)
+            let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(prop) as IPropertySymbol
+            if symbol != nil && (symbol.IsAbstract || symbol.ContainingType?.TypeKind == TypeKind.Interface) {
+                return false
+            }
+            // A virtual/override get-only auto-property lowers to a backing
+            // field + computed arrow (see TranslateProperty); its
+            // initializer seeds the field, not a constructor assignment.
+            return symbol == nil || !this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol)
+        }
+
         /// Collects the inline initializers of get-only/get+init auto-properties
         /// (`public List<T> Items { get; } = new();`,
         /// `public string Text { get; init; } = "empty";`). G# has no property
@@ -754,24 +775,13 @@ partial class CSharpToGSharpTranslator {
         ] {
             let result = List[GStatement]()
             for prop in members.OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
-                if prop.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) ||
-                    prop.Initializer == nil ||
-                    !IsGetOnlyAutoProperty(prop) {
+                if !this.IsConstructorMovedPropertyInitializer(prop) {
                     continue
                 }
                 // Issue #1910: a merged-in property from another partial part
                 // lives in a different `SyntaxTree`.
                 using let modelScope = this.context.UseSemanticModelFor(prop.SyntaxTree)
                 let symbol IPropertySymbol? = this.context.GetDeclaredSymbol(prop) as IPropertySymbol
-                if symbol != nil && (symbol.IsAbstract || symbol.ContainingType?.TypeKind == TypeKind.Interface) {
-                    continue
-                }
-                // A virtual/override get-only auto-property lowers to a backing
-                // field + computed arrow (see TranslateProperty); its
-                // initializer seeds the field, not a constructor assignment.
-                if symbol != nil && this.IsBackingFieldLoweredGetOnlyAutoProperty(symbol) {
-                    continue
-                }
                 // Issue #3635: the lifted constructor assignment targets the
                 // property's declared non-null `T`, but an initializer reading a
                 // member of a nullability-OBLIVIOUS assembly is imported by gsc

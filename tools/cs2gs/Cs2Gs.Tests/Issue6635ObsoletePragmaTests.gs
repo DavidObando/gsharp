@@ -1484,6 +1484,114 @@ public class C {
         Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
     }
 
+    // Issue #6641: only a get-only auto-property initializer synthesizes
+    // `init()`; a get/set property keeps its own initializer.
+    @Fact
+    func ImplicitBaseConstructor_OwnerIgnoresPropertiesThatKeepTheirInitializer() {
+        let first = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public partial class Derived : Base
+#pragma warning restore CS0618
+{
+    public int P { get; set; } = 1;
+}
+`
+        let second = `public partial class Derived { public int Q { get; } = 2; }`
+        let (output, translation, diagnostics) = TranslateAndEmitParts(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{},
+            true
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0264")
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: a type named through a member access is a use of the type.
+    @Fact
+    func QualifiedTypeInMemberAccess_IsAUseOfTheType() {
+        let source = `
+namespace N {
+    [System.Diagnostics.CodeAnalysis.Experimental("CS8600")]
+    public static class Preview { public static int Get() => 1; }
+}
+public class C {
+    public static int Use() {
+#pragma warning disable CS8600
+        return N.Preview.Get();
+#pragma warning restore CS8600
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("@SuppressDiagnostic(\"CS8600\")", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: `value[^1]` calls the indexer that the operation names
+    // only as a symbol.
+    @Fact
+    func ImplicitIndexer_IsAUseOfTheIndexer() {
+        let source = `
+using System;
+public class Box {
+    public int Length => 1;
+    public int this[int i] { [Obsolete("idx", DiagnosticId = "CS0618")] get => i; }
+}
+public class C {
+    public static int Use(Box value) {
+#pragma warning disable CS0618
+        return value[^1];
+#pragma warning restore CS0618
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("@SuppressDiagnostic(\"CS0618\")", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: `foreach` calls the pattern-based GetEnumerator.
+    @Fact
+    func ForEachGetEnumerator_IsAUse() {
+        let source = `
+using System;
+using System.Collections.Generic;
+public class Bag {
+    [Obsolete("enum", DiagnosticId = "CS0618")]
+    public List<int>.Enumerator GetEnumerator() => new List<int>().GetEnumerator();
+}
+public class C {
+    public static int Use(Bag bag) {
+        var total = 0;
+#pragma warning disable CS0618
+        foreach (var item in bag) {
+#pragma warning restore CS0618
+            total += item;
+        }
+        return total;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("@SuppressDiagnostic(\"CS0618\")", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
     private func TranslateAndEmit(sources [](string, string), packages []string)(
         string,
         string,
