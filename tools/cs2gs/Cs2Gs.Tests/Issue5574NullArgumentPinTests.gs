@@ -1447,9 +1447,10 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
-    /// Issue #6730: a value that reaches an imported sink rejecting null, directly,
-    /// through another source forward, or through a generic or whole-params sink, pins
-    /// the forwarding hierarchy. A sink that accepts null lets it widen.
+    /// Issue #6730: a value that reaches a sink rejecting null, directly, through
+    /// another source forward, or through a generic, whole-params or expanded-params
+    /// sink (imported or source), pins the forwarding hierarchy. A sink that accepts
+    /// null lets it widen.
     @Theory
     @InlineData(
         "public static bool Accept(string x) => x == null;",
@@ -1485,6 +1486,20 @@ namespace Demo
         "string",
         "func Accept(x string?) bool -> x == nil",
         true
+    )
+    @InlineData(
+        "public static bool Accept(params string[] xs) => xs[0] == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x, \"sentinel\"); }",
+        "string",
+        "func Accept(xs ...string?) bool -> xs[0] == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string? x) => x == null;",
+        "public static class Sinks\n{\n#nullable enable\n    public static bool Accept<T>(T x) where T : class => x == null;\n#nullable restore\n}\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => Sinks.Accept<string>(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
     )
     func AForwardToAnImportedSink_FollowsTheSinkContract(
         sink string,

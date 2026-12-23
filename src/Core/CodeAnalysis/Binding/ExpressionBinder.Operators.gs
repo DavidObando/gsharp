@@ -620,12 +620,7 @@ internal partial class ExpressionBinder {
         // where IDENT names a blittable value struct in scope, and reinterpret
         // it as a cast to `*Struct`. Restricted to a pointer / native-int
         // argument so an ordinary struct construction `Point(x)` is unaffected.
-        if binderCtx.InUnsafeContext &&
-            syntax.Operand is CallExpressionSyntax structCast &&
-            structCast.Identifier.Kind == SyntaxKind.IdentifierToken &&
-            structCast.TypeArgumentList == nil &&
-            structCast.NullableQuestionToken == nil &&
-            structCast.Arguments.Count == 1 &&
+        if PointerCastSyntax(syntax.Operand) is {} structCast &&
             lookupType(structCast.Identifier.ValueText) is {} castTarget &&
             BlittableDetector.IsBlittableValueStructPointee(castTarget) {
             let castArg = BindExpression(structCast.Arguments[0])
@@ -673,9 +668,7 @@ internal partial class ExpressionBinder {
         // also binds its operand to a BoundConversionExpression whose Type is
         // the pointer type `*T` — without a syntax-shape guard this was
         // mistaken for a `*T(expr)` cast and rewrapped as `**T`.
-        if binderCtx.InUnsafeContext &&
-            syntax.Operand is CallExpressionSyntax &&
-            RetargetPointerCast(operand) is {} pointerCast {
+        if PointerCastSyntax(syntax.Operand) != nil && RetargetPointerCast(operand) is {} pointerCast {
             return pointerCast
         }
         // ADR-0122 §3 / issue #1033: a true `*void` pointer carries no element
@@ -707,14 +700,24 @@ internal partial class ExpressionBinder {
     private func IsPointerCastPointee(pointee TypeSymbol) bool ->
     TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)
 
-    /// The pointee of an unsafe `*T({ ... })` cast, decided from its syntax and target.
-    private func PointerCastOfBlockPointee(operand ExpressionSyntax) TypeSymbol? {
+    /// The `T(expr)` operand of an unsafe `*T(expr)` pointer-cast spelling.
+    /// A callable named `T` shadows the cast, so `*T(expr)` dereferences its result.
+    private func PointerCastSyntax(operand ExpressionSyntax) CallExpressionSyntax? {
         if !binderCtx.InUnsafeContext ||
             operand is not CallExpressionSyntax call ||
             call.Identifier.Kind != SyntaxKind.IdentifierToken ||
             call.TypeArgumentList != nil ||
             call.NullableQuestionToken != nil ||
             call.Arguments.Count != 1 ||
+            overloads.HasNonConstructorCallableCandidate(call) {
+            return nil
+        }
+        return call
+    }
+
+    /// The pointee of an unsafe `*T({ ... })` cast, decided from its syntax and target.
+    private func PointerCastOfBlockPointee(operand ExpressionSyntax) TypeSymbol? {
+        if PointerCastSyntax(operand) is not{} call ||
             AssignmentTargetSyntaxFacts.UnwrapParentheses(call.Arguments[0]) is not BlockExpressionSyntax {
             return nil
         }

@@ -159,6 +159,31 @@ run()`)
         Assert.Equal(1, result.Value)
     }
 
+    /// Issue #6698: a callable named like the pointee shadows the pointer
+    /// cast, so `*uint8(p)` and `*uint8({ ... })` dereference its result.
+    @Theory
+    @InlineData("p")
+    @InlineData("{ let q = p\n q }")
+    @InlineData("({ let q = p\n q })")
+    func PointerCastSyntax_WithShadowingCallable_DereferencesTheCall(operand string) {
+        let result = EmittedOracle.Evaluate(`import System
+unsafe func uint8(p *int32) *int32 {
+    Console.Write("fn;")
+    return p
+}
+unsafe func run() int32 {
+    var x int32 = 513
+    let p *int32 = &x
+    let b int32 = *uint8(` + operand + `)
+    return b
+}
+run()`)
+        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(513, result.Value)
+        Assert.Equal("fn;", result.Output)
+    }
+
     private func AssertBlockTailMatchesPlainConversion(
         template string,
         conversion string,

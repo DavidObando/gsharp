@@ -5376,7 +5376,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let pinned = Stack[string](keys)
             while pinned.Count != 0 {
                 let key = pinned.Pop()
-                if !run.ContractPinnedHierarchy.Add(key) || !hierarchy.TryGetValue(key, out var peers) {
+                if !hierarchy.TryGetValue(key, out var peers) || !run.ContractPinnedHierarchy.Add(key) {
                     continue
                 }
                 run.PinnedHierarchy.Add(key)
@@ -5389,7 +5389,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        PinContract(blocked.Where((key string) -> hierarchy.ContainsKey(key)))
+        PinContract(blocked)
         for seed in nullableHierarchySeeds {
             if hierarchy.ContainsKey(seed) {
                 seeds.Add(seed)
@@ -5537,23 +5537,31 @@ internal shared class ObliviousNullabilityAnalyzer {
         run.Widened.UnionWith(widened)
         considered.ExceptWith(widened)
         run.Pinned.UnionWith(considered)
-        // A value that reaches an imported slot rejecting null, directly or through
-        // forwards and hierarchy peers, is held by a fixed contract: pin to a fixpoint.
-        var pinning = true
-        while pinning {
-            let reachesSink = considered
+        // A value that reaches a fixed sink, directly or through forwards and hierarchy
+        // peers, is held by that contract. Reach is a fixpoint over every candidate; the
+        // pin applies to hierarchies, whose peers must agree. A plain parameter keeps its
+        // call-site promotion: a `null` argument must still bind.
+        let reachesSink = HashSet[string](StringComparer.Ordinal)
+        var reaching = true
+        while reaching {
+            let reached = considered
                 .Where(
-                    (candidate string) -> !run.ContractPinnedHierarchy.Contains(candidate) &&
+                    (candidate string) -> !reachesSink.Contains(candidate) &&
                         reads.TryGetValue(candidate, out var candidateReads) &&
                         candidateReads.Any(
                             (read(Safe bool, Slot string?)) -> !read.Safe &&
                                 read.Slot is {} slot &&
-                                (slot == FixedNullArgumentSink || run.ContractPinnedHierarchy.Contains(slot))
+                                (
+                                    slot == FixedNullArgumentSink ||
+                                        reachesSink.Contains(slot) ||
+                                        run.ContractPinnedHierarchy.Contains(slot)
+                                )
                         )
                 )
                 .ToList()
-            PinContract(reachesSink)
-            pinning = reachesSink.Count != 0
+            reachesSink.UnionWith(reached)
+            PinContract(reached.Where((key string) -> hierarchy.ContainsKey(key)))
+            reaching = reached.Count != 0
         }
         for candidate in considered {
             if hierarchy.ContainsKey(candidate) && !widened.Contains(candidate) {
@@ -6640,20 +6648,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                 } {
                     return ClassifyNullArgumentSlot(parameter, model, run, localSafety)
                 }
-                // An expanded `params` element is stored in the collection: it
-                // takes the null when the element type is nullable.
-                let expanded = ExpandedParamsParameter(argument, model)
-                if expanded != nil &&
-                    IsNullArgumentCandidate(expanded.OriginalDefinition) &&
-                    IsEmittedByRun(expanded, run.Members) &&
-                    NullArgumentKeys(expanded) is {Count: > 0} keys {
-                    return (false, RegisterNullArgumentSlot(expanded, keys[0], run))
-                }
-                return if NullabilityImportAdapter.IsDeclaredNullable(ParamsElementType(expanded)) {
-                    (true, default(string?))
-                } else {
-                    unsafe
-                }
+                // An expanded `params` element is stored in the collection under the element contract.
+                return ClassifyNullArgumentSlot(
+                    ExpandedParamsSlot(argument, model),
+                    model,
+                    run,
+                    localSafety,
+                    element: true
+                )
             }
             case returnStatement is ReturnStatementSyntax {
                 let function = returnStatement
@@ -6757,18 +6759,26 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     // The params parameter that receives this expanded element, never a whole collection.
     private func ExpandedParamsParameter(argument ArgumentSyntax, model SemanticModel) IParameterSymbol? {
-        if argument.NameColon != nil ||
-            argument.Parent is not BaseArgumentListSyntax arguments ||
-            arguments.Parent is not{} call ||
-            model.GetSymbolInfo(call).Symbol is not IMethodSymbol method ||
-            method.Parameters.LastOrDefault() is not{IsParams: true} parameter ||
-            arguments.Arguments.IndexOf(argument) < parameter.Ordinal ||
+        if ExpandedParamsSlot(argument, model) is not{} parameter ||
             MentionsTypeParameter(
                 TranslationContext.GetRawCSharpParameterType(
                     parameter.OriginalDefinition,
                     RawRoslynTypeReason.PrePassAnalysis
                 )
             ) {
+            return nil
+        }
+        return parameter
+    }
+
+    // The params parameter that receives this expanded element, generic or not.
+    private func ExpandedParamsSlot(argument ArgumentSyntax, model SemanticModel) IParameterSymbol? {
+        if argument.NameColon != nil ||
+            argument.Parent is not BaseArgumentListSyntax arguments ||
+            arguments.Parent is not{} call ||
+            model.GetSymbolInfo(call).Symbol is not IMethodSymbol method ||
+            method.Parameters.LastOrDefault() is not{IsParams: true} parameter ||
+            arguments.Arguments.IndexOf(argument) < parameter.Ordinal {
             return nil
         }
         if model.GetOperation(argument) is IArgumentOperation{ArgumentKind: ArgumentKind.Explicit} {
@@ -6987,14 +6997,17 @@ internal shared class ObliviousNullabilityAnalyzer {
         default: false
     }
 
-    // Issue #5574: a slot that receives a read. A nullable slot takes the null;
-    // a declaration the rule may widen takes it exactly when it stays widened;
-    // a non-nullable or inferred local, a generic slot, and every other non-null slot, does not.
+    // Issue #5574: the one argument -> parameter contract for a slot that receives a
+    // read, or for the element of an expanded `params` slot (`element`). A nullable
+    // slot takes the null; a declaration the rule may widen takes it exactly when it
+    // stays widened. A generic slot, and an imported slot rejecting null, are fixed
+    // sinks; a non-nullable or inferred local, and every other non-null slot, do not take it.
     private func ClassifyNullArgumentSlot(
         slot ISymbol?,
         model SemanticModel,
         run NullArgumentRun,
-        localSafety Dictionary[ISymbol, bool]? = nil
+        localSafety Dictionary[ISymbol, bool]? = nil,
+        element bool = false
     )(Safe bool, Slot string?) {
         if slot == nil {
             return (false, default(string?))
@@ -7002,17 +7015,25 @@ internal shared class ObliviousNullabilityAnalyzer {
         if slot is ILocalSymbol local {
             return (IsSafeExplicitlyNullableReferenceLocal(local, model, run, localSafety), default(string?))
         }
-        if ImportedSinkContract(slot, run) is {} acceptsNull {
-            return if acceptsNull { (true, default(string?)) } else { (false, FixedNullArgumentSink) }
+        let declaration = OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition
+        // A slot typed by a type parameter (`this T x`, `T? x`, `List<T> xs`, `params T[]`)
+        // is bound to the inferred argument, which the translation asserts with `!!`
+        // whatever the slot's annotation or owner (#5254).
+        if MentionsTypeParameter(SymbolValueType(declaration)) {
+            return (false, FixedNullArgumentSink)
         }
-        // A slot whose declaration is typed by a type parameter (`this T x`,
-        // `T? x`, `List<T> xs`) is bound to the inferred argument, which the
-        // translation asserts with `!!` whatever the slot's annotation (#5254).
-        if MentionsTypeParameter(SymbolValueType(OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition)) {
-            return (false, default(string?))
-        }
-        if !KeepsNonNullContract(slot, run.Members) {
+        if !KeepsNonNullContract(slot, run.Members, element) {
             return (true, default(string?))
+        }
+        if !IsEmittedByRun(declaration, run.Members) {
+            return (false, FixedNullArgumentSink)
+        }
+        if element {
+            return if IsNullArgumentCandidate(declaration) && NullArgumentKeys(slot) is {Count: > 0} keys {
+                (false, RegisterNullArgumentSlot(slot, keys[0], run))
+            } else {
+                (false, default(string?))
+            }
         }
         // A non-null whole carrier cannot depend on its element's widening key.
         if slot is IParameterSymbol{IsParams: true} {
@@ -7025,17 +7046,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             return (false, RegisterNullArgumentSlot(original, keys[0], run))
         }
         return (false, default(string?))
-    }
-
-    // Whether an imported slot's contract accepts null, or `null` for a slot this run emits.
-    // Classified before any shape-specific rule, so generic, params, extension and
-    // constructor sinks share it. A type-parameter slot is asserted with `!!` (#5254).
-    private func ImportedSinkContract(slot ISymbol, run NullArgumentRun) bool? {
-        let declaration = OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition
-        if IsEmittedByRun(declaration, run.Members) {
-            return nil
-        }
-        return !MentionsTypeParameter(SymbolValueType(declaration)) && !KeepsNonNullContract(slot, run.Members)
     }
 
     private func RegisterNullArgumentSlot(slot ISymbol, key string, run NullArgumentRun) string {
@@ -7134,13 +7144,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     // bridge's query, so a sibling's `[AllowNull]` seen through its emitted
     // reference takes the null here as it does there (#5577). An async result
     // is the awaited value.
-    private func KeepsNonNullContract(slot ISymbol, graphs List[NullArgumentGraph]) bool {
+    private func KeepsNonNullContract(slot ISymbol, graphs List[NullArgumentGraph], element bool = false) bool {
         let declaration ISymbol? = OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition
         if HasRunAllowNullWriteContract(declaration, graphs.Select((graph NullArgumentGraph) -> graph.Owner)) ||
             HasNullDataRowArgument(declaration) {
             return false
         }
         let type ITypeSymbol? = switch slot {
+            case parameter is IParameterSymbol when element: ParamsElementType(parameter)
             case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
                 parameter,
                 RawRoslynTypeReason.PrePassAnalysis
