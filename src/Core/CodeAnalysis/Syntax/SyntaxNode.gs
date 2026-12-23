@@ -419,6 +419,7 @@ abstract class SyntaxNode {
     /// @param depth The number of nested calls so far.
     /// @returns The span.
     private func ComputeSpan(depth int32) TextSpan {
+        CompilerEventSource.Log.Count("syntax.span-computations")
         if depth >= MaxSpanDepth {
             // A very deep tree (for example many postfix `!!`) must not overflow the call stack.
             // Fill the caches from the bottom with an explicit stack, then read this node.

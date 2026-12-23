@@ -85,10 +85,10 @@ class TranslationContext {
     internal prop CatalogIdentity object -> this.specialModelDomain ??
         this.sharedCatalogIdentity ??
         if this.catalogSnapshot == nil {
-        cast[object](this.rootCompilation)
-    } else {
-        cast[object](this.catalogSnapshot)
-    }
+            cast[object](this.rootCompilation)
+        } else {
+            cast[object](this.catalogSnapshot)
+        }
 
     internal func CreateRelatedContext(
         compilation CSharpCompilation,
@@ -298,20 +298,20 @@ class TranslationContext {
         let currentKey(Owner Compilation, Tree SyntaxTree) = (this.Compilation, tree)
         let ownerCompilation = owner ??
             if this.suppliedModels.ContainsKey(currentKey) ||
-            this.Compilation.ContainsSyntaxTree(tree) {
-            this.Compilation
-        } else {
-            (
-                if this.rootCompilation.ContainsSyntaxTree(tree) {
-                    this.rootCompilation
-                } else {
-                    default(CSharpCompilation?)
-                }
-            ) ??
-                this.SourceOwners(false).UniqueTreeOwner(tree) ??
-                this.SourceOwners(true).UniqueTreeOwner(tree) ??
-                throw InvalidOperationException("A source tree requires an explicit compilation owner.")
-        }
+                this.Compilation.ContainsSyntaxTree(tree) {
+                this.Compilation
+            } else {
+                (
+                    if this.rootCompilation.ContainsSyntaxTree(tree) {
+                        this.rootCompilation
+                    } else {
+                        default(CSharpCompilation?)
+                    }
+                ) ??
+                    this.SourceOwners(false).UniqueTreeOwner(tree) ??
+                    this.SourceOwners(true).UniqueTreeOwner(tree) ??
+                    throw InvalidOperationException("A source tree requires an explicit compilation owner.")
+            }
         let key(Owner Compilation, Tree SyntaxTree) = (ownerCompilation, tree)
         let model = if this.suppliedModels.TryGetValue(key, out var supplied) {
             supplied

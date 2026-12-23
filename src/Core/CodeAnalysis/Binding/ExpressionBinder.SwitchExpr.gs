@@ -117,8 +117,13 @@ internal partial class ExpressionBinder {
         var hasCatchAll = false
         let boundArmBuilders = ImmutableArray
             .CreateBuilder[
-            (Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)
-        ]()
+                (
+                    Syntax SwitchExpressionArmSyntax,
+                    Pattern BoundPattern?,
+                    Guard BoundExpression?,
+                    Result BoundExpression
+                )
+            ]()
         // #5629: the patterns of the arms after a `default` that is not last bind before its result, which is evaluated
         // only after their tests fail; each arm reuses its pattern and scope.
         let earlyHeaders = [syntax.Arms.Length]StatementBinder.SwitchArmHeader?
@@ -687,11 +692,24 @@ internal partial class ExpressionBinder {
             if allSame {
                 common = first
             } else {
-                common = SelectUniqueBestCommonCandidate(significant)
+                // Issue #6663: candidates that keep every arm's value come first, then the element-wise
+                // tuple joins, and only then a candidate that some arm reaches by rebuilding its value.
+                // A preserving candidate set that has no unique best is ambiguous: it reports no common
+                // type instead of falling back to a candidate that rebuilds an arm.
+                let preserving = CollectBestCommonCandidates(significant, preservingOnly: true)
+                common = SelectUniqueBestCommonCandidate(preserving)
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
                     if common == nil {
                         common = TryJoinTupleArmsElementWise(significant)
+                    }
+                    if common == nil && preserving.Count == 0 {
+                        common = SelectUniqueBestCommonCandidate(
+                            CollectBestCommonCandidates(significant, preservingOnly: false)
+                        )
+                        if common != nil {
+                            common = RestoreUnconflictingTupleNames(common, significant)
+                        }
                     }
                 } else {
                     common = RestoreUnconflictingTupleNames(common, significant)
@@ -949,24 +967,32 @@ internal partial class ExpressionBinder {
         /// independent of arm order. Concrete candidates outrank interface candidates so a
         /// shared base class beats unrelated sibling interfaces. Returns `null` when no
         /// candidate accepts every arm or when multiple incomparable candidates tie.
-        private func SelectUniqueBestCommonCandidate(significant IReadOnlyList[TypeSymbol]) TypeSymbol? {
+        private func CollectBestCommonCandidates(significant IReadOnlyList[TypeSymbol], preservingOnly bool) List[
+            TypeSymbol
+        ] {
             let tested = HashSet[TypeSymbol]()
-            let validCandidates = List[TypeSymbol]()
+            let candidates = List[TypeSymbol]()
             for arm in significant {
                 for candidate in EnumerateSupertypeCandidates(arm) {
-                    if tested.Add(candidate) && AllArmsImplicitlyConvertToForCommonType(significant, candidate) {
-                        validCandidates.Add(candidate)
+                    if tested.Add(candidate) &&
+                        AllArmsImplicitlyConvertToForCommonType(significant, candidate) &&
+                        (!preservingOnly || !AnyArmRebuiltForCommonType(significant, candidate)) {
+                        candidates.Add(candidate)
                     }
                 }
             }
-            if validCandidates.Count == 0 {
+            return candidates
+        }
+
+        private func SelectUniqueBestCommonCandidate(candidates List[TypeSymbol]) TypeSymbol? {
+            if candidates.Count == 0 {
                 return nil
             }
-            if validCandidates.Count == 1 {
-                return validCandidates[0]
+            if candidates.Count == 1 {
+                return candidates[0]
             }
-            let deduped = List[TypeSymbol](validCandidates.Count)
-            for candidate in validCandidates {
+            let deduped = List[TypeSymbol](candidates.Count)
+            for candidate in candidates {
                 var merged = false
                 for var i = 0; i < deduped.Count; i++ {
                     if AreEquivalentCommonTypeCandidates(deduped[i], candidate) {
@@ -1024,6 +1050,50 @@ internal partial class ExpressionBinder {
                 }
             }
             return best
+        }
+
+        private func AnyArmRebuiltForCommonType(armTypes IReadOnlyList[TypeSymbol], candidate TypeSymbol) bool {
+            for armType in armTypes {
+                if RebuildsValueForCommonType(armType, candidate) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// Issue #6663: the single answer, for `if`, `?:` and `switch` common types alike, to whether
+        /// converting an arm to a candidate builds a new value through an ADR-0148 structural projection
+        /// (directly or in any tuple element) instead of keeping the arm's value. A user-defined implicit
+        /// operator is the conversion that binding applies, so it is not a rebuild here.
+        /// @param source The arm type.
+        /// @param target The candidate common type.
+        /// @returns `true` when the conversion rebuilds the value.
+        private func RebuildsValueForCommonType(source TypeSymbol, target TypeSymbol) bool {
+            if object.ReferenceEquals(source, target) {
+                return false
+            }
+            var sourceCore = source
+            if source.TryGetStatedNullableUnderlying(out var sourceUnderlying) {
+                sourceCore = sourceUnderlying
+            }
+            var targetCore = target
+            if target.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+                targetCore = targetUnderlying
+            }
+            if sourceCore is TupleTypeSymbol sourceTuple &&
+                targetCore is TupleTypeSymbol targetTuple &&
+                sourceTuple.Arity == targetTuple.Arity {
+                for var i = 0; i < sourceTuple.Arity; i++ {
+                    if RebuildsValueForCommonType(sourceTuple.ElementTypes[i], targetTuple.ElementTypes[i]) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target) {
+                return false
+            }
+            return Conversion.Classify(source, target).IsStructuralProjection
         }
 
         /// Issue #5570: restores agreeing tuple element names recursively across tuples and

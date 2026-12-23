@@ -146,7 +146,9 @@ shared class GsgenProgram {
             }
             if result != nil {
                 EmitDiagnostics(stdout, result)
-                if result.HostDiagnostics.Count > 0 ||
+                if result.HostDiagnostics.Any(
+                    (diagnostic GeneratorHostDiagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+                ) ||
                     result.GeneratorDiagnostics.Any(
                         (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
                     ) {
@@ -412,12 +414,17 @@ shared class GsgenProgram {
 
     private func FormatHostDiagnostic(diagnostic GeneratorHostDiagnostic) string {
         let message = diagnostic.Message.Replace("\r", " ").Replace("\n", " ")
+        let severity = if diagnostic.Severity == DiagnosticSeverity.Error {
+            "error"
+        } else {
+            "info"
+        }
         var location = diagnostic.Location
         if string.IsNullOrEmpty(location.FileName) {
-            return "${GsgenDiagnostics.SyntheticAnchor}: error ${diagnostic.Id}: $message"
+            return "${GsgenDiagnostics.SyntheticAnchor}: $severity ${diagnostic.Id}: $message"
         }
         return "${location.FileName}(${location.StartLine + 1},${location.StartCharacter + 1}," +
-            "${location.EndLine + 1},${location.EndCharacter + 1}): error ${diagnostic.Id}: $message"
+            "${location.EndLine + 1},${location.EndCharacter + 1}): $severity ${diagnostic.Id}: $message"
     }
 
     /// Renders a Roslyn (cref:Diagnostic) in gsc's canonical header line.

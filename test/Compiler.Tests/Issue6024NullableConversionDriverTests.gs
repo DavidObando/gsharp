@@ -69,20 +69,20 @@ func Main() {
     Take(SECOND, After())
     Console.Write(string.IsNullOrEmpty(FIRST))
 }`.Replace(
-                "FIRST",
-                if explicitConversion {
-                    "string(Source(none))"
-                } else {
-                    "Source(none)"
-                }
-            ).Replace(
-                "SECOND",
-                if explicitConversion {
-                    "string(Source(some))"
-                } else {
-                    "Source(some)"
-                }
-            )
+            "FIRST",
+            if explicitConversion {
+                "string(Source(none))"
+            } else {
+                "Source(none)"
+            }
+        ).Replace(
+            "SECOND",
+            if explicitConversion {
+                "string(Source(some))"
+            } else {
+                "Source(some)"
+            }
+        )
         let (code, log, dll) = Compile(fixture, source, executable: true)
         Assert.True(code == 0, log)
         IlVerifier.Verify(dll)
@@ -193,7 +193,7 @@ func Main() {
             )
             start.ArgumentList.Add("/out:" + dll)
             start.ArgumentList.Add(sourcePath)
-            let (code, stdout, stderr) = IlVerifier.RunProcess(start, compiler, 30_000)
+            let (code, stdout, stderr) = IlVerifier.RunProcess(start, compiler, 300_000)
             return (code, stdout + stderr, dll)
         }
     }

@@ -69,8 +69,8 @@ internal abstract class Doc {
         }
     }
 
-    // Indents Document only when Group was laid out broken, so text after a group can
-    // follow the group's layout (Prettier's indentIfBreak).
+    // Indents Document only when Group, a group or an OwnLine, was laid out broken, so text after
+    // it can follow its layout (Prettier's indentIfBreak).
     private class NestIfBrokenDoc : Doc {
         init(group Doc, indentation int32, document Doc) {
             Group = group
@@ -83,6 +83,35 @@ internal abstract class Doc {
         }
 
         prop Indentation int32 {
+            get;
+        }
+
+        prop Document Doc {
+            get;
+        }
+    }
+
+    // Records the indentation of the line on which it is rendered, under Key.
+    private class MarkDoc : Doc {
+        init(key int32) {
+            Key = key
+        }
+
+        prop Key int32 {
+            get;
+        }
+    }
+
+    // Renders Document from the indentation recorded under Key when that is deeper than the
+    // enclosing indentation, so a construct that starts on a continuation line indents from
+    // that line.
+    private class AlignDoc : Doc {
+        init(key int32, document Doc) {
+            Key = key
+            Document = document
+        }
+
+        prop Key int32 {
             get;
         }
 
@@ -164,12 +193,24 @@ internal abstract class Doc {
 
         func Group(document Doc) Doc -> GroupDoc(document)
 
-        // NestIfBroken nests document when group, rendered before it, breaks; flat otherwise.
+        // OwnLine is a line with the layout of Line or SoftLine that NestIfBroken can follow: Line
+        // and SoftLine are shared by every place that uses them.
+        func OwnLine(flatText string) Doc -> LineDoc(flatText)
+
+        // NestIfBroken nests document when group, a group or an OwnLine rendered before it, breaks;
+        // flat otherwise.
         func NestIfBroken(group Doc, indentation int32, document Doc) Doc -> NestIfBrokenDoc(
             group,
             indentation,
             document
         )
+
+        // Mark records the indentation of the line on which it is rendered, under key.
+        func Mark(key int32) Doc -> MarkDoc(key)
+
+        // Align renders document from the line indentation recorded by Mark(key), or from the
+        // enclosing indentation when that is deeper or when no Mark(key) was rendered before it.
+        func Align(key int32, document Doc) Doc -> AlignDoc(key, document)
 
         func Render(document Doc, width int32) string {
             let builder = StringBuilder()
@@ -177,7 +218,10 @@ internal abstract class Doc {
             pending.Push(RenderItem(0, RenderMode.Break, document))
             var column = 0
             var pendingIndentation = -1
-            // Groups rendered broken, by identity, for NestIfBroken. O(g) space.
+            // The indentation of the current output line, for Mark. O(m) space for m marks.
+            var lineIndentation = 0
+            let marks = Dictionary[int32, int32]()
+            // Groups and lines rendered broken, by identity, for NestIfBroken. O(g) space.
             let brokenGroups = HashSet[Doc](ReferenceEqualityComparer.Instance)
             while pending.Count > 0 {
                 let item = pending.Pop()
@@ -194,6 +238,9 @@ internal abstract class Doc {
                         } else {
                             text.Value.Length - lastNewline - 1
                         }
+                        if lastNewline >= 0 {
+                            lineIndentation = 0
+                        }
                     }
                     case line is LineDoc {
                         if item.Mode == RenderMode.Flat {
@@ -204,15 +251,29 @@ internal abstract class Doc {
                             builder.Append(line.FlatText)
                             column += line.FlatText.Length
                         } else {
+                            brokenGroups.Add(line)
                             builder.Append('\n')
                             pendingIndentation = item.Indentation
                             column = item.Indentation
+                            lineIndentation = item.Indentation
                         }
                     }
                     case HardLineDoc {
                         builder.Append('\n')
                         pendingIndentation = item.Indentation
                         column = item.Indentation
+                        lineIndentation = item.Indentation
+                    }
+                    case mark is MarkDoc {
+                        marks[mark.Key] = lineIndentation
+                    }
+                    case align is AlignDoc {
+                        let anchored = if marks.TryGetValue(align.Key, out var recorded) {
+                            Math.Max(item.Indentation, recorded)
+                        } else {
+                            item.Indentation
+                        }
+                        pending.Push(RenderItem(anchored, item.Mode, align.Document))
                     }
                     case concat is ConcatDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, concat.Right))
@@ -292,6 +353,10 @@ internal abstract class Doc {
                     }
                     case conditional is NestIfBrokenDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, conditional.Document))
+                    }
+                    case MarkDoc { }
+                    case align is AlignDoc {
+                        pending.Push(RenderItem(item.Indentation, item.Mode, align.Document))
                     }
                     case group is GroupDoc {
                         // Inherit the mode instead of forcing flat. The item under

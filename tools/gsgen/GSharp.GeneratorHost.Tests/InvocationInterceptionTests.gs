@@ -2,6 +2,7 @@ package GSharp.GeneratorHost.Tests
 
 import Cs2Gs.Translator.Loading
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Documentation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
@@ -182,6 +183,295 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
                 context.Unload()
             }
         }
+    }
+
+    /// Issue #6722: a generator that classifies `receiver.Name(lambda)` by syntax, like the
+    /// OpenAPI XML comment generator, must see the reduced extension call with a lambda
+    /// argument, not the static form whose extra argument selects a different overload.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReducedExtensionCallWithLambda_KeepsSyntaxShapeForGenerators(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path}
+        )
+        let user = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+import System.Text
+class Holder {
+    prop Builder StringBuilder -> StringBuilder()
+}
+shared class Program {
+    public func Run() int32 -> Holder().Builder.Configure((builder StringBuilder) -> {
+        let _ = builder.Append("x")
+    })
+}`, "Input.gs"))
+        using let input = GsCompilation(references, user){IsLibrary = true}
+        let result = GeneratorHostRunner.Run(
+            input,
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture.Path)).ToList(),
+            []IIncrementalGenerator{SyntaxShapeGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        Assert.NotEmpty(result.GeneratedGsFiles)
+        let generated = result.GeneratedGsFiles.Select(
+            (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
+                SourceText.From(file.GSharpSource, file.HintName)
+            )
+        )
+        using let combined = GsCompilation(references, []GsSyntaxTree{user}.Concat(generated).ToArray()){
+            IsLibrary = true
+        }
+        using let image = MemoryStream()
+        let emitted = combined.Emit(image)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        VerifyIl(image.ToArray())
+        let context = AssemblyLoadContext("syntax-shape-test", isCollectible: true)
+        try {
+            image.Position = 0
+            let assembly = context.LoadFromStream(image)
+            Assert.Equal(42, assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
+    /// A generator that reads the constant value of a reduced-call receiver, like a regex
+    /// generator reading `"pattern".Compile()`, must see the string literal G# was given.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReducedExtensionCallWithLiteralReceiver_KeepsConstantForGenerators(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path}
+        )
+        let user = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+shared class Program {
+    public func Run() int32 -> "pattern".Compile()
+}`, "Input.gs"))
+        using let input = GsCompilation(references, user){IsLibrary = true}
+        let result = GeneratorHostRunner.Run(
+            input,
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture.Path)).ToList(),
+            []IIncrementalGenerator{ConstantReceiverGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        Assert.NotEmpty(result.GeneratedGsFiles)
+        let generated = result.GeneratedGsFiles.Select(
+            (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
+                SourceText.From(file.GSharpSource, file.HintName)
+            )
+        )
+        using let combined = GsCompilation(references, []GsSyntaxTree{user}.Concat(generated).ToArray()){
+            IsLibrary = true
+        }
+        using let image = MemoryStream()
+        let emitted = combined.Emit(image)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        VerifyIl(image.ToArray())
+        let context = AssemblyLoadContext("constant-receiver-test", isCollectible: true)
+        try {
+            image.Position = 0
+            let assembly = context.LoadFromStream(image)
+            Assert.Equal(7, assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+        } finally {
+            context.Unload()
+        }
+    }
+
+    /// Every projected witness must resolve, in Roslyn, to the method that G# bound; otherwise
+    /// a semantic generator intercepts a different method (or none) than the one G# calls.
+    @Theory
+    @InlineData("concat", false)
+    @InlineData("concat", true)
+    @InlineData("abs", false)
+    @InlineData("risky", false)
+    @InlineData("route", false)
+    @InlineData("route", true)
+    @InlineData("keyword", false)
+    @InlineData("always", false)
+    @InlineData("configure", false)
+    @InlineData("configure", true)
+    @InlineData("add-openapi", false)
+    @InlineData("add-openapi", true)
+    @InlineData("add-openapi-class-receiver", false)
+    @InlineData("typed-lambda", false)
+    @InlineData("typed-lambda", true)
+    @InlineData("lambda-return", false)
+    @InlineData("lambda-receiver", false)
+    @InlineData("lambda-receiver", true)
+    @InlineData("explicit-interface", false)
+    @InlineData("explicit-interface", true)
+    @InlineData("cast-receiver", false)
+    @InlineData("cast-receiver", true)
+    @InlineData("same-signature-delegates", false)
+    @InlineData("same-signature-delegates", true)
+    @InlineData("widened-receiver", false)
+    @InlineData("widened-receiver", true)
+    @InlineData("nested-parameter", false)
+    @InlineData("nested-parameter", true)
+    func ProjectedWitnesses_ResolveToTheBoundMethod(shape string, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        let body = switch shape {
+            case "concat": "func Run() string -> string.Concat(\"a\", \"b\")"
+            case "abs": "func Run() int32 -> System.Math.Abs(-2)"
+            case "risky": "func Run() int32 -> InvocationOverloads.Risky(2)"
+            case "route": "func Run() {\n    let handler Func[string] = () -> \"ok\"\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
+            case "keyword": `func Run() string -> $event.$class("ok")`
+            case "always": "func Run() { ScopedApi.Always() }"
+            case "configure": "class Holder { prop Builder StringBuilder -> StringBuilder() }\nfunc Run() int32 -> Holder().Builder.Configure((builder StringBuilder) -> { let _ = builder.Append(\"x\") })"
+            case "add-openapi": "func Run() int32 {\n    let services IServices = Services()\n    return services.AddOpenApi((options OpenApiOptions) -> { })\n}"
+            case "add-openapi-class-receiver": "func Run() int32 -> Services().AddOpenApi(\"v1\", (options OpenApiOptions) -> { })"
+            case "typed-lambda": "func Run() int32 -> Overloads.Use((value int32) -> { })"
+            case "lambda-return": "func Run() int32 -> Overloads.Make(() -> \"ok\")"
+            case "lambda-receiver": "func Run() int32 -> ((value int32) -> { }).Tap()"
+            case "explicit-interface": "func Run() int32 -> Pinger().Ping()"
+            case "cast-receiver": "func Run() int32 -> cast[System.Collections.Generic.IEnumerable[int32]](System.Collections.Generic.List[int32]()).Measure()"
+            case "same-signature-delegates": "func Run() int32 -> Overloads.Start(cast[Action](() -> { }))"
+            case "widened-receiver": "func Run() int32 {\n    let value int32 = 3\n    return value.Mark()\n}"
+            case "nested-parameter": "func Run() int32 -> Overloads.Count(System.Collections.Generic.Dictionary[string, int32]().Keys)"
+            default: throw ArgumentOutOfRangeException(nameof(shape))
+        }
+        let source = "package App\nimport System\nimport System.Text\nimport Fixture\nimport GSharp.GeneratorHost.Tests\n" +
+            body
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let checked_ = AssertWitnessesResolveToBoundMethods(
+            compilation,
+            []MetadataReference{
+                MetadataReference.CreateFromFile(fixture.Path),
+                MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location)
+            }
+        )
+        Assert.Equal(1, checked_)
+    }
+
+    /// A call that no C# form resolves to the bound method gets no witness and a GS9211 note:
+    /// the generator compilation sees the internal `Gauge.Size()` (through `InternalsVisibleTo`)
+    /// and prefers it to the extension that G# bound.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ProjectedWitnesses_WithoutResolvingForm_AreOmitted(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
+        let source = "package App\nimport Fixture\nfunc Run() int32 -> Gauge().Size()"
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, fixture.Path}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let projection = GsToCSharpProjection.ProjectToCSharp(
+            compilation,
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture.Path)).ToList(),
+            out _,
+            out var notes
+        )
+        Assert.DoesNotContain("__GsgenInvocations", projection, StringComparison.Ordinal)
+        let note = Assert.Single(notes)
+        Assert.Equal("GS9211", note.Id)
+        Assert.Equal(Microsoft.CodeAnalysis.DiagnosticSeverity.Info, note.Severity)
+        Assert.Equal("Input.gs", note.Location.FileName)
+    }
+
+    private func AssertWitnessesResolveToBoundMethods(
+        compilation GsCompilation,
+        extraReferences IEnumerable[MetadataReference]
+    ) int32 {
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        let type = typeof(GsToCSharpProjection).Assembly.GetType("GSharp.GeneratorHost.InvocationProjection")!!
+        let targetsMethod = type.GetMethod(
+            "BoundTargets",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+        )!!
+        let targets = cast[Dictionary[string, MethodInfo]](targetsMethod.Invoke(nil, []object? {compilation}))
+        let tree = CSharpSyntaxTree.ParseText(projection, CSharpParseOptions(LanguageVersion.Latest))
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(extraReferences)
+        let model = roslyn.GetSemanticModel(tree)
+        var count = 0
+        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+            let comment = invocation
+                .Expression
+                .GetLastToken()
+                .TrailingTrivia
+                .FirstOrDefault((trivia SyntaxTrivia) -> trivia.IsKind(SyntaxKind.MultiLineCommentTrivia))
+            let text = comment.ToString()
+            if text.Length < 4 {
+                continue
+            }
+            let key = text.Substring(2, text.Length - 4)
+            Assert.True(targets.TryGetValue(key, out var expected), "No bound call for witness key " + key)
+            if model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol resolved {
+                Assert.Fail("Witness did not resolve: " + invocation.ToString())
+                continue
+            }
+            let target IMethodSymbol = if resolved.ReducedFrom is {} from {
+                from
+            } else {
+                resolved
+            }
+            let actual = target.OriginalDefinition.GetDocumentationCommentId()
+            Assert.True(
+                DocumentationIdProvider.GetDocumentationId(expected) == actual,
+                invocation.ToString() +
+                    " resolved to " +
+                    actual +
+                    ", but G# bound " +
+                    DocumentationIdProvider.GetDocumentationId(expected)
+            )
+            count++
+        }
+        return count
     }
 
     @Theory
@@ -587,12 +877,12 @@ func Use() int32 -> Run(ref State.Box.Item)`
                 (node GsCallExpressionSyntax) -> node
                     .Identifier
                     .ValueText == (
-                    if kind == "loop" {
-                        "Touch"
-                    } else {
-                        "Abs"
-                    }
-                )
+                        if kind == "loop" {
+                            "Touch"
+                        } else {
+                            "Abs"
+                        }
+                    )
             )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
@@ -827,12 +1117,12 @@ func Wrapper(b Box) int32 -> Calls.Touch(b)
 func Run(ref s string?, b Box) int32 {
     if s == nil { return 0 }
     ` + (
-                if transitive {
-                    "Wrapper(b)"
-                } else {
-                    "Calls.Touch(b)"
-                }
-            ) + `
+            if transitive {
+                "Wrapper(b)"
+            } else {
+                "Calls.Touch(b)"
+            }
+        ) + `
     return s.Length
 }`
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
@@ -1498,9 +1788,13 @@ func Run() string -> string.Concat("a", "b")`, "Input.gs"))
         using let compilation = GsCompilation(references, source){IsLibrary = true}
         let stub = "internal class __GsgenInvocations {}\nnamespace __GsgenInvocations1.Inner {}\n"
         let type = typeof(GsToCSharpProjection).Assembly.GetType("GSharp.GeneratorHost.InvocationProjection")!!
-        let append = type.GetMethod("Append", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+        let append = type.GetMethod(
+            "Append",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+            []Type{typeof(GsCompilation), typeof(string)}
+        )!!
         let projection = cast[string](append.Invoke(nil, []object? {compilation, stub}))
-        Assert.Contains("internal static class __GsgenInvocations2", projection, StringComparison.Ordinal)
+        Assert.Contains("namespace __GsgenInvocations2.Site0", projection, StringComparison.Ordinal)
         let roslyn = CSharpCompilation
             .Create("Projection")
             .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
@@ -1904,7 +2198,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } }"
+                "#nullable enable\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GsgenStubs\")]\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } public static class Setup { public static int Configure(this System.Text.StringBuilder target, string name) => 1; public static int Configure(this System.Text.StringBuilder target, System.Action<System.Text.StringBuilder> configure) => 2; public static int Configure(this System.Text.StringBuilder target, string name, System.Action<System.Text.StringBuilder> configure) => 3; } public static class Overloads { public static int Use(System.Action<int> handler) => 1; public static int Use(System.Action<string> handler) => 2; public static int Make(System.Func<int> factory) => 1; public static int Make(System.Func<string> factory) => 2; public static int Tap(this System.Action<int> handler) => 3; public static int Measure(this System.Collections.Generic.List<int> values) => 1; public static int Measure(this System.Collections.Generic.IEnumerable<int> values) => 2; public static int Start(System.Action handler) => 1; public static int Start(System.Threading.ThreadStart handler) => 2; public static int Mark(this long value) => 3; public static int Compile(this string pattern) => -1; public static int Count(System.Collections.Generic.Dictionary<string, int>.KeyCollection keys) => keys.Count; } public class Gauge { internal int Size() => 1; } public static class GaugeExtensions { public static int Size(this Gauge gauge) => 2; } public interface IPing { int Ping(); } public class Pinger : IPing { int IPing.Ping() => 1; } public static class PingExtensions { public static int Ping(this IPing target) => 2; } public interface IServices {} public class Services : IServices {} public class OpenApiOptions {} public static class OpenApi { public static int AddOpenApi(this IServices services) => 1; public static int AddOpenApi(this IServices services, string documentName) => 2; public static int AddOpenApi(this IServices services, System.Action<OpenApiOptions> configureOptions) => 3; public static int AddOpenApi(this IServices services, string documentName, System.Action<OpenApiOptions> configureOptions) => 4; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",
@@ -1932,6 +2226,77 @@ func Run() string {
                     output.AddSource("Bad.g.cs", `namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method)] internal class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } }
 internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unmapped")] public static void Method() {} }`)
                     output.AddSource("Good.g.cs", "internal class Good {}")
+                }
+            )
+        }
+    }
+
+    /// Classifies `Configure` calls by syntax only, as the OpenAPI XML comment generator does.
+    private class SyntaxShapeGenerator : IIncrementalGenerator {
+        func Initialize(context IncrementalGeneratorInitializationContext) {
+            context.RegisterSourceOutput(
+                context.CompilationProvider,
+                (output SourceProductionContext, compilation Microsoft.CodeAnalysis.Compilation) -> {
+                    for tree in compilation.SyntaxTrees {
+                        let model = compilation.GetSemanticModel(tree)
+                        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                            if invocation.Expression is not MemberAccessExpressionSyntax access ||
+                                access.Name.Identifier.ValueText != "Configure" {
+                                continue
+                            }
+                            let location = model.GetInterceptableLocation(invocation)!!
+                            let arguments = invocation.ArgumentList.Arguments
+                            let signature = if arguments.Count == 2 {
+                                "string name, System.Action<System.Text.StringBuilder> configure"
+                            } else if arguments.Count == 1 && arguments[0].Expression is LambdaExpressionSyntax {
+                                "System.Action<System.Text.StringBuilder> configure"
+                            } else {
+                                continue
+                            }
+                            output.AddSource(
+                                "Configure.g.cs",
+                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
+                                    SymbolDisplay.FormatLiteral(location.Data, true) +
+                                    ")] public static int Configure(this System.Text.StringBuilder target, " +
+                                    signature +
+                                    ") => 42; } }"
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    /// Intercepts `receiver.Compile()` only when the receiver has a constant string value, and
+    /// returns that constant's length.
+    private class ConstantReceiverGenerator : IIncrementalGenerator {
+        func Initialize(context IncrementalGeneratorInitializationContext) {
+            context.RegisterSourceOutput(
+                context.CompilationProvider,
+                (output SourceProductionContext, compilation Microsoft.CodeAnalysis.Compilation) -> {
+                    for tree in compilation.SyntaxTrees {
+                        let model = compilation.GetSemanticModel(tree)
+                        for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                            if invocation.Expression is not MemberAccessExpressionSyntax access ||
+                                access.Name.Identifier.ValueText != "Compile" {
+                                continue
+                            }
+                            let constant = model.GetConstantValue(access.Expression)
+                            if !constant.HasValue || constant.Value is not string pattern {
+                                continue
+                            }
+                            let location = model.GetInterceptableLocation(invocation)!!
+                            output.AddSource(
+                                "Compile.g.cs",
+                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
+                                    SymbolDisplay.FormatLiteral(location.Data, true) +
+                                    ")] public static int Compile(this string pattern) => " +
+                                    pattern.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                                    "; } }"
+                            )
+                        }
+                    }
                 }
             )
         }

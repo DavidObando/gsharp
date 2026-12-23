@@ -1058,10 +1058,10 @@ partial class CSharpToGSharpTranslator {
                 this
                     .state
                     .PatternBindings[patternSymbol] = InvocationExpression(
-                    BuildNamedTypeCalleeExpression(namedTarget, namedTarget.Name),
-                    []IdentifierExpression{local},
-                    namedTarget.TypeArguments
-                )
+                        BuildNamedTypeCalleeExpression(namedTarget, namedTarget.Name),
+                        []IdentifierExpression{local},
+                        namedTarget.TypeArguments
+                    )
             } else {
                 this.state.PatternBindings[patternSymbol] = NonNullAssertionExpression(local)
             }

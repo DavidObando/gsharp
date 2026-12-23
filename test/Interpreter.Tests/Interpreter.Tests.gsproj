@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\Sdk\Gsharp.Extensions\Gsharp.Extensions.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="..\Shared\Issue3081CompositeLiteralCases.gs" Link="Issue3081CompositeLiteralCases.cs" />
     <Compile Include="..\Shared\Issue3785MixedInitializerCases.gs" Link="Issue3785MixedInitializerCases.cs" />
+    <Compile Include="..\Shared\CompilerEventRecorder.gs" Link="CompilerEventRecorder.cs" />
     <Compile Include="..\Shared\EmittedOracle.gs" Link="EmittedOracle.cs" />
     <Compile Include="..\Shared\EmittedOracleOptions.gs" Link="EmittedOracleOptions.cs" />
     <Compile Include="..\Shared\EmittedOracleResult.gs" Link="EmittedOracleResult.cs" />

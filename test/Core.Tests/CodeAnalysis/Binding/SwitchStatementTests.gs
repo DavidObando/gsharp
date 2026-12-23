@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Immutable
 import System.Linq
@@ -267,21 +268,21 @@ func F(n int32) int32 {
         Assert.Equal("GS0158", diag.Id)
     }
 
+    // ADR-0238: binder work is measured in compiler events, not elapsed time.
     @Fact
-    func Issue4998_NestedSwitchHeadersContainingSwitchStatements_BindInLinearTime() {
-        var stmt = "switch 0 { default { } }"
-        for var i = 0; i < 28; i++ {
-            stmt = "switch { " + stmt + " 0 } { default { } }"
-        }
-        let src = "func F() {\n" + stmt + "\n}\n"
-        let sw = System.Diagnostics.Stopwatch.StartNew()
-        let diagnostics = Bind(src)
-        sw.Stop()
-        Assert.Empty(diagnostics)
-        Assert.True(
-            sw.Elapsed < TimeSpan.FromSeconds(2),
-            "Nested switch headers took ${sw.Elapsed.TotalMilliseconds}ms"
+    func Issue4998_NestedSwitchHeadersContainingSwitchStatements_BindInLinearWork() {
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4998",
+            (depth int32) -> {
+                var stmt = "switch 0 { default { } }"
+                for var i = 0; i < depth; i++ {
+                    stmt = "switch { " + stmt + " 0 } { default { } }"
+                }
+                Assert.Empty(Bind("func F() {\n" + stmt + "\n}\n"))
+            },
+            14
         )
+        Assert.True(violations.Count == 0, "Superlinear nested switch binding:\n" + string.Join("\n", violations))
     }
 
     shared {

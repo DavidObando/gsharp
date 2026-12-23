@@ -503,7 +503,7 @@ public record Root<T> {
             let library = fixture.Compile(`package OptionalName
 import System
 public data class Leaf[T any](Extra int32) : Root[T](0), IEquatable[Leaf[T]]`, "Contracts", executable: false, "/assemblyname:Contracts", "/r:" +
-                    root, "/refout:" + reference, "/debug:portable")
+                root, "/refout:" + reference, "/debug:portable")
             let nativeDirectory = Path.Combine(fixture.Directory, "native")
             Directory.CreateDirectory(nativeDirectory)
             let native = CompileNative(nativeDirectory, "Contracts", `[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
@@ -653,7 +653,7 @@ public record Reordered<A, B> : Root<B> {
             let library = fixture.Compile((`package ImportedEquality
 import System
 public data class ` + "$declaration" + `(Extra int32) : ` + "$baseType" + `(0), IEquatable[` + "$selfType" + `]`), "Contracts", executable: false, "/assemblyname:Contracts", "/r:" +
-                    root, "/refout:" + reference, "/debug:portable")
+                root, "/refout:" + reference, "/debug:portable")
             let nativeDirectory = Path.Combine(fixture.Directory, "native")
             Directory.CreateDirectory(nativeDirectory)
             let native = CompileNative(nativeDirectory, "Contracts", (`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
@@ -928,11 +928,11 @@ public func Check() bool {
                 []Microsoft
                     .CodeAnalysis
                     .SyntaxTree{
-                    CSharpSyntaxTree.ParseText(
-                        SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256),
-                        path: sourcePath
-                    )
-                },
+                        CSharpSyntaxTree.ParseText(
+                            SourceText.From(source, Encoding.UTF8, SourceHashAlgorithm.Sha256),
+                            path: sourcePath
+                        )
+                    },
                 metadataReferences,
                 CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,

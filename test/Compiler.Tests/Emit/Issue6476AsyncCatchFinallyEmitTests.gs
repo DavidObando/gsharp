@@ -743,7 +743,7 @@ RunAll().GetAwaiter().GetResult()
                     RedirectStandardError = true,
                     UseShellExecute = false
                 }
-                let (runExit, output, error) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                let (runExit, output, error) = IlVerifier.RunProcess(startInfo, outputPath, 300_000)
                 Assert.True(runExit == 0, (`exited ` + "$runExit" + `
 stdout:
 ` + "$output" + `

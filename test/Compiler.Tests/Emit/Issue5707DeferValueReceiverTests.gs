@@ -818,9 +818,9 @@ func CaptureBlockOwner() int32 {
 }
 Console.WriteLine(CaptureBlockOwner())
 `, "7\n5\n1\n1\n1\n17\n2\n3\n10\n2\n1\n5\nnil\n3\n2\n2\n12\n", fixture.AssemblyPath, Path.Combine(
-                AppContext.BaseDirectory,
-                "Gsharp.Runtime.Values.dll"
-            ))
+            AppContext.BaseDirectory,
+            "Gsharp.Runtime.Values.dll"
+        ))
     }
 
     shared {

@@ -3531,8 +3531,8 @@ partial class CSharpToGSharpTranslator {
                             .DeclaringSyntaxReferences
                             .FirstOrDefault()
                             ?.GetSyntax() is VariableDeclaratorSyntax{
-                            Initializer: {Value: {} initializer}
-                        } declarator &&
+                                Initializer: {Value: {} initializer}
+                            } declarator &&
                         declarator
                             .Ancestors()
                             .OfType[VariableDeclarationSyntax]()
@@ -5142,8 +5142,8 @@ partial class CSharpToGSharpTranslator {
                         this
                             .state
                             .PatternBindings[capture.Symbol] = IdentifierExpression(
-                            this.EmittedName(capture.Symbol, capture.Symbol.Name)
-                        )
+                                this.EmittedName(capture.Symbol, capture.Symbol.Name)
+                            )
                     }
                 }
                 var liftedBody BlockStatement

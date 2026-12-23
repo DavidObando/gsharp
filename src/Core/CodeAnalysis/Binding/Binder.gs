@@ -7570,6 +7570,7 @@ partial class Binder {
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
+        CompilerEventSource.Log.Count("use-site.queued")
         let captured = if useSitePremises is {} capturedPremises &&
             capturedPremises.TryGetValue((location, target), out var premise) {
             premise
@@ -7602,6 +7603,7 @@ partial class Binder {
         let previousOwner = binderCtx.CurrentContainingType
         try {
             for pending in pendingUseSites {
+                CompilerEventSource.Log.Count("use-site.checked")
                 requiresUseSiteTarget = nil
                 let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
                 if !interceptors.IsDefaultOrEmpty &&
@@ -9143,13 +9145,13 @@ partial class Binder {
                 .binderCtx
                 .Services
                 .AttributeUseSiteContexts = CreateUseSiteContexts(
-                structs,
-                interfaces,
-                functions,
-                binder.$scope.GetDeclaredDelegates(),
-                enums,
-                variables
-            )
+                    structs,
+                    interfaces,
+                    functions,
+                    binder.$scope.GetDeclaredDelegates(),
+                    enums,
+                    variables
+                )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
@@ -10623,13 +10625,13 @@ partial class Binder {
             parentScope
                 .GetBindingServices()
                 .AttributeUseSiteContexts = CreateUseSiteContexts(
-                globalScope.Structs,
-                globalScope.Interfaces,
-                globalScope.Functions,
-                globalScope.Delegates,
-                globalScope.Enums,
-                globalScope.Variables
-            )
+                    globalScope.Structs,
+                    globalScope.Interfaces,
+                    globalScope.Functions,
+                    globalScope.Delegates,
+                    globalScope.Enums,
+                    globalScope.Variables
+                )
             if globalScope.InterceptorFunctions.IsDefault {
                 parentScope
                     .GetBindingServices()
@@ -10957,6 +10959,7 @@ partial class Binder {
             allPathsReturnLocation TextLocation?,
             convenienceConstructor ConstructorSymbol?
         ) BodyBindResult {
+            CompilationMeasurements.Count("bodies.bound")
             let services = parentScope.GetBindingServices()
             let previousConsumer = services.CurrentCallEffectConsumer
             services.CurrentCallEffectConsumer = member
@@ -10965,11 +10968,11 @@ partial class Binder {
                 binder
                     .binderCtx
                     .EnclosingMemberDeclaration = ResolveEnclosingMemberDeclaration(
-                    member,
-                    bodySyntax,
-                    owner,
-                    convenienceConstructor
-                )
+                        member,
+                        bodySyntax,
+                        owner,
+                        convenienceConstructor
+                    )
                 binder.binderCtx.EnclosingMemberInUnsafeType = owner?.Declaration?.IsUnsafe == true
                 binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
                     bodySyntax,

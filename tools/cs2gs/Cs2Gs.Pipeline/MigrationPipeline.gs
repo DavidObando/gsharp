@@ -110,13 +110,13 @@ class MigrationPipeline {
         this
             .options
             .GeneratedProjectPaths = BuildGeneratedProjectPaths(
-            apps,
-            this.options.PassthroughProjectPaths,
-            this.options.SourceRoot,
-            destinationRoot,
-            runDir,
-            repositoryLayout
-        )
+                apps,
+                this.options.PassthroughProjectPaths,
+                this.options.SourceRoot,
+                destinationRoot,
+                runDir,
+                repositoryLayout
+            )
         let excludedScope RepositoryExcludedScope? = if repositoryLayout {
             RepositoryExcludedScope.Compute(this.options.SourceRoot, this.options.ExcludedProjectPaths)
         } else {
@@ -145,8 +145,8 @@ class MigrationPipeline {
             this
                 .options
                 .RepositoryEmittedOutputs = Dictionary[string, (Source string, Text string)](
-                StringComparer.OrdinalIgnoreCase
-            )
+                    StringComparer.OrdinalIgnoreCase
+                )
             this.options.RepositoryAdditionalFiles = HashSet[string](StringComparer.OrdinalIgnoreCase)
         }
         Directory.CreateDirectory(runDir)
@@ -225,9 +225,9 @@ class MigrationPipeline {
             this
                 .options
                 .RepositoryAnalyzerVerifierPackageVersion = SdkCompileRunner.ResolveAnalyzerVerifierPackageVersion(
-                this.options.Config,
-                this.options.SdkVersion
-            )
+                    this.options.Config,
+                    this.options.SdkVersion
+                )
             for app in apps {
                 let generatedProjectPath = this.options.GeneratedProjectPaths!![Path.GetFullPath(app.ProjectPath)]
                 Directory.CreateDirectory(Path.GetDirectoryName(generatedProjectPath)!!)
@@ -480,13 +480,13 @@ class MigrationPipeline {
         this
             .options
             .GeneratedProjectPaths = BuildGeneratedProjectPaths(
-            allApps,
-            this.options.PassthroughProjectPaths,
-            this.options.SourceRoot,
-            migratedRoot,
-            runDir,
-            repositoryLayout: true
-        )
+                allApps,
+                this.options.PassthroughProjectPaths,
+                this.options.SourceRoot,
+                migratedRoot,
+                runDir,
+                repositoryLayout: true
+            )
         let evaluatedProjectReferences = await this
             .LoadEvaluatedProjectReferencesAsync(allApps, includeBuildOrdering: true, cancellationToken)
             .ConfigureAwait(false)

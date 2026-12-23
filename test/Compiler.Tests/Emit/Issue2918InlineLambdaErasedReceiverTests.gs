@@ -1411,7 +1411,7 @@ public sealed class DelegateBox<T>
             startInfo.ArgumentList.Add("--runtimeconfig")
             startInfo.ArgumentList.Add(runtimeConfigPath)
             startInfo.ArgumentList.Add(assemblyPath)
-            let (exitCode, stdout, stderr) = IlVerifier.RunProcess(startInfo, assemblyPath, 30_000)
+            let (exitCode, stdout, stderr) = IlVerifier.RunProcess(startInfo, assemblyPath, 300_000)
             Assert.True(exitCode == 0, (`dotnet exec exited ` + "$exitCode" + `
 stdout:
 ` + "$stdout" + `

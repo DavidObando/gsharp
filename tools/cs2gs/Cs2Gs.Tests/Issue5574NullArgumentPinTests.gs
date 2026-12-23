@@ -154,12 +154,12 @@ namespace Demo
     {
         public Node Stored = new Node();
         ` + (
-                        if aFirst {
-                            a + "\n        " + b
-                        } else {
-                            b + "\n        " + a
-                        }
-                    ) + `
+            if aFirst {
+                a + "\n        " + b
+            } else {
+                b + "\n        " + a
+            }
+        ) + `
         public static void Go(Holder h, Sink s) => h.B(default(Node)!, s, 1);
     }
 }`))
@@ -499,12 +499,12 @@ public record Envelope(Entry Inner);
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
     static Entry Empty() => new Entry(` + (
-                        if literal {
-                            "null!"
-                        } else {
-                            "default(Node)!"
-                        }
-                    ) + `, 0);
+            if literal {
+                "null!"
+            } else {
+                "default(Node)!"
+            }
+        ) + `, 0);
     public static string Run() => ` + pattern + ` ? new Sink().Take(item) : "none";
 }`))
         let printed = TranslateFile(compilation, "Patterns.cs", []CSharpCompilation{compilation})
@@ -525,12 +525,12 @@ public class Node { }
 public class Sink { public virtual string Take(Node value) => "taken"; }
 public static class Use {
     static List<Node> Create() => new List<Node> { ` + (
-                        if literal {
-                            "null!"
-                        } else {
-                            "default(Node)!"
-                        }
-                    ) + ` };
+            if literal {
+                "null!"
+            } else {
+                "default(Node)!"
+            }
+        ) + ` };
     public static string Run() {
         string result = "";
         foreach (var item in Create()) result += new Sink().Take(item);
@@ -783,12 +783,12 @@ public class Payload {
 public class Sink { public virtual string Take(Payload value) => "taken"; }
 public static class Use {
     static List<Node> Create(Payload value) => new List<Node> { ` + (
-                        if suppressed {
-                            "((value!))"
-                        } else {
-                            "value"
-                        }
-                    ) + ` };
+            if suppressed {
+                "((value!))"
+            } else {
+                "value"
+            }
+        ) + ` };
     public static string Run() => Create(default(Payload)!).Count.ToString();
 }`))
         let repository = []CSharpCompilation{compilation}

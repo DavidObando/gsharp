@@ -69,9 +69,9 @@ namespace RootRemapping;
 public static class Remapper {
     public static ISymbol Remap(Compilation target, ISymbol symbol) =>
         RemapToCompilation(target, symbol);` + sourceTrees.ToFullString() + string.Join(
-                Environment.NewLine,
-                methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
-            ) + "\n}"
+            Environment.NewLine,
+            methods.Select((method MethodDeclarationSyntax) -> method.ToFullString())
+        ) + "\n}"
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Concat(

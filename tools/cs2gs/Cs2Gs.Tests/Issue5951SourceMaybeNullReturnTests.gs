@@ -125,28 +125,28 @@ public static class C
 {
     public static int Calls;
     ` + (
-                if empty {
-                    "[return: MaybeNull]"
-                } else {
-                    ""
-                }
-            ) + `
+            if empty {
+                "[return: MaybeNull]"
+            } else {
+                ""
+            }
+        ) + `
     public static Task<int> Empty() { Calls++; return ` + (
-                if empty {
-                    "null"
-                } else {
-                    "Task.FromResult(1)"
-                }
-            ) + `; }
+            if empty {
+                "null"
+            } else {
+                "Task.FromResult(1)"
+            }
+        ) + `; }
     public static Task<int> Read()
     {
         ` + (
-                if throughInterface {
-                    "CReaderContract"
-                } else {
-                    "CReader"
-                }
-            ) + ` reader = new CReader();
+            if throughInterface {
+                "CReaderContract"
+            } else {
+                "CReader"
+            }
+        ) + ` reader = new CReader();
         return reader.Read();
     }
 }
@@ -359,12 +359,12 @@ public static class Producer
     {
         await Task.Yield();
         return ` + (
-                if useCall {
-                    "Identity(value)"
-                } else {
-                    "value"
-                }
-            ) + `;
+            if useCall {
+                "Identity(value)"
+            } else {
+                "value"
+            }
+        ) + `;
     }
     public static Task<string> Forward(Task<string> value) => value;
 }
@@ -419,9 +419,9 @@ public static class P
     static Task<int> Forward(Box box) => box[0];
     public static void Main() { Console.WriteLine(Forward(new Box()) == null); Console.WriteLine(Box.Calls); }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "1", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "1", ""}
+        ))
     }
 
     @Theory
@@ -552,9 +552,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "7", "1", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "7", "1", ""}
+        ))
     }
 
     @Fact
@@ -637,9 +637,9 @@ public static class P
     }
     public static void Main() => Read().GetAwaiter().GetResult();
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "True", "True", "True", "control", "True", "14", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "True", "True", "True", "True", "True", "control", "True", "14", ""}
+        ))
     }
 
     @Fact
@@ -664,11 +664,11 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> Assert.Contains(
-                "delegate ContractOnly() Task[int32]?",
-                printed
-            ), verifyIL: true, expectedOutput: string.Join(Environment.NewLine, []string{"True", "True", "2", ""}))
+            printed string
+        ) -> Assert.Contains(
+            "delegate ContractOnly() Task[int32]?",
+            printed
+        ), verifyIL: true, expectedOutput: string.Join(Environment.NewLine, []string{"True", "True", "2", ""}))
     }
 
     @Fact
@@ -698,9 +698,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "3", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "True", "True", "3", ""}
+        ))
     }
 
     @Fact
@@ -744,9 +744,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "True", "4", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "True", "True", "True", "4", ""}
+        ))
     }
 
     @Fact
@@ -773,9 +773,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "1", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "True", "1", ""}
+        ))
     }
 
     @Fact
@@ -801,9 +801,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "1", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "True", "1", ""}
+        ))
     }
 
     @Fact
@@ -823,9 +823,9 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyIL: true, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "7", "2", ""}
-            ))
+            Environment.NewLine,
+            []string{"True", "7", "2", ""}
+        ))
     }
 
     @Fact
@@ -976,9 +976,9 @@ public static class P
         Console.WriteLine(Lib.Calls);
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Append(MetadataReference.CreateFromImage(image.ToArray()))
-                .ToArray(), assemblyName: "Native", outputKind: OutputKind.ConsoleApplication)
+            .RuntimeReferences()
+            .Append(MetadataReference.CreateFromImage(image.ToArray()))
+            .ToArray(), assemblyName: "Native", outputKind: OutputKind.ConsoleApplication)
         Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
         let compilations = []CSharpCompilation{library, consumer.Compilation}
         let libraryModel = library.GetSemanticModel(tree)
@@ -1110,9 +1110,9 @@ public static class P
         Console.WriteLine(Value.Calls);
     }
 }`)}, CSharpProjectLoader
-                .RuntimeReferences()
-                .Append(MetadataReference.CreateFromImage(image.ToArray()))
-                .ToArray(), assemblyName: "Native", outputKind: OutputKind.ConsoleApplication)
+            .RuntimeReferences()
+            .Append(MetadataReference.CreateFromImage(image.ToArray()))
+            .ToArray(), assemblyName: "Native", outputKind: OutputKind.ConsoleApplication)
         Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
         let compilations = []CSharpCompilation{library, consumer.Compilation}
         let libraryModel = library.GetSemanticModel(libraryTree)
@@ -3528,9 +3528,9 @@ using Library;
 public class PartialNullableParent { public Task<int> Read() => null; }
 public partial class PartialInheritedValue : PartialNullableParent, ITaskInt { }
 `)}, CSharpProjectLoader
-                    .RuntimeReferences()
-                    .Append(libraryRef)
-                    .ToArray(), assemblyName: "Consumer", outputKind: OutputKind.DynamicallyLinkedLibrary)
+                .RuntimeReferences()
+                .Append(libraryRef)
+                .ToArray(), assemblyName: "Consumer", outputKind: OutputKind.DynamicallyLinkedLibrary)
             Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
             let compilations = []CSharpCompilation{library, consumer.Compilation}
             let translator = CSharpToGSharpTranslator(preservePartialParts: preservePartialParts)
@@ -11373,56 +11373,56 @@ class P
     }
 }
 `, []string{
-                    "InheritedNullParent.Read",
-                    "SyncAwaiterNullValue.Read",
-                    "ParamDefaultNullValue.Read",
-                    "ReimplMid.Read",
-                    "ExplicitMid.Read",
-                    "PositionalRecordNullValue.Current",
-                    "BoxedNullableValuePropNullValue.Read",
-                    "BoxedSyncAwaiterNullableValueNullValue.Read",
-                    "BoxedSyncAwaiterConfigureAwaitNullableValueNullValue.Read",
-                    "SizedArrayDefaultNullValue.Read",
-                    "ConditionalArrayNullValue.Read",
-                    "DefaultNullReadonlyFieldValue.Read",
-                    "ExternalObjectInitializerNullValue.Current",
-                    "HasValueTupleWriteNullValue.Read",
-                    "HasValueRefAliasNullValue.Read",
-                    "HasValueCallableBoundaryNullValue.Read",
-                    "HasValueConditionWriteNullValue.Read",
-                    "CtorCoalesceNullFieldValue.Read",
-                    "SizedArrayClearAfterInitValue.Read",
-                    "SizedArrayHelperMutateAfterInitValue.Read",
-                    "TupleDeconstructLocalNullValue.Read",
-                    "RecordStructDefaultNullValue.Current",
-                    "CtorGotoBypassFieldValue.Read",
-                    "MethodReturnedSizedArrayNullValue.Read",
-                    "ExternalArrayElementWriteNullValue.Read",
-                    "ParenthesizedHelperNullValue.Read",
-                    "InitializerArrayClearedValue.Read",
-                    "CapturedArrayReallocatedValue.Read",
-                    "ImplicitBackingFieldDefaultValue.Current",
-                    "ArrayBaseAliasClearedValue.Read",
-                    "ObjectArrayAliasClearedValue.Read",
-                    "InterfaceArrayAliasClearedValue.Read",
-                    "TupleLeafNullValue.Read",
-                    "RefWriteNullableValueDriverValue.Read",
-                    "ConditionalArrayClearEscapeDriverValue.Read",
-                    "AssignedArrayAliasClearDriverValue.Read",
-                    "RequiredStructFieldDefaultDriverValue.Read",
-                    "NoOpSetterBackingFieldDriverValue.Current",
-                    "InitializedStructDefaultDriverValue.Current",
-                    "ReducedExtensionRefWriteDriverValue.Read",
-                    "DefaultArraySpreadDriverValue.Read",
-                    "HelperReturnedArrayClearedDriverValue.Read",
-                    "TupleDeconstructArrayAliasClearDriverValue.Read",
-                    "CtorReadBeforeInitDriverValue.Read",
-                    "CustomAsSpanSpreadDriverValue.Read",
-                    "CtorContentDefaultSlotDriverValue.Read",
-                    "ReturnedFormalClearedDriverValue.Read",
-                    "ErasedInitializeThenClearDriverValue.Read",
-                    "NoOpThenClearingCallbackDriverValue.Read"
-                }, "NullableEnabled.cs", `
+                "InheritedNullParent.Read",
+                "SyncAwaiterNullValue.Read",
+                "ParamDefaultNullValue.Read",
+                "ReimplMid.Read",
+                "ExplicitMid.Read",
+                "PositionalRecordNullValue.Current",
+                "BoxedNullableValuePropNullValue.Read",
+                "BoxedSyncAwaiterNullableValueNullValue.Read",
+                "BoxedSyncAwaiterConfigureAwaitNullableValueNullValue.Read",
+                "SizedArrayDefaultNullValue.Read",
+                "ConditionalArrayNullValue.Read",
+                "DefaultNullReadonlyFieldValue.Read",
+                "ExternalObjectInitializerNullValue.Current",
+                "HasValueTupleWriteNullValue.Read",
+                "HasValueRefAliasNullValue.Read",
+                "HasValueCallableBoundaryNullValue.Read",
+                "HasValueConditionWriteNullValue.Read",
+                "CtorCoalesceNullFieldValue.Read",
+                "SizedArrayClearAfterInitValue.Read",
+                "SizedArrayHelperMutateAfterInitValue.Read",
+                "TupleDeconstructLocalNullValue.Read",
+                "RecordStructDefaultNullValue.Current",
+                "CtorGotoBypassFieldValue.Read",
+                "MethodReturnedSizedArrayNullValue.Read",
+                "ExternalArrayElementWriteNullValue.Read",
+                "ParenthesizedHelperNullValue.Read",
+                "InitializerArrayClearedValue.Read",
+                "CapturedArrayReallocatedValue.Read",
+                "ImplicitBackingFieldDefaultValue.Current",
+                "ArrayBaseAliasClearedValue.Read",
+                "ObjectArrayAliasClearedValue.Read",
+                "InterfaceArrayAliasClearedValue.Read",
+                "TupleLeafNullValue.Read",
+                "RefWriteNullableValueDriverValue.Read",
+                "ConditionalArrayClearEscapeDriverValue.Read",
+                "AssignedArrayAliasClearDriverValue.Read",
+                "RequiredStructFieldDefaultDriverValue.Read",
+                "NoOpSetterBackingFieldDriverValue.Current",
+                "InitializedStructDefaultDriverValue.Current",
+                "ReducedExtensionRefWriteDriverValue.Read",
+                "DefaultArraySpreadDriverValue.Read",
+                "HelperReturnedArrayClearedDriverValue.Read",
+                "TupleDeconstructArrayAliasClearDriverValue.Read",
+                "CtorReadBeforeInitDriverValue.Read",
+                "CustomAsSpanSpreadDriverValue.Read",
+                "CtorContentDefaultSlotDriverValue.Read",
+                "ReturnedFormalClearedDriverValue.Read",
+                "ErasedInitializeThenClearDriverValue.Read",
+                "NoOpThenClearingCallbackDriverValue.Read"
+            }, "NullableEnabled.cs", `
 #nullable enable
 using System.Threading.Tasks;
 using Library;
@@ -11711,40 +11711,40 @@ class P
     }
 }
 `, []string{
-                    "LiftedOperatorDriverValue.Read",
-                    "RefAliasIncrementDriverValue.Read",
-                    "ArrayAliasIncrementDriverValue.Read",
-                    "OperatorForwardDriverValue.Read",
-                    "StoredDelegateDriverValue.Read",
-                    "ExactCreationOverrideDriverValue.Read",
-                    "NullTestOperandSetterDriverValue.Read",
-                    "ObjectFieldHookDriverValue.Read",
-                    "ObjectContainerHookDriverValue.Read",
-                    "PatternVarExpressionDriverValue.Read",
-                    "PatternVarBlockDriverValue.Read",
-                    "ForEachNestedDefaultDriverValue.Read",
-                    "ReadOnlySpanIndexDriverValue.Read",
-                    "ForEachAliasClearDriverValue.Read",
-                    "PatternDefaultArrayDriverValue.Read",
-                    "DeconstructedDefaultArrayDriverValue.Read",
-                    "ConditionalAccessClearDriverValue.Read",
-                    "WidenedPatternArrayDriverValue.Read",
-                    "SpanLocalClearedDriverValue.Read",
-                    "ConditionalMutateDriverValue.Read",
-                    "SpanDeconstructWriteDriverValue.Read",
-                    "WideFrameworkOriginDriverValue.Read",
-                    "ViewLaterAssignmentDriverValue.Read",
-                    "GenericCycleDriverValue<T>.Read",
-                    "ArraySetValueDriverValue.Read",
-                    "LocalFunctionFormalDriverValue.Read",
-                    "SegmentNamedArgumentsDriverValue.Read",
-                    "ViewRefAliasDriverValue.Read",
-                    "BoxedViewDriverValue.Read",
-                    "StaticViewFieldDriverValue.Read",
-                    "SpanWriterArgumentDriverValue.Read",
-                    "PassViewDriverValue.Read",
-                    "MemoryHolderDriverValue.Read"
-                })
+                "LiftedOperatorDriverValue.Read",
+                "RefAliasIncrementDriverValue.Read",
+                "ArrayAliasIncrementDriverValue.Read",
+                "OperatorForwardDriverValue.Read",
+                "StoredDelegateDriverValue.Read",
+                "ExactCreationOverrideDriverValue.Read",
+                "NullTestOperandSetterDriverValue.Read",
+                "ObjectFieldHookDriverValue.Read",
+                "ObjectContainerHookDriverValue.Read",
+                "PatternVarExpressionDriverValue.Read",
+                "PatternVarBlockDriverValue.Read",
+                "ForEachNestedDefaultDriverValue.Read",
+                "ReadOnlySpanIndexDriverValue.Read",
+                "ForEachAliasClearDriverValue.Read",
+                "PatternDefaultArrayDriverValue.Read",
+                "DeconstructedDefaultArrayDriverValue.Read",
+                "ConditionalAccessClearDriverValue.Read",
+                "WidenedPatternArrayDriverValue.Read",
+                "SpanLocalClearedDriverValue.Read",
+                "ConditionalMutateDriverValue.Read",
+                "SpanDeconstructWriteDriverValue.Read",
+                "WideFrameworkOriginDriverValue.Read",
+                "ViewLaterAssignmentDriverValue.Read",
+                "GenericCycleDriverValue<T>.Read",
+                "ArraySetValueDriverValue.Read",
+                "LocalFunctionFormalDriverValue.Read",
+                "SegmentNamedArgumentsDriverValue.Read",
+                "ViewRefAliasDriverValue.Read",
+                "BoxedViewDriverValue.Read",
+                "StaticViewFieldDriverValue.Read",
+                "SpanWriterArgumentDriverValue.Read",
+                "PassViewDriverValue.Read",
+                "MemoryHolderDriverValue.Read"
+            })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
                     string.Join(
@@ -12914,10 +12914,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"null", "1"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"null", "1"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -12946,10 +12946,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "null", "6"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "True", "null", "6"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -12978,10 +12978,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "3"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "True", "True", "3"}
+        ) +
+            Environment.NewLine)
     }
 
     @Theory
@@ -13019,10 +13019,10 @@ public static class P
         Console.WriteLine(choices + ":" + calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"null", "null", "2:2"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"null", "null", "2:2"}
+        ) +
+            Environment.NewLine)
     }
 
     @Theory
@@ -13057,10 +13057,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "1"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "1"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13084,10 +13084,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "2"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "2"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13119,10 +13119,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "7", "3"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "True", "True", "7", "3"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13159,10 +13159,10 @@ public static class P
         Console.WriteLine(Calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "7", "2"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"True", "True", "7", "2"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13196,10 +13196,10 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"null", "null", "2"}
-            ) +
-                Environment.NewLine)
+            Environment.NewLine,
+            []string{"null", "null", "2"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13260,17 +13260,17 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "Payload()!!",
-                    printed
-                )
-            }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"null", "3", "3", "null", "True", "5"}
-            ) +
-                Environment.NewLine)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Payload()!!",
+                printed
+            )
+        }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
+            Environment.NewLine,
+            []string{"null", "3", "3", "null", "True", "5"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13298,29 +13298,29 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Empty() Task[string]?",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Empty() Task[string?]?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Both() Task[string?]?",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "ValueTask[string?]?",
-                    printed
-                )
-            }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "2"}
-            ) +
-                Environment.NewLine)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Empty() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Empty() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func Both() Task[string?]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "ValueTask[string?]?",
+                printed
+            )
+        }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
+            Environment.NewLine,
+            []string{"True", "True", "True", "2"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13354,21 +13354,21 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "Empty()!!",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func NonNull() Task[int32]?",
-                    printed
-                )
-            }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "2", "1"}
-            ) +
-                Environment.NewLine)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Empty()!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func NonNull() Task[int32]?",
+                printed
+            )
+        }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
+            Environment.NewLine,
+            []string{"True", "2", "1"}
+        ) +
+            Environment.NewLine)
     }
 
     shared {
@@ -13700,37 +13700,37 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Forward() Task[int32]?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Again() Task[int32]?",
-                    printed
-                )
-                Assert.Contains(
-                    "func TextForward() Task[string]?",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "Task[string?]",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "Empty()!!",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Fallback() Task[int32]?",
-                    printed
-                )
-            }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "True", "True", "9", "5"}
-            ) +
-                Environment.NewLine)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Forward() Task[int32]?",
+                printed
+            )
+            Assert.Contains(
+                "func Again() Task[int32]?",
+                printed
+            )
+            Assert.Contains(
+                "func TextForward() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Task[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Empty()!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Fallback() Task[int32]?",
+                printed
+            )
+        }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
+            Environment.NewLine,
+            []string{"True", "True", "True", "True", "True", "9", "5"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13776,7 +13776,7 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, expectedOutput: string.Join(Environment.NewLine, []string{"True", "True", "True", "True", "True", "7", "1"}) +
-                Environment.NewLine)
+            Environment.NewLine)
     }
 
     @Fact
@@ -13810,33 +13810,33 @@ public static class P
         Console.WriteLine(calls);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Empty() Task[string]?",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Empty() Task[string?]?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Outer() Task[string?]?",
-                    printed
-                )
-                Assert.Contains(
-                    "func ResultOnly() Task[string?]",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func ResultOnly() Task[string?]?",
-                    printed
-                )
-            }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
-                Environment.NewLine,
-                []string{"True", "True", "True", "True", "4"}
-            ) +
-                Environment.NewLine)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Empty() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Empty() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func Outer() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func ResultOnly() Task[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func ResultOnly() Task[string?]?",
+                printed
+            )
+        }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
+            Environment.NewLine,
+            []string{"True", "True", "True", "True", "4"}
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13870,17 +13870,17 @@ public static class P
         Console.WriteLine(reader() == null);
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "@return:MaybeNull",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "Value()!!",
-                    printed
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "@return:MaybeNull",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Value()!!",
+                printed
+            )
+        })
     }
 
     @Fact
@@ -13920,57 +13920,57 @@ public static class P
         Console.WriteLine(Plain());
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Missing() []?string",
-                    printed
-                )
-                Assert.Contains(
-                    "func Nested() []?string?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Number() int32",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Number() int32?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Reference[T class]() T?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Identity[T](value T) T",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Identity[T](value T) T?",
-                    printed
-                )
-                Assert.Contains(
-                    "func StructIdentity[T struct](value T) T",
-                    printed
-                )
-                Assert.Contains(
-                    "func Envelope() Task[string]?",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "Task[string?]",
-                    printed
-                )
-                Assert.Contains(
-                    "func Plain() string",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "func Plain() string?",
-                    printed
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Missing() []?string",
+                printed
+            )
+            Assert.Contains(
+                "func Nested() []?string?",
+                printed
+            )
+            Assert.Contains(
+                "func Number() int32",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Number() int32?",
+                printed
+            )
+            Assert.Contains(
+                "func Reference[T class]() T?",
+                printed
+            )
+            Assert.Contains(
+                "func Identity[T](value T) T",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Identity[T](value T) T?",
+                printed
+            )
+            Assert.Contains(
+                "func StructIdentity[T struct](value T) T",
+                printed
+            )
+            Assert.Contains(
+                "func Envelope() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Task[string?]",
+                printed
+            )
+            Assert.Contains(
+                "func Plain() string",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Plain() string?",
+                printed
+            )
+        })
     }
 
     @Fact
@@ -14010,21 +14010,21 @@ public static class P
         Console.WriteLine(new InheritedValue().Read());
     }
 }`, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Read() string?",
-                    printed
-                )
-                Assert.Contains(
-                    "func Read() string? -> \"value\"",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "Read()!!",
-                    printed
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Read() string?",
+                printed
+            )
+            Assert.Contains(
+                "func Read() string? -> \"value\"",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Read()!!",
+                printed
+            )
+        })
     }
 
     @Fact
@@ -14065,34 +14065,34 @@ namespace Other
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                if printed
-                    .Contains(
-                        "shared class Source"
-                    ) {
-                    Assert.Contains(
-                        "func Value() string? -> nil",
-                        printed
-                    )
-                    Assert.Contains(
-                        "func Value() string -> \"value\"",
-                        printed
-                    )
-                    Assert.Contains(
-                        "func Covariant() string -> \"covariant\"",
-                        printed
-                    )
-                }
+            printed string
+        ) -> {
+            if printed
+                .Contains(
+                    "shared class Source"
+                ) {
                 Assert.Contains(
-                    "func Read() string",
+                    "func Value() string? -> nil",
                     printed
                 )
-                Assert.DoesNotContain(
-                    "func Read() string?",
+                Assert.Contains(
+                    "func Value() string -> \"value\"",
                     printed
                 )
-            }, librarySource: `
+                Assert.Contains(
+                    "func Covariant() string -> \"covariant\"",
+                    printed
+                )
+            }
+            Assert.Contains(
+                "func Read() string",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Read() string?",
+                printed
+            )
+        }, librarySource: `
 #nullable enable
 namespace Library
 {

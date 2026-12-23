@@ -108,14 +108,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "GetDeclaredSymbol(member)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "GetDeclaredSymbol(member)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -191,19 +191,19 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                Assert.DoesNotContain(
-                    "MaybeItem(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "MaybeItem(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -235,14 +235,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeName(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeName(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -317,14 +317,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -374,14 +374,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -452,14 +452,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -526,24 +526,24 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+            if printed.Contains(
+                "RunGeneric",
+                StringComparison.Ordinal
+            ) {
+                Assert.Contains(
+                    "Unsafe.As",
                     printed,
                     StringComparison.Ordinal
                 )
-                if printed.Contains(
-                    "RunGeneric",
-                    StringComparison.Ordinal
-                ) {
-                    Assert.Contains(
-                        "Unsafe.As",
-                        printed,
-                        StringComparison.Ordinal
-                    )
-                }
-            }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            }
+        }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -588,14 +588,14 @@ public static class P
     }
 }
 `, verifyTranslation: (
-                printed string
-            ) -> {
-                Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     shared {

@@ -235,21 +235,21 @@ open class Issue3705LoadContextDifferentialTests {
             case Issue3705LoadContextDifferentialTests
                 .Query
                 .EnumerableElement: if MemberLookup.TryGetClrEnumerableElementType(type!!, out var element) {
-                element.FullName ?? element.Name
-            } else {
-                "<none>"
-            }
+                    element.FullName ?? element.Name
+                } else {
+                    "<none>"
+                }
             case Issue3705LoadContextDifferentialTests
                 .Query
                 .DelegateSignature: if ClrLoadContext
                 .TryGetDelegateSignature(type, out var ps, out var ret) {
-                "(" +
-                    string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
-                    ") -> " +
-                    (ret.FullName ?? ret.Name)
-            } else {
-                "<none>"
-            }
+                    "(" +
+                        string.Join(", ", ps.Select((p Type) -> p.FullName ?? p.Name)) +
+                        ") -> " +
+                        (ret.FullName ?? ret.Name)
+                } else {
+                    "<none>"
+                }
             default: throw ArgumentOutOfRangeException("query")
         }
 

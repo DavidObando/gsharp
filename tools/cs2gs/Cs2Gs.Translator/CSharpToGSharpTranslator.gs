@@ -4,6 +4,7 @@
 
 package Cs2Gs.Translator
 
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator.Analyzers
@@ -307,6 +308,7 @@ partial class CSharpToGSharpTranslator {
         context TranslationContext,
         suppressedPartialPairKeys IReadOnlyCollection[string]?
     ) CompilationUnit {
+        using let phase = CompilationMeasurements.BeginPhase("translation.document")
         using let catalogAnalysis = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
         let root = document.GetRoot()
         using let documentModel = context.UseSemanticModelFor(root.SyntaxTree, context.Compilation)

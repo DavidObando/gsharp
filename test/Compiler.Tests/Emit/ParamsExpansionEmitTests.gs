@@ -63,13 +63,13 @@ Console.WriteLine("{0}-{1}-{2}-{3}", "a", "b", "c", "d")`
     }
 
     @Fact
-    func StringJoin_ZeroTrailingArgsAllocatesEmptyArray() {
-        // String.Join(string, params string[]) with zero trailing args must
+    func PathCombine_ZeroTrailingArgsAllocatesEmptyArray() {
+        // Path.Combine(params string[]) with zero trailing args must
         // still bind in expanded form and allocate an empty array.
         let source = `package P
 import System
 
-let s = String.Join(",")
+let s = System.IO.Path.Combine()
 Console.WriteLine("[" + s + "]")
 Console.WriteLine(s.Length)`
         let output = CompileAndRun(source)

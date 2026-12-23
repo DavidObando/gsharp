@@ -397,11 +397,11 @@ open class Issue4921HostFallbackEmbeddableAttributeTests {
             let psi = System
                 .Diagnostics
                 .ProcessStartInfo("dotnet", "\"$appPath\""){
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                WorkingDirectory = tempDir
-            }
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = tempDir
+                }
             using let proc = System.Diagnostics.Process.Start(psi)!!
             let stdout = proc.StandardOutput.ReadToEnd()
             let stderr = proc.StandardError.ReadToEnd()
@@ -735,11 +735,11 @@ Console.WriteLine("${baseInit.Tag} ${icfg.Name} ${iview.Name} ${cfg.Value} $r1 $
             let psi = System
                 .Diagnostics
                 .ProcessStartInfo("dotnet", "\"$appPath\""){
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                WorkingDirectory = tempDir
-            }
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = tempDir
+                }
             using let proc = System.Diagnostics.Process.Start(psi)!!
             let stdout = proc.StandardOutput.ReadToEnd()
             let stderr = proc.StandardError.ReadToEnd()

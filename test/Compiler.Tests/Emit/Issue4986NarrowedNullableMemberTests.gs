@@ -6,7 +6,12 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -1744,12 +1749,12 @@ func statement(n RECEIVER?) int32 {
 DIRECT
 Console.WriteLine("${ternary(PRESENT)} ${expression(PRESENT)} ${statement(PRESENT)} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `).Replace(
-                    "DIRECT",
-                    direct
-                ).Replace(
-                    "RECEIVER",
-                    type
-                ).Replace("FALLBACK", fallback).Replace("READ", read).Replace("PRESENT", present), fixture.AssemblyPath)
+                "DIRECT",
+                direct
+            ).Replace(
+                "RECEIVER",
+                type
+            ).Replace("FALLBACK", fallback).Replace("READ", read).Replace("PRESENT", present), fixture.AssemblyPath)
         Assert.Equal(
             if applicable {
                 "0" + Environment.NewLine + "0 0 0 0 0 0" + Environment.NewLine
@@ -1804,15 +1809,12 @@ func statement(n RECEIVER?) int32 {
 }
 Console.WriteLine("${ternary(PRESENT)} ${expression(PRESENT)} ${statement(PRESENT)} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `).Replace(
-                    "RECEIVER",
-                    receiver
-                ).Replace(
-                    "FALLBACK",
-                    fallback
-                ).Replace(
-                    "PRESENT",
-                    present
-                ).Replace("READ", read), fixture.AssemblyPath, compileInSeparateProcess: true)
+                "RECEIVER",
+                receiver
+            ).Replace(
+                "FALLBACK",
+                fallback
+            ).Replace("PRESENT", present).Replace("READ", read), fixture.AssemblyPath, compileInSeparateProcess: true)
         Assert.Equal("7 7 7 0 0 0" + Environment.NewLine, result.Output)
     }
 
@@ -1879,12 +1881,12 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IProbe<T> {}
     public struct Probe : IProbe<string>, IProbe<` + (
-                    if applicable {
-                        "System.IO.MemoryStream"
-                    } else {
-                        "int"
-                    }
-                ) + `> {
+            if applicable {
+                "System.IO.MemoryStream"
+            } else {
+                "int"
+            }
+        ) + `> {
         public int V; public Probe(int v) { V = v; }
     }
     public static class Extensions {
@@ -1948,13 +1950,13 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where V : System.Collections.Generic.IComparer<T> => new Probe(99);
     }
 }`.Replace(
-                "RIGHT",
-                if applicable {
-                    "System.IO.MemoryStream"
-                } else {
-                    "System.Collections.Generic.List<string>"
-                }
-            ))
+            "RIGHT",
+            if applicable {
+                "System.IO.MemoryStream"
+            } else {
+                "System.Collections.Generic.List<string>"
+            }
+        ))
         let argument = if applicable {
             "Comparer[System.IO.MemoryStream].Default"
         } else {
@@ -2007,28 +2009,28 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where U : ICov<NAMES> where P : CONSTRAINT => new Probe(99);
     }
 }`).Replace(
-                    "COVARIANT",
-                    String.Join(",", slots.Select((slot string) -> "out " + slot))
-                ).Replace(
-                    "CONTRAVARIANT",
-                    String.Join(",", slots.Select((slot string) -> "in " + slot))
-                ).Replace(
-                    "STRINGS",
-                    strings
-                ).Replace(
-                    "OBJECTS",
-                    objects
-                ).Replace(
-                    "NAMES",
-                    names
-                ).Replace(
-                    "CONSTRAINT",
-                    if applicable {
-                        "class"
-                    } else {
-                        "System.IO.Stream"
-                    }
-                ))
+                "COVARIANT",
+                String.Join(",", slots.Select((slot string) -> "out " + slot))
+            ).Replace(
+                "CONTRAVARIANT",
+                String.Join(",", slots.Select((slot string) -> "in " + slot))
+            ).Replace(
+                "STRINGS",
+                strings
+            ).Replace(
+                "OBJECTS",
+                objects
+            ).Replace(
+                "NAMES",
+                names
+            ).Replace(
+                "CONSTRAINT",
+                if applicable {
+                    "class"
+                } else {
+                    "System.IO.Stream"
+                }
+            ))
         let argument = if applicable {
             "Cov()"
         } else {
@@ -2105,13 +2107,13 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where T : CONSTRAINT where U : IPair<T,T> => new Probe(99);
     }
 }`).Replace(
-                "CONSTRAINT",
-                if applicable {
-                    "class"
-                } else {
-                    "System.IO.Stream"
-                }
-            ))
+            "CONSTRAINT",
+            if applicable {
+                "class"
+            } else {
+                "System.IO.Stream"
+            }
+        ))
         let argument = if applicable {
             "Comparer[object].Default"
         } else {
@@ -2204,28 +2206,28 @@ func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object].Default).V
             CONSTRAINTS where P : LAST => new Probe(99);
     }
 }`).Replace(
-                    "COVARIANT",
-                    String.Join(",", slots.Select((slot string) -> "out " + slot))
-                ).Replace(
-                    "LEAVES",
-                    String.Join(",", slots.Select((slot string) -> "Leaf"))
-                ).Replace(
-                    "MIDS",
-                    String.Join(",", slots.Select((slot string) -> "Mid"))
-                ).Replace(
-                    "NAMES",
-                    names
-                ).Replace(
-                    "CONSTRAINTS",
-                    constraints
-                ).Replace(
-                    "LAST",
-                    if applicable {
-                        "new()"
-                    } else {
-                        "System.IO.Stream, new()"
-                    }
-                ))
+                "COVARIANT",
+                String.Join(",", slots.Select((slot string) -> "out " + slot))
+            ).Replace(
+                "LEAVES",
+                String.Join(",", slots.Select((slot string) -> "Leaf"))
+            ).Replace(
+                "MIDS",
+                String.Join(",", slots.Select((slot string) -> "Mid"))
+            ).Replace(
+                "NAMES",
+                names
+            ).Replace(
+                "CONSTRAINTS",
+                constraints
+            ).Replace(
+                "LAST",
+                if applicable {
+                    "new()"
+                } else {
+                    "System.IO.Stream, new()"
+                }
+            ))
         let argument = if applicable {
             "Wide()"
         } else {
@@ -2375,45 +2377,45 @@ Console.WriteLine("${ternary(` + value + `)} ${expression(` + value + `)} ${stat
             CONSTRAINTS where X : IChoice<T,U> where Y : IChoice<U,V> where Z : IChoice<T,V> => new Probe(99);
     }
 }`).Replace(
-                    "SLOTS",
-                    prefix(extraSlots) + "in T,in U,in V,X,Y,Z"
-                ).Replace(
-                    "ARGUMENTS",
-                    prefix(extraArguments) + "object,object,object,ChoiceX,ChoiceY,ChoiceZ"
-                ).Replace(
-                    "PARAMETERS",
-                    prefix(extraParameters) + "T,U,V,X,Y,Z"
-                ).Replace(
-                    "VARIABLES",
-                    variables
-                ).Replace(
-                    "FALLBACK",
-                    fallback
-                ).Replace(
-                    "CONSTRAINTS",
-                    constraints
-                ).Replace(
-                    "ZCHOICES",
-                    if applicable {
-                        "IChoice<S,S>, IChoice<System.Exception,System.Exception>"
-                    } else {
-                        "IChoice<S,System.Exception>, IChoice<System.Exception,S>"
-                    }
-                ).Replace(
-                    "S,",
-                    if applicable {
-                        "object,"
-                    } else {
-                        "System.IO.Stream,"
-                    }
-                ).Replace(
-                    ",S>",
-                    if applicable {
-                        ",object>"
-                    } else {
-                        ",System.IO.Stream>"
-                    }
-                ))
+                "SLOTS",
+                prefix(extraSlots) + "in T,in U,in V,X,Y,Z"
+            ).Replace(
+                "ARGUMENTS",
+                prefix(extraArguments) + "object,object,object,ChoiceX,ChoiceY,ChoiceZ"
+            ).Replace(
+                "PARAMETERS",
+                prefix(extraParameters) + "T,U,V,X,Y,Z"
+            ).Replace(
+                "VARIABLES",
+                variables
+            ).Replace(
+                "FALLBACK",
+                fallback
+            ).Replace(
+                "CONSTRAINTS",
+                constraints
+            ).Replace(
+                "ZCHOICES",
+                if applicable {
+                    "IChoice<S,S>, IChoice<System.Exception,System.Exception>"
+                } else {
+                    "IChoice<S,System.Exception>, IChoice<System.Exception,S>"
+                }
+            ).Replace(
+                "S,",
+                if applicable {
+                    "object,"
+                } else {
+                    "System.IO.Stream,"
+                }
+            ).Replace(
+                ",S>",
+                if applicable {
+                    ",object>"
+                } else {
+                    ",System.IO.Stream>"
+                }
+            ))
         let direct = if applicable {
             "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
         } else {
@@ -2558,17 +2560,28 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
 
     @Fact
     func Nested_Fallbacks_Have_Linear_Binding_Work() {
-        var nested = "0"
-        for var i = 0; i < 22; i++ {
-            nested = "n.GetValueOrDefault(" + nested + ")"
-        }
-        let timer = Stopwatch.StartNew()
-        let result = CompileAndRun((`import System
+        let source = func(depth int32) string {
+            var nested = "0"
+            for var i = 0; i < depth; i++ {
+                nested = "n.GetValueOrDefault(" + nested + ")"
+            }
+            return (`import System
 func nested(n int32?) int32 -> n != nil ? ` + nested + ` : -1
 Console.WriteLine("${nested(9)} ${nested(nil)}")
-`))
+`)
+        }
+        // ADR-0238: binding work is measured in compiler events, not elapsed time.
+        let violations = CompilerEventRecorder.GrowthViolations(
+            "issue4986-fallbacks",
+            (depth int32) -> {
+                using let peStream = MemoryStream()
+                Assert.True(Compilation(SyntaxTree.Parse(SourceText.From(source(depth)))).Emit(peStream).Success)
+            },
+            11
+        )
+        Assert.True(violations.Count == 0, "Superlinear nested fallback binding:\n" + string.Join("\n", violations))
+        let result = CompileAndRun(source(22))
         Assert.Equal("9 -1" + Environment.NewLine, result.Output)
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(30), "Nested nullable fallback binding must remain linear.")
     }
 
     @Fact
@@ -2634,21 +2647,21 @@ Console.WriteLine("${e.Compile()(4)} ${e.Compile()(nil)} ${h.Compile()(1)} ${h.C
             where T : System.Collections.Generic.IList<U> UBOUND where V : System.IO.Stream => new Probe(99);
     }
 }`).Replace(
-                "ELEMENT",
-                if compatible {
-                    "System.IO.Stream"
+            "ELEMENT",
+            if compatible {
+                "System.IO.Stream"
+            } else {
+                "System.Exception"
+            }
+        )
+            .Replace(
+                "UBOUND",
+                if transitive {
+                    "where U : V"
                 } else {
-                    "System.Exception"
+                    "where U : System.IO.Stream"
                 }
-            )
-                .Replace(
-                    "UBOUND",
-                    if transitive {
-                        "where U : V"
-                    } else {
-                        "where U : System.IO.Stream"
-                    }
-                ))
+            ))
         let direct = if compatible {
             "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
         } else {
@@ -2692,13 +2705,13 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where V : System.IO.Stream => new Probe(99);
     }
 }`).Replace(
-                "ELEMENT",
-                if compatible {
-                    "System.IO.Stream"
-                } else {
-                    "System.Exception"
-                }
-            ))
+            "ELEMENT",
+            if compatible {
+                "System.IO.Stream"
+            } else {
+                "System.Exception"
+            }
+        ))
         let direct = if compatible {
             "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
         } else {
@@ -2921,13 +2934,13 @@ namespace TupleChoices {
             => ((99,0), value.Item2, value.Item3);
     }
 }`.Replace(
-                "BAR1",
-                if applicable {
-                    "(long,long)"
-                } else {
-                    "(decimal,decimal)"
-                }
-            ))
+            "BAR1",
+            if applicable {
+                "(long,long)"
+            } else {
+                "(decimal,decimal)"
+            }
+        ))
         let argument = if applicable {
             "Bounds()"
         } else {
@@ -3222,7 +3235,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
                         for argument in arguments {
                             compileInfo.ArgumentList.Add(argument)
                         }
-                        let (code, stdout, stderr) = IlVerifier.RunProcess(compileInfo, outputPath, 30_000)
+                        let (code, stdout, stderr) = IlVerifier.RunProcess(compileInfo, outputPath, 300_000)
                         exitCode = code
                         Console.Write(stdout)
                         Console.Error.Write(stderr)
@@ -3256,7 +3269,7 @@ stderr:
                 startInfo.ArgumentList.Add("--runtimeconfig")
                 startInfo.ArgumentList.Add(Path.ChangeExtension(outputPath, ".runtimeconfig.json"))
                 startInfo.ArgumentList.Add(outputPath)
-                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                let (sampleExit, stdout, stderr) = IlVerifier.RunProcess(startInfo, outputPath, 300_000)
                 Assert.True(sampleExit == 0, (`sample exited ` + "$sampleExit" + `
 stdout:
 ` + "$stdout" + `

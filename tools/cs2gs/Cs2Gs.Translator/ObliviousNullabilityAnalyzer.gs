@@ -4747,6 +4747,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         scalarVisited HashSet[ScalarQuery],
         tupleVisited HashSet[TupleElementQuery]
     ) bool {
+        CompilationMeasurements.Count("translation.tuple_element_query_visits")
         var symbol = symbol
         symbol = OwningMember(symbol)
         if !CanPromoteTuplePosition(compilation, symbol, path) {
@@ -4855,6 +4856,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         siblingCompilations IReadOnlyList[CSharpCompilation]?,
         visited HashSet[TupleElementQuery]
     ) bool {
+        CompilationMeasurements.Count("translation.tuple_contract_closure_visits")
         var symbol = symbol
         symbol = OwningMember(symbol)
         if IsSubstitutableMethodPosition(symbol, path) || IsDeclaredNullablePosition(TuplePositionType(symbol, path)) {
@@ -7218,10 +7220,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                     method,
                     RawRoslynTypeReason.PrePassAnalysis
                 ) is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} {
-                arguments[0]
-            } else {
-                default(ITypeSymbol?)
-            }
+                    arguments[0]
+                } else {
+                    default(ITypeSymbol?)
+                }
             case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
                 method,
                 RawRoslynTypeReason.PrePassAnalysis
@@ -10412,11 +10414,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             declarator
                 .Initializer
                 ?.Value is not(
-                BaseObjectCreationExpressionSyntax or
-                    ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax or
-                    AnonymousObjectCreationExpressionSyntax
-            ) ||
+                    BaseObjectCreationExpressionSyntax or
+                        ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        AnonymousObjectCreationExpressionSyntax
+                ) ||
             (
                 GetResultConversion(declarator.Initializer!!.Value, model) is IConversionOperation and
                     {OperatorMethod: not nil}
@@ -13023,9 +13025,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             model
                 .GetSymbolInfo(nullableValue)
                 .Symbol is IPropertySymbol{
-                Name: "Value",
-                ContainingType: {OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T}}
-            } {
+                    Name: "Value",
+                    ContainingType: {OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T}}
+                } {
             let receiver = if unwrapSuppressions {
                 Unwrap(nullableValue.Expression, unwrapSuppressions: true)
             } else {

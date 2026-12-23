@@ -1172,12 +1172,12 @@ partial class SemanticModel {
                     setter
                         .GetParameters()
                         .Length >= (
-                        if extProperty.IsStatic {
-                            1
-                        } else {
-                            2
-                        }
-                    ) {
+                            if extProperty.IsStatic {
+                                1
+                            } else {
+                                2
+                            }
+                        ) {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         normalizedReceiver,
                         setter,

@@ -393,8 +393,8 @@ shared class HotReloadAgent {
             AppDomain
                 .CurrentDomain
                 .AssemblyLoad += (_ object?, args AssemblyLoadEventArgs) -> TryStartDiscoveredAssembly(
-                args.LoadedAssembly
-            )
+                    args.LoadedAssembly
+                )
         }
         for assembly in AppDomain.CurrentDomain.GetAssemblies() {
             TryStartDiscoveredAssembly(assembly)

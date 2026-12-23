@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -202,6 +203,7 @@ internal partial class StatementBinder {
         if !$scope.ConditionalCompilation.IsActive(syntax) {
             return BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
         }
+        CompilerEventSource.Log.Count("binder.statements")
         // ADR-0169: guarantee the dispatch-level anchor so semantic-model and
         // analyzer queries can resolve this statement by its syntax.
         let result = BindStatementCore(syntax)
