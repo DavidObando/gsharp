@@ -121,6 +121,18 @@ open class Issue3355GeneralBlockExpressionTests {
         "let q = p",
         "(({ q }))"
     )
+    @InlineData(
+        "import System\nunsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "defer Console.Write(\"cleanup;\")",
+        "p"
+    )
+    @InlineData(
+        "import System.IO\nunsafe func run() int32 {\n var x int32 = 513\n let p *int32 = &x\n let b *uint8 = __CAST__\n return int32(*b)\n}\nrun()",
+        "*uint8",
+        "using let writer = StringWriter()",
+        "p"
+    )
     func ConversionCall_BlockTailMatchesPlainConversion(
         template string,
         target string,

@@ -1447,40 +1447,75 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
-    /// An oblivious source implementation that forwards its parameter to an imported fixed sink
-    /// keeps the parameter pinned: the imported `Accept(string)` is not an inheritance peer, but it is
-    /// still a contract that a taint widening cannot satisfy without a `!!` the C# lacks, and that
-    /// `!!` would throw before a sink that accepts the null at runtime.
-    @Fact
-    func AForwardToAnImportedFixedSink_PinsTheImplementation() {
-        let (_, image) = Compile(`
-namespace Demo
-{
-    public static class External { public static bool Accept(string x) => x == null; }
-}`, "External", NullableContextOptions.Enable, Array.Empty[MetadataReference]())
-        let (app, _) = Compile(`
-namespace Demo
-{
-    public interface ICheck { bool Check(string x); }
-    public sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }
-    public static class Probe
-    {
-        public static bool Run() => new Checker().Check(default(string));
-    }
-}`, "App", NullableContextOptions.Disable, []MetadataReference{image})
+    /// Issue #6730: a value that reaches an imported sink rejecting null, directly,
+    /// through another source forward, or through a generic or whole-params sink, pins
+    /// the forwarding hierarchy. A sink that accepts null lets it widen.
+    @Theory
+    @InlineData(
+        "public static bool Accept(string x) => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string x) => x == null;",
+        "public interface IInner { bool Accept(string x); }\npublic sealed class Inner : IInner { public bool Accept(string x) => External.Accept(x); }\npublic interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { private readonly IInner inner = new Inner(); public bool Check(string x) => inner.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept<T>(T x) where T : class => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept<string>(x); }",
+        "string",
+        "func Accept[T class](x T?) bool -> x == nil",
+        false
+    )
+    @InlineData(
+        "public static bool Accept(params string[] xs) => xs == null;",
+        "public interface ICheck { bool Check(string[] x); }\npublic sealed class Checker : ICheck { public bool Check(string[] x) => External.Accept(x); }",
+        "string[]",
+        nil,
+        false
+    )
+    @InlineData(
+        "public static bool Accept(string? x) => x == null;",
+        "public interface ICheck { bool Check(string x); }\npublic sealed class Checker : ICheck { public bool Check(string x) => External.Accept(x); }",
+        "string",
+        "func Accept(x string?) bool -> x == nil",
+        true
+    )
+    func AForwardToAnImportedSink_FollowsTheSinkContract(
+        sink string,
+        types string,
+        argumentType string,
+        externalStandIn string?,
+        widens bool
+    ) {
+        let (_, image) = Compile(
+            "namespace Demo\n{\n    public static class External { " + sink + " }\n}",
+            "External",
+            NullableContextOptions.Enable,
+            Array.Empty[MetadataReference]()
+        )
+        let (app, _) = Compile(
+            "namespace Demo\n{\n" +
+                types +
+                "\n    public static class Probe\n    {\n        public static bool Run() => new Checker().Check(default(" +
+                argumentType +
+                "));\n    }\n}",
+            "App",
+            NullableContextOptions.Disable,
+            []MetadataReference{image}
+        )
         let printed = Translate(app, []CSharpCompilation{app})
         Assert.False(printed.Contains("!!", StringComparison.Ordinal), printed)
-        let external = `package Demo
-
-class External {
-    shared {
-        func Accept(x string?) bool {
-            return x == nil
+        Assert.Equal(widens, printed.Contains("Check(x string?)", StringComparison.Ordinal))
+        if externalStandIn is {} standIn {
+            let external = "package Demo\n\nclass External {\n    shared {\n        " + standIn + "\n    }\n}\n"
+            Assert.Equal("True", CompileAndRun([]string{printed, external}, "Demo.Probe.Run()").Trim())
         }
-    }
-}
-`
-        Assert.Equal("True", CompileAndRun([]string{printed, external}, "Demo.Probe.Run()").Trim())
     }
 
     shared {

@@ -5373,22 +5373,23 @@ internal shared class ObliviousNullabilityAnalyzer {
         let imported = HashSet[string](StringComparer.Ordinal)
         let hierarchy = CollectNullArgumentHierarchy(run, declarations, blocked, alreadyNullable, imported)
         let PinContract = func(keys IEnumerable[string]) {
-            let pinned = Stack[string](keys.Where((key string) -> hierarchy.ContainsKey(key)))
+            let pinned = Stack[string](keys)
             while pinned.Count != 0 {
                 let key = pinned.Pop()
+                if !run.ContractPinnedHierarchy.Add(key) || !hierarchy.TryGetValue(key, out var peers) {
+                    continue
+                }
                 run.PinnedHierarchy.Add(key)
                 // A pin never crosses an imported member: it would join unrelated
                 // implementations of the same imported contract.
-                if run.ContractPinnedHierarchy.Add(key) &&
-                    !imported.Contains(key) &&
-                    hierarchy.TryGetValue(key, out var peers) {
+                if !imported.Contains(key) {
                     for peer in peers {
                         pinned.Push(peer)
                     }
                 }
             }
         }
-        PinContract(blocked)
+        PinContract(blocked.Where((key string) -> hierarchy.ContainsKey(key)))
         for seed in nullableHierarchySeeds {
             if hierarchy.ContainsKey(seed) {
                 seeds.Add(seed)
@@ -5536,13 +5537,24 @@ internal shared class ObliviousNullabilityAnalyzer {
         run.Widened.UnionWith(widened)
         considered.ExceptWith(widened)
         run.Pinned.UnionWith(considered)
-        // A value read into an imported non-null slot is a fixed contract, like an imported peer.
-        PinContract(
-            considered.Where(
-                (candidate string) -> reads.TryGetValue(candidate, out var candidateReads) &&
-                    candidateReads.Any((read(Safe bool, Slot string?)) -> read.Slot == FixedNullArgumentSink)
-            )
-        )
+        // A value that reaches an imported slot rejecting null, directly or through
+        // forwards and hierarchy peers, is held by a fixed contract: pin to a fixpoint.
+        var pinning = true
+        while pinning {
+            let reachesSink = considered
+                .Where(
+                    (candidate string) -> !run.ContractPinnedHierarchy.Contains(candidate) &&
+                        reads.TryGetValue(candidate, out var candidateReads) &&
+                        candidateReads.Any(
+                            (read(Safe bool, Slot string?)) -> !read.Safe &&
+                                read.Slot is {} slot &&
+                                (slot == FixedNullArgumentSink || run.ContractPinnedHierarchy.Contains(slot))
+                        )
+                )
+                .ToList()
+            PinContract(reachesSink)
+            pinning = reachesSink.Count != 0
+        }
         for candidate in considered {
             if hierarchy.ContainsKey(candidate) && !widened.Contains(candidate) {
                 run.PinnedHierarchy.Add(candidate)
@@ -6990,6 +7002,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         if slot is ILocalSymbol local {
             return (IsSafeExplicitlyNullableReferenceLocal(local, model, run, localSafety), default(string?))
         }
+        if ImportedSinkContract(slot, run) is {} acceptsNull {
+            return if acceptsNull { (true, default(string?)) } else { (false, FixedNullArgumentSink) }
+        }
         // A slot whose declaration is typed by a type parameter (`this T x`,
         // `T? x`, `List<T> xs`) is bound to the inferred argument, which the
         // translation asserts with `!!` whatever the slot's annotation (#5254).
@@ -7009,10 +7024,18 @@ internal shared class ObliviousNullabilityAnalyzer {
             NullArgumentKeys(original) is {Count: > 0} keys {
             return (false, RegisterNullArgumentSlot(original, keys[0], run))
         }
-        if !IsEmittedByRun(OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition, run.Members) {
-            return (false, FixedNullArgumentSink)
-        }
         return (false, default(string?))
+    }
+
+    // Whether an imported slot's contract accepts null, or `null` for a slot this run emits.
+    // Classified before any shape-specific rule, so generic, params, extension and
+    // constructor sinks share it. A type-parameter slot is asserted with `!!` (#5254).
+    private func ImportedSinkContract(slot ISymbol, run NullArgumentRun) bool? {
+        let declaration = OriginalNullArgumentDeclaration(slot) ?? slot.OriginalDefinition
+        if IsEmittedByRun(declaration, run.Members) {
+            return nil
+        }
+        return !MentionsTypeParameter(SymbolValueType(declaration)) && !KeepsNonNullContract(slot, run.Members)
     }
 
     private func RegisterNullArgumentSlot(slot ISymbol, key string, run NullArgumentRun) string {

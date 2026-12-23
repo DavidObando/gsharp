@@ -638,12 +638,23 @@ internal partial class ExpressionBinder {
                 return BoundConversionExpression(nil, PointerTypeSymbol.Get(castTarget), castArg)
             }
         }
-        let operand = BindExpression(syntax.Operand)
+        // Issue #6698: `*T({ stmts; tail })` is decided from the cast syntax and
+        // its target, then binds as `{ stmts; *T(tail) }`, so the tail is
+        // retargeted before cleanup lowering stores it in a result local.
+        let blockPointee = PointerCastOfBlockPointee(syntax.Operand)
+        let operand = if blockPointee is {} pointee {
+            BindPointerCastOperand(cast[CallExpressionSyntax](syntax.Operand).Arguments[0], pointee)
+        } else {
+            BindExpression(syntax.Operand)
+        }
         if operand is BoundErrorExpression {
             return operand
         }
         if ReportUnresolvedTargetlessValues(operand) {
             return BoundErrorExpression.WithFailedOperands(operand)
+        }
+        if blockPointee != nil && operand.Type is PointerTypeSymbol {
+            return operand
         }
         // ADR-0122 / issue #1014: inside an unsafe context, `*<type>(expr)`
         // (e.g. `*uint8(p)`, the form cs2gs emits for a C# `(byte*)p` cast)
@@ -693,20 +704,40 @@ internal partial class ExpressionBinder {
         return BoundDereferenceExpression(nil, operand)
     }
 
-    /// Retargets the conversion a `*T(expr)` cast bound to a cast to `*T`.
-    /// Issue #6698: `T({ stmts; tail })` binds as `{ stmts; T(tail) }`, so the
-    /// conversion is the block's tail and is retargeted there.
-    private func RetargetPointerCast(operand BoundExpression) BoundExpression? {
-        if operand is BoundBlockExpression block {
-            return if RetargetPointerCast(block.Expression) is {} tail {
-                BoundBlockExpression(block.Syntax, block.Statements, tail)
-            } else {
-                nil
-            }
+    private func IsPointerCastPointee(pointee TypeSymbol) bool ->
+    TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)
+
+    /// The pointee of an unsafe `*T({ ... })` cast, decided from its syntax and target.
+    private func PointerCastOfBlockPointee(operand ExpressionSyntax) TypeSymbol? {
+        if !binderCtx.InUnsafeContext ||
+            operand is not CallExpressionSyntax call ||
+            call.Identifier.Kind != SyntaxKind.IdentifierToken ||
+            call.TypeArgumentList != nil ||
+            call.NullableQuestionToken != nil ||
+            call.Arguments.Count != 1 ||
+            AssignmentTargetSyntaxFacts.UnwrapParentheses(call.Arguments[0]) is not BlockExpressionSyntax {
+            return nil
         }
-        if operand is BoundConversionExpression conv &&
-            conv.Type is {} pointee &&
-            (TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)) {
+        let pointee = lookupType(call.Identifier.ValueText)
+        return if pointee != nil && IsPointerCastPointee(pointee) { pointee } else { nil }
+    }
+
+    /// Binds the operand of a `*T(expr)` cast whose operand is a block:
+    /// each block tail is bound as the plain `*T(tail)` cast would be.
+    private func BindPointerCastOperand(syntax ExpressionSyntax, pointee TypeSymbol) BoundExpression {
+        if AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax) is BlockExpressionSyntax block {
+            return BindBlockExpressionValue(
+                block,
+                bindTail: (tail ExpressionSyntax) -> BindPointerCastOperand(tail, pointee)
+            )
+        }
+        let value = BindExplicitCastOperand(syntax, pointee)
+        return RetargetPointerCast(value) ?? value
+    }
+
+    /// Retargets the conversion a `*T(expr)` cast bound to a cast to `*T`.
+    private func RetargetPointerCast(operand BoundExpression) BoundExpression? {
+        if operand is BoundConversionExpression conv && conv.Type is {} pointee && IsPointerCastPointee(pointee) {
             binderCtx.RecordPointerEscapedArgument(conv.Expression)
             return BoundConversionExpression(nil, PointerTypeSymbol.Get(pointee), conv.Expression)
         }
