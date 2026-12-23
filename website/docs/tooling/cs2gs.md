@@ -190,7 +190,8 @@ Otherwise, `cs2gs` inserts `!!` and reports `CS2GS-INSERTED-NULL-ASSERTION` at t
 | The value is nullable only in the G# analyzer API, and C# proves it non-null. | No |
 | The `!!` checks the nullable result of a user-defined conversion. | Yes |
 | `cs2gs` widened the value's source storage to `T?` in oblivious code. | Yes |
-| C# flow says maybe-null. Without flow analysis (nullable warnings disabled), the declared type or a `null` or `default` branch says maybe-null, or nothing proves the value non-null. | Yes |
+| C# flow says maybe-null. Without flow analysis (nullable warnings disabled), the declared type or an authored `null` or `default` branch says maybe-null. | Yes |
+| There is no null evidence: the value is oblivious, and neither a declaration, a branch, nor `cs2gs` widening makes it nullable. | No |
 
 ### Cross-project task-envelope return contracts
 

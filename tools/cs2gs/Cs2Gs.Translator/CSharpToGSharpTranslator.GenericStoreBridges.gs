@@ -251,7 +251,8 @@ partial class CSharpToGSharpTranslator {
 
         /// Issue #6702: why cs2gs asserts the tuple leaf at [`path`](paramref) of [`value`](paramref).
         /// A leaf written in a tuple literal is classified as its own expression; any other leaf by its
-        /// projected C# element type, or by the translator's widening of that element.
+        /// projected C# element type, or by the translator's widening of that element; without
+        /// either it has no null evidence.
         private func ClassifyInsertedTupleLeafAssertion(
             value ExpressionSyntax,
             path List[int32]
@@ -273,7 +274,7 @@ partial class CSharpToGSharpTranslator {
             return if this.TupleElementYieldsNilableBeyondItsCSharpType(value, path) {
                 InsertedNullAssertionJustification.TranslatorWidened
             } else {
-                InsertedNullAssertionJustification.DeclaredOrBranchMaybeNull
+                InsertedNullAssertionJustification.NoNullEvidence
             }
         }
 

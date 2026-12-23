@@ -1210,6 +1210,27 @@ public static class C
         Assert.Equal("7:18", Position(Assert.Single(sites)))
     }
 
+    /// Issue #6702: an oblivious tuple element carries no null evidence: it is neither asserted
+    /// nor reported.
+    @Fact
+    func InsertedNullAssertion_ObliviousTupleLeaf_IsNotReported() {
+        let (printed, sites) = Translate(`using System.Collections.Generic;
+
+public static class C
+{
+#nullable disable
+    public static (string, int) Get() => ("x", 1);
+#nullable enable
+    public static int Run(List<(string, int)> list)
+    {
+        list.Add(Get());
+        return list.Count;
+    }
+}`, nullableContext: NullableContextOptions.Enable, diagnosticId: CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId)
+        Assert.DoesNotContain("Item1!!", printed, StringComparison.Ordinal)
+        Assert.Empty(sites)
+    }
+
     @Fact
     func DelegateInvoke_IsReported() {
         let (printed, sites) = Translate(`using System;
