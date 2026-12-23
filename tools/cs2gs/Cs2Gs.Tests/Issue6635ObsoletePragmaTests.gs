@@ -1521,7 +1521,7 @@ public class C {
             [](string, string){("Program.cs", source)},
             []string{}
         )
-        Assert.Contains("@SuppressDiagnostic(\"CS0618\")", output, StringComparison.Ordinal)
+        Assert.True(output.Contains("@SuppressDiagnostic(\"CS0618\"", StringComparison.Ordinal), output + translation)
         Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
         Assert.True(diagnostics.Count == 0, output)
     }
@@ -1552,7 +1552,7 @@ public class C {
             [](string, string){("Program.cs", source)},
             []string{}
         )
-        Assert.Contains("@SuppressDiagnostic(\"CS0618\")", output, StringComparison.Ordinal)
+        Assert.True(output.Contains("@SuppressDiagnostic(\"CS0618\"", StringComparison.Ordinal), output + translation)
         Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
         Assert.True(diagnostics.Count == 0, output)
     }
