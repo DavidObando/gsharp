@@ -1356,6 +1356,134 @@ public class C {
         Assert.True(diagnostics.Count == 0, output)
     }
 
+    // Issue #6641: an explicit constructor without `base()` still calls the
+    // base constructor; its fatal use keeps the constructor unannotated.
+    @Fact
+    func ExplicitConstructorImplicitBaseError_PreventsConstructorWidening() {
+        let source = `
+using System;
+public class Base { [Obsolete("fatal", true, DiagnosticId = "CS0618")] public Base() {} }
+public class C : Base {
+    [Obsolete("warn", DiagnosticId = "CS0618")] private static int Warn() => 1;
+    public int Q;
+    public C() {
+        Q =
+#pragma warning disable CS0618
+            Warn()
+#pragma warning restore CS0618
+            + 1;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "CS0618" && d.IsError)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
+    // Issue #6641: the part whose property initializer synthesizes `init()`
+    // owns it, so it also carries the other part's implicit base suppression.
+    @Fact
+    func ImplicitBaseConstructor_SuppressionFollowsTheSynthesizingPart() {
+        let first = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public partial class Derived : Base
+#pragma warning restore CS0618
+{
+    public int A() => 1;
+}
+`
+        let second = `public partial class Derived { public int P { get; } = 2; }`
+        let (output, translation, diagnostics) = TranslateAndEmitParts(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{},
+            true
+        )
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(output.Split("init()").Length == 3, output)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: `nameof(P)` does not call P's getter.
+    @Fact
+    func NameofProperty_DoesNotPreventWidening() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static int P { [RequiresUnreferencedCode("p")] get => 1; }
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static string Use() {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        return nameof(P) + x;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("CS2GS-PRAGMA-WIDENED", translation)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: assigning through a ref-returning property calls its getter.
+    @Fact
+    func RefReturningPropertyAssignment_CallsTheGetter() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    private static int field;
+    public static ref int P { [RequiresUnreferencedCode("p")] get => ref field; }
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static void Use() {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        P = x;
+    }
+}
+`
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
+    // Issue #6665: a deconstruction target calls the property's setter.
+    @Fact
+    func DeconstructionTarget_CallsTheSetter() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static int P { get => 0; [RequiresUnreferencedCode("p")] set {} }
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static void Use() {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        int y;
+        (P, y) = (x, 1);
+    }
+}
+`
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
     private func TranslateAndEmit(sources [](string, string), packages []string)(
         string,
         string,

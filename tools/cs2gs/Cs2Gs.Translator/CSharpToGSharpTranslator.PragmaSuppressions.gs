@@ -198,8 +198,8 @@ partial class CSharpToGSharpTranslator {
         /// call at the class declaration, which has no G# annotation target of
         /// its own. The narrowest emitted member that contains the call is the
         /// parameterless constructor, so the suppression goes on it, made
-        /// explicit when the class had none. The call belongs to the first
-        /// declaration part only, so exactly one emitted part carries it.
+        /// explicit when the class had none. Exactly one emitted part owns
+        /// that constructor.
         /// @param node The class declaration.
         /// @param symbol The class symbol.
         /// @param members The translated instance members.
@@ -217,11 +217,29 @@ partial class CSharpToGSharpTranslator {
             if node is not ClassDeclarationSyntax || node.ParameterList != nil || symbol == nil || symbol.IsStatic {
                 return
             }
+            // Exactly one emitted part carries the parameterless constructor:
+            // the first part whose property initializers synthesize `init()`,
+            // or else the first part. Every part decides the same way, so the
+            // part that holds the pragma records the coverage that the owner
+            // emits.
+            var ownerNode TypeDeclarationSyntax = node
+            if !mergedParts {
+                let parts = symbol.DeclaringSyntaxReferences
+                var owner = parts.FirstOrDefault(
+                    (reference SyntaxReference) -> reference.GetSyntax() is TypeDeclarationSyntax part &&
+                        HasInstancePropertyInitializer(part)
+                )
+                owner ??= parts.FirstOrDefault()
+                if owner?.GetSyntax() is not TypeDeclarationSyntax ownerPart {
+                    return
+                }
+                ownerNode = ownerPart
+            }
+            let isOwner = ownerNode.SyntaxTree == node.SyntaxTree && ownerNode.Span == node.Span
             let calls = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Use PragmaUse)]()
             let trees = List[Microsoft.CodeAnalysis.SyntaxTree]()
             for reference in symbol.DeclaringSyntaxReferences {
-                let isNode = reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span
-                if (!mergedParts && !isNode) || trees.Contains(reference.SyntaxTree) {
+                if trees.Contains(reference.SyntaxTree) {
                     continue
                 }
                 trees.Add(reference.SyntaxTree)
@@ -240,12 +258,13 @@ partial class CSharpToGSharpTranslator {
                     !ids.Contains(use.EmittedId) &&
                     !(
                         typeScopeAttached &&
-                            tree == node.SyntaxTree &&
-                            this.IsWholeSpanPragmaDisabled(tree, node.Span, use.SourceId) &&
+                            tree == ownerNode.SyntaxTree &&
+                            ownerNode.Span.Contains(use.Start) &&
+                            this.IsWholeSpanPragmaDisabled(tree, ownerNode.Span, use.SourceId) &&
                             // The type keeps the annotation only when its whole
                         // emitted scope is safe (RemoveUnmatchedSuppressions).
                         this.IsEmittedScopeSafe(
-                            List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, node.Span)},
+                            List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, ownerNode.Span)},
                             use.EmittedId
                         )
                     ) {
@@ -254,8 +273,21 @@ partial class CSharpToGSharpTranslator {
             }
             // The emitted constructor also carries the moved property
             // initializers; a use there that C# reports keeps it unannotated.
+            // They come from the syntax of every part, not from what this
+            // unit has translated so far.
             let moved = List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]()
-            this.AddMovedSpans(symbol, moved)
+            for reference in symbol.DeclaringSyntaxReferences {
+                if reference.GetSyntax() is TypeDeclarationSyntax part {
+                    for property in part
+                        .Members
+                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]() {
+                        if property.Initializer is EqualsValueClauseSyntax initializer &&
+                            !property.Modifiers.Any(SyntaxKind.StaticKeyword) {
+                            moved.Add((reference.SyntaxTree, initializer.Value.Span))
+                        }
+                    }
+                }
+            }
             ids.RemoveAll(
                 (id string) -> !this.IsEmittedScopeSafe(moved, id) ||
                     calls.Any(
@@ -266,30 +298,18 @@ partial class CSharpToGSharpTranslator {
             if ids.Count == 0 {
                 return
             }
+            for (tree, use) in calls {
+                if ids.Contains(use.EmittedId) {
+                    this.RecordCoveredPragmaSpan(tree, use.EmittedId, TextSpan(use.Start, 1))
+                }
+            }
+            if !isOwner {
+                return
+            }
             var constructor = members
                 .OfType[ConstructorDeclaration]()
                 .FirstOrDefault((c ConstructorDeclaration) -> c.Parameters.Count == 0)
             if constructor == nil {
-                // Another part translated on its own synthesizes the `init()`
-                // for its property initializers; a second one would clash.
-                if !mergedParts &&
-                    symbol.DeclaringSyntaxReferences.Any(
-                        (reference SyntaxReference) -> !(
-                            reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span
-                        ) &&
-                            reference.GetSyntax() is TypeDeclarationSyntax other &&
-                            other
-                                .Members
-                                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                                .Any(
-                                    (
-                                        p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
-                                    ) -> p.Initializer != nil &&
-                                        !p.Modifiers.Any(SyntaxKind.StaticKeyword)
-                                )
-                    ) {
-                    return
-                }
                 constructor = ConstructorDeclaration(
                     List[Parameter](),
                     BlockStatement(List[GStatement]()),
@@ -308,11 +328,6 @@ partial class CSharpToGSharpTranslator {
                     ids.Select((id string) -> AttributeArgument(LiteralExpression.String(id))).ToList()
                 )
             )
-            for (tree, use) in calls {
-                if ids.Contains(use.EmittedId) {
-                    this.RecordCoveredPragmaSpan(tree, use.EmittedId, TextSpan(use.Start, 1))
-                }
-            }
         }
 
         private func IsWholeSpanPragmaDisabled(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
@@ -887,37 +902,22 @@ partial class CSharpToGSharpTranslator {
             let uses = List[PragmaUse]()
             let model = compilation.GetSemanticModel(tree)
             let root = tree.GetRoot()
+            let walked = HashSet[SyntaxNode]()
             for node in root.DescendantNodesAndSelf() {
                 if node is ClassDeclarationSyntax type {
                     this.AddImplicitBaseUses(tree, model, type, uses)
-                    continue
                 }
-                if !(
-                    node is ExpressionSyntax ||
-                        node is ConstructorInitializerSyntax ||
-                        node is PrimaryConstructorBaseTypeSyntax
-                ) ||
-                    node is InvocationExpressionSyntax ||
-                    IsResolvedByParent(node) {
-                    continue
+                // A type reference is not an operation; its own attributes
+                // still give it a use.
+                if node is TypeSyntax &&
+                    !IsResolvedByParent(node) &&
+                    model.GetSymbolInfo(node).Symbol is ITypeSymbol referencedType {
+                    this.AddAttributeUses(tree, referencedType, node.Span, false, uses)
                 }
-                let symbol = model.GetSymbolInfo(node).Symbol
-                if symbol != nil {
-                    this.AddAttributeUses(tree, symbol, node.Span, false, uses)
-                    if symbol is IPropertySymbol property && node is ExpressionSyntax expression {
-                        let (reads, writes) = GetAccessorUse(expression)
-                        if reads && property.GetMethod is IMethodSymbol getter {
-                            this.AddAttributeUses(tree, getter, node.Span, false, uses)
-                        }
-                        if writes && property.SetMethod is IMethodSymbol setter {
-                            this.AddAttributeUses(tree, setter, node.Span, false, uses)
-                        }
-                    }
-                }
-                if node is WithExpressionSyntax {
-                    let clone = (model.GetOperation(node) as IWithOperation)?.CloneMethod
-                    if clone != nil {
-                        this.AddAttributeUses(tree, clone, node.Span, false, uses)
+                if IsOperationRootCandidate(node) {
+                    let operation = model.GetOperation(node)
+                    if operation != nil && !walked.Contains(operation.Syntax) {
+                        this.AddOperationUses(tree, operation, uses, walked)
                     }
                 }
             }
@@ -974,6 +974,51 @@ partial class CSharpToGSharpTranslator {
                     let disabled = !isError && this.IsPragmaDisabledAt(tree, span.Start, sourceId)
                     uses.Add(PragmaUse(span.Start, span, sourceId, targetId, disabled, true, implicitBase))
                 }
+            }
+        }
+
+        // Issue #6665: the symbols that Roslyn's operation tree says a use
+        // calls; unevaluated operands (`nameof`, `typeof`, `sizeof`) call none.
+        private func AddOperationUses(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            operation IOperation,
+            uses List[PragmaUse],
+            walked HashSet[SyntaxNode]
+        ) {
+            walked.Add(operation.Syntax)
+            if operation is INameOfOperation || operation is ITypeOfOperation || operation is ISizeOfOperation {
+                return
+            }
+            let span = DiagnosticAnchor(operation.Syntax)
+            if operation is IPropertyReferenceOperation reference {
+                this.AddAttributeUses(tree, reference.Property, span, false, uses)
+                let (reads, writes) = GetAccessorUse(reference)
+                if reads && reference.Property.GetMethod is IMethodSymbol getter {
+                    this.AddAttributeUses(tree, getter, span, false, uses)
+                }
+                if writes && reference.Property.SetMethod is IMethodSymbol setter {
+                    this.AddAttributeUses(tree, setter, span, false, uses)
+                }
+            }
+            let called ISymbol? = switch operation {
+                case invocation is IInvocationOperation: invocation.TargetMethod
+                case creation is IObjectCreationOperation: creation.Constructor
+                case fieldReference is IFieldReferenceOperation: fieldReference.Field
+                case eventReference is IEventReferenceOperation: eventReference.Event
+                case methodReference is IMethodReferenceOperation: methodReference.Method
+                case clone is IWithOperation: clone.CloneMethod
+                case binary is IBinaryOperation: binary.OperatorMethod
+                case unary is IUnaryOperation: unary.OperatorMethod
+                case conversion is IConversionOperation: conversion.OperatorMethod
+                case compound is ICompoundAssignmentOperation: compound.OperatorMethod
+                case step is IIncrementOrDecrementOperation: step.OperatorMethod
+                default: default(ISymbol?)
+            }
+            if called != nil {
+                this.AddAttributeUses(tree, called, span, false, uses)
+            }
+            for child in operation.ChildOperations {
+                this.AddOperationUses(tree, child, uses, walked)
             }
         }
 
@@ -1254,23 +1299,68 @@ partial class CSharpToGSharpTranslator {
                 default: false
             }
 
-            // Issue #6665: which accessors of a property or indexer a use calls.
-            private func GetAccessorUse(expression ExpressionSyntax)(Reads bool, Writes bool) {
-                let parent = expression.Parent
-                if parent is AssignmentExpressionSyntax assignment && assignment.Left == expression {
-                    return (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression), true)
+            // Issue #6665: which accessors of a property or indexer a use calls,
+            // from the operation that consumes the reference. A ref-returning
+            // property is always reached through its getter.
+            private func GetAccessorUse(reference IPropertyReferenceOperation)(Reads bool, Writes bool) {
+                if reference.Property.ReturnsByRef || reference.Property.ReturnsByRefReadonly {
+                    return (true, false)
                 }
-                if parent != nil &&
-                    (
-                        parent.IsKind(SyntaxKind.PreIncrementExpression) ||
-                            parent.IsKind(SyntaxKind.PreDecrementExpression) ||
-                            parent.IsKind(SyntaxKind.PostIncrementExpression) ||
-                            parent.IsKind(SyntaxKind.PostDecrementExpression)
-                    ) {
-                    return (true, true)
+                var target IOperation = reference
+                var parent = reference.Parent
+                while parent is ITupleOperation {
+                    target = parent
+                    parent = parent.Parent
                 }
-                return (true, false)
+                if parent is IDeconstructionAssignmentOperation deconstruction && deconstruction.Target == target {
+                    return (false, true)
+                }
+                if target != reference {
+                    return (true, false)
+                }
+                return switch parent {
+                    case simple is ISimpleAssignmentOperation: (simple.Target != reference, simple.Target == reference)
+                    case compound is ICompoundAssignmentOperation: (true, compound.Target == reference)
+                    case coalesce is ICoalesceAssignmentOperation: (true, coalesce.Target == reference)
+                    case step is IIncrementOrDecrementOperation: (true, step.Target == reference)
+                    default: (true, false)
+                }
             }
+
+            // The nodes whose operation can be the root of an operation tree:
+            // member bodies, initializers, constructor initializers, attribute
+            // arguments, and top-level statements.
+            private func IsOperationRootCandidate(node SyntaxNode) bool -> node is BaseMethodDeclarationSyntax ||
+                node is AccessorDeclarationSyntax ||
+                node is ArrowExpressionClauseSyntax ||
+                node is EqualsValueClauseSyntax ||
+                node is AttributeSyntax ||
+                node is PrimaryConstructorBaseTypeSyntax ||
+                node is CompilationUnitSyntax ||
+                node is TypeDeclarationSyntax typeWithParameters &&
+                typeWithParameters.ParameterList != nil
+
+            // Where Roslyn reports a use: the called expression of an invocation,
+            // and the constructor name of an implicit base-constructor call.
+            private func DiagnosticAnchor(syntax SyntaxNode) TextSpan -> switch syntax {
+                case invocation is InvocationExpressionSyntax: invocation.Expression.Span
+                case constructor is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConstructorDeclarationSyntax: constructor
+                    .Identifier
+                    .Span
+                default: syntax.Span
+            }
+
+            private func HasInstancePropertyInitializer(part TypeDeclarationSyntax) bool -> part
+                .Members
+                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
+                .Any(
+                    (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> property.Initializer !=
+                    nil && !property.Modifiers.Any(SyntaxKind.StaticKeyword)
+                )
 
             private func IsKnownPragmaId(id string) bool -> id.StartsWith("GSA", StringComparison.Ordinal) ||
                 CSharpPragmaDiagnosticIds.ContainsKey(id)
