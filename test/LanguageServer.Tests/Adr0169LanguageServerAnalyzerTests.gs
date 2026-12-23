@@ -99,6 +99,24 @@ open class Adr0169LanguageServerAnalyzerTests {
         )
     }
 
+    // #6790 review: an unreadable rsp takes the response-file reader's policy (no switches) instead
+    // of failing the diagnostics computation.
+    @Fact
+    func UnreadableRsp_YieldsNoAnalyzersInsteadOfThrowing() {
+        if OperatingSystem.IsWindows() {
+            return
+        }
+        using let workspace = TempProject(Source, includeAnalyzer: true, extraRspLines: []string{"/warnaserror"})
+        File.SetUnixFileMode(workspace.RspPath, UnixFileMode.None)
+        try {
+            Assert.Empty(workspace.Project.GetGsAnalyzers(out var loadDiagnostics, out var severityOptions))
+            Assert.Empty(loadDiagnostics)
+            Assert.False(severityOptions.TreatWarningsAsErrors)
+        } finally {
+            File.SetUnixFileMode(workspace.RspPath, UnixFileMode.UserRead | UnixFileMode.UserWrite)
+        }
+    }
+
     @Fact
     func GetGsAnalyzers_CachesUntilRspChanges() {
         using let workspace = TempProject(Source, includeAnalyzer: true)

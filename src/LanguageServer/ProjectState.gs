@@ -876,7 +876,7 @@ open class ProjectState {
             var mtime DateTime
             try {
                 mtime = File.GetLastWriteTimeUtc(rspPath)
-            } catch (IOException) {
+            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
                 loadDiagnostics = gsAnalyzerLoadDiagnostics
                 severityOptions = gsAnalyzerSeverityOptions
                 return cachedGsAnalyzers
@@ -885,10 +885,7 @@ open class ProjectState {
                 let paths = ProjectDiscovery.ParseGsAnalyzersFromResponseFile(rspPath)
                 cachedGsAnalyzers = GSharpAnalyzerHost.Load(paths, out var analyzerDiagnostics)
                 // ADR-0239: the same /gsdiag (lowered editorconfig), /nowarn and /warnaserror the build reads.
-                gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.Default
-                try {
-                    gsAnalyzerSeverityOptions = DiagnosticSeverityOptions.FromResponseFile(rspPath)
-                } catch (IOException) { }
+                gsAnalyzerSeverityOptions = ProjectDiscovery.ParseSeverityOptionsFromResponseFile(rspPath)
                 // A rejected code-fix provider is reported with the load diagnostics; it does not
                 // stop the analyzers or the other providers.
                 cachedCodeFixRegistry = GSharpAnalyzerHost.LoadCodeFixRegistry(paths, out var fixDiagnostics)
