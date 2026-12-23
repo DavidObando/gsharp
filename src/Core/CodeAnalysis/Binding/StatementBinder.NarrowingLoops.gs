@@ -2911,7 +2911,8 @@ internal partial class StatementBinder {
                 openGenericDefinition: importedReceiver?.OpenDefinition,
                 symbolicTypeArguments: importedReceiver?.TypeArguments ?? default(ImmutableArray[TypeSymbol]),
                 explicitMethodTypeArguments: explicitTypeArgSymbols
-            )
+            ),
+            anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArgs)
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
             resolution.Best is not{} resolvedMethod {
