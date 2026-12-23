@@ -9027,7 +9027,9 @@ internal shared class ClrOverloadResolution {
                     )
             ) &&
                 symbolsA[i] != TypeSymbol.Error &&
-                symbolsB[i] != TypeSymbol.Error {
+                symbolsB[i] != TypeSymbol.Error &&
+                // Issue #6705: a function argument is already ranked by its return type.
+            CompareFunctionArgumentTargets(sources[i], paramsA[i], paramsB[i]) == nil {
                 let aToB = Conversion.ClassifyNonStructural(symbolsA[i], symbolsB[i]).IsImplicit ||
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolsA[i], symbolsB[i])
                 let bToA = Conversion.ClassifyNonStructural(symbolsB[i], symbolsA[i]).IsImplicit ||
