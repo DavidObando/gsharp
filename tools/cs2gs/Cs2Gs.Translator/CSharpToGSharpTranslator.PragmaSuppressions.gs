@@ -237,9 +237,9 @@ partial class CSharpToGSharpTranslator {
                             .Members
                             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
                             .Any(
-                                (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> this.IsConstructorMovedPropertyInitializer(
-                                    property
-                                )
+                                (
+                                    property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                                ) -> this.IsConstructorMovedPropertyInitializer(property)
                             )
                 )
                 owner ??= parts.FirstOrDefault()
@@ -325,11 +325,7 @@ partial class CSharpToGSharpTranslator {
                 constructor = ConstructorDeclaration(
                     List[Parameter](),
                     BlockStatement(List[GStatement]()),
-                    visibility: if symbol.IsAbstract {
-                        Visibility.Protected
-                    } else {
-                        Visibility.Default
-                    }
+                    visibility: if symbol.IsAbstract { Visibility.Protected } else { Visibility.Default }
                 )
                 members.Insert(0, constructor)
             }
@@ -896,7 +892,6 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-
         /// Issue #6665: the one inventory of the diagnostic uses in
         /// [`tree`](paramref) from which suppression placement, widening safety
         /// and coverage reporting are all decided. Attribute-defined uses
@@ -908,10 +903,10 @@ partial class CSharpToGSharpTranslator {
             // Shared by every document visitor of the compilation.
             let cache = PragmaUsesByCompilation.GetValue(
                 compilation,
-                (_ CSharpCompilation) -> System.Collections.Concurrent.ConcurrentDictionary[
-                    Microsoft.CodeAnalysis.SyntaxTree,
-                    List[PragmaUse]
-                ]()
+                (_ CSharpCompilation) -> System
+                    .Collections
+                    .Concurrent
+                    .ConcurrentDictionary[Microsoft.CodeAnalysis.SyntaxTree, List[PragmaUse]]()
             )
             if cache.TryGetValue(tree, out var cached) {
                 return cached
@@ -1025,8 +1020,7 @@ partial class CSharpToGSharpTranslator {
                     case slice is IMethodSymbol {
                         this.AddAttributeUses(tree, slice, span, false, uses)
                     }
-                    default {
-                    }
+                    default { }
                 }
             }
             this.AddPatternMemberUses(tree, operation, uses)
@@ -1143,11 +1137,7 @@ partial class CSharpToGSharpTranslator {
             if baseConstructor == nil {
                 return
             }
-            let end = if type.OpenBraceToken.IsMissing {
-                type.Span.End
-            } else {
-                type.OpenBraceToken.SpanStart
-            }
+            let end = if type.OpenBraceToken.IsMissing { type.Span.End } else { type.OpenBraceToken.SpanStart }
             // Roslyn reports the use over the whole declaration, from its first
             // attribute list; C# suppresses it only if a pragma covers that start.
             let first = uses.Count
@@ -1184,11 +1174,7 @@ partial class CSharpToGSharpTranslator {
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
                 .Single()
                 .Initializer
-            return if initializer == nil {
-                nil
-            } else {
-                model.GetSymbolInfo(initializer).Symbol as IMethodSymbol
-            }
+            return if initializer == nil { nil } else { model.GetSymbolInfo(initializer).Symbol as IMethodSymbol }
         }
 
         private func HasSuppressedSourceDiagnostic(
@@ -1348,10 +1334,11 @@ partial class CSharpToGSharpTranslator {
                 System.Collections.Concurrent.ConcurrentDictionary[Microsoft.CodeAnalysis.SyntaxTree, List[PragmaUse]]
             ]()
 
-            private func HasDisablingPragma(tree Microsoft.CodeAnalysis.SyntaxTree) bool -> GetCachedPragmaWarningDirectives(
-                tree.GetRoot()
+            private func HasDisablingPragma(
+                tree Microsoft.CodeAnalysis.SyntaxTree
+            ) bool -> GetCachedPragmaWarningDirectives(tree.GetRoot()).Any(
+                (directive CachedPragmaDirective) -> directive.IsDisable
             )
-                .Any((directive CachedPragmaDirective) -> directive.IsDisable)
 
             // Issue #4422: CS8600 (possible null converted to a non-null type),
             // CS8601 (possible null reference assignment), CS8604 (possible null
@@ -1752,11 +1739,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     cached.Add(CachedPragmaDirective(directive.SpanStart, isDisable, isRestoreAll, ids, directive))
                 }
-                return if cached.Count == 0 {
-                    EmptyCachedPragmaDirectives
-                } else {
-                    cached
-                }
+                return if cached.Count == 0 { EmptyCachedPragmaDirectives } else { cached }
             }
 
             private func CoveringSpanSuppressions(

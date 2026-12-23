@@ -338,16 +338,8 @@ public class C
     @InlineData(true)
     @InlineData(false)
     func IdentifierFormCustomId_IsCarriedToTheCoveredUseOnly(suppressed bool) {
-        let before = if suppressed {
-            "#pragma warning disable FEATURE_PREVIEW\n"
-        } else {
-            ""
-        }
-        let after = if suppressed {
-            "#pragma warning restore FEATURE_PREVIEW\n"
-        } else {
-            ""
-        }
+        let before = if suppressed { "#pragma warning disable FEATURE_PREVIEW\n" } else { "" }
+        let after = if suppressed { "#pragma warning restore FEATURE_PREVIEW\n" } else { "" }
         let source = `
 using System.Diagnostics.CodeAnalysis;
 [Experimental("FEATURE_PREVIEW")] public class Preview { public static int Get() => 1; }
