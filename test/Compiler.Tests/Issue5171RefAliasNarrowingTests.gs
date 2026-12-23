@@ -45,18 +45,18 @@ func Run(ref a C?, xs ` + bufferType + `) int32 {
 }
 let items = []C?{C{}}
 ` + (
-                if disjoint {
-                    "let buffer = []int32{7}\n"
-                } else {
-                    ""
-                }
-            ) + "Console.WriteLine(Run(ref items[0], " + (
-                if disjoint {
-                    "buffer"
-                } else {
-                    "items"
-                }
-            ) + "))\n"
+            if disjoint {
+                "let buffer = []int32{7}\n"
+            } else {
+                ""
+            }
+        ) + "Console.WriteLine(Run(ref items[0], " + (
+            if disjoint {
+                "buffer"
+            } else {
+                "items"
+            }
+        ) + "))\n"
         let directory = Path.Combine(AppContext.BaseDirectory, "erased-array-effects", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
         try {
@@ -255,12 +255,12 @@ class SourceEvents {
 class PlainEvents { event Changed Action }
 func Guard[T init()](ref text string?, ref box Box, source SourceEvents, external Events, plain PlainEvents) int32 {
 ` + (
-                    if rootKind == "value" {
-                        "    let owned = box\n"
-                    } else {
-                        ""
-                    }
-                ) + "    if " + root + " == nil { return 0 }\n    " + action + "\n    return " + root + `.Length
+                if rootKind == "value" {
+                    "    let owned = box\n"
+                } else {
+                    ""
+                }
+            ) + "    if " + root + " == nil { return 0 }\n    " + action + "\n    return " + root + `.Length
 }
 func Main() {
     Store.Value = "safe"
@@ -482,12 +482,12 @@ func Guard(ref text string?, item ` + type + `) int32 {
     return text.Length
 }
 func Main() { let _ = Guard(ref Store.Value, ` + (
-                    if type == "object" {
-                        "Formatted()"
-                    } else {
-                        "(Formatted(), 1)"
-                    }
-                ) + `) }`
+                if type == "object" {
+                    "Formatted()"
+                } else {
+                    "(Formatted(), 1)"
+                }
+            ) + `) }`
             let output = Path.Combine(directory, "Formatting.dll")
             let (exit, log) = Compile(directory, source, output, []string{library.AssemblyPath})
             Assert.NotEqual(0, exit)

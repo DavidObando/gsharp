@@ -805,6 +805,7 @@ func build(values []Item?) ImmutableArray[Item?] ->
             .ToArray()
         let paramsCandidate = candidates.Single(
             (method MethodInfo) -> method.GetParameters() is [var parameter] &&
+                parameter.ParameterType.IsArray &&
                 ClrOverloadResolution.IsParamsArrayParameter(parameter)
         )
         let paramsOnly = ClrOverloadResolution.Resolve([]MethodInfo{paramsCandidate}, []Type{typeof([]object)})

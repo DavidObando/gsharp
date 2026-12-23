@@ -405,12 +405,12 @@ Console.WriteLine(obliviousNil.Tag)
         let native = fixture.CompileCSharpExecutable(`using System;
 using System.Collections.Generic;
 ` + ContractSource.Replace(
-                    "using System.Collections.Generic;\nnamespace Contracts6055;",
-                    ""
-                ) + ExtraContractSource + "\n" + ObliviousContractSource
-                    .Replace("#nullable disable", "")
-                    .Replace("using System.Collections.Generic;", "")
-                    .Replace("namespace Contracts6055;", "") + `
+            "using System.Collections.Generic;\nnamespace Contracts6055;",
+            ""
+        ) + ExtraContractSource + "\n" + ObliviousContractSource
+            .Replace("#nullable disable", "")
+            .Replace("using System.Collections.Generic;", "")
+            .Replace("namespace Contracts6055;", "") + `
 enum Failure { Suspension }
 class BoxRef {
     public string Name;

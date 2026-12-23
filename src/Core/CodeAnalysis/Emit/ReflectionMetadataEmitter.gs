@@ -7097,11 +7097,11 @@ internal class ReflectionMetadataEmitter {
             field.NarrowedType
         ) &&
             if field.Receiver is {} owner {
-            Binder.IsReferenceTypeForConstraint(owner.Type) ||
-                this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
-        } else {
-            this.IsStaticFieldAddressLegalHere(field.Field, field.StructType)
-        }
+                Binder.IsReferenceTypeForConstraint(owner.Type) ||
+                    this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
+            } else {
+                this.IsStaticFieldAddressLegalHere(field.Field, field.StructType)
+            }
         case BoundClrPropertyAccessExpression{
             Member: FieldInfo field,
             Receiver: var owner

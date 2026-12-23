@@ -460,7 +460,129 @@ func Pick(i int32) int32 {
         Assert.Empty(diagnostics)
     }
 
+    @Theory
+    @InlineData("switch i { case 0: Request(1)\n default: Response(2) }")
+    @InlineData("switch i { case 0: Response(2)\n default: Request(1) }")
+    @InlineData("if i == 0 { Request(1) } else { Response(2) }")
+    @InlineData("if i == 0 { Response(2) } else { Request(1) }")
+    @InlineData("i == 0 ? Request(1) : Response(2)")
+    @InlineData("i == 0 ? Response(2) : Request(1)")
+    func UntargetedSameShapeSiblingUnionCases_UnifyToTheUnion(expr string) {
+        // Issue #6663: same-shaped sibling cases project into each other (ADR-0148), but the union keeps each value.
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        Assert.Equal("Reply", scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type.Name)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Request(1)\n default: Dto(2) }", "GS0179")
+    @InlineData("switch i { case 0: Dto(2)\n default: Request(1) }", "GS0179")
+    @InlineData("if i == 0 { Request(1) } else { Dto(2) }", "GS0263")
+    @InlineData("if i == 0 { Dto(2) } else { Request(1) }", "GS0263")
+    @InlineData("i == 0 ? Request(1) : Dto(2)", "GS0263")
+    @InlineData("i == 0 ? Dto(2) : Request(1)", "GS0263")
+    func UntargetedUnionCaseAndSameShapeUnrelatedClass_RejectsInBothOrders(expr string, id string) {
+        // Issue #6663: mutual projections have no common type, so no arm order may pick one silently.
+        let diagnostics = Bind(SiblingCases + `
+func Pick(i int32) {
+    let x = ` + expr + `
+}
+`)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Small(1)\n default: Big(2) }", "Wide")
+    @InlineData("switch i { case 0: Big(2)\n default: Small(1) }", "Wide")
+    @InlineData("if i == 0 { Small(1) } else { Big(2) }", "Wide")
+    @InlineData("if i == 0 { Big(2) } else { Small(1) }", "Wide")
+    @InlineData("i == 0 ? Small(1) : Big(2)", "Wide")
+    @InlineData("i == 0 ? Big(2) : Small(1)", "Wide")
+    @InlineData("switch i { case 0: (Request(1), 0)\n default: (Response(2), 0) }", "(Reply, int32)")
+    @InlineData("switch i { case 0: (Response(2), 0)\n default: (Request(1), 0) }", "(Reply, int32)")
+    @InlineData("if i == 0 { (Request(1), 0) } else { (Response(2), 0) }", "(Reply, int32)")
+    @InlineData("if i == 0 { (Response(2), 0) } else { (Request(1), 0) }", "(Reply, int32)")
+    @InlineData("i == 0 ? (Request(1), 0) : (Response(2), 0)", "(Reply, int32)")
+    @InlineData("i == 0 ? (Response(2), 0) : (Request(1), 0)", "(Reply, int32)")
+    @InlineData("switch i { case 0: Source(1, 2)\n default: Target(3) }", "Target")
+    @InlineData("switch i { case 0: Target(3)\n default: Source(1, 2) }", "Target")
+    @InlineData("if i == 0 { Source(1, 2) } else { Target(3) }", "Target")
+    @InlineData("i == 0 ? Target(3) : Source(1, 2)", "Target")
+    func UntargetedArms_RebuildOnlyThroughTheConversionBindingApplies(expr string, expected string) {
+        // Issue #6663: a one-way projection (Small -> Big), a projection inside a tuple element, and an
+        // implicit operator next to a projection all get the same answer in every form and arm order.
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        let type = scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type
+        let actual = if type is TupleTypeSymbol tuple {
+            "(" + string.Join(", ", tuple.ElementTypes.Select((t TypeSymbol) -> t.Name)) + ")"
+        } else {
+            type.Name
+        }
+        Assert.Equal(expected, actual)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Narrow(1)\n default: Broad(2) }", "GS0179")
+    @InlineData("switch i { case 0: Broad(2)\n default: Narrow(1) }", "GS0179")
+    @InlineData("if i == 0 { Narrow(1) } else { Broad(2) }", "GS0263")
+    @InlineData("if i == 0 { Broad(2) } else { Narrow(1) }", "GS0263")
+    @InlineData("i == 0 ? Narrow(1) : Broad(2)", "GS0263")
+    @InlineData("i == 0 ? Broad(2) : Narrow(1)", "GS0263")
+    func UntargetedArms_AmbiguousPreservingCandidates_DoNotFallBackToARebuild(expr string, id string) {
+        // Issue #6663: ILhs and IRhs both keep each value but neither is best, so the projection to Broad
+        // must not be chosen as a fallback.
+        let diagnostics = Bind(SiblingCases + `
+func Pick(i int32) {
+    let x = ` + expr + `
+}
+`)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
+    @Theory
+    @InlineData("switch i { case 0: Narrow(1)\n default: Broad(2) }")
+    @InlineData("if i == 0 { Narrow(1) } else { Broad(2) }")
+    @InlineData("i == 0 ? Broad(2) : Narrow(1)")
+    func TargetTypedArms_AmbiguousPreservingCandidates_UseTheTarget(expr string) {
+        let scope_ = BindGlobalScope(SiblingCases + `
+let i = 0
+let x ILhs = ` + expr + `
+`)
+        Assert.Empty(scope_.Diagnostics)
+        Assert.Equal("ILhs", scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type.Name)
+    }
+
     shared {
+        private const SiblingCases string = `
+enum Reply {
+    Request(Value int32);
+    Response(Value int32)
+}
+enum Wide {
+    Small(Value int32);
+    Big(Value int64)
+}
+data class Dto(Value int32)
+interface ICommon { }
+data class Target(Value int32) : ICommon
+data class Source(Value int32, Extra int32) : ICommon {
+    shared {
+        public func operator implicit(s Source) Target -> Target(s.Value)
+    }
+}
+interface ILhs { }
+interface IRhs { }
+data class Narrow(Value int32) : ILhs, IRhs
+data class Broad(Value int64) : ILhs, IRhs
+`
+
         private const InterfaceHierarchy string = `
 interface ILeft { func Left() int32; }
 interface IRight { func Right() int32; }

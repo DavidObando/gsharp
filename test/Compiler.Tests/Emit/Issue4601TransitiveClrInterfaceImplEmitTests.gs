@@ -489,11 +489,11 @@ class Outer {
     class Shape { }
 }
 class X : IMark2[Shape], IMark2[Outer.Shape] { }`, "X", []string{
-                    "IMark2`1<Shape>",
-                    "IMark`1<Shape>",
-                    "IMark2`1<Shape>",
-                    "IMark`1<Shape>"
-                }}
+                "IMark2`1<Shape>",
+                "IMark`1<Shape>",
+                "IMark2`1<Shape>",
+                "IMark`1<Shape>"
+            }}
             // A diamond lists the shared base once.
             yield []object{"diamond", `package P
 import System

@@ -208,17 +208,15 @@ public static class Api {
     }
 }
 `, inspect: (
-                context TranslationContext
-            ) -> {
-                Assert
-                    .Empty(
-                        context.Diagnostics.Where(
-                            (
-                                diagnostic TranslationDiagnostic
-                            ) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE"
-                        )
+            context TranslationContext
+        ) -> {
+            Assert
+                .Empty(
+                    context.Diagnostics.Where(
+                        (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE"
                     )
-            }, strictIl: true, expectedOutput: "True:1", rejectedWarning: "GS0536")
+                )
+        }, strictIl: true, expectedOutput: "True:1", rejectedWarning: "GS0536")
         Assert.DoesNotContain("Handler(5, 0, __handler0!!)", printed, StringComparison.Ordinal)
     }
 

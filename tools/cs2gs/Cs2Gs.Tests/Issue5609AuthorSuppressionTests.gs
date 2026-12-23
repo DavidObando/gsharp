@@ -79,29 +79,29 @@ public static class Host {
             Read(() => P.Property(new Holder(null))) + "|" + Read(() => P.Callable(null)) + "|" + P.Guarded(null));
     }
 }`, "NRE|NRE|NRE|NRE|NRE|NRE|NRE|nil", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Direct(ns string?) object -> ns!!",
-                    printed
-                )
-                Assert.Contains(
-                    "return x!!",
-                    printed
-                )
-                Assert.Contains(
-                    "c!!",
-                    printed
-                )
-                Assert.Contains(
-                    "return read()!!",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "return ns!!",
-                    printed
-                )
-            }, nativeExpected: "nil|nil|nil|nil|nil|nil|nil|nil", analyzerApiMode: true)
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Direct(ns string?) object -> ns!!",
+                printed
+            )
+            Assert.Contains(
+                "return x!!",
+                printed
+            )
+            Assert.Contains(
+                "c!!",
+                printed
+            )
+            Assert.Contains(
+                "return read()!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "return ns!!",
+                printed
+            )
+        }, nativeExpected: "nil|nil|nil|nil|nil|nil|nil|nil", analyzerApiMode: true)
     }
 
     @Fact
@@ -144,21 +144,21 @@ public static class Host {
         }));
     }
 }`, "taken|taken|taken|taken|taken|taken|taken|taken|taken|taken", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Direct(p Node)",
-                    printed
-                )
-                Assert.Contains(
-                    "prop Child Node {",
-                    printed
-                )
-                Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
-            })
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Direct(p Node)",
+                printed
+            )
+            Assert.Contains(
+                "prop Child Node {",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+        })
     }
 
     @Theory
@@ -192,21 +192,21 @@ public static class Host {
         System.Console.Write(Read(P.Direct) + "|" + Read(P.Is) + "|" + Read(P.Arm) + "|" + Read(P.Case));
     }
 }`, "taken:NRE|taken:NRE|taken:NRE|taken:NRE", (
-                printed string
-            ) -> {
-                Assert.Contains(
-                    "func Direct(q Node?)",
-                    printed
-                )
-                Assert.Contains(
-                    "Items.Add(q!!)",
-                    printed
-                )
-                Assert.Contains(
-                    "Add(c!!)",
-                    printed
-                )
-            }, nativeExpected: "taken:taken|taken:taken|taken:taken|taken:taken")
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Direct(q Node?)",
+                printed
+            )
+            Assert.Contains(
+                "Items.Add(q!!)",
+                printed
+            )
+            Assert.Contains(
+                "Add(c!!)",
+                printed
+            )
+        }, nativeExpected: "taken:taken|taken:taken|taken:taken|taken:taken")
     }
 
     @Fact
@@ -226,11 +226,11 @@ public static class Host {
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
 }`, "NRE", (
-                printed string
-            ) -> Assert.Contains(
-                "Legacy.Read()!!",
-                printed
-            ), nativeExpected: "taken", legacySource: "namespace LegacyLib { public static class Legacy { public static string Read() => null; } }")
+            printed string
+        ) -> Assert.Contains(
+            "Legacy.Read()!!",
+            printed
+        ), nativeExpected: "taken", legacySource: "namespace LegacyLib { public static class Legacy { public static string Read() => null; } }")
     }
 
     /// The non-null inferred store must assert, unlike the redundant author assertion on its initializer.

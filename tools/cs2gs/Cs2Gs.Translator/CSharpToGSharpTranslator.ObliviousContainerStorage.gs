@@ -1635,20 +1635,20 @@ partial class CSharpToGSharpTranslator {
                     SyntaxKind.SimpleAssignmentExpression
                 ) &&
                     assignment.Right == whole: if activeModel.GetSymbolInfo(assignment.Left).Symbol is {} assigned &&
-                    assigned is not IFieldSymbol{ContainingType: {IsTupleType: true}} {
-                    (assigned, "")
-                } else if ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
-                    assignment.Left,
-                    activeModel,
-                    out var containerOwner,
-                    out _,
-                    out var containerPrefix,
-                    unwrapSuppressions: true
-                ) {
-                    (containerOwner, containerPrefix)
-                } else {
-                    (default(ISymbol?), "")
-                }
+                        assigned is not IFieldSymbol{ContainingType: {IsTupleType: true}} {
+                        (assigned, "")
+                    } else if ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
+                        assignment.Left,
+                        activeModel,
+                        out var containerOwner,
+                        out _,
+                        out var containerPrefix,
+                        unwrapSuppressions: true
+                    ) {
+                        (containerOwner, containerPrefix)
+                    } else {
+                        (default(ISymbol?), "")
+                    }
                 case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel)
                 case returnStatement is ReturnStatementSyntax: (
                     activeModel.GetEnclosingSymbol(returnStatement.SpanStart) as IMethodSymbol,
@@ -8755,14 +8755,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 let reason = TryGetFrozenDelegateReason(frozen, destSym, destKey, nestedPos) ??
                     if !SymbolEqualityComparer.Default.Equals(destSym.ContainingAssembly, compilation.Assembly) {
-                    if this.TryResolveDependencySymbol(compilation, destSym, out var dep, out _) {
-                        "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
+                        if this.TryResolveDependencySymbol(compilation, destSym, out var dep, out _) {
+                            "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
+                        } else {
+                            "unmodifiable member '${destSym.ToDisplayString()}'"
+                        }
                     } else {
-                        "unmodifiable member '${destSym.ToDisplayString()}'"
+                        "signature group contains an unmodifiable member"
                     }
-                } else {
-                    "signature group contains an unmodifiable member"
-                }
                 let message = "Cannot promote nested oblivious delegate element '${destElemType.ToDisplayString()}' in container '${destSym.Name}' ($reason)."
                 let location = edge.Value.GetLocation()
                 let tree = edge.Value.SyntaxTree
@@ -8900,14 +8900,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 let reason = TryGetFrozenDelegateReason(frozen, destSym, destKey, uncoveredPos) ??
                     if !SymbolEqualityComparer.Default.Equals(destSym.ContainingAssembly, compilation.Assembly) {
-                    if this.TryResolveDependencySymbol(compilation, destSym, out var dep, out _) {
-                        "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
+                        if this.TryResolveDependencySymbol(compilation, destSym, out var dep, out _) {
+                            "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
+                        } else {
+                            "unmodifiable member '${destSym.ToDisplayString()}'"
+                        }
                     } else {
-                        "unmodifiable member '${destSym.ToDisplayString()}'"
+                        "signature group contains an unmodifiable member"
                     }
-                } else {
-                    "signature group contains an unmodifiable member"
-                }
                 let isUpstream = !SymbolEqualityComparer.Default.Equals(
                     destSym.ContainingAssembly,
                     compilation.Assembly
@@ -12850,16 +12850,16 @@ partial class CSharpToGSharpTranslator {
                         named
                             .OriginalDefinition
                             .Name is (
-                            "IEnumerable" or
-                                "ICollection" or
-                                "IList" or
-                                "IReadOnlyCollection" or
-                                "IReadOnlyList" or
-                                "List" or
-                                "HashSet" or
-                                "ISet" or
-                                "IReadOnlySet"
-                        )
+                                "IEnumerable" or
+                                    "ICollection" or
+                                    "IList" or
+                                    "IReadOnlyCollection" or
+                                    "IReadOnlyList" or
+                                    "List" or
+                                    "HashSet" or
+                                    "ISet" or
+                                    "IReadOnlySet"
+                            )
                 ) ||
                     (
                         ns == "System.Collections.Immutable" &&
@@ -13881,12 +13881,12 @@ partial class CSharpToGSharpTranslator {
                         dstNamed
                             .OriginalDefinition
                             .SpecialType is (
-                            SpecialType.System_Collections_Generic_IEnumerable_T or
-                                SpecialType.System_Collections_Generic_IReadOnlyList_T or
-                                SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
-                                SpecialType.System_Collections_Generic_IList_T or
-                                SpecialType.System_Collections_Generic_ICollection_T
-                        ) {
+                                SpecialType.System_Collections_Generic_IEnumerable_T or
+                                    SpecialType.System_Collections_Generic_IReadOnlyList_T or
+                                    SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
+                                    SpecialType.System_Collections_Generic_IList_T or
+                                    SpecialType.System_Collections_Generic_ICollection_T
+                            ) {
                         return PreservesEveryOccurrenceOfTypeParameter(
                             srcArr.ElementType,
                             dstNamed.TypeArguments[0],
@@ -14081,10 +14081,10 @@ partial class CSharpToGSharpTranslator {
                 named
                     .OriginalDefinition
                     .SpecialType is (
-                    SpecialType.System_Collections_Generic_IEnumerable_T or
-                        SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
-                        SpecialType.System_Collections_Generic_IReadOnlyList_T
-                )
+                        SpecialType.System_Collections_Generic_IEnumerable_T or
+                            SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
+                            SpecialType.System_Collections_Generic_IReadOnlyList_T
+                    )
 
             // Maps nullable positions required by `sinkType` onto the corresponding
             // inner positions of `sourceType` that must be widened to eliminate GS0155.

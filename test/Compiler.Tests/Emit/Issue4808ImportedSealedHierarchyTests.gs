@@ -43,7 +43,7 @@ class Issue4808ImportedSealedHierarchyTests {
 @assembly:InternalsVisibleTo("Consumer")
 public sealed ` + "$kind" + `class Root(Tag int32)
 public sealed ` + "$kind" + `class GenericRoot[T any](Tag int32)`), "Owner", executable: false, "/assemblyname:Owner", "/refout:" +
-                reference)
+            reference)
         IlVerifier.Verify(owner)
         let root Type? = EmittedFixture.Load(File.ReadAllBytes(owner), fixture.Directory).GetType("SealedImported.Root")
         Assert.NotNull(root)

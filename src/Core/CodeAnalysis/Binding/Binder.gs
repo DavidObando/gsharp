@@ -9141,13 +9141,13 @@ partial class Binder {
                 .binderCtx
                 .Services
                 .AttributeUseSiteContexts = CreateUseSiteContexts(
-                structs,
-                interfaces,
-                functions,
-                binder.$scope.GetDeclaredDelegates(),
-                enums,
-                variables
-            )
+                    structs,
+                    interfaces,
+                    functions,
+                    binder.$scope.GetDeclaredDelegates(),
+                    enums,
+                    variables
+                )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
@@ -10621,13 +10621,13 @@ partial class Binder {
             parentScope
                 .GetBindingServices()
                 .AttributeUseSiteContexts = CreateUseSiteContexts(
-                globalScope.Structs,
-                globalScope.Interfaces,
-                globalScope.Functions,
-                globalScope.Delegates,
-                globalScope.Enums,
-                globalScope.Variables
-            )
+                    globalScope.Structs,
+                    globalScope.Interfaces,
+                    globalScope.Functions,
+                    globalScope.Delegates,
+                    globalScope.Enums,
+                    globalScope.Variables
+                )
             if globalScope.InterceptorFunctions.IsDefault {
                 parentScope
                     .GetBindingServices()
@@ -10964,11 +10964,11 @@ partial class Binder {
                 binder
                     .binderCtx
                     .EnclosingMemberDeclaration = ResolveEnclosingMemberDeclaration(
-                    member,
-                    bodySyntax,
-                    owner,
-                    convenienceConstructor
-                )
+                        member,
+                        bodySyntax,
+                        owner,
+                        convenienceConstructor
+                    )
                 binder.binderCtx.EnclosingMemberInUnsafeType = owner?.Declaration?.IsUnsafe == true
                 binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
                     bodySyntax,

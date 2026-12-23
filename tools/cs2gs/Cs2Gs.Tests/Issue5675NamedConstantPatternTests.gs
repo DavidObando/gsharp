@@ -57,9 +57,9 @@ namespace Demo
             Once("key") + " " + Once("no") + " " + Once(null) + " " + reads;
     }
 }`.Replace(
-                    "NULLABLE_MODE",
-                    nullableMode
-                ).Replace(
+                "NULLABLE_MODE",
+                nullableMode
+            ).Replace(
                 "string?",
                 if nullableMode == "disable" {
                     "string"
