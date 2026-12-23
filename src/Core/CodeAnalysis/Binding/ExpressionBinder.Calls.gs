@@ -4005,7 +4005,18 @@ internal partial class ExpressionBinder {
             return true
         }
 
+        private func IsArrayCollectionTarget(type TypeSymbol) bool {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            if bare is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol or MetadataArrayTypeSymbol {
+                return true
+            }
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsArray
+        }
+
         private func HasCollectionAdd(type TypeSymbol) bool {
+            if IsArrayCollectionTarget(type) {
+                return false
+            }
             if !TypeMemberModel.GetMethods(type, "Add", MemberQuery.Instance(MemberKinds.Method)).IsDefaultOrEmpty {
                 return true
             }
@@ -4034,6 +4045,9 @@ internal partial class ExpressionBinder {
         }
 
         private func HasUnaryCollectionAdd(type TypeSymbol) bool {
+            if IsArrayCollectionTarget(type) {
+                return false
+            }
             if TypeMemberModel
                 .GetMethods(type, "Add", MemberQuery.Instance(MemberKinds.Method))
                 .Any(IsCallableWithSingleArgument) {
