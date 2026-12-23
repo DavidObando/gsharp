@@ -117,11 +117,7 @@ static Box? Convert(bool present) {
     @InlineData("argument", true)
     @InlineData("tuple", true)
     func ContextualImplicitConversion_RejectsNonNullableSinks(sink string, sourceOwned bool) {
-        let token = if sourceOwned {
-            "LocalImplicit"
-        } else {
-            "ImplicitToken"
-        }
+        let token = if sourceOwned { "LocalImplicit" } else { "ImplicitToken" }
         let gsharpDeclaration = if sourceOwned {
             `struct LocalImplicit {}
 func operator implicit(value LocalImplicit) Box { Probe.Calls += 1
@@ -147,16 +143,8 @@ return result`, "Box result = new Box(); result = value; return result;")
             case "return": ("return value", "return value;")
             default: throw ArgumentOutOfRangeException("sink")
         }
-        let name = if sink == "return" {
-            "Raw"
-        } else {
-            "Convert"
-        }
-        let result = if sink == "return" {
-            "Box"
-        } else {
-            "Box?"
-        }
+        let name = if sink == "return" { "Raw" } else { "Convert" }
+        let result = if sink == "return" { "Box" } else { "Box?" }
         RunPair(("" + "$gsharpDeclaration" + `
 func Accept(value Box) Box? -> value
 func ` + "$name" + `(present bool) ` + "$result" + ` {
@@ -171,11 +159,7 @@ static ` + "$result" + ` ` + "$name" + `(bool present) {
     ` + "${bodies.Item2}" + `
 }
 ` + "${(if sink == "return" { "static Box? Convert(bool present) => Raw(present);" } else { string.Empty })}"
-        ), expectedDiagnostic: if sink == "argument" {
-            "GS0154"
-        } else {
-            "GS0155"
-        })
+        ), expectedDiagnostic: if sink == "argument" { "GS0154" } else { "GS0155" })
     }
 
     @Theory

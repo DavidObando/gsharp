@@ -912,16 +912,8 @@ internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol?, Scop
         .Equals(x.Symbol, y.Symbol) && object.ReferenceEquals(x.Scope, y.Scope)
 
     func GetHashCode(obj(Symbol ISymbol?, Scope SyntaxNode?)) int32 -> HashCode.Combine(
-        if obj.Symbol != nil {
-            SymbolEqualityComparer.Default.GetHashCode(obj.Symbol)
-        } else {
-            0
-        },
-        if obj.Scope != nil {
-            RuntimeHelpers.GetHashCode(obj.Scope)
-        } else {
-            0
-        }
+        if obj.Symbol != nil { SymbolEqualityComparer.Default.GetHashCode(obj.Symbol) } else { 0 },
+        if obj.Scope != nil { RuntimeHelpers.GetHashCode(obj.Scope) } else { 0 }
     )
 
     shared {

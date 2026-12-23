@@ -155,11 +155,7 @@ open class Program {
         internal func GetLogPath(args []string, tracePath string? = nil) string? {
             let logValue = ServerOptions.Value(args, "log")
             if logValue == nil {
-                return if string.IsNullOrWhiteSpace(tracePath) {
-                    default(string?)
-                } else {
-                    tracePath.Trim()
-                }
+                return if string.IsNullOrWhiteSpace(tracePath) { default(string?) } else { tracePath.Trim() }
             }
             let path = logValue.Trim()
             return if string.IsNullOrEmpty(path) {
@@ -202,11 +198,7 @@ open class Program {
 
         private func GetPipeName(args []string) string? {
             let pipeName = ServerOptions.Value(args, "pipe")
-            return if string.IsNullOrEmpty(pipeName) {
-                default(string?)
-            } else {
-                pipeName
-            }
+            return if string.IsNullOrEmpty(pipeName) { default(string?) } else { pipeName }
         }
     }
 }

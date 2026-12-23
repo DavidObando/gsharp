@@ -123,13 +123,7 @@ class StructValue {
             first = false
             Fields.TryGetValue(storageKey, out var v)
             sb.Append(displayName).Append('=')
-            sb.Append(
-                if v == nil {
-                    "nil"
-                } else {
-                    Convert.ToString(v, CultureInfo.InvariantCulture)
-                }
-            )
+            sb.Append(if v == nil { "nil" } else { Convert.ToString(v, CultureInfo.InvariantCulture) })
         }
         sb.Append(')')
         return sb.ToString()
@@ -321,11 +315,7 @@ class StructValue {
                 let builder = targetModule.DefineType(
                     "GSharpLayout_${typeId}",
                     attributes,
-                    if symbol.IsClass {
-                        typeof(object)
-                    } else {
-                        typeof(ValueType)
-                    },
+                    if symbol.IsClass { typeof(object) } else { typeof(ValueType) },
                     ToPackingSize(metadata?.Pack),
                     metadata?.Size ?? 0
                 )
@@ -371,11 +361,7 @@ class StructValue {
 
             private func ResolveRuntimeType(type TypeSymbol) Type {
                 if type is StructSymbol nested {
-                    return if nested.IsClass {
-                        typeof(object)
-                    } else {
-                        Get(nested).Type
-                    }
+                    return if nested.IsClass { typeof(object) } else { Get(nested).Type }
                 }
                 return LayoutHostTypes.ResolveFieldHostType(type)
             }
@@ -409,16 +395,8 @@ class StructValue {
                     return StructValue(
                         nested,
                         fields,
-                        if keepBacking {
-                            runtime
-                        } else {
-                            default(LayoutRuntime?)
-                        },
-                        if keepBacking {
-                            RuntimeHelpers.GetObjectValue(value)
-                        } else {
-                            default(object?)
-                        }
+                        if keepBacking { runtime } else { default(LayoutRuntime?) },
+                        if keepBacking { RuntimeHelpers.GetObjectValue(value) } else { default(object?) }
                     )
                 }
                 if value != nil && value is Enum {

@@ -48,16 +48,8 @@ class Issue4777ImportedRecordEqualityTests {
         Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
         using let fixture = NativeSliceLanguageTests.Fixture()
         try {
-            let receiver = if genericReceiver {
-                "Middle[string]"
-            } else {
-                "Closed"
-            }
-            let nativeReceiver = if genericReceiver {
-                "Middle<string>"
-            } else {
-                "Closed"
-            }
+            let receiver = if genericReceiver { "Middle[string]" } else { "Closed" }
+            let nativeReceiver = if genericReceiver { "Middle<string>" } else { "Closed" }
             let constrained = path == "constrained"
             let comparison = if path == "methodgroup" {
                 "let equals Func[Root[string]?, bool] = left.Equals\nreturn NativeOracle.Observe(equals(right), expected)"
@@ -210,14 +202,7 @@ public static class Consumer {
                     method.Module.ResolveMethod(token, nil, method.GetGenericArguments()) is {} target &&
                     target.Name == "Equals"
             )
-            Assert.Equal(
-                if path == "methodgroup" {
-                    OpCodes.Ldvirtftn
-                } else {
-                    OpCodes.Callvirt
-                },
-                equality.OpCode
-            )
+            Assert.Equal(if path == "methodgroup" { OpCodes.Ldvirtftn } else { OpCodes.Callvirt }, equality.OpCode)
             let equalityTarget = method.Module.ResolveMethod(
                 equality.MetadataToken ?? throw InvalidOperationException("Missing equality token."),
                 nil,
@@ -260,41 +245,13 @@ public static class Consumer {
         Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
         using let fixture = NativeSliceLanguageTests.Fixture()
         try {
-            let nativeRoot = if generic {
-                "Root<T>"
-            } else {
-                "Root"
-            }
-            let nativeLeaf = if generic {
-                "Leaf<T>"
-            } else {
-                "Leaf"
-            }
-            let closedRoot = if generic {
-                "Root<string>"
-            } else {
-                "Root"
-            }
-            let closedLeaf = if generic {
-                "Leaf<string>"
-            } else {
-                "Leaf"
-            }
-            let gsRoot = if generic {
-                "Root[T]"
-            } else {
-                "Root"
-            }
-            let gsLeaf = if generic {
-                "Leaf[T any]"
-            } else {
-                "Leaf"
-            }
-            let gsSelf = if generic {
-                "Leaf[T]"
-            } else {
-                "Leaf"
-            }
+            let nativeRoot = if generic { "Root<T>" } else { "Root" }
+            let nativeLeaf = if generic { "Leaf<T>" } else { "Leaf" }
+            let closedRoot = if generic { "Root<string>" } else { "Root" }
+            let closedLeaf = if generic { "Leaf<string>" } else { "Leaf" }
+            let gsRoot = if generic { "Root[T]" } else { "Root" }
+            let gsLeaf = if generic { "Leaf[T any]" } else { "Leaf" }
+            let gsSelf = if generic { "Leaf[T]" } else { "Leaf" }
             let source = (`package OrdinaryEquality
 import System
 public data class ` + "$gsLeaf" + `(Extra int32) : ` + "$gsRoot" + `(0), IEquatable[` + "$gsSelf" + `]`)
@@ -421,16 +378,7 @@ public static class Consumer {
             Assert.Equal(expected, RunConsumer(root, library, consumer, path))
             this.output.WriteLine("SAME ordinary native consumer SHA256=" + Hash(consumer))
             let assemblies = EmittedFixture.LoadTogether(root, library)
-            var leaf = assemblies[1].GetType(
-                "OrdinaryEquality.Leaf" +
-                    (
-                        if generic {
-                            "`1"
-                        } else {
-                            ""
-                        }
-                    )
-            ) ??
+            var leaf = assemblies[1].GetType("OrdinaryEquality.Leaf" + (if generic { "`1" } else { "" })) ??
                 throw InvalidOperationException("Missing ordinary leaf.")
             if generic {
                 leaf = leaf.MakeGenericType(typeof(string))
@@ -548,26 +496,12 @@ public static class Consumer {
             let slot = leaf.GetMethod("Equals", []Type{directBase}) ??
                 throw InvalidOperationException("Missing optional-name override.")
             let parameter = Assert.Single(slot.GetParameters())
-            Assert.Equal(
-                if unnamed {
-                    "arg0"
-                } else {
-                    "other"
-                },
-                parameter.Name
-            )
+            Assert.Equal(if unnamed { "arg0" } else { "other" }, parameter.Name)
             Assert.Equal(NullabilityState.Nullable, NullabilityInfoContext().Create(parameter).ReadState)
             Assert.Equal(directBase, slot.GetBaseDefinition().DeclaringType)
             Assert.Equal(EqualityRows(library), EqualityRows(reference))
         } finally {
-            PreserveEvidence(
-                fixture.Directory,
-                if unnamed {
-                    "optional-unnamed"
-                } else {
-                    "optional-named"
-                }
-            )
+            PreserveEvidence(fixture.Directory, if unnamed { "optional-unnamed" } else { "optional-named" })
         }
     }
 
@@ -592,41 +526,13 @@ public record Reordered<A, B> : Root<B> {
     public A? Owner;
     public Reordered(int tag) : base(tag) { }
 }`)
-            let declaration = if reordered {
-                "Leaf[T any, U any]"
-            } else {
-                "Leaf[T any]"
-            }
-            let baseType = if reordered {
-                "Reordered[U, T]"
-            } else {
-                "Root[T]"
-            }
-            let selfType = if reordered {
-                "Leaf[T, U]"
-            } else {
-                "Leaf[T]"
-            }
-            let closedLeaf = if reordered {
-                "Leaf<string, int>"
-            } else {
-                "Leaf<string>"
-            }
-            let closedBase = if reordered {
-                "Reordered<int, string>"
-            } else {
-                "Root<string>"
-            }
-            let nativeDeclaration = if reordered {
-                "Leaf<T, U>"
-            } else {
-                "Leaf<T>"
-            }
-            let nativeBase = if reordered {
-                "Reordered<U, T>"
-            } else {
-                "Root<T>"
-            }
+            let declaration = if reordered { "Leaf[T any, U any]" } else { "Leaf[T any]" }
+            let baseType = if reordered { "Reordered[U, T]" } else { "Root[T]" }
+            let selfType = if reordered { "Leaf[T, U]" } else { "Leaf[T]" }
+            let closedLeaf = if reordered { "Leaf<string, int>" } else { "Leaf<string>" }
+            let closedBase = if reordered { "Reordered<int, string>" } else { "Root<string>" }
+            let nativeDeclaration = if reordered { "Leaf<T, U>" } else { "Leaf<T>" }
+            let nativeBase = if reordered { "Reordered<U, T>" } else { "Root<T>" }
             let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
             File.WriteAllText(
                 Path.Combine(fixture.Directory, "gsc-invocation.json"),
@@ -716,11 +622,7 @@ public static class Consumer {
                 .GetTypes()
                 .Single((type Type) -> type.Name.StartsWith("Leaf`", StringComparison.Ordinal))
             leaf = leaf.MakeGenericType(
-                if reordered {
-                    []Type{typeof(string), typeof(int32)}
-                } else {
-                    []Type{typeof(string)}
-                }
+                if reordered { []Type{typeof(string), typeof(int32)} } else { []Type{typeof(string)} }
             )
             let directBase = leaf.BaseType ?? throw InvalidOperationException("Missing direct base.")
             let slot = leaf.GetMethod(
@@ -756,17 +658,7 @@ public static class Consumer {
             Assert.Equal(OpCodes.Call, baseCall.OpCode)
             Assert.Equal(EqualityRows(library), EqualityRows(reference))
         } finally {
-            PreserveEvidence(
-                fixture.Directory,
-                (
-                    if reordered {
-                        "reordered-"
-                    } else {
-                        "generic-"
-                    }
-                ) +
-                    difference
-            )
+            PreserveEvidence(fixture.Directory, (if reordered { "reordered-" } else { "generic-" }) + difference)
         }
     }
 
@@ -777,26 +669,10 @@ public static class Consumer {
         Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
         using let fixture = NativeSliceLanguageTests.Fixture()
         try {
-            let root = if generic {
-                "Root[T any]"
-            } else {
-                "Root"
-            }
-            let leaf = if generic {
-                "Leaf[T any]"
-            } else {
-                "Leaf"
-            }
-            let baseType = if generic {
-                "Root[T]"
-            } else {
-                "Root"
-            }
-            let closed = if generic {
-                "Leaf[string]"
-            } else {
-                "Leaf"
-            }
+            let root = if generic { "Root[T any]" } else { "Root" }
+            let leaf = if generic { "Leaf[T any]" } else { "Leaf" }
+            let baseType = if generic { "Root[T]" } else { "Root" }
+            let closed = if generic { "Leaf[string]" } else { "Leaf" }
             let library = fixture.Compile((`package SourceEquality
 import System
 public open data class ` + "$root" + `(Tag int32)
@@ -825,14 +701,7 @@ public func Check() bool {
                 .Single((method MethodInfo) -> method.Name == "Check")
             Assert.Equal(true, check.Invoke(nil, nil))
         } finally {
-            PreserveEvidence(
-                fixture.Directory,
-                if generic {
-                    "source-generic"
-                } else {
-                    "source-ordinary"
-                }
-            )
+            PreserveEvidence(fixture.Directory, if generic { "source-generic" } else { "source-ordinary" })
         }
     }
 

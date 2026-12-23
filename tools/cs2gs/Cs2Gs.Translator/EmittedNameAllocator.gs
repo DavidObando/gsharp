@@ -233,11 +233,7 @@ internal class EmittedNameAllocator {
                                     (slot IMethodSymbol) -> slot.DeclaringSyntaxReferences.IsDefaultOrEmpty
                                 )
                         )
-                    this.emittedNames[member] = if keepOriginalName {
-                        SourceName(member)
-                    } else {
-                        renamed
-                    }
+                    this.emittedNames[member] = if keepOriginalName { SourceName(member) } else { renamed }
                 }
                 return this.emittedNames[symbol!!]
             }
@@ -1037,14 +1033,7 @@ internal class EmittedNameAllocator {
                 let source = method.ReducedFrom ?? method
                 let definition = source.PartialDefinitionPart ?? source
                 let implementation = definition.PartialImplementationPart ?? definition
-                let ordinal = parameter.Ordinal +
-                    (
-                        if method.ReducedFrom != nil {
-                            1
-                        } else {
-                            0
-                        }
-                    )
+                let ordinal = parameter.Ordinal + (if method.ReducedFrom != nil { 1 } else { 0 })
                 return implementation.OriginalDefinition.Parameters[ordinal]
             }
             return switch symbol {
@@ -1068,11 +1057,7 @@ internal class EmittedNameAllocator {
 
         private func SourceName(symbol ISymbol?) string {
             let separator = symbol!!.Name.LastIndexOf('.')
-            return if separator >= 0 {
-                symbol!!.Name.Substring(separator + 1)
-            } else {
-                symbol!!.Name
-            }
+            return if separator >= 0 { symbol!!.Name.Substring(separator + 1) } else { symbol!!.Name }
         }
 
         private func IsVisibleInheritedMember(member ISymbol, derivedType INamedTypeSymbol) bool -> switch member

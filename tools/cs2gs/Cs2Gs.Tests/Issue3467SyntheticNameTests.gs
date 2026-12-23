@@ -263,13 +263,7 @@ public partial class C
     }
 }`)}
         for reverse in[]bool{false, true} {
-            let project = CSharpProjectLoader.LoadInMemory(
-                if reverse {
-                    sources.Reverse().ToArray()
-                } else {
-                    sources
-                }
-            )
+            let project = CSharpProjectLoader.LoadInMemory(if reverse { sources.Reverse().ToArray() } else { sources })
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let printed = List[string]()
             let translator = CSharpToGSharpTranslator()

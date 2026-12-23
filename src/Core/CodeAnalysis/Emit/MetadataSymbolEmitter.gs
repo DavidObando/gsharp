@@ -778,11 +778,7 @@ internal class MetadataSymbolEmitter {
         count int32,
         applyRemaps bool
     ) {
-        let physicalArity = if count <= 7 {
-            count
-        } else {
-            8
-        }
+        let physicalArity = if count <= 7 { count } else { 8 }
         let special = cast[SpecialType](cast[int32](SpecialType.ValueTuple1) + physicalArity - 1)
         let tupleRef = this.RequireWellKnownTypeReference(special, "System.ValueTuple`${physicalArity}")
         let gi = encoder.GenericInstantiation(tupleRef, physicalArity, isValueType: true)
@@ -809,14 +805,7 @@ internal class MetadataSymbolEmitter {
             "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)
         }
         let openRef = this.RequireWellKnownTypeReferenceByName(typeName)
-        let typeArgCount = arity +
-            (
-                if isVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+        let typeArgCount = arity + (if isVoid { 0 } else { 1 })
         let gi = encoder.GenericInstantiation(openRef, typeArgCount, isValueType: false)
         for var i = 0; i < arity; i++ {
             this.EncodeType(gi.AddArgument(), fnType.ParameterTypes[i], applyRemaps)

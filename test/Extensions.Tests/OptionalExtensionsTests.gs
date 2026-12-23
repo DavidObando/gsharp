@@ -41,11 +41,7 @@ open class OptionalExtensionsTests {
         let value string? = "hello"
         let result = value.FlatMap(
             func(s string) string? {
-                return if s.Length > 0 {
-                    s.Substring(0, 1)
-                } else {
-                    default(string?)
-                }
+                return if s.Length > 0 { s.Substring(0, 1) } else { default(string?) }
             }
         )
         Assert.Equal("h", result)
@@ -56,11 +52,7 @@ open class OptionalExtensionsTests {
         let value string? = ""
         let result = value.FlatMap(
             func(s string) string? {
-                return if s.Length > 0 {
-                    s.Substring(0, 1)
-                } else {
-                    default(string?)
-                }
+                return if s.Length > 0 { s.Substring(0, 1) } else { default(string?) }
             }
         )
         Assert.Null(result)
@@ -231,11 +223,7 @@ open class OptionalExtensionsTests {
         let value int32? = 7
         let result = value.FlatMap(
             func(n int32) int32? {
-                return if n > 0 {
-                    int32?(n) * 10
-                } else {
-                    nil
-                }
+                return if n > 0 { int32?(n) * 10 } else { nil }
             }
         )
         Assert.Equal(70, result)
@@ -246,11 +234,7 @@ open class OptionalExtensionsTests {
         let value int32? = -1
         let result = value.FlatMap(
             func(n int32) int32? {
-                return if n > 0 {
-                    int32?(n) * 10
-                } else {
-                    nil
-                }
+                return if n > 0 { int32?(n) * 10 } else { nil }
             }
         )
         Assert.Null(result)

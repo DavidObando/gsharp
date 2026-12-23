@@ -200,37 +200,15 @@ System.Threading.Thread.Sleep(600000)`, "stalled", true)
             Assert.True(process.HasExited)
             Assert.Contains("exited with code 17", failure.Message, StringComparison.Ordinal)
             Assert.Equal(
-                if closed {
-                    Array.Empty[uint8]()
-                } else {
-                    []uint8{255}
-                },
+                if closed { Array.Empty[uint8]() } else { []uint8{255} },
                 Assert.IsType[[]uint8](failure.Data["Stdout"])
             )
             Assert.Equal(
-                if closed {
-                    Array.Empty[uint8]()
-                } else {
-                    []uint8{254}
-                },
+                if closed { Array.Empty[uint8]() } else { []uint8{254} },
                 Assert.IsType[[]uint8](failure.Data["Stderr"])
             )
-            Assert.Equal(
-                if closed {
-                    "Faulted"
-                } else {
-                    "Canceled"
-                },
-                failure.Data["StdoutStatus"]
-            )
-            Assert.Equal(
-                if closed {
-                    "Faulted"
-                } else {
-                    "Canceled"
-                },
-                failure.Data["StderrStatus"]
-            )
+            Assert.Equal(if closed { "Faulted" } else { "Canceled" }, failure.Data["StdoutStatus"])
+            Assert.Equal(if closed { "Faulted" } else { "Canceled" }, failure.Data["StderrStatus"])
             Assert.Equal(!closed, failure.Data["CaptureCancellationRequested"])
             let faults = Assert.IsType[AggregateException](failure.InnerException).InnerExceptions
             Assert.Equal(2, faults.Count)

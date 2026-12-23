@@ -86,13 +86,7 @@ shared class SelectRandom {
             return
         }
         let env string? = Environment.GetEnvironmentVariable("GSHARP_SELECT_SEED")
-        Reseed(
-            if env != nil && int32.TryParse(env, out var fixedSeed) {
-                fixedSeed
-            } else {
-                Random.Shared.Next()
-            }
-        )
+        Reseed(if env != nil && int32.TryParse(env, out var fixedSeed) { fixedSeed } else { Random.Shared.Next() })
     }
 
     private func SplitMix(ref x uint32) uint32 {

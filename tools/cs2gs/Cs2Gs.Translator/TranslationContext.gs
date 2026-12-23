@@ -341,27 +341,15 @@ class TranslationContext {
     }
 
     internal func SourceCompilation(symbol ISymbol) CSharpCompilation? {
-        let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm {
-            asm
-        } else {
-            symbol.ContainingAssembly
-        }
+        let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm { asm } else { symbol.ContainingAssembly }
         if assembly != nil && SymbolEqualityComparer.Default.Equals(assembly, this.Compilation.Assembly) {
             return this.Compilation
         }
-        return if assembly == nil {
-            nil
-        } else {
-            this.SourceOwners(true).Owner(assembly)
-        }
+        return if assembly == nil { nil } else { this.SourceOwners(true).Owner(assembly) }
     }
 
     internal func UseSemanticModelForSymbol(tree SyntaxTree, symbol ISymbol?) IDisposable? {
-        let owner = if symbol == nil {
-            nil
-        } else {
-            this.SourceCompilation(symbol)
-        }
+        let owner = if symbol == nil { nil } else { this.SourceCompilation(symbol) }
         return if owner == nil ||
             (
                 !owner.ContainsSyntaxTree(tree) &&
@@ -467,18 +455,10 @@ class TranslationContext {
         }
 
         func Owner(assembly IAssemblySymbol) CSharpCompilation? ->
-        if this.assemblies.TryGetValue(assembly, out var owner) {
-            owner
-        } else {
-            nil
-        }
+        if this.assemblies.TryGetValue(assembly, out var owner) { owner } else { nil }
 
         func UniqueTreeOwner(tree SyntaxTree) CSharpCompilation? ->
-        if this.trees.TryGetValue(tree, out var owner) {
-            owner
-        } else {
-            nil
-        }
+        if this.trees.TryGetValue(tree, out var owner) { owner } else { nil }
     }
 
     private class SourceOwnershipPublication {
@@ -544,21 +524,13 @@ class TranslationContext {
     /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
     @EffectiveTypeFunnel("Audited raw C# expression type escape hatch")
     internal func GetRawCSharpExpressionType(node SyntaxNode?, reason RawRoslynTypeReason) ITypeSymbol? ->
-    if node == nil {
-        default(ITypeSymbol?)
-    } else {
-        this.SemanticModel.GetTypeInfo(node).Type
-    }
+    if node == nil { default(ITypeSymbol?) } else { this.SemanticModel.GetTypeInfo(node).Type }
 
     /// Returns Roslyn's unprojected converted C# type for [`node`](paramref) when a
     /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
     @EffectiveTypeFunnel("Audited raw C# converted type escape hatch")
     internal func GetRawCSharpConvertedType(node SyntaxNode?, reason RawRoslynTypeReason) ITypeSymbol? ->
-    if node == nil {
-        default(ITypeSymbol?)
-    } else {
-        this.SemanticModel.GetTypeInfo(node).ConvertedType
-    }
+    if node == nil { default(ITypeSymbol?) } else { this.SemanticModel.GetTypeInfo(node).ConvertedType }
 
     /// Returns Roslyn's unprojected declared C# type for [`symbol`](paramref) when a
     /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
@@ -735,11 +707,7 @@ class TranslationContext {
             CompilationMeasurements.Count("translation.preprocessor_index_builds")
             let parseOptions = tree.Options as CSharpParseOptions
             this.initialSymbols = HashSet[string](
-                if parseOptions == nil {
-                    Array.Empty[string]()
-                } else {
-                    parseOptions.PreprocessorSymbolNames
-                },
+                if parseOptions == nil { Array.Empty[string]() } else { parseOptions.PreprocessorSymbolNames },
                 StringComparer.Ordinal
             )
             let root = tree.GetRoot()
@@ -865,11 +833,7 @@ class TranslationContext {
             node SyntaxNode?,
             reason RawRoslynTypeReason
         ) ITypeSymbol? ->
-        if model == nil || node == nil {
-            default(ITypeSymbol?)
-        } else {
-            model.GetTypeInfo(node).Type
-        }
+        if model == nil || node == nil { default(ITypeSymbol?) } else { model.GetTypeInfo(node).Type }
 
         /// Returns Roslyn's unprojected converted C# type for [`node`](paramref) from [`model`](paramref) (ADR-0233 D5).
         @EffectiveTypeFunnel("Audited static raw C# converted type escape hatch")
@@ -878,11 +842,7 @@ class TranslationContext {
             node SyntaxNode?,
             reason RawRoslynTypeReason
         ) ITypeSymbol? ->
-        if model == nil || node == nil {
-            default(ITypeSymbol?)
-        } else {
-            model.GetTypeInfo(node).ConvertedType
-        }
+        if model == nil || node == nil { default(ITypeSymbol?) } else { model.GetTypeInfo(node).ConvertedType }
 
         /// Returns Roslyn's unprojected declared type for [`local`](paramref) (ADR-0233 D5).
         @EffectiveTypeFunnel("Audited raw C# local type escape hatch")
@@ -964,18 +924,10 @@ class TranslationContext {
             }
             let owner = SourceOwnershipByCompilation.GetOrCreateValue(root)
             let repositories = owner.Catalogs.GetOrCreateValue(
-                if repository == nil {
-                    NoCatalog
-                } else {
-                    cast[object](repository)
-                }
+                if repository == nil { NoCatalog } else { cast[object](repository) }
             )
             let publication = repositories.Siblings.GetOrCreateValue(
-                if siblings == nil {
-                    NoCatalog
-                } else {
-                    cast[object](siblings)
-                }
+                if siblings == nil { NoCatalog } else { cast[object](siblings) }
             )
             lock publication {
                 let prior = publication.Snapshot
@@ -985,17 +937,9 @@ class TranslationContext {
                     return prior
                 }
                 let repositoryVersion IReadOnlyList[CSharpCompilation]? =
-                if repository == nil {
-                    nil
-                } else {
-                    repository.ToImmutableArray()
-                }
+                if repository == nil { nil } else { repository.ToImmutableArray() }
                 let siblingVersion IReadOnlyList[CSharpCompilation]? =
-                if siblings == nil {
-                    nil
-                } else {
-                    siblings.ToImmutableArray()
-                }
+                if siblings == nil { nil } else { siblings.ToImmutableArray() }
                 cancellationToken.ThrowIfCancellationRequested()
                 var snapshot SourceCatalogSnapshot? = nil
                 lock owner.Versions {

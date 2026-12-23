@@ -126,11 +126,7 @@ namespace RecordDeconstruction {
         )
             .Replace(
                 "RECEIVER",
-                if shape.StartsWith("broad", StringComparison.Ordinal) {
-                    "object"
-                } else {
-                    "Producer.R"
-                }
+                if shape.StartsWith("broad", StringComparison.Ordinal) { "object" } else { "Producer.R" }
             )
         VerifyMigratedProducerAndConsumer(producer, consumer)
     }
@@ -158,26 +154,11 @@ namespace RecordDeconstruction {
     }
 }`).Replace(
                 "PARAMETER",
-                if parameter {
-                    "Parts deconstruct"
-                } else {
-                    ""
-                }
+                if parameter { "Parts deconstruct" } else { "" }
             ).Replace(
                 "LOCAL",
-                if parameter {
-                    ""
-                } else {
-                    "Parts deconstruct = Probe.Wrong;"
-                }
-            ).Replace(
-                "ARGUMENT",
-                if parameter {
-                    "Wrong"
-                } else {
-                    ""
-                }
-            ))
+                if parameter { "" } else { "Parts deconstruct = Probe.Wrong;" }
+            ).Replace("ARGUMENT", if parameter { "Wrong" } else { "" }))
     }
 
     @Theory
@@ -316,13 +297,7 @@ namespace RecordDeconstruction {
         public static string Run() => new Child().Work();
     }
 }`)
-        Verify(
-            if derivedFirst {
-                [](string, string){child, parent}
-            } else {
-                [](string, string){parent, child}
-            }
-        )
+        Verify(if derivedFirst { [](string, string){child, parent} } else { [](string, string){parent, child} })
     }
 
     @Theory
@@ -348,14 +323,7 @@ namespace RecordDeconstruction {
             return $"{x},{y},{r.Work()}";
         }
     }
-}`).Replace(
-            "MEMBERS",
-            if helperFirst {
-                helper + "\n" + deconstruct
-            } else {
-                deconstruct + "\n" + helper
-            }
-        ))
+}`).Replace("MEMBERS", if helperFirst { helper + "\n" + deconstruct } else { deconstruct + "\n" + helper }))
     }
 
     @Theory
@@ -418,18 +386,10 @@ namespace RecordDeconstruction {
                     kind
                 ).Replace(
                     "PARAMETERS",
-                    if scalar {
-                        "out delegate*<int, int> fn"
-                    } else {
-                        "out delegate*<int, int> fn, out int n"
-                    }
+                    if scalar { "out delegate*<int, int> fn" } else { "out delegate*<int, int> fn, out int n" }
                 ).Replace(
                     "BODY",
-                    if scalar {
-                        "fn = &Double;"
-                    } else {
-                        "fn = &Double; n = 5;"
-                    }
+                    if scalar { "fn = &Double;" } else { "fn = &Double; n = 5;" }
                 ).Replace(
                     "CONSUMER",
                     if scalar {
@@ -473,11 +433,7 @@ namespace RecordDeconstruction {
                     kind
                 ).Replace(
                     "PARAMETERS",
-                    if scalar {
-                        "out int* p"
-                    } else {
-                        "out int* p, out int n"
-                    }
+                    if scalar { "out int* p" } else { "out int* p, out int n" }
                 ).Replace(
                     "BODY",
                     if scalar {
@@ -669,14 +625,7 @@ namespace RecordDeconstruction {
             return $"{first},{singleOutcome},{nestedHolderOutcome},{propFirstOutcome},{subClearedOutcome},{nullableStructSingleMatch},{nullableStructMultiMatch},{nullableStructUntypedMatch},{liveSubMatch},{boxedClearedMatch},{boxedSingleClearedMatch},{subtypeMiss},{inheritedSubtypeMiss},{boxedMatch}";
         }
     }
-}`).Replace(
-            "PATTERN",
-            if separateClauses {
-                "R(0, _) or R { Value: 3 }"
-            } else {
-                "R(0, _) or R(1, _) { Value: 3 }"
-            }
-        ))
+}`).Replace("PATTERN", if separateClauses { "R(0, _) or R { Value: 3 }" } else { "R(0, _) or R(1, _) { Value: 3 }" }))
     }
 
     @Fact
@@ -952,11 +901,7 @@ namespace RecordDeconstruction {
                 }
             ).Replace(
                 "PARENT",
-                if overrideBase {
-                    "External.Base, ISharedContract"
-                } else {
-                    "External.IParts"
-                }
+                if overrideBase { "External.Base, ISharedContract" } else { "External.IParts" }
             ).Replace(
                 "FIELDS",
                 if overrideBase {
@@ -993,18 +938,10 @@ namespace RecordDeconstruction {
     }
 }`).Replace(
                 "PARENT",
-                if overrideBase {
-                    "External.Base"
-                } else {
-                    "External.IParts"
-                }
+                if overrideBase { "External.Base" } else { "External.IParts" }
             ).Replace(
                 "OVERRIDE",
-                if overrideBase {
-                    "override"
-                } else {
-                    ""
-                }
+                if overrideBase { "override" } else { "" }
             ).Replace(
                 "BODY",
                 if overrideBase {
@@ -1146,18 +1083,10 @@ namespace RecordDeconstruction {
                 kind
             ).Replace(
                 "CONTEXT",
-                if annotated {
-                    "#nullable enable"
-                } else {
-                    "#nullable disable"
-                }
+                if annotated { "#nullable enable" } else { "#nullable disable" }
             ).Replace(
                 "ATTRIBUTE",
-                if annotated {
-                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                } else {
-                    ""
-                }
+                if annotated { "[System.Diagnostics.CodeAnalysis.AllowNull]" } else { "" }
             ), "func deconstructTuple() (string?, int32)")
     }
 
@@ -1180,20 +1109,11 @@ namespace RecordDeconstruction {
         }
     }
 }`).Replace(
-            "CONTEXT",
-            if annotated {
-                "#nullable enable"
-            } else {
-                "#nullable disable"
-            }
-        )
-            .Replace(
+                "CONTEXT",
+                if annotated { "#nullable enable" } else { "#nullable disable" }
+            ).Replace(
                 "ATTRIBUTE",
-                if annotated {
-                    "[System.Diagnostics.CodeAnalysis.AllowNull]"
-                } else {
-                    ""
-                }
+                if annotated { "[System.Diagnostics.CodeAnalysis.AllowNull]" } else { "" }
             ), "func deconstructTuple() (T?, int32)")
     }
 
@@ -1633,11 +1553,7 @@ namespace RecordDeconstruction {
     @InlineData(false)
     @InlineData(true)
     func NestedUserRecordPatterns_ShareReceiverAndOutputState(mutateNestedReceiver bool) {
-        let hook = if mutateNestedReceiver {
-            "Holder.Current.Child = null;"
-        } else {
-            ""
-        }
+        let hook = if mutateNestedReceiver { "Holder.Current.Child = null;" } else { "" }
         Verify((`
 namespace RecordDeconstruction {
     public record R {

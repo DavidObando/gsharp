@@ -1469,11 +1469,7 @@ open class Issue5144EmitComparisonTests {
         mb.AddAssembly(
             mb.GetOrAddString(assemblyName),
             version,
-            if cultureName.Length > 0 {
-                mb.GetOrAddString(cultureName)
-            } else {
-                default(StringHandle)
-            },
+            if cultureName.Length > 0 { mb.GetOrAddString(cultureName) } else { default(StringHandle) },
             default(BlobHandle),
             default(AssemblyFlags),
             AssemblyHashAlgorithm.None
@@ -1516,16 +1512,8 @@ open class Issue5144EmitComparisonTests {
             mb.GetOrAddString("System.Runtime"),
             version,
             default(StringHandle),
-            if publicKey.Length > 0 {
-                mb.GetOrAddBlob(publicKey)
-            } else {
-                default(BlobHandle)
-            },
-            if publicKey.Length > 0 {
-                AssemblyFlags.PublicKey
-            } else {
-                default(AssemblyFlags)
-            },
+            if publicKey.Length > 0 { mb.GetOrAddBlob(publicKey) } else { default(BlobHandle) },
+            if publicKey.Length > 0 { AssemblyFlags.PublicKey } else { default(AssemblyFlags) },
             AssemblyHashAlgorithm.Sha1
         )
         let _ = mb.AddTypeDefinition(

@@ -653,11 +653,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 // Get the pooled awaiter field by symbolic identity key so distinct handle-backed
                 // constructions sharing an erased reflection type never collide on one slot.
                 let symbolicPoolKey = SynthesizedStateMachineType.GetAwaiterPoolKey(awaiterClrType, awaiterTypeSymbol)
-                let clrPoolKey = if awaiterClrType.IsValueType {
-                    awaiterClrType
-                } else {
-                    typeof(object)
-                }
+                let clrPoolKey = if awaiterClrType.IsValueType { awaiterClrType } else { typeof(object) }
                 var awaiterField FieldSymbol? = nil
                 if !ctx.symbolicAwaiterPoolFields.TryGetValue(symbolicPoolKey, out awaiterField) {
                     if ctx.awaiterPoolFields.TryGetValue(clrPoolKey, out var fallbackField) &&

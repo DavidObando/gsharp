@@ -793,11 +793,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         this.initializerOwner = owner
         this.initializerAnchor = anchor
         // A later store replaces this result, not the expressions executed to obtain it.
-        this.overwrittenInitializerResult = if resultOverwritten {
-            initializer
-        } else {
-            default(BoundExpression?)
-        }
+        this.overwrittenInitializerResult = if resultOverwritten { initializer } else { default(BoundExpression?) }
         try {
             this.InitializerVisitCount++
             this.VisitExpression(initializer)

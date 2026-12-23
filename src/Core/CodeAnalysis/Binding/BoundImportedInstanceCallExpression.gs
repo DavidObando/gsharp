@@ -16,11 +16,7 @@ import System.Reflection
 /// originates from a CLR (cref:System.Type).
 class BoundImportedInstanceCallExpression : BoundCallOperationExpression {
     internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
-        let selection = if AssociatedPropertyLocation is {} location {
-            recorder.At(location)
-        } else {
-            recorder
-        }
+        let selection = if AssociatedPropertyLocation is {} location { recorder.At(location) } else { recorder }
         base.RecordSelectedUseSites(selection)
         selection.Member(AssociatedProperty)
     }
@@ -77,11 +73,7 @@ class BoundImportedInstanceCallExpression : BoundCallOperationExpression {
         // declared return type read from metadata.
         _type = ConditionalReturnNarrowing.Apply(method, arguments, returnType)
         _arguments = arguments
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            default(ImmutableArray[RefKind])
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { default(ImmutableArray[RefKind]) } else { argumentRefKinds }
         TypeArgumentSymbols = if typeArgumentSymbols.IsDefault {
             default(ImmutableArray[TypeSymbol?])
         } else {

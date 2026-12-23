@@ -384,11 +384,7 @@ internal class LambdaBinder {
                 pname,
                 parameterType,
                 isVariadic,
-                if syntax.IsAsync {
-                    "async"
-                } else {
-                    default(string?)
-                }
+                if syntax.IsAsync { "async" } else { default(string?) }
             )
             let retriedVariables = binderCtx.RetriedValueVariables
             var lambdaParam ParameterSymbol
@@ -542,11 +538,7 @@ internal class LambdaBinder {
             Diagnostics.ReportRefReturnOfByRefType(location)
             return RefKind.None
         }
-        return if syntax.ReturnReadOnlyModifier != nil {
-            RefKind.RefReadOnly
-        } else {
-            RefKind.Ref
-        }
+        return if syntax.ReturnReadOnlyModifier != nil { RefKind.RefReadOnly } else { RefKind.Ref }
     }
 
     private func BindFunctionLiteralBody(
@@ -1582,11 +1574,7 @@ internal class LambdaBinder {
                 pname,
                 parameterType,
                 isVariadic,
-                if isAsync {
-                    "async"
-                } else {
-                    default(string?)
-                }
+                if isAsync { "async" } else { default(string?) }
             )
             // Issue #2810: an explicit lambda parameter type is a contract,
             // not a hint. The target delegate supplies its slot type, so that
@@ -1843,11 +1831,7 @@ internal class LambdaBinder {
         var returnType = InferLambdaReturnType(
             boundBody,
             syntax,
-            if inferReturnTypeFromBody {
-                default(FunctionTypeSymbol?)
-            } else {
-                targetFunctionType
-            },
+            if inferReturnTypeFromBody { default(FunctionTypeSymbol?) } else { targetFunctionType },
             isAsync,
             Scope
         )
@@ -2103,11 +2087,7 @@ internal class LambdaBinder {
             return literal
         }
         let hasClosedFirstArg = literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0
-        let closedParamOffset = if hasClosedFirstArg {
-            1
-        } else {
-            0
-        }
+        let closedParamOffset = if hasClosedFirstArg { 1 } else { 0 }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](literal.Function.Parameters.Length)
         let observableParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
             literal.Function.Parameters.Length - closedParamOffset
@@ -2370,11 +2350,7 @@ internal class LambdaBinder {
             var allTransparent = true
             var anyExtraNilCheck = false
             let extraFlags = List[string]()
-            let hiddenParamCount = if literal.ClosedFirstArgument != nil {
-                1
-            } else {
-                0
-            }
+            let hiddenParamCount = if literal.ClosedFirstArgument != nil { 1 } else { 0 }
             let emitNilChecks = NullabilityOptions.PlatformNilChecksEnabled
             for var i = 0;
                 i < builtObservableParams.Length && i + hiddenParamCount < literal.Function.Parameters.Length;
@@ -2387,13 +2363,7 @@ internal class LambdaBinder {
                 let extra = emitNilChecks &&
                     Conversion.Classify(builtObservableParams[i].Type, srcParamType).RequiresPlatformNilCheck
                 anyExtraNilCheck |= extra
-                extraFlags.Add(
-                    if extra {
-                        "1"
-                    } else {
-                        "0"
-                    }
-                )
+                extraFlags.Add(if extra { "1" } else { "0" })
             }
             let extraRet = if adapterResultType != TypeSymbol.Void && literal.Function.Type != TypeSymbol.Void {
                 if !IsRuntimeTransparentSlot(literal.Function.Type, adapterResultType) {
@@ -2454,11 +2424,7 @@ internal class LambdaBinder {
         let methodRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(method)
         let logicalParameterCount = methodParameters.Length
         let closesStaticReceiver = method.IsStatic && group.Receiver != nil
-        let parameterOffset = if closesStaticReceiver {
-            1
-        } else {
-            0
-        }
+        let parameterOffset = if closesStaticReceiver { 1 } else { 0 }
         if logicalParameterCount != targetFunctionType.ParameterTypes.Length + parameterOffset {
             return group
         }
@@ -2557,11 +2523,7 @@ internal class LambdaBinder {
             ConditionalReturnNarrowing.ApplyForParameterTypes(
                 method,
                 ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
-                    if closesStaticReceiver {
-                        group.Receiver?.Type
-                    } else {
-                        default(TypeSymbol?)
-                    },
+                    if closesStaticReceiver { group.Receiver?.Type } else { default(TypeSymbol?) },
                     targetFunctionType.ParameterTypes
                 ),
                 declaredMethodReturnType
@@ -2974,20 +2936,8 @@ internal class LambdaBinder {
                         keyParts.Add("SO:${FormatCanonicalTypeKey(staticContainerOwner, methodTpSlots)}")
                     }
                     keyParts.Add("${method.Name}#${method.MetadataToken}")
-                    keyParts.Add(
-                        if method.IsStatic {
-                            "S"
-                        } else {
-                            "I"
-                        }
-                    )
-                    keyParts.Add(
-                        if closesStaticReceiver {
-                            "CS"
-                        } else {
-                            "N"
-                        }
-                    )
+                    keyParts.Add(if method.IsStatic { "S" } else { "I" })
+                    keyParts.Add(if closesStaticReceiver { "CS" } else { "N" })
                     for rawParam in method.GetParameters() {
                         keyParts.Add(FormatClrTypeKey(rawParam.ParameterType))
                     }
@@ -3002,13 +2952,7 @@ internal class LambdaBinder {
                     if !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
                         keyParts.Add("SG")
                         for symArg in group.SymbolicMethodTypeArguments {
-                            keyParts.Add(
-                                if symArg != nil {
-                                    FormatCanonicalTypeKey(symArg, methodTpSlots)
-                                } else {
-                                    ""
-                                }
-                            )
+                            keyParts.Add(if symArg != nil { FormatCanonicalTypeKey(symArg, methodTpSlots) } else { "" })
                         }
                     }
                 }
@@ -3163,14 +3107,7 @@ internal class LambdaBinder {
         }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](functionType.ParameterTypes.Length)
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](
-            functionType.ParameterTypes.Length +
-                (
-                    if function.IsExtension && adapterReceiver != nil {
-                        1
-                    } else {
-                        0
-                    }
-                )
+            functionType.ParameterTypes.Length + (if function.IsExtension && adapterReceiver != nil { 1 } else { 0 })
         )
         if function.IsExtension && adapterReceiver != nil {
             var receiverArgument BoundExpression = adapterReceiver
@@ -3207,14 +3144,7 @@ internal class LambdaBinder {
             arguments.Add(receiverArgument)
         }
         for var i = 0; i < functionType.ParameterTypes.Length; i++ {
-            let sourceParameterIndex = i +
-                (
-                    if function.IsExtension && adapterReceiver != nil {
-                        1
-                    } else {
-                        0
-                    }
-                )
+            let sourceParameterIndex = i + (if function.IsExtension && adapterReceiver != nil { 1 } else { 0 })
             let sourceParameter = function.Parameters[sourceParameterIndex]
             let parameter = ParameterSymbol(
                 sourceParameter,
@@ -3363,11 +3293,7 @@ internal class LambdaBinder {
     /// the BCL `Task` reference is unresolved, or the element is
     /// a user-defined GSharp type — Phase 5.1 / ADR-0023).
     func WrapAsTask(element TypeSymbol, useValueTask bool = false) TypeSymbol {
-        let wrapperName = if useValueTask {
-            "System.Threading.Tasks.ValueTask"
-        } else {
-            "System.Threading.Tasks.Task"
-        }
+        let wrapperName = if useValueTask { "System.Threading.Tasks.ValueTask" } else { "System.Threading.Tasks.Task" }
         let wrapperOpenName = wrapperName + "`1"
         if element == TypeSymbol.Error {
             return TypeSymbol.Error
@@ -4285,11 +4211,7 @@ internal class LambdaBinder {
             conversions,
             syntax,
             returnType,
-            if atReturnValue {
-                Diagnostics
-            } else {
-                default(DiagnosticBag?)
-            },
+            if atReturnValue { Diagnostics } else { default(DiagnosticBag?) },
             heldConversions
         )
         if boundBody is BoundBlockExpression block {
@@ -4313,11 +4235,7 @@ internal class LambdaBinder {
     private func RewriteTailReturns(rewriter ReturnConversionRewriter, tail BoundExpression) BoundExpression {
         let collector = ReturnTypeCollector()
         collector.Visit(tail)
-        return if collector.ReturnTypes.Count == 0 {
-            tail
-        } else {
-            rewriter.RewriteTail(tail)
-        }
+        return if collector.ReturnTypes.Count == 0 { tail } else { rewriter.RewriteTail(tail) }
     }
 
     private func CollectCapturedVariables(
@@ -6035,16 +5953,8 @@ internal class LambdaBinder {
             for var i = 0; i < tps.Count; i++ {
                 let tp = tps[i]
                 let flags = "${tp.Constraint}:${tp.Variance}:${tp.HasReferenceTypeConstraint}:${tp.HasNullableReferenceTypeConstraint}:${tp.HasNotNullConstraint}:${tp.HasValueTypeConstraint}:${tp.HasDefaultConstructorConstraint}:${tp.HasUnmanagedConstraint}:${tp.HasNullableClassBound}:${tp.HasNullableInterfaceConstraint}"
-                let tpBound = if tp.TypeParameterBound is {} b {
-                    FormatCanonicalTypeKey(b, methodTpSlots)
-                } else {
-                    ""
-                }
-                let clsBound = if tp.ClassConstraint is {} c {
-                    FormatCanonicalTypeKey(c, methodTpSlots)
-                } else {
-                    ""
-                }
+                let tpBound = if tp.TypeParameterBound is {} b { FormatCanonicalTypeKey(b, methodTpSlots) } else { "" }
+                let clsBound = if tp.ClassConstraint is {} c { FormatCanonicalTypeKey(c, methodTpSlots) } else { "" }
                 let ifaceBound = if tp.InterfaceConstraint is {} ic {
                     FormatCanonicalTypeKey(ic, methodTpSlots)
                 } else {
@@ -6115,11 +6025,7 @@ internal class LambdaBinder {
                     return "FN($ps->${FormatNested(fn.ReturnType)})"
                 }
                 case structSym is StructSymbol {
-                    let owner = if structSym.ContainingType is {} ownerType {
-                        FormatNested(ownerType)
-                    } else {
-                        ""
-                    }
+                    let owner = if structSym.ContainingType is {} ownerType { FormatNested(ownerType) } else { "" }
                     let enclosingArgs = if !structSym.EnclosingTypeArguments.IsDefaultOrEmpty {
                         string.Join(",", structSym.EnclosingTypeArguments.Select(FormatNested))
                     } else {
@@ -6134,11 +6040,7 @@ internal class LambdaBinder {
                     return "S(${structSym.PackageName}|$owner|[$enclosingArgs]|${structSym.Name}`$declaredArity<$args>)"
                 }
                 case ifaceSym is InterfaceSymbol {
-                    let owner = if ifaceSym.ContainingType is {} ownerType {
-                        FormatNested(ownerType)
-                    } else {
-                        ""
-                    }
+                    let owner = if ifaceSym.ContainingType is {} ownerType { FormatNested(ownerType) } else { "" }
                     let enclosingArgs = if !ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty {
                         string.Join(",", ifaceSym.EnclosingTypeArguments.Select(FormatNested))
                     } else {
@@ -6153,11 +6055,7 @@ internal class LambdaBinder {
                     return "I(${ifaceSym.PackageName}|$owner|[$enclosingArgs]|${ifaceSym.Name}`$declaredArity<$args>)"
                 }
                 case enumSym is EnumSymbol {
-                    let owner = if enumSym.ContainingType is {} ownerType {
-                        FormatNested(ownerType)
-                    } else {
-                        ""
-                    }
+                    let owner = if enumSym.ContainingType is {} ownerType { FormatNested(ownerType) } else { "" }
                     let enclosingArgs = if !enumSym.EnclosingTypeArguments.IsDefaultOrEmpty {
                         string.Join(",", enumSym.EnclosingTypeArguments.Select(FormatNested))
                     } else {
@@ -6173,11 +6071,7 @@ internal class LambdaBinder {
                     return "TP(${tp.Name}#${tp.Ordinal})"
                 }
                 case delSym is DelegateTypeSymbol {
-                    let owner = if delSym.ContainingType is {} ownerType {
-                        FormatNested(ownerType)
-                    } else {
-                        ""
-                    }
+                    let owner = if delSym.ContainingType is {} ownerType { FormatNested(ownerType) } else { "" }
                     let args = if !delSym.TypeArguments.IsDefaultOrEmpty {
                         string.Join(",", delSym.TypeArguments.Select(FormatNested))
                     } else {
@@ -6543,18 +6437,10 @@ internal class LambdaBinder {
                 return left
             }
             if left == TypeSymbol.Null {
-                return if right.IsStatedNullable {
-                    right
-                } else {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(right))
-                }
+                return if right.IsStatedNullable { right } else { cast[TypeSymbol](NullableTypeSymbol.Get(right)) }
             }
             if right == TypeSymbol.Null {
-                return if left.IsStatedNullable {
-                    left
-                } else {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(left))
-                }
+                return if left.IsStatedNullable { left } else { cast[TypeSymbol](NullableTypeSymbol.Get(left)) }
             }
             let leftToRight = Conversion.Classify(left, right)
             let rightToLeft = Conversion.Classify(right, left)
@@ -6590,11 +6476,7 @@ internal class LambdaBinder {
         }
 
         private func GetErasedDelegateSlotType(type TypeSymbol) TypeSymbol {
-            return if TypeSymbol.ContainsTypeParameter(type) {
-                TypeSymbol.Object
-            } else {
-                type
-            }
+            return if TypeSymbol.ContainsTypeParameter(type) { TypeSymbol.Object } else { type }
         }
 
         // Issue #1457: chooses the adapter slot type for one delegate

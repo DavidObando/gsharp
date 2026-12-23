@@ -112,14 +112,7 @@ internal class MethodBodyPlanner {
                 }
             }
         }
-        return entryPointPackage ??
-            (
-                if packages.IsDefaultOrEmpty {
-                    default(PackageSymbol?)
-                } else {
-                    packages[0]
-                }
-            )
+        return entryPointPackage ?? (if packages.IsDefaultOrEmpty { default(PackageSymbol?) } else { packages[0] })
     }
 
     /// Issue #502: when an async kickoff method is declared as an instance or
@@ -220,11 +213,7 @@ internal class MethodBodyPlanner {
     ) {
         let scratch = plannerScratch ?? PlannerScratch()
         CompilationMeasurements.Count(
-            if scratch.Clears > 0 {
-                "emit.planner-scratch.reused"
-            } else {
-                "emit.planner-scratch.fresh"
-            }
+            if scratch.Clears > 0 { "emit.planner-scratch.reused" } else { "emit.planner-scratch.fresh" }
         )
         this.CollectStatements(body.Statements, function, locals, localTypes, labels, il, pass: 1)
         this.CollectBlockExpressionLocals(body, locals, localTypes, scratch)

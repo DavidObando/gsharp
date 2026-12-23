@@ -148,11 +148,7 @@ shared class GeneratedDocTranslator {
                 .ToList()
             let unitCount = Math.Max(1, packages.Count)
             for var unitIndex = 0; unitIndex < unitCount; unitIndex++ {
-                let package_ string? = if packages.Count > 1 {
-                    packages[unitIndex]
-                } else {
-                    default(string?)
-                }
+                let package_ string? = if packages.Count > 1 { packages[unitIndex] } else { default(string?) }
                 let translator = CSharpToGSharpTranslator(
                     preservePartialParts: true,
                     packageFilter: package_,
@@ -317,11 +313,7 @@ shared class GeneratedDocTranslator {
         }
         changed = true
         return TypeDeclaration(
-            if dataType.IsClass {
-                TypeDeclarationKind.DataClass
-            } else {
-                TypeDeclarationKind.DataStruct
-            },
+            if dataType.IsClass { TypeDeclarationKind.DataClass } else { TypeDeclarationKind.DataStruct },
             part.Name,
             part.TypeParameters,
             part.PrimaryConstructorParameters,
@@ -355,13 +347,7 @@ shared class GeneratedDocTranslator {
         for var attempt = 1; !usedStems.Add(OutputStem(candidate)); attempt++ {
             candidate = stem +
                 ".split" +
-                (
-                    if attempt == 1 {
-                        string.Empty
-                    } else {
-                        attempt.ToString(CultureInfo.InvariantCulture)
-                    }
-                )
+                (if attempt == 1 { string.Empty } else { attempt.ToString(CultureInfo.InvariantCulture) })
         }
         return candidate + ".g.cs"
     }

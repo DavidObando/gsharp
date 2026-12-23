@@ -96,11 +96,7 @@ internal shared class WorkerProtocol {
     internal func CachedToolIdentityFileCount(directory string) int32 {
         let fullDirectory = Path.GetFullPath(directory)
         lock ToolIdentityCacheGate {
-            return if ToolIdentityCache.TryGetValue(fullDirectory, out var entries) {
-                entries.Count
-            } else {
-                0
-            }
+            return if ToolIdentityCache.TryGetValue(fullDirectory, out var entries) { entries.Count } else { 0 }
         }
     }
 

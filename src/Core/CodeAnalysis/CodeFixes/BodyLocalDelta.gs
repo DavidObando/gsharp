@@ -452,11 +452,7 @@ internal shared class BodyLocalDelta {
 
     private func NonDefault(members ImmutableArray[FunctionSymbol]) ImmutableArray[
         FunctionSymbol
-    ] -> if members.IsDefault {
-        ImmutableArray[FunctionSymbol].Empty
-    } else {
-        members
-    }
+    ] -> if members.IsDefault { ImmutableArray[FunctionSymbol].Empty } else { members }
 
     // Binds under the scopes of the compilation's body pass (Compilation.GetBoundProgram).
     private func BindSpeculatively(

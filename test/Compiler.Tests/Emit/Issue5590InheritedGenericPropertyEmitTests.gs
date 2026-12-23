@@ -370,11 +370,7 @@ public class Owner : Base[Big] {
             let sourcePath = Path.Combine(directory, name + ".gs")
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
-            let target = if isLibrary {
-                "/target:library"
-            } else {
-                "/target:exe"
-            }
+            let target = if isLibrary { "/target:library" } else { "/target:exe" }
             let arguments = List[string]{"/out:" + outputPath, target, "/targetframework:net10.0"}
             for reference in references {
                 arguments.Add("/r:" + reference)

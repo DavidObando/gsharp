@@ -204,11 +204,7 @@ class ImportedFunctionSymbol : Symbol {
         func GetLogicalParameters(method MethodInfo, out hasHiddenContext bool) []ParameterInfo {
             let parameters = method.GetParameters()
             hasHiddenContext = HasHiddenContextParameter(method, parameters)
-            return if hasHiddenContext {
-                parameters[.. ^1]
-            } else {
-                parameters
-            }
+            return if hasHiddenContext { parameters[.. ^1] } else { parameters }
         }
 
         private func HasHiddenContextParameter(method MethodInfo, parameters []ParameterInfo) bool {

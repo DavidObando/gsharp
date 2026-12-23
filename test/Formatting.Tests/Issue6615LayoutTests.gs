@@ -449,11 +449,7 @@ var greet Action = func() {
     return slot ?? if ready { "ready" } else { "waiting" }
 }
 `, `func Slot(slot string?, ready bool) string {
-    return slot ?? if ready {
-        "ready"
-    } else {
-        "waiting"
-    }
+    return slot ?? if ready { "ready" } else { "waiting" }
 }
 `)
     }

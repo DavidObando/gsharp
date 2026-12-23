@@ -297,11 +297,7 @@ internal shared class BodyFacts {
     func HasAnonymousObject(body BoundStatement, includeNestedFunctions bool = false) bool {
         let flags = GetFlagsCore(body, out var walked)
         CompilationMeasurements.Count(
-            if walked {
-                "bodyfacts.anon-object-walks"
-            } else {
-                "bodyfacts.anon-object-reuses"
-            }
+            if walked { "bodyfacts.anon-object-walks" } else { "bodyfacts.anon-object-reuses" }
         )
         if (flags & BodyFactFlags.HasAnonymousObjectInOwnScope) != BodyFactFlags.None {
             return true
@@ -390,13 +386,7 @@ internal shared class BodyFacts {
 
     private func QueryFlag(body BoundStatement, flag BodyFactFlags, walkCounter string, reuseCounter string) bool {
         let flags = GetFlagsCore(body, out var walked)
-        CompilationMeasurements.Count(
-            if walked {
-                walkCounter
-            } else {
-                reuseCounter
-            }
-        )
+        CompilationMeasurements.Count(if walked { walkCounter } else { reuseCounter })
         return (flags & flag) != BodyFactFlags.None
     }
 }

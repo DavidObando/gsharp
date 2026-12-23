@@ -166,11 +166,7 @@ bump()`
         Assert.NotNull(traceField)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal("x,x,", cast[string](traceField!!.GetValue(nil)!!))
     }
@@ -197,11 +193,7 @@ Interlocked.CompareExchange(&counter, 7, 0)`
         Assert.NotNull(counterField)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(7, int32(counterField!!.GetValue(nil)!!))
     }

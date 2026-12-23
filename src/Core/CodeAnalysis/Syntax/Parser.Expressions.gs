@@ -1010,20 +1010,10 @@ open partial class Parser {
     shared {
         private func IsTupleElementSelectorToken(token SyntaxToken, includesDot bool) bool {
             let text = token.Text
-            let digitStart = if includesDot {
-                1
-            } else {
-                0
-            }
+            let digitStart = if includesDot { 1 } else { 0 }
             if token.Kind != SyntaxKind.NumberToken ||
                 string.IsNullOrEmpty(text) ||
-                (
-                    if includesDot {
-                        text[0] != '.'
-                    } else {
-                        text[0] == '.'
-                    }
-                ) {
+                (if includesDot { text[0] != '.' } else { text[0] == '.' }) {
                 return false
             }
             for var i = digitStart; i < text.Length; i++ {

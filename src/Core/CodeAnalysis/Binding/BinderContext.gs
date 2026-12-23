@@ -526,11 +526,7 @@ internal class BinderContext {
     /// Gets the lowering of channel operations onto the `Gsharp.Runtime.Channels`
     /// runtime (ADR-0174 D1), resolved once per binder against the compilation's reference set.
     prop ChannelRuntime ChannelRuntimeBinder -> (
-        if channelRuntime == nil {
-            (channelRuntime = ChannelRuntimeBinder(References))
-        } else {
-            channelRuntime
-        }
+        if channelRuntime == nil { (channelRuntime = ChannelRuntimeBinder(References)) } else { channelRuntime }
     )!!
 
     /// Gets the hidden `ScopeFrame` locals of the enclosing (ADR-0174 D5/D6)

@@ -42,11 +42,7 @@ open class Issue3034NullableNarrowingDiagnosticTests {
             Assert.Single(diagnostics)
         }
         let diagnostic = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "GS0159")
-        let receiver = if receiverKind == "field" {
-            "b.Inner"
-        } else {
-            "c"
-        }
+        let receiver = if receiverKind == "field" { "b.Inner" } else { "c" }
         Assert.Equal(
             "Cannot call function M because receiver '$receiver' may be nil. Use '?.' for a null-safe call or bind it with 'if let'.",
             diagnostic.Message
@@ -158,21 +154,9 @@ func Run() {
         Assert.Equal("Cannot find function M.", diagnostic.Message)
         AssertDiagnosticSpan(
             diagnostic,
-            line: if $scope == "top-level" {
-                3
-            } else {
-                4
-            },
-            startCharacter: if $scope == "top-level" {
-                2
-            } else {
-                6
-            },
-            endCharacter: if $scope == "top-level" {
-                5
-            } else {
-                9
-            },
+            line: if $scope == "top-level" { 3 } else { 4 },
+            startCharacter: if $scope == "top-level" { 2 } else { 6 },
+            endCharacter: if $scope == "top-level" { 5 } else { 9 },
             text: "M()"
         )
     }
@@ -198,21 +182,9 @@ func Run() {
         Assert.Equal("Cannot find function M.", diagnostic.Message)
         AssertDiagnosticSpan(
             diagnostic,
-            line: if $scope == "top-level" {
-                3
-            } else {
-                4
-            },
-            startCharacter: if $scope == "top-level" {
-                2
-            } else {
-                6
-            },
-            endCharacter: if $scope == "top-level" {
-                8
-            } else {
-                12
-            },
+            line: if $scope == "top-level" { 3 } else { 4 },
+            startCharacter: if $scope == "top-level" { 2 } else { 6 },
+            endCharacter: if $scope == "top-level" { 8 } else { 12 },
             text: "M(\"x\")"
         )
     }

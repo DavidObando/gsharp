@@ -515,11 +515,7 @@ partial class CSharpToGSharpTranslator {
                     if !known && !IsSupportedSuppressionId(id) {
                         continue
                     }
-                    let target = if known {
-                        mapped
-                    } else {
-                        id
-                    }
+                    let target = if known { mapped } else { id }
                     if target == "GS0612" || this.HasConflictingPragmaError(source, target) {
                         continue
                     }
@@ -619,11 +615,7 @@ partial class CSharpToGSharpTranslator {
                 case "System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute": "IL3002"
                 default: default(string?)
             }
-            return if sourceId == nil {
-                (nil, nil)
-            } else {
-                (sourceId, CSharpPragmaDiagnosticIds[sourceId])
-            }
+            return if sourceId == nil { (nil, nil) } else { (sourceId, CSharpPragmaDiagnosticIds[sourceId]) }
         }
 
         private let suppressedSourceDiagnostics Dictionary[
@@ -718,11 +710,7 @@ partial class CSharpToGSharpTranslator {
             }
             for diagnostic in model.GetDiagnostics(source.Span) {
                 let csharpId = diagnostic.Id
-                let target = if csharpId is "CS0612" or "CS0618" or "CS0616" or "CS0619" {
-                    "GS0204"
-                } else {
-                    csharpId
-                }
+                let target = if csharpId is "CS0612" or "CS0618" or "CS0616" or "CS0619" { "GS0204" } else { csharpId }
                 ids.RemoveAll(
                     (id string) -> GSharpDiagnosticIdsEqual(id, target) || GSharpDiagnosticIdsEqual(id, csharpId)
                 )
@@ -1127,11 +1115,7 @@ partial class CSharpToGSharpTranslator {
                         CachedPragmaDirective(directive.SpanStart, isDisable, isRestoreAll, ids, gsaOnlyIds, directive)
                     )
                 }
-                return if cached.Count == 0 {
-                    EmptyCachedPragmaDirectives
-                } else {
-                    cached
-                }
+                return if cached.Count == 0 { EmptyCachedPragmaDirectives } else { cached }
             }
 
             private func CoveringSpanSuppressions(
@@ -1173,11 +1157,7 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     let disable = directive.IsDisable
-                    let ids = if includeNullability {
-                        directive.Ids
-                    } else {
-                        directive.GsaOnlyIds
-                    }
+                    let ids = if includeNullability { directive.Ids } else { directive.GsaOnlyIds }
                     for id in ids {
                         if directive.SpanStart <= span.Start {
                             state[id] = disable

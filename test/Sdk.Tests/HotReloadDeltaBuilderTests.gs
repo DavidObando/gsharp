@@ -422,11 +422,7 @@ func Value() int32 { return Math.Abs(-1) }`)
                 return GetTypeName(reader, declaringType) + "+" + name
             }
             let namespaceName = reader.GetString(type.Namespace)
-            return if namespaceName.Length == 0 {
-                name
-            } else {
-                "$namespaceName.$name"
-            }
+            return if namespaceName.Length == 0 { name } else { "$namespaceName.$name" }
         }
 
         private func GetMethodDefinitionRows(image []uint8, methodNames IEnumerable[string]) Dictionary[string, int32] {

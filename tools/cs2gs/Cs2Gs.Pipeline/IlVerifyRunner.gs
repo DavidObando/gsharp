@@ -211,11 +211,7 @@ open class IlVerifyRunner {
             return IlVerifyResult.Incomplete(shadowExit, combinedOutput, distinctErrors, excludedMembers)
         }
         return IlVerifyResult.FromRun(
-            if !shadowVerified && shadowExit != 0 {
-                shadowExit
-            } else {
-                initialExit
-            },
+            if !shadowVerified && shadowExit != 0 { shadowExit } else { initialExit },
             combinedOutput,
             distinctErrors
         )
@@ -646,16 +642,8 @@ open class IlVerifyRunner {
             // location is `<assembly path> : <Type>::<Method>(<sig>)`. Take the part
             // after the last " : " so a Windows drive colon does not split it.
             let sep = location.LastIndexOf(" : ", StringComparison.Ordinal)
-            let candidate = if sep >= 0 {
-                location.Substring(sep + 3).Trim()
-            } else {
-                location.Trim()
-            }
-            return if string.IsNullOrEmpty(candidate) {
-                default(string?)
-            } else {
-                candidate
-            }
+            let candidate = if sep >= 0 { location.Substring(sep + 3).Trim() } else { location.Trim() }
+            return if string.IsNullOrEmpty(candidate) { default(string?) } else { candidate }
         }
 
         private func FindLastVerifyingMember(output string) string? {
@@ -677,11 +665,7 @@ open class IlVerifyRunner {
                 "[IlVerifyRunner] Verification incomplete: ilverify crashed; recovering findings from non-crashing members."
             }
             for var i = 0; i < outputs.Count; i++ {
-                let excluded = if i == 0 {
-                    "<none>"
-                } else {
-                    string.Join(", ", excludedMembers.Take(i))
-                }
+                let excluded = if i == 0 { "<none>" } else { string.Join(", ", excludedMembers.Take(i)) }
                 sections.Add(
                     "[IlVerifyRunner] Attempt " +
                         (i + 1).ToString() +

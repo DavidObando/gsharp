@@ -612,13 +612,7 @@ internal partial class ExpressionBinder {
         if clrType == nil {
             return false
         }
-        let flags = BindingFlags.Public | (
-            if isStatic {
-                BindingFlags.Static
-            } else {
-                BindingFlags.Instance
-            }
-        )
+        let flags = BindingFlags.Public | (if isStatic { BindingFlags.Static } else { BindingFlags.Instance })
         if ClrTypeUtilities.SafeGetMethods(clrType, flags).Any((m MethodInfo) -> m.Name == methodName) {
             return false
         }
@@ -893,31 +887,19 @@ internal partial class ExpressionBinder {
             } else {
                 functionType.Parameters
             }
-            let arity = if !parameters.IsDefaultOrEmpty {
-                parameters.Length
-            } else {
-                functionType.Arity
-            }
+            let arity = if !parameters.IsDefaultOrEmpty { parameters.Length } else { functionType.Arity }
             let isVariadic = if callableType is DelegateTypeSymbol namedDel {
                 arity > 0 && namedDel.Parameters[arity - 1].IsVariadic
             } else {
                 functionType.HasVariadic
             }
-            let fixedCount = if isVariadic {
-                arity - 1
-            } else {
-                arity
-            }
+            let fixedCount = if isVariadic { arity - 1 } else { arity }
             let argName string? = if !argumentNames.IsDefault && deferredIndex < argumentNames.Length {
                 argumentNames[deferredIndex]
             } else {
                 default(string?)
             }
-            var slot = if argName == nil {
-                deferredIndex
-            } else {
-                -1
-            }
+            var slot = if argName == nil { deferredIndex } else { -1 }
             if argName != nil {
                 for var p = 0; p < arity; p++ {
                     let candidateName string? = if !parameters.IsDefaultOrEmpty {
@@ -2036,11 +2018,7 @@ internal partial class ExpressionBinder {
                     methodName,
                     DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
                     staticOwnerType,
-                    clrReceiverType: if staticOwnerType == nil {
-                        classSymbol.ClassType
-                    } else {
-                        default(Type?)
-                    }
+                    clrReceiverType: if staticOwnerType == nil { classSymbol.ClassType } else { default(Type?) }
                 )
             )
         }
@@ -3567,11 +3545,7 @@ internal partial class ExpressionBinder {
         isExpanded bool = false
     ) ImmutableArray[BoundExpression] {
         var parameterMapping = parameterMapping
-        let expandedMapping = if isExpanded {
-            parameterMapping
-        } else {
-            default(ImmutableArray[int32])
-        }
+        let expandedMapping = if isExpanded { parameterMapping } else { default(ImmutableArray[int32]) }
         let expandedArgumentLocations = CaptureExpandedArgumentLocations(
             call,
             arguments.Length,
@@ -3607,11 +3581,7 @@ internal partial class ExpressionBinder {
                 parameterMapping,
                 symbolicMethodTypeArgs,
                 method: method,
-                receiverType: if hasConversionReceiverTypeOverride {
-                    conversionReceiverType
-                } else {
-                    receiverType
-                },
+                receiverType: if hasConversionReceiverTypeOverride { conversionReceiverType } else { receiverType },
                 parameterTypeOverrides: parameterTypeOverrides,
                 callerInfo: CallerInfo.ForClrCall(
                     call.Location,
@@ -3662,11 +3632,7 @@ internal partial class ExpressionBinder {
             effectiveConversionReceiverType,
             conversionSymbolicMethodTypeArgs,
             parameterTypeOverrides,
-            expandedParamsIndex: if isExpanded {
-                parameters.Length - 1
-            } else {
-                -1
-            },
+            expandedParamsIndex: if isExpanded { parameters.Length - 1 } else { -1 },
             parameterArgumentLocations: expandedArgumentLocations
         )
         return if isExpanded {
@@ -3688,11 +3654,7 @@ internal partial class ExpressionBinder {
     ) ImmutableArray[BoundExpression] {
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < arguments.Length; i++ {
-            let paramIndex = if parameterMapping.IsDefault {
-                i
-            } else {
-                parameterMapping[i]
-            }
+            let paramIndex = if parameterMapping.IsDefault { i } else { parameterMapping[i] }
             let argument = arguments[i]
             var rebound = argument
             var parameterTypeOverride TypeSymbol? = nil
@@ -3855,11 +3817,7 @@ internal partial class ExpressionBinder {
     ) ImmutableArray[BoundExpression] {
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < arguments.Length; i++ {
-            let paramIndex = if parameterMapping.IsDefault {
-                i
-            } else {
-                parameterMapping[i]
-            }
+            let paramIndex = if parameterMapping.IsDefault { i } else { parameterMapping[i] }
             let argument = arguments[i]
             var rebound = argument
             if paramIndex < parameters.Length && LambdaBinder.TryGetFunctionLiteral(argument, out var literal) {
@@ -5806,11 +5764,7 @@ internal partial class ExpressionBinder {
                 method: method,
                 receiverType: constraintType,
                 symbolicMethodTypeArgs: symbolicMethodTypeArgs,
-                expandedParamsIndex: if resolution.IsExpanded {
-                    parameters.Length - 1
-                } else {
-                    -1
-                },
+                expandedParamsIndex: if resolution.IsExpanded { parameters.Length - 1 } else { -1 },
                 parameterArgumentLocations: expandedArgumentLocations
             )
         } else {
@@ -5881,11 +5835,7 @@ internal partial class ExpressionBinder {
                 builder ??= arguments.ToBuilder()
                 builder[i] = argument
             }
-            let parameterIndex = if parameterMapping.IsDefault {
-                i
-            } else {
-                parameterMapping[i]
-            }
+            let parameterIndex = if parameterMapping.IsDefault { i } else { parameterMapping[i] }
             if parameterIndex >= parameters.Length || parameters[parameterIndex].ParameterType.IsByRef {
                 continue
             }

@@ -53,11 +53,7 @@ result = "ok"`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal("ok", cast[string](resultField!!.GetValue(nil)!!))
     }
@@ -93,11 +89,7 @@ result = c.Double(21).Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }
@@ -134,11 +126,7 @@ result = c.Add(7, 35).Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }
@@ -177,11 +165,7 @@ result = t.Tag(42).Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(142, int32(resultField!!.GetValue(nil)!!))
     }
@@ -214,11 +198,7 @@ result = a.Bump(2).Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }
@@ -255,11 +235,7 @@ result = Math2.Triple(14).Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }
@@ -571,11 +547,7 @@ p.Pc_Roundtrip().Wait()`
                 compileExit = Program.Main(
                     []string{
                         "/out:" + outPath,
-                        if library {
-                            "/target:library"
-                        } else {
-                            "/target:exe"
-                        },
+                        if library { "/target:library" } else { "/target:exe" },
                         "/targetframework:net10.0",
                         srcPath
                     }

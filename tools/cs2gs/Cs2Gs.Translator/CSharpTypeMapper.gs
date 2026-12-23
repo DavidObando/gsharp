@@ -364,11 +364,7 @@ class CSharpTypeMapper {
         if mapped != nil {
             mapped = NullabilityImportAdapter.ApplyToDeclaration(mapped, type)
         }
-        return if analyzerNamespaceString {
-            WithNullable(mapped, true)
-        } else {
-            mapped
-        }
+        return if analyzerNamespaceString { WithNullable(mapped, true) } else { mapped }
     }
 
     internal func MapsToNullableAnalyzerType(type ITypeSymbol?) bool -> this.AnalyzerApiMode &&
@@ -503,11 +499,7 @@ class CSharpTypeMapper {
                     (named.Name != "Func" && named.Name != "Action")
             ) {
             let mapped GTypeReference? = this.MapEventType(type, context, location)
-            return if mapped != nil {
-                NullabilityImportAdapter.ApplyToDeclaration(mapped, type)
-            } else {
-                mapped
-            }
+            return if mapped != nil { NullabilityImportAdapter.ApplyToDeclaration(mapped, type) } else { mapped }
         }
         // Issue #4113 follow-up (Copilot review of PR #4205): the delegate
         // check above only catches a nominal delegate written DIRECTLY as
@@ -1155,13 +1147,7 @@ class CSharpTypeMapper {
             default(string?)
         }
         let target string? = precomputedTarget ??
-            (
-                if namespaceName != nil {
-                    "$namespaceName.$simpleName"
-                } else {
-                    simpleName
-                }
-            )
+            (if namespaceName != nil { "$namespaceName.$simpleName" } else { simpleName })
         let ConflictsWithCompilationSourceType = func(aliasName string) bool {
             return if aliasName == simpleName {
                 this.HasSourceHomonym(named, context)
@@ -1528,13 +1514,7 @@ class CSharpTypeMapper {
         )
         let hasContractVariant = nullability.Contains('?') || nullability.Contains('@')
         let shapeKey = AnonymousShapeKey(properties) +
-            (
-                if hasContractVariant {
-                    "#nullable:" + nullability
-                } else {
-                    ""
-                }
-            )
+            (if hasContractVariant { "#nullable:" + nullability } else { "" })
         // A shape synthesized by an earlier file in the same package is reused
         // without redeclaration. A new shape gets the same deterministic name
         // in every document or project that translates it (#2598).
@@ -1581,11 +1561,7 @@ class CSharpTypeMapper {
         } else {
             let parts = List[InterpolationPart](properties.Count * 2 + 1)
             for var index = 0; index < properties.Count; index++ {
-                let prefix = if index == 0 {
-                    "{ "
-                } else {
-                    ", "
-                }
+                let prefix = if index == 0 { "{ " } else { ", " }
                 parts.Add(InterpolationPart.Literal(prefix + properties[index].Name + " = "))
                 parts.Add(
                     InterpolationPart.Hole(
@@ -1809,11 +1785,7 @@ class CSharpTypeMapper {
                     context.SiblingCompilations
                 )
         }
-        return if path.Count > 0 && !mapped!!.IsNullable && isTainted {
-            WithNullable(mapped, true)
-        } else {
-            mapped
-        }
+        return if path.Count > 0 && !mapped!!.IsNullable && isTainted { WithNullable(mapped, true) } else { mapped }
     }
 
     private func PromoteNamedTypeChain(
@@ -1916,11 +1888,7 @@ class CSharpTypeMapper {
             parts.Push(nameAllocator.GetName(current)!!)
             outermost = current
         }
-        let separator = if IsLiftedNestedDelegate(type) {
-            "_"
-        } else {
-            "."
-        }
+        let separator = if IsLiftedNestedDelegate(type) { "_" } else { "." }
         let typeName = string.Join(separator, parts)
         return if outermost!!.ContainingNamespace is {IsGlobalNamespace: false} ns {
             "${nameAllocator.GetNamespaceName(ns)}.$typeName"
@@ -2911,11 +2879,7 @@ class CSharpTypeMapper {
             !ObliviousNullabilityAnalyzer.ReturnContractIsNullable(context.Compilation, invoke!!) &&
             returnNamed.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" {
             isAsync = true
-            returnType = if returnNamed.IsGenericType {
-                returnNamed.TypeArguments[0]
-            } else {
-                default(ITypeSymbol?)
-            }
+            returnType = if returnNamed.IsGenericType { returnNamed.TypeArguments[0] } else { default(ITypeSymbol?) }
         }
         let returns = List[GTypeReference]()
         if returnType != nil && returnType.SpecialType != SpecialType.System_Void {
@@ -3160,11 +3124,7 @@ class CSharpTypeMapper {
         } else {
             default(string?)
         }
-        let target string? = if namespaceName != nil {
-            "$namespaceName.$simpleName"
-        } else {
-            simpleName
-        }
+        let target string? = if namespaceName != nil { "$namespaceName.$simpleName" } else { simpleName }
         let candidate string? = this.GetOrCreateImportedTypeAlias(named, context, location, reuseOnly: true, target)
         if candidate == nil {
             return false
@@ -3332,16 +3292,8 @@ class CSharpTypeMapper {
                 if y is IArrayTypeSymbol {
                     return false
                 }
-                let xHead ITypeSymbol = if x is INamedTypeSymbol xNamed {
-                    xNamed.OriginalDefinition
-                } else {
-                    x
-                }
-                let yHead ITypeSymbol = if y is INamedTypeSymbol yNamed {
-                    yNamed.OriginalDefinition
-                } else {
-                    y
-                }
+                let xHead ITypeSymbol = if x is INamedTypeSymbol xNamed { xNamed.OriginalDefinition } else { x }
+                let yHead ITypeSymbol = if y is INamedTypeSymbol yNamed { yNamed.OriginalDefinition } else { y }
                 return SymbolEqualityComparer.Default.Equals(xHead, yHead)
             }
         }
@@ -3627,11 +3579,7 @@ class CSharpTypeMapper {
                 }
                 let metadataName = type.Name
                 let arityMarker = metadataName.IndexOf('`')
-                let simpleName = if arityMarker >= 0 {
-                    metadataName.Substring(0, arityMarker)
-                } else {
-                    metadataName
-                }
+                let simpleName = if arityMarker >= 0 { metadataName.Substring(0, arityMarker) } else { metadataName }
                 names.Add(
                     GSharp
                         .Core
@@ -4625,13 +4573,7 @@ class CSharpTypeMapper {
             if symbol is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} &&
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
-                (
-                    if invoke.ReturnsVoid {
-                        arrow.ReturnTypes.Count == 0
-                    } else {
-                        arrow.ReturnTypes.Count == 1
-                    }
-                ) {
+                (if invoke.ReturnsVoid { arrow.ReturnTypes.Count == 0 } else { arrow.ReturnTypes.Count == 1 }) {
                 return MergeAnonymousDelegateNullability(arrow, invoke)
             }
             return mapped
@@ -5311,11 +5253,7 @@ class CSharpTypeMapper {
                     proposed
                 }
             }
-            return if keepNullable == proposed.IsNullable {
-                proposed
-            } else {
-                WithNullable(proposed, keepNullable)!!
-            }
+            return if keepNullable == proposed.IsNullable { proposed } else { WithNullable(proposed, keepNullable)!! }
         }
 
         private func RevertNamedContainingPromotions(
@@ -6348,13 +6286,7 @@ class CSharpTypeMapper {
                     ":${function.ParameterTypes.Count}:${function.ReturnType != nil}"
                 default: throw InvalidOperationException("Unknown anonymous storage type contract.")
             }
-            return (
-                if type.IsNullable {
-                    "?"
-                } else {
-                    ""
-                }
-            ) +
+            return (if type.IsNullable { "?" } else { "" }) +
                 (
                     if type is NamedTypeReference named &&
                         (
@@ -6374,11 +6306,7 @@ class CSharpTypeMapper {
                         (child GTypeReference, index int32) -> AnonymousOutputContractKey(
                             child,
                             registry,
-                            if index < sourceChildren.Count {
-                                sourceChildren[index]
-                            } else {
-                                nil
-                            },
+                            if index < sourceChildren.Count { sourceChildren[index] } else { nil },
                             owner,
                             inspectionContractVariants
                         )
@@ -6499,13 +6427,7 @@ class CSharpTypeMapper {
             } else if symbol is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} &&
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
-                (
-                    if invoke.ReturnsVoid {
-                        arrow.ReturnTypes.Count == 0
-                    } else {
-                        arrow.ReturnTypes.Count == 1
-                    }
-                ) {
+                (if invoke.ReturnsVoid { arrow.ReturnTypes.Count == 0 } else { arrow.ReturnTypes.Count == 1 }) {
                 merged = MergeAnonymousDelegateNullability(arrow, invoke)
             } else if symbol is INamedTypeSymbol namedSymbol &&
                 mapped is NamedTypeReference named &&

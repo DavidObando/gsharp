@@ -106,11 +106,7 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
                     lexicalContext = BoundVariableExpression(nil, declaration.Variable)
                 }
             }
-            return if changed {
-                BoundBlockStatement(node.Syntax, builder.MoveToImmutable())
-            } else {
-                node
-            }
+            return if changed { BoundBlockStatement(node.Syntax, builder.MoveToImmutable()) } else { node }
         } finally {
             lexicalContext = outer
         }
@@ -357,11 +353,7 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         if goDepth > 0 {
             // The goroutine consumes the ValueTask itself. An `async let` keeps
             // the result, so it must not be discarded on the way (ADR-0174 D15).
-            return if resultGoDepth > 0 {
-                inner
-            } else {
-                runtime.ShapeGoOperand(inner)
-            }
+            return if resultGoDepth > 0 { inner } else { runtime.ShapeGoOperand(inner) }
         }
         if ContainerSuspends && lockDepth == 0 && inner.Type != nil {
             return CompleteAwait(rewritten.Syntax, inner, rewritten.Type)
@@ -513,20 +505,12 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
             call.BaseClass,
             method,
             arguments,
-            if retype {
-                runtime.ValueTaskOf(logicalType)
-            } else {
-                call.Type
-            },
+            if retype { runtime.ValueTaskOf(logicalType) } else { call.Type },
             call.Property,
             call.IsSetterAccessor
         ){MethodTypeArguments = call.MethodTypeArguments}
         call.CopyMemberGroupTo(result)
-        return if retype {
-            Complete(result, logicalType, method.Name)
-        } else {
-            cast[BoundExpression](result)
-        }
+        return if retype { Complete(result, logicalType, method.Name) } else { cast[BoundExpression](result) }
     }
 
     /// Supplies the hidden trailing `Context` argument of ADR-0174 D7 when
@@ -550,11 +534,7 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         // `async let` keeps the result, so it must not be discarded on the way
         // (ADR-0174 D15).
         if goDepth > 0 {
-            return if resultGoDepth > 0 {
-                retyped
-            } else {
-                runtime.ShapeGoOperand(retyped)
-            }
+            return if resultGoDepth > 0 { retyped } else { runtime.ShapeGoOperand(retyped) }
         }
         if ContainerSuspends && lockDepth == 0 {
             return CompleteAwait(retyped.Syntax, retyped, logicalType)

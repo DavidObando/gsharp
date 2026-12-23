@@ -57,11 +57,7 @@ internal shared class RepoRoot {
             return path
         }
         let migrated = MigratedSpelling(path)
-        return if File.Exists(migrated) {
-            migrated
-        } else {
-            path
-        }
+        return if File.Exists(migrated) { migrated } else { path }
     }
 
     private func MigratedSpelling(path string) string {

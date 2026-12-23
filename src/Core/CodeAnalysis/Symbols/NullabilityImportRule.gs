@@ -243,11 +243,7 @@ internal shared class NullabilityImportRule {
         // Reference (`Nullable`) and Unknown (`Platform`, #4385) arguments each
         // own byte 0 of their own subtree.
         let builder = flags.ToBuilder()
-        builder[0] = if decision == ImportedReferenceNullability.Nullable {
-            AnnotatedByte
-        } else {
-            ObliviousByte
-        }
+        builder[0] = if decision == ImportedReferenceNullability.Nullable { AnnotatedByte } else { ObliviousByte }
         return builder.MoveToImmutable()
     }
 
@@ -288,16 +284,8 @@ internal shared class NullabilityImportRule {
         return argument.DeclaringType is {} argumentOwner &&
             slot.DeclaringType is {} slotOwner &&
             ClrTypeUtilities.AreSame(
-                if argumentOwner.IsGenericType {
-                    argumentOwner.GetGenericTypeDefinition()
-                } else {
-                    argumentOwner
-                },
-                if slotOwner.IsGenericType {
-                    slotOwner.GetGenericTypeDefinition()
-                } else {
-                    slotOwner
-                }
+                if argumentOwner.IsGenericType { argumentOwner.GetGenericTypeDefinition() } else { argumentOwner },
+                if slotOwner.IsGenericType { slotOwner.GetGenericTypeDefinition() } else { slotOwner }
             )
     }
 
@@ -360,11 +348,7 @@ internal shared class NullabilityImportRule {
                 return ClassifyArgument(modified.Unmodified)
             }
             case definition is MetadataTypeSymbol {
-                return if definition.Kinds.IsValueType {
-                    TypeArgumentKind.Value
-                } else {
-                    TypeArgumentKind.Reference
-                }
+                return if definition.Kinds.IsValueType { TypeArgumentKind.Value } else { TypeArgumentKind.Reference }
             }
             case constructed is ConstructedMetadataTypeSymbol {
                 return ClassifyArgument(constructed.Definition)
@@ -376,18 +360,10 @@ internal shared class NullabilityImportRule {
                 return TypeArgumentKind.Value
             }
             case _ is StructSymbol or _ is EnumSymbol {
-                return if type.IsValueType {
-                    TypeArgumentKind.Value
-                } else {
-                    TypeArgumentKind.Reference
-                }
+                return if type.IsValueType { TypeArgumentKind.Value } else { TypeArgumentKind.Reference }
             }
         }
-        return if type.ClrType is {} clr {
-            ClassifyArgument(clr)
-        } else {
-            TypeArgumentKind.Reference
-        }
+        return if type.ClrType is {} clr { ClassifyArgument(clr) } else { TypeArgumentKind.Reference }
     }
 
     /// Classifies a reflected CLR type into (cref:TypeArgumentKind).

@@ -1202,13 +1202,7 @@ class BadTarget {}
                 let tr = reader.GetTypeReference(trh)
                 let ns = reader.GetString(tr.Namespace)
                 let name = reader.GetString(tr.Name)
-                names.Add(
-                    if string.IsNullOrEmpty(ns) {
-                        name
-                    } else {
-                        "$ns.$name"
-                    }
-                )
+                names.Add(if string.IsNullOrEmpty(ns) { name } else { "$ns.$name" })
             }
             return names
         }

@@ -88,11 +88,7 @@ class GscInvoker {
     ) GscResult {
         let args = List[string]{
             this.GscPath,
-            if target == TargetKind.Exe {
-                "/target:exe"
-            } else {
-                "/target:library"
-            },
+            if target == TargetKind.Exe { "/target:exe" } else { "/target:library" },
             "/out:" + outputPath
         }
         if references != nil {
@@ -175,11 +171,7 @@ class GscInvoker {
         /// @returns The resolved path, or `null` if none was found.
         func ResolveGsgenTool(explicitPath string?, config string, startDirectories ...string) string? {
             if !string.IsNullOrEmpty(explicitPath) {
-                return if File.Exists(explicitPath) {
-                    Path.GetFullPath(explicitPath)
-                } else {
-                    default(string?)
-                }
+                return if File.Exists(explicitPath) { Path.GetFullPath(explicitPath) } else { default(string?) }
             }
             for startDirectory in startDirectories {
                 if string.IsNullOrWhiteSpace(startDirectory) {
@@ -234,11 +226,7 @@ class GscInvoker {
             dllName string
         ) string? {
             if !string.IsNullOrEmpty(explicitPath) {
-                return if File.Exists(explicitPath) {
-                    Path.GetFullPath(explicitPath)
-                } else {
-                    default(string?)
-                }
+                return if File.Exists(explicitPath) { Path.GetFullPath(explicitPath) } else { default(string?) }
             }
             let configs = if string.IsNullOrEmpty(config) {
                 []string{"Release", "Debug"}

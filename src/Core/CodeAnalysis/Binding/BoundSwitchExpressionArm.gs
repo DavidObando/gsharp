@@ -59,11 +59,7 @@ class BoundSwitchExpressionArm : BoundNode {
             }
             if pattern is BoundNotPattern negated {
                 let inner = GetConstantMatch(negated.Pattern)
-                return if inner is bool matches {
-                    !matches
-                } else {
-                    nil
-                }
+                return if inner is bool matches { !matches } else { nil }
             }
             if pattern is BoundBinaryPattern binary {
                 let left = GetConstantMatch(binary.Left)
@@ -72,20 +68,12 @@ class BoundSwitchExpressionArm : BoundNode {
                     if left == false || right == false {
                         return false
                     }
-                    return if left == true && right == true {
-                        true
-                    } else {
-                        nil
-                    }
+                    return if left == true && right == true { true } else { nil }
                 }
                 if left == true || right == true {
                     return true
                 }
-                return if left == false && right == false {
-                    false
-                } else {
-                    nil
-                }
+                return if left == false && right == false { false } else { nil }
             }
             return nil
         }

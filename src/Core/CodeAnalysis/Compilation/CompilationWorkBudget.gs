@@ -68,22 +68,8 @@ class CompilationWorkBudget {
             throw InvalidOperationException("Compilation phases cannot nest or overlap worker budgets.")
         }
         try {
-            Volatile.Write(
-                &lastPeak,
-                if count > 0 {
-                    1
-                } else {
-                    0
-                }
-            )
-            Volatile.Write(
-                &lastWorkers,
-                if count > 0 {
-                    1
-                } else {
-                    0
-                }
-            )
+            Volatile.Write(&lastPeak, if count > 0 { 1 } else { 0 })
+            Volatile.Write(&lastWorkers, if count > 0 { 1 } else { 0 })
             let available = cast[int64](MemoryBudgetMiB - 256) * 1048576
             let workers = if allowParallel {
                 Math.Min(

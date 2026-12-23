@@ -203,14 +203,7 @@ func Main() {
             }
             try {
                 Assert.True(compileExit == 0, "compile failed ($compileExit): $compileOut$compileErr")
-                IlVerifier.Verify(
-                    outPath,
-                    if reference == nil {
-                        Array.Empty[string]()
-                    } else {
-                        []string{reference}
-                    }
-                )
+                IlVerifier.Verify(outPath, if reference == nil { Array.Empty[string]() } else { []string{reference} })
             } catch {
                 // The caller owns the directory only once this returns; a failure here would
                 // otherwise leak it.

@@ -858,11 +858,7 @@ func statement(n Probe?) int32 {
 }
 Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Probe(7))} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -949,11 +945,7 @@ func statement(n Probe?) int32 {
 }
 Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Probe(7))} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1021,11 +1013,7 @@ func statement(n Token?) int32 {
 }
 Console.WriteLine("${ternary(Token(7))} ${expression(Token(7))} ${statement(Token(7))} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1035,26 +1023,10 @@ Console.WriteLine("${ternary(Token(7))} ${expression(Token(7))} ${statement(Toke
     @InlineData(true, false)
     @InlineData(true, true)
     func Numeric_Promotion_Alternatives_Keep_Dependent_Constraints(requiresValue bool, compatible bool) {
-        let constraint = if compatible {
-            "struct, System.IComparable<long>"
-        } else {
-            "System.IO.Stream"
-        }
-        let fallback = if compatible {
-            "int64(0), int64(0)"
-        } else {
-            "0"
-        }
-        let parameters = if compatible {
-            "T fallback, U bound"
-        } else {
-            "IBounds<T,U> fallback"
-        }
-        let receiverConstraint = if requiresValue {
-            "struct, "
-        } else {
-            ""
-        }
+        let constraint = if compatible { "struct, System.IComparable<long>" } else { "System.IO.Stream" }
+        let fallback = if compatible { "int64(0), int64(0)" } else { "0" }
+        let parameters = if compatible { "T fallback, U bound" } else { "IBounds<T,U> fallback" }
+        let receiverConstraint = if requiresValue { "struct, " } else { "" }
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IBounds<in T,in U> {}
     public static class Extensions {
@@ -1073,11 +1045,7 @@ func statement(n int32?) int32 {
 }
 Console.WriteLine("${ternary(7)} ${expression(7)} ${statement(7)} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1085,11 +1053,7 @@ Console.WriteLine("${ternary(7)} ${expression(7)} ${statement(7)} ${ternary(nil)
     @InlineData(false)
     @InlineData(true)
     func Numeric_Receiver_Preserves_Boxing_Alternatives(requiresReference bool) {
-        let receiverConstraint = if requiresReference {
-            "class, "
-        } else {
-            ""
-        }
+        let receiverConstraint = if requiresReference { "class, " } else { "" }
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public static class Extensions {
         public static int GetValueOrDefault<T,U>(this T value, T fallback, U bound)
@@ -1122,46 +1086,14 @@ Console.WriteLine("${ternary(7, fallback)} ${expression(7, fallback)} ${statemen
         slotMentionsReceiver bool,
         invariantReceiver bool
     ) {
-        let receiverConstraint = if requiresReference {
-            "class, "
-        } else {
-            ""
-        }
-        let parameters = if slotMentionsReceiver {
-            "IBounds<T,U,V> fallback"
-        } else {
-            "T fallback, U bound"
-        }
-        let fallbackType = if slotMentionsReceiver {
-            "Bounds"
-        } else {
-            "IComparable[int32]"
-        }
-        let fallbackValue = if slotMentionsReceiver {
-            "Bounds()"
-        } else {
-            "0"
-        }
-        let invocation = if slotMentionsReceiver {
-            "fallback"
-        } else {
-            "fallback, 0"
-        }
-        let receiverType = if invariantReceiver {
-            "IProbe<V>"
-        } else {
-            "V"
-        }
-        let type = if invariantReceiver {
-            "Probe"
-        } else {
-            "int32"
-        }
-        let value = if invariantReceiver {
-            "Probe()"
-        } else {
-            "7"
-        }
+        let receiverConstraint = if requiresReference { "class, " } else { "" }
+        let parameters = if slotMentionsReceiver { "IBounds<T,U,V> fallback" } else { "T fallback, U bound" }
+        let fallbackType = if slotMentionsReceiver { "Bounds" } else { "IComparable[int32]" }
+        let fallbackValue = if slotMentionsReceiver { "Bounds()" } else { "0" }
+        let invocation = if slotMentionsReceiver { "fallback" } else { "fallback, 0" }
+        let receiverType = if invariantReceiver { "IProbe<V>" } else { "V" }
+        let type = if invariantReceiver { "Probe" } else { "int32" }
+        let value = if invariantReceiver { "Probe()" } else { "7" }
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IProbe<V> {}
     public struct Probe : IProbe<int> {}
@@ -1194,39 +1126,15 @@ Console.WriteLine("${direct(` + value + `, fallback)} ${ternary(` + value + `, f
     @InlineData("IComparable<(long,long)>", true)
     func Tuple_Promotions_Preserve_Constructor_And_Interface_Obligations(constraint string, compatible bool) {
         let dependent = constraint == "IComparable<U>"
-        let typeParameters = if dependent {
-            "T,U"
-        } else {
-            "T"
-        }
-        let parameters = if dependent {
-            "IBounds<T,U> fallback"
-        } else {
-            "T fallback"
-        }
+        let typeParameters = if dependent { "T,U" } else { "T" }
+        let parameters = if dependent { "IBounds<T,U> fallback" } else { "T fallback" }
         let constraints = if dependent {
             "where T : struct, IComparable<U> where U : System.IO.Stream"
         } else {
-            "where T : " +
-                (
-                    if compatible {
-                        "struct, "
-                    } else {
-                        ""
-                    }
-                ) +
-                constraint
+            "where T : " + (if compatible { "struct, " } else { "" }) + constraint
         }
-        let fallback = if compatible {
-            "(int64(0), int64(0))"
-        } else {
-            "(0,0)"
-        }
-        let body = if compatible {
-            "typeof(T) == typeof((long,long)) ? (99,0) : (98,0)"
-        } else {
-            "(99,0)"
-        }
+        let fallback = if compatible { "(int64(0), int64(0))" } else { "(0,0)" }
+        let body = if compatible { "typeof(T) == typeof((long,long)) ? (99,0) : (98,0)" } else { "(99,0)" }
         using let fixture = CSharpFixture(`using System;
 namespace Fixture4986 {
     public interface IBounds<T,U> {}
@@ -1245,11 +1153,7 @@ func statement(n (int32,int32)?) int32 {
 }
 Console.WriteLine("${ternary((7,8))} ${expression((7,8))} ${statement((7,8))} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1289,11 +1193,7 @@ Console.WriteLine("${direct((7,8))} ${ternary((7,8))} ${expression((7,8))} ${sta
         } else {
             "public static int GetValueOrDefault(this ref long value) => 99;"
         }
-        let argument = if kind == "generic-ref" {
-            "0"
-        } else {
-            ""
-        }
+        let argument = if kind == "generic-ref" { "0" } else { "" }
         using let fixture = CSharpFixture(`using System;
 namespace Fixture4986 { public static class Extensions { ` + declaration + ` } }`)
         let result = CompileAndRun(`import System
@@ -1306,11 +1206,7 @@ func statement(n int32?) int32 {
 }
 Console.WriteLine("${ternary(7)} ${expression(7)} ${statement(7)} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if kind == "readonly-in" {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if kind == "readonly-in" { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1365,16 +1261,8 @@ Console.WriteLine("${direct(Probe(7))} ${ternary(Probe(7))} ${expression(Probe(7
     @InlineData(true)
     @InlineData(false)
     func Nullable_Tuple_Lower_Bounds_Respect_Nonnullable_Value_Constraints(requiresValue bool) {
-        let constraint = if requiresValue {
-            "struct"
-        } else {
-            "new()"
-        }
-        let fallback = if requiresValue {
-            "default((int32?,int32))"
-        } else {
-            "default(int32?)"
-        }
+        let constraint = if requiresValue { "struct" } else { "new()" }
+        let fallback = if requiresValue { "default((int32?,int32))" } else { "default(int32?)" }
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public static class Extensions {
         public static (int,int) GetValueOrDefault<T>(this (T,int) value, T fallback)
@@ -1391,11 +1279,7 @@ func statement(n (int32?,int32)?) int32 {
 }
 Console.WriteLine("${ternary((default(int32?),7))} ${expression((default(int32?),7))} ${statement((default(int32?),7))} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if requiresValue {
-            "7 7 7 0 0 0"
-        } else {
-            "99 99 99 0 0 0"
-        }
+        let expected = if requiresValue { "7 7 7 0 0 0" } else { "99 99 99 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1452,21 +1336,9 @@ Console.WriteLine("${ternary((7,8))} ${expression((7,8))} ${statement((7,8))} ${
     @InlineData(false)
     @InlineData(true)
     func Recovered_Tuple_Constructors_Retain_Fixed_Lower_Bounds(compatible bool) {
-        let type = if compatible {
-            "((int32,int32),(int32,int32))"
-        } else {
-            "((int32,int32),string)"
-        }
-        let value = if compatible {
-            "((7,8),(0,0))"
-        } else {
-            `((7,8),"")`
-        }
-        let fallback = if compatible {
-            "Bounds()"
-        } else {
-            `((0,0),"")`
-        }
+        let type = if compatible { "((int32,int32),(int32,int32))" } else { "((int32,int32),string)" }
+        let value = if compatible { "((7,8),(0,0))" } else { `((7,8),"")` }
+        let fallback = if compatible { "Bounds()" } else { `((0,0),"")` }
         using let fixture = CSharpFixture(`using System;
 namespace Fixture4986 {
     public interface IBounds<T,U> {}
@@ -1486,11 +1358,7 @@ func statement(n ` + type + `?) int32 {
 }
 Console.WriteLine("${ternary(` + value + `)} ${expression(` + value + `)} ${statement(` + value + `)} ${ternary(nil)} ${expression(nil)} ${statement(nil)}")
 `, fixture.AssemblyPath)
-        let expected = if compatible {
-            "99 99 99 0 0 0"
-        } else {
-            "7 7 7 0 0 0"
-        }
+        let expected = if compatible { "99 99 99 0 0 0" } else { "7 7 7 0 0 0" }
         Assert.Equal(expected + Environment.NewLine, result.Output)
     }
 
@@ -1660,11 +1528,7 @@ Console.WriteLine("${declared(3, "z")} ${declared(nil, "z")}")
     @InlineData(true, false)
     @InlineData(true, true)
     func Open_Nonreceiver_Parameters_Retain_Dependent_Constraints(constructed bool, applicable bool) {
-        let receiver = if constructed {
-            "System.Collections.Generic.KeyValuePair<T,int>"
-        } else {
-            "T"
-        }
+        let receiver = if constructed { "System.Collections.Generic.KeyValuePair<T,int>" } else { "T" }
         let constraints = if constructed {
             "where T : U where U : System.IO.Stream"
         } else {
@@ -1693,16 +1557,7 @@ Console.WriteLine("${declared(3, "z")} ${declared(nil, "z")}")
             }
         }
         let present = if constructed {
-            type +
-                "(" +
-                (
-                    if applicable {
-                        "System.IO.MemoryStream()"
-                    } else {
-                        "\"\""
-                    }
-                ) +
-                ", 7)"
+            type + "(" + (if applicable { "System.IO.MemoryStream()" } else { "\"\"" }) + ", 7)"
         } else {
             if applicable {
                 "Token(7)"
@@ -1842,11 +1697,7 @@ Console.WriteLine("${ternary(PRESENT)} ${expression(PRESENT)} ${statement(PRESEN
             where T : System.IDisposable where U : System.Collections.Generic.IComparer<T> => new Probe(99);
     }
 }`)
-        let argument = if applicable {
-            "Comparer[System.IO.MemoryStream].Default"
-        } else {
-            "Probe()"
-        }
+        let argument = if applicable { "Comparer[System.IO.MemoryStream].Default" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -1880,13 +1731,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
     func Receiver_Interface_Alternatives_Remain_Available_To_Argument_Inference(applicable bool) {
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IProbe<T> {}
-    public struct Probe : IProbe<string>, IProbe<` + (
-            if applicable {
-                "System.IO.MemoryStream"
-            } else {
-                "int"
-            }
-        ) + `> {
+    public struct Probe : IProbe<string>, IProbe<` + (if applicable { "System.IO.MemoryStream" } else { "int" }) + `> {
         public int V; public Probe(int v) { V = v; }
     }
     public static class Extensions {
@@ -1894,11 +1739,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where T : System.IDisposable => new Probe(99);
     }
 }`)
-        let argument = if applicable {
-            "System.IO.MemoryStream()"
-        } else {
-            "Probe()"
-        }
+        let argument = if applicable { "System.IO.MemoryStream()" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -1949,19 +1790,8 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where T : System.IDisposable where U : System.Collections.Generic.IComparer<T>
             where V : System.Collections.Generic.IComparer<T> => new Probe(99);
     }
-}`.Replace(
-            "RIGHT",
-            if applicable {
-                "System.IO.MemoryStream"
-            } else {
-                "System.Collections.Generic.List<string>"
-            }
-        ))
-        let argument = if applicable {
-            "Comparer[System.IO.MemoryStream].Default"
-        } else {
-            "Probe()"
-        }
+}`.Replace("RIGHT", if applicable { "System.IO.MemoryStream" } else { "System.Collections.Generic.List<string>" }))
+        let argument = if applicable { "Comparer[System.IO.MemoryStream].Default" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -2020,22 +1850,8 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             ).Replace(
                 "OBJECTS",
                 objects
-            ).Replace(
-                "NAMES",
-                names
-            ).Replace(
-                "CONSTRAINT",
-                if applicable {
-                    "class"
-                } else {
-                    "System.IO.Stream"
-                }
-            ))
-        let argument = if applicable {
-            "Cov()"
-        } else {
-            "Probe()"
-        }
+            ).Replace("NAMES", names).Replace("CONSTRAINT", if applicable { "class" } else { "System.IO.Stream" }))
+        let argument = if applicable { "Cov()" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -2106,19 +1922,8 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         public static Probe GetValueOrDefault<T,U>(this IProbe<T,U> value, System.Collections.Generic.IComparer<T> fallback)
             where T : CONSTRAINT where U : IPair<T,T> => new Probe(99);
     }
-}`).Replace(
-            "CONSTRAINT",
-            if applicable {
-                "class"
-            } else {
-                "System.IO.Stream"
-            }
-        ))
-        let argument = if applicable {
-            "Comparer[object].Default"
-        } else {
-            "Probe()"
-        }
+}`).Replace("CONSTRAINT", if applicable { "class" } else { "System.IO.Stream" }))
+        let argument = if applicable { "Comparer[object].Default" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -2220,19 +2025,8 @@ func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object].Default).V
             ).Replace(
                 "CONSTRAINTS",
                 constraints
-            ).Replace(
-                "LAST",
-                if applicable {
-                    "new()"
-                } else {
-                    "System.IO.Stream, new()"
-                }
-            ))
-        let argument = if applicable {
-            "Wide()"
-        } else {
-            "Probe()"
-        }
+            ).Replace("LAST", if applicable { "new()" } else { "System.IO.Stream, new()" }))
+        let argument = if applicable { "Wide()" } else { "Probe()" }
         let direct = if applicable {
             "func direct(n Probe) int32 -> n.GetValueOrDefault(ARGUMENT).V\nConsole.WriteLine(direct(Probe(7)))"
         } else {
@@ -2338,25 +2132,14 @@ Console.WriteLine("${ternary(` + value + `)} ${expression(` + value + `)} ${stat
         let variables = string.Join(",", pairs.Select((index int32) -> "A${index}").Append("T").Append("U").Append("V"))
         let fallback = string.Join(
             ",",
-            Enumerable.Repeat(
-                if applicable {
-                    "object"
-                } else {
-                    "System.IO.MemoryStream"
-                },
-                independent + 3
-            )
+            Enumerable.Repeat(if applicable { "object" } else { "System.IO.MemoryStream" }, independent + 3)
         )
         let constraints = string.Join(
             " ",
             pairs.Select((index int32) -> "where B${index} : System.Collections.Generic.IComparer<A${index}>")
         )
         let prefix = func(text string) string {
-            return if text.Length == 0 {
-                ""
-            } else {
-                text + ","
-            }
+            return if text.Length == 0 { "" } else { text + "," }
         }
         using let fixture = CSharpFixture((`namespace Fixture4986 {
     public interface IChoice<in T,in U> {}
@@ -2403,24 +2186,9 @@ Console.WriteLine("${ternary(` + value + `)} ${expression(` + value + `)} ${stat
                 }
             ).Replace(
                 "S,",
-                if applicable {
-                    "object,"
-                } else {
-                    "System.IO.Stream,"
-                }
-            ).Replace(
-                ",S>",
-                if applicable {
-                    ",object>"
-                } else {
-                    ",System.IO.Stream>"
-                }
-            ))
-        let direct = if applicable {
-            "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
-        } else {
-            ""
-        }
+                if applicable { "object," } else { "System.IO.Stream," }
+            ).Replace(",S>", if applicable { ",object>" } else { ",System.IO.Stream>" }))
+        let direct = if applicable { "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)" } else { "" }
         let result = CompileAndRun((`import System
 import Fixture4986
 func ternary(n Probe?) int32 -> n != nil ? n.GetValueOrDefault(Probe()).V : 0
@@ -2647,26 +2415,10 @@ Console.WriteLine("${e.Compile()(4)} ${e.Compile()(nil)} ${h.Compile()(1)} ${h.C
             where T : System.Collections.Generic.IList<U> UBOUND where V : System.IO.Stream => new Probe(99);
     }
 }`).Replace(
-            "ELEMENT",
-            if compatible {
-                "System.IO.Stream"
-            } else {
-                "System.Exception"
-            }
-        )
-            .Replace(
-                "UBOUND",
-                if transitive {
-                    "where U : V"
-                } else {
-                    "where U : System.IO.Stream"
-                }
-            ))
-        let direct = if compatible {
-            "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
-        } else {
-            ""
-        }
+                "ELEMENT",
+                if compatible { "System.IO.Stream" } else { "System.Exception" }
+            ).Replace("UBOUND", if transitive { "where U : V" } else { "where U : System.IO.Stream" }))
+        let direct = if compatible { "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)" } else { "" }
         let result = CompileAndRun((`import System
 import Fixture4986
 func ternary(n Probe?) int32 -> n != nil ? n.GetValueOrDefault(Probe()).V : 0
@@ -2704,19 +2456,8 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where U : System.Collections.Generic.IList<V>
             where V : System.IO.Stream => new Probe(99);
     }
-}`).Replace(
-            "ELEMENT",
-            if compatible {
-                "System.IO.Stream"
-            } else {
-                "System.Exception"
-            }
-        ))
-        let direct = if compatible {
-            "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)"
-        } else {
-            ""
-        }
+}`).Replace("ELEMENT", if compatible { "System.IO.Stream" } else { "System.Exception" }))
+        let direct = if compatible { "Console.WriteLine(Probe(7).GetValueOrDefault(Probe()).V)" } else { "" }
         let result = CompileAndRun((`import System
 import Fixture4986
 func ternary(n Probe?) int32 -> n != nil ? n.GetValueOrDefault(Probe()).V : 0
@@ -2933,19 +2674,8 @@ namespace TupleChoices {
             where V : IFoo<T> where W : IBar<T>
             => ((99,0), value.Item2, value.Item3);
     }
-}`.Replace(
-            "BAR1",
-            if applicable {
-                "(long,long)"
-            } else {
-                "(decimal,decimal)"
-            }
-        ))
-        let argument = if applicable {
-            "Bounds()"
-        } else {
-            "((0, 0), Foo(), Bar())"
-        }
+}`.Replace("BAR1", if applicable { "(long,long)" } else { "(decimal,decimal)" }))
+        let argument = if applicable { "Bounds()" } else { "((0, 0), Foo(), Bar())" }
         let direct = if applicable {
             "func direct(n ((int32,int32),Foo,Bar)) int32 -> n.GetValueOrDefault(Bounds()).Item1.Item1\nConsole.WriteLine(direct(((7,8), Foo(), Bar())))"
         } else {
@@ -2976,11 +2706,7 @@ Console.WriteLine("${ternary(sample)} ${expression(sample)} ${statement(sample)}
     @Fact
     func Issue5030_Imported_Nullable_Tuple_GetValueOrDefault_With_Tuple_Fallback() {
         for arrayShape in[]string{"string[]", "string[,]"} {
-            let emptyArray = if arrayShape == "string[]" {
-                "new string[1]"
-            } else {
-                "new string[1,1]"
-            }
+            let emptyArray = if arrayShape == "string[]" { "new string[1]" } else { "new string[1,1]" }
             let gsLiteralFallback = if arrayShape == "string[]" {
                 `([]string{"x"}, 0)`
             } else {
@@ -3253,11 +2979,7 @@ stderr:
 ` + "$standardError"))
                 IlVerifier.Verify(
                     outputPath,
-                    if reference != nil {
-                        []string{reference}
-                    } else {
-                        Array.Empty[string]()
-                    }
+                    if reference != nil { []string{reference} } else { Array.Empty[string]() }
                 )
                 let startInfo = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,

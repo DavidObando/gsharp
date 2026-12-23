@@ -53,11 +53,7 @@ class DocumentUri : IEquatable[DocumentUri] {
     func operator implicit(value string) DocumentUri -> From(value)!!
 
     shared {
-        func From(value string?) DocumentUri? -> if value == nil {
-            default(DocumentUri?)
-        } else {
-            DocumentUri(value)
-        }
+        func From(value string?) DocumentUri? -> if value == nil { default(DocumentUri?) } else { DocumentUri(value) }
 
         func FromFileSystemPath(path string) DocumentUri? {
             if string.IsNullOrEmpty(path) {
