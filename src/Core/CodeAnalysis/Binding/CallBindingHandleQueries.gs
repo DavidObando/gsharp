@@ -1193,21 +1193,11 @@ internal shared class CallBindingHandleQueries {
         let voidA = returnA == TypeSymbol.Void
         let voidB = returnB == TypeSymbol.Void
         if voidA || voidB || returnX == TypeSymbol.Void {
-            return if voidA == voidB {
-                0
-            } else if voidB {
-                -1
-            } else {
-                1
-            }
+            return if voidA == voidB { 0 } else if voidB { -1 } else { 1 }
         }
         let exactA = IsExactReturnMatch(returnX, returnA)
         if exactA != IsExactReturnMatch(returnX, returnB) {
-            return if exactA {
-                -1
-            } else {
-                1
-            }
+            return if exactA { -1 } else { 1 }
         }
         return CompareBetterConversionTargets(returnA, returnB)
     }
@@ -1231,11 +1221,7 @@ internal shared class CallBindingHandleQueries {
         }
         let t1ToT2 = HasImplicitConversionForBetterness(t1, t2)
         if t1ToT2 != HasImplicitConversionForBetterness(t2, t1) {
-            return if t1ToT2 {
-                -1
-            } else {
-                1
-            }
+            return if t1ToT2 { -1 } else { 1 }
         }
         if DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(t1, out var awaited1, out _) &&
             DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(t2, out var awaited2, out _) {
