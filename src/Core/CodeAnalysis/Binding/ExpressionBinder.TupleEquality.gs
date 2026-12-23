@@ -153,16 +153,8 @@ internal partial class ExpressionBinder {
                 rawRightTuple.ElementTypes[i] as TupleTypeSymbol,
                 opLocation,
                 opText,
-                if leftSource is BoundTupleLiteralExpression leftLiteral {
-                    leftLiteral.Elements[i]
-                } else {
-                    nil
-                },
-                if rightSource is BoundTupleLiteralExpression rightLiteral {
-                    rightLiteral.Elements[i]
-                } else {
-                    nil
-                }
+                if leftSource is BoundTupleLiteralExpression leftLiteral { leftLiteral.Elements[i] } else { nil },
+                if rightSource is BoundTupleLiteralExpression rightLiteral { rightLiteral.Elements[i] } else { nil }
             )
             if elementComparison == nil {
                 failed = true
@@ -179,11 +171,7 @@ internal partial class ExpressionBinder {
             )
             result = BoundBinaryExpression(nil, result, foldOperator, elementComparison, binderCtx.IsCheckedContext)
         }
-        return if failed {
-            default(BoundExpression?)
-        } else {
-            result
-        }
+        return if failed { default(BoundExpression?) } else { result }
     }
 
     /// Binds a single element pair through the ordinary equality chain:

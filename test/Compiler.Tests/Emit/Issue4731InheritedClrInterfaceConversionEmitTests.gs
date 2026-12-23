@@ -29,16 +29,8 @@ class Issue4731InheritedClrInterfaceConversionEmitTests {
     @InlineData(true)
     func ConstrainedExpandedParams_PreserveSourceAndInferredResult(genericOwner bool) {
         using let fixture = Issue4731InheritedClrInterfaceConversionEmitTests.Fixture()
-        let constraint = if genericOwner {
-            "IGenericParamsReceiver[int32]"
-        } else {
-            "IParamsReceiver"
-        }
-        let receiver = if genericOwner {
-            "GenericParamsReceiver[int32]"
-        } else {
-            "ParamsReceiver"
-        }
+        let constraint = if genericOwner { "IGenericParamsReceiver[int32]" } else { "IParamsReceiver" }
+        let receiver = if genericOwner { "GenericParamsReceiver[int32]" } else { "ParamsReceiver" }
         let result = fixture.Compile((`package Issue4731.ConstrainedParams
 import Issue4731.Contracts
 open class Base {}
@@ -255,36 +247,12 @@ public func Probe() int32 {
     @InlineData(true)
     async func SymbolicSequenceInterfaces_BoxUnboxAndCheckActualRuntimeShape(asynchronous bool) {
         using let fixture = Issue4731InheritedClrInterfaceConversionEmitTests.Fixture()
-        let wrapper = if asynchronous {
-            "AsyncValue[Kind]"
-        } else {
-            "ImmutableArray[Kind]"
-        }
-        let alias = if asynchronous {
-            "async sequence[Kind]"
-        } else {
-            "sequence[Kind]"
-        }
-        let alternate = if asynchronous {
-            "AsyncReference[Kind]"
-        } else {
-            "[]Kind"
-        }
-        let factory = if asynchronous {
-            "AsyncValue[Kind](Kind.Second)"
-        } else {
-            "ImmutableArray.Create(Kind.Second)"
-        }
-        let openAlias = if asynchronous {
-            "async sequence[TElement]"
-        } else {
-            "sequence[TElement]"
-        }
-        let selfAlias = if asynchronous {
-            "async sequence[T]"
-        } else {
-            "sequence[T]"
-        }
+        let wrapper = if asynchronous { "AsyncValue[Kind]" } else { "ImmutableArray[Kind]" }
+        let alias = if asynchronous { "async sequence[Kind]" } else { "sequence[Kind]" }
+        let alternate = if asynchronous { "AsyncReference[Kind]" } else { "[]Kind" }
+        let factory = if asynchronous { "AsyncValue[Kind](Kind.Second)" } else { "ImmutableArray.Create(Kind.Second)" }
+        let openAlias = if asynchronous { "async sequence[TElement]" } else { "sequence[TElement]" }
+        let selfAlias = if asynchronous { "async sequence[T]" } else { "sequence[T]" }
         let result = fixture.Compile((`package Issue4731.SymbolicInterfaceEmission
 import System.Collections.Immutable
 import Issue4731.Contracts
@@ -315,11 +283,7 @@ public func CountCalls() int32 {
         let assembly = EmittedFixture.Load(result.AssemblyPath)
         let kind = Assert.Single(assembly.GetTypes(), (type Type) -> type.Name == "Kind")
         let interfaceType = (
-            if asynchronous {
-                typeof(IAsyncEnumerable[_])
-            } else {
-                typeof(IEnumerable[_])
-            }
+            if asynchronous { typeof(IAsyncEnumerable[_]) } else { typeof(IEnumerable[_]) }
         ).MakeGenericType(kind)
         let values = Assert.IsAssignableFrom[object](FindMethod(assembly, "Values").Invoke(nil, nil))
         let wrapperType = values.GetType()
@@ -576,14 +540,7 @@ sealed class Sample : IContract
             }
             let values = Assert.IsAssignableFrom[IEnumerable[ISymbol]](method.Invoke(nil, []object? {argument}))
             let symbol = Assert.Single(values)
-            Assert.Equal(
-                if name == "Implementations" {
-                    "Read"
-                } else {
-                    ".ctor"
-                },
-                symbol.Name
-            )
+            Assert.Equal(if name == "Implementations" { "Read" } else { ".ctor" }, symbol.Name)
             Assert.Same(
                 if name == "Implementations" {
                     implementation.ExplicitInterfaceImplementations[0]

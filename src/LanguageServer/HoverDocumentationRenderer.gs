@@ -113,26 +113,14 @@ internal shared class HoverDocumentationRenderer {
                 let refText = RenderInline(symbolRef.Inner).Trim()
                 builder
                     .Append('`')
-                    .Append(
-                        if refText.Length > 0 {
-                            refText
-                        } else {
-                            SimpleCrefName(symbolRef.DocId)
-                        }
-                    )
+                    .Append(if refText.Length > 0 { refText } else { SimpleCrefName(symbolRef.DocId) })
                     .Append('`')
             }
             case link is DocInline.Link {
                 let linkText = RenderInline(link.Inner).Trim()
                 builder
                     .Append('[')
-                    .Append(
-                        if linkText.Length > 0 {
-                            linkText
-                        } else {
-                            link.Href
-                        }
-                    )
+                    .Append(if linkText.Length > 0 { linkText } else { link.Href })
                     .Append("](")
                     .Append(link.Href)
                     .Append(')')
@@ -153,13 +141,7 @@ internal shared class HoverDocumentationRenderer {
         for item in list.Items {
             let term = RenderInline(item.Term).Trim()
             let description = RenderInline(item.Description).Trim()
-            builder.Append('\n').Append(
-                if ordered {
-                    "$i. "
-                } else {
-                    "- "
-                }
-            )
+            builder.Append('\n').Append(if ordered { "$i. " } else { "- " })
             if term.Length > 0 {
                 builder.Append("**").Append(term).Append("**")
                 if description.Length > 0 {
@@ -178,23 +160,11 @@ internal shared class HoverDocumentationRenderer {
         if string.IsNullOrEmpty(cref) {
             return string.Empty
         }
-        let name = if cref.Length > 2 && cref[1] == ':' {
-            cref.Substring(2)
-        } else {
-            cref
-        }
+        let name = if cref.Length > 2 && cref[1] == ':' { cref.Substring(2) } else { cref }
         let parenIndex = name.IndexOf('(')
-        let head = if parenIndex >= 0 {
-            name.Substring(0, parenIndex)
-        } else {
-            name
-        }
+        let head = if parenIndex >= 0 { name.Substring(0, parenIndex) } else { name }
         let lastDot = head.LastIndexOf('.')
-        return if lastDot >= 0 {
-            name.Substring(lastDot + 1)
-        } else {
-            name
-        }
+        return if lastDot >= 0 { name.Substring(lastDot + 1) } else { name }
     }
 
     private func StripTags(rawXml string) string {

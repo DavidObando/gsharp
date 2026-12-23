@@ -341,11 +341,7 @@ open class DiagnosticIdUniquenessTests {
         private func NormalizeDocumentedSeverity(match Match) string {
             let severity = match.Groups[2].Value.Trim().TrimStart('*', '_')
             let severityMatch = Regex.Match(severity, "^(Error|Warning|Info|Retired|Reserved)\\b")
-            return if severityMatch.Success {
-                severityMatch.Groups[1].Value
-            } else {
-                severity.Trim('*', '_')
-            }
+            return if severityMatch.Success { severityMatch.Groups[1].Value } else { severity.Trim('*', '_') }
         }
 
         private func RecordLiteralCallSite(

@@ -139,11 +139,7 @@ internal shared class SlashSyntax {
 
     /// The entry as written, such as `/out:<file>`, `/optimize[+|-]` or `/debug[+|-][:none|portable]`.
     func Form(entry OptionEntry) string {
-        let toggle = if entry.AcceptsToggle() {
-            "[+|-]"
-        } else {
-            ""
-        }
+        let toggle = if entry.AcceptsToggle() { "[+|-]" } else { "" }
         let value = if entry.ValueSyntax.Length == 0 {
             ""
         } else if entry.ValuePresence == OptionValuePresence.Optional {
@@ -184,16 +180,8 @@ internal shared class DashSyntax {
     /// The entry as written, such as `-w, --write` or `    --stdin-name <name>`.
     func Form(entry OptionEntry) string {
         let alias = entry.Aliases.FirstOrDefault((name string) -> name.Length == 1)
-        let shortForm = if alias == nil {
-            "    "
-        } else {
-            "-$alias, "
-        }
-        let value = if entry.ValueSyntax.Length == 0 {
-            ""
-        } else {
-            " ${entry.ValueSyntax}"
-        }
+        let shortForm = if alias == nil { "    " } else { "-$alias, " }
+        let value = if entry.ValueSyntax.Length == 0 { "" } else { " ${entry.ValueSyntax}" }
         return "$shortForm--${entry.Name}$value"
     }
 }

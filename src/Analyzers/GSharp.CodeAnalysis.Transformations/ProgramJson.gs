@@ -206,11 +206,7 @@ internal shared class ProgramJson {
             StringProperty(element, "title"),
             ProgramTrigger(
                 ids.ToImmutable(),
-                if trigger.TryGetProperty("argumentIndex", out var index) {
-                    index.GetInt32()
-                } else {
-                    default(int32?)
-                },
+                if trigger.TryGetProperty("argumentIndex", out var index) { index.GetInt32() } else { default(int32?) },
                 OptionalString(trigger, "argumentEquals")
             ),
             Pattern(Property(element, "pattern")),

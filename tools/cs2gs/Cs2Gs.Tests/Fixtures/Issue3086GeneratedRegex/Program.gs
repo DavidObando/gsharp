@@ -16,11 +16,7 @@ partial data class GitHubUrl(Owner string, Name string, PrNumber int32?) : IEqua
             if !match.Success {
                 return false
             }
-            let prNumber int32? = if match.Groups["pr"].Success {
-                int32.Parse(match.Groups["pr"].Value)
-            } else {
-                nil
-            }
+            let prNumber int32? = if match.Groups["pr"].Success { int32.Parse(match.Groups["pr"].Value) } else { nil }
             parsed = GitHubUrl(match.Groups["owner"].Value, match.Groups["name"].Value, prNumber)
             return true
         }

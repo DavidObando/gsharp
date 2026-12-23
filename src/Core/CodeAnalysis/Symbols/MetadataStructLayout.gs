@@ -153,22 +153,10 @@ internal class MetadataByteRange {
                 overlaps = loBound <= hiBound
                 return true
             }
-            let outer = if left.Count <= right.Count {
-                left
-            } else {
-                right
-            }
-            let inner = if object.ReferenceEquals(outer, left) {
-                right
-            } else {
-                left
-            }
+            let outer = if left.Count <= right.Count { left } else { right }
+            let inner = if object.ReferenceEquals(outer, left) { right } else { left }
             let minDelta = inner.Start - outer.Start - outer.Length + 1
-            let kStart = if minDelta <= 0 {
-                int64(0)
-            } else {
-                (minDelta + outer.Stride - 1) / outer.Stride
-            }
+            let kStart = if minDelta <= 0 { int64(0) } else { (minDelta + outer.Stride - 1) / outer.Stride }
             var steps = 0
             for var k = kStart; k < int64(outer.Count); k++ {
                 let s = outer.Start + k * outer.Stride
@@ -191,21 +179,13 @@ internal class MetadataByteRange {
         private func FloorDiv(n int64, d int64) int64 {
             let q = n / d
             let r = n % d
-            return if r < 0 {
-                q - 1
-            } else {
-                q
-            }
+            return if r < 0 { q - 1 } else { q }
         }
 
         private func CeilDiv(n int64, d int64) int64 {
             let q = n / d
             let r = n % d
-            return if r > 0 {
-                q + 1
-            } else {
-                q
-            }
+            return if r > 0 { q + 1 } else { q }
         }
 
         private func SingleOverlaps(aStart int64, aEnd int64, span MetadataByteRange) bool {
@@ -216,11 +196,7 @@ internal class MetadataByteRange {
                 return true
             }
             let delta = aStart - span.Start - span.Length + 1
-            let k = if delta <= 0 {
-                int64(0)
-            } else {
-                (delta + span.Stride - 1) / span.Stride
-            }
+            let k = if delta <= 0 { int64(0) } else { (delta + span.Stride - 1) / span.Stride }
             return k < int64(span.Count) && span.Start + k * span.Stride < aEnd
         }
 
@@ -250,11 +226,7 @@ internal class MetadataByteRange {
                 singles.Sort(
                     (a(Start int64, End int64), b(Start int64, End int64)) -> {
                         let cmp = a.Start.CompareTo(b.Start)
-                        return if cmp != 0 {
-                            cmp
-                        } else {
-                            a.End.CompareTo(b.End)
-                        }
+                        return if cmp != 0 { cmp } else { a.End.CompareTo(b.End) }
                     }
                 )
                 var curStart = singles[0].Start
@@ -291,11 +263,7 @@ internal class MetadataByteRange {
                             return cmp
                         }
                         cmp = a.Stride.CompareTo(b.Stride)
-                        return if cmp != 0 {
-                            cmp
-                        } else {
-                            a.Count.CompareTo(b.Count)
-                        }
+                        return if cmp != 0 { cmp } else { a.Count.CompareTo(b.Count) }
                     }
                 )
                 for span in strided {
@@ -493,11 +461,7 @@ internal class MetadataComputedLayout {
         IsInlineArray = isInlineArray
         InlineArrayLength = inlineArrayLength
         Fields = fields
-        GcSlotRanges = if gcSlotRanges.IsDefault {
-            ImmutableArray[MetadataByteRange].Empty
-        } else {
-            gcSlotRanges
-        }
+        GcSlotRanges = if gcSlotRanges.IsDefault { ImmutableArray[MetadataByteRange].Empty } else { gcSlotRanges }
         NonReferenceRanges = if nonReferenceRanges.IsDefault {
             if !containsReferences && size > 0 {
                 ImmutableArray.Create(MetadataByteRange(0, int64(size), int64(size), 1))
@@ -576,11 +540,7 @@ internal shared class MetadataStructLayout {
         context CompilationImportContext? = nil
     ) bool {
         layout = nil
-        let effectivePointerSize = if pointerSize == 0 {
-            nint.Size
-        } else {
-            pointerSize
-        }
+        let effectivePointerSize = if pointerSize == 0 { nint.Size } else { pointerSize }
         if effectivePointerSize != 4 && effectivePointerSize != 8 {
             return false
         }
@@ -806,11 +766,7 @@ internal shared class MetadataStructLayout {
         if unwrapped is FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             return unspecified || nativeType == int32(UnmanagedType.FunctionPtr)
         }
-        return if unspecified || nativeType == int32(UnmanagedType.Struct) {
-            nil
-        } else {
-            false
-        }
+        return if unspecified || nativeType == int32(UnmanagedType.Struct) { nil } else { false }
     }
 
     /// Returns `true` when [`type`](paramref) is blittable per ADR-0093 §2 without reflection.
@@ -965,11 +921,7 @@ internal shared class MetadataStructLayout {
         )
         // Store completed results separately from active-path cycle detection (never cache an in-progress cycle node).
         if !isTopLevel && !visiting.Contains(type) {
-            memo[type] = if ok {
-                layout
-            } else {
-                nil
-            }
+            memo[type] = if ok { layout } else { nil }
         }
         return ok
     }
@@ -1363,11 +1315,7 @@ internal shared class MetadataStructLayout {
                 kind,
                 pack,
                 explicitSize,
-                inlineArrayLength: if hasInlineArray {
-                    inlineArrayLength
-                } else {
-                    0
-                },
+                inlineArrayLength: if hasInlineArray { inlineArrayLength } else { 0 },
                 fields,
                 pointerSize,
                 allowManagedReferences,
@@ -1498,11 +1446,7 @@ internal shared class MetadataStructLayout {
                 kind,
                 pack,
                 explicitSize,
-                if hasInlineArrayAttribute {
-                    inlineArrayLength
-                } else {
-                    0
-                },
+                if hasInlineArrayAttribute { inlineArrayLength } else { 0 },
                 fields,
                 pointerSize,
                 allowManagedReferences,
@@ -1760,11 +1704,7 @@ internal shared class MetadataStructLayout {
             isInlineArray: false,
             inlineArrayLength: 0,
             fields: computedFields.MoveToImmutable(),
-            gcSlotRanges: if containsRefs {
-                normalizedGcRanges
-            } else {
-                ImmutableArray[MetadataByteRange].Empty
-            },
+            gcSlotRanges: if containsRefs { normalizedGcRanges } else { ImmutableArray[MetadataByteRange].Empty },
             nonReferenceRanges: exportedNonRef
         )
         return true
@@ -2376,16 +2316,8 @@ internal shared class MetadataStructLayout {
         (pack > 0 && pack <= 128 && (pack & (pack - 1)) == 0)
 
     private func EffectiveFieldAlignment(fieldAlignment int32, pack int32) int32 {
-        let clamped = if fieldAlignment < 1 {
-            1
-        } else {
-            fieldAlignment
-        }
-        return if pack == 0 {
-            clamped
-        } else {
-            Math.Min(clamped, pack)
-        }
+        let clamped = if fieldAlignment < 1 { 1 } else { fieldAlignment }
+        return if pack == 0 { clamped } else { Math.Min(clamped, pack) }
     }
 
     private func TryAlignUp(value int64, alignment int32, out aligned int32) bool {
@@ -2394,11 +2326,7 @@ internal shared class MetadataStructLayout {
             return false
         }
         let rem = value % int64(alignment)
-        let rounded = if rem == 0 {
-            value
-        } else {
-            value + (int64(alignment) - rem)
-        }
+        let rounded = if rem == 0 { value } else { value + (int64(alignment) - rem) }
         if rounded > int64(int32.MaxValue) {
             return false
         }

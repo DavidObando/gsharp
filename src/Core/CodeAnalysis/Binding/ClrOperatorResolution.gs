@@ -408,11 +408,7 @@ internal shared class ClrOperatorResolution {
         }
         let targets = Volatile.Read(&conversionCache).GetValue(sourceType, CreateTargetTable)
         let pair = targets.GetValue(targetType, CreateProbePair)
-        var existing = if allowExplicit {
-            Volatile.Read(&pair.Explicit)
-        } else {
-            Volatile.Read(&pair.Implicit)
-        }
+        var existing = if allowExplicit { Volatile.Read(&pair.Explicit) } else { Volatile.Read(&pair.Implicit) }
         let resolved = if existing != nil {
             existing
         } else {

@@ -63,11 +63,7 @@ class Issue5402SourceVersionTests : IDisposable {
         File.WriteAllBytes(Path.Combine(source, "payload.bin"), []byte{0, 255, 13, 10})
         let hasRepository = kind != "archive"
         let hasHistory = hasRepository && kind != "unborn"
-        let sourceRemote = if kind == "repository" {
-            "origin"
-        } else {
-            "upstream"
-        }
+        let sourceRemote = if kind == "repository" { "origin" } else { "upstream" }
         if hasRepository {
             Git(source, "init", "--quiet")
             Git(source, "remote", "add", sourceRemote, "https://example.invalid/source-version.git")
@@ -82,23 +78,11 @@ class Issue5402SourceVersionTests : IDisposable {
             Git(source, "checkout", "--quiet", "-b", "feature/source-version")
         }
         let sourceHead = if hasHistory {
-            Git(
-                source,
-                "rev-parse",
-                if kind == "worktree" {
-                    "HEAD^"
-                } else {
-                    "HEAD"
-                }
-            ).Trim()
+            Git(source, "rev-parse", if kind == "worktree" { "HEAD^" } else { "HEAD" }).Trim()
         } else {
             string.Empty
         }
-        let checkout = if kind == "worktree" {
-            Path.Combine(this.root, "checkout")
-        } else {
-            source
-        }
+        let checkout = if kind == "worktree" { Path.Combine(this.root, "checkout") } else { source }
         if kind == "worktree" {
             Git(source, "worktree", "add", "--quiet", "--detach", checkout, sourceHead)
             Assert.True(File.Exists(Path.Combine(checkout, ".git")))
@@ -127,11 +111,7 @@ class Issue5402SourceVersionTests : IDisposable {
         if kind == "source-index" {
             Git(checkout, "add", "payload.bin")
         }
-        let indexBefore = if kind == "source-index" {
-            File.ReadAllBytes(sourceIndex)
-        } else {
-            []byte{}
-        }
+        let indexBefore = if kind == "source-index" { File.ReadAllBytes(sourceIndex) } else { []byte{} }
         let stagedBefore = if kind == "source-index" {
             Git(checkout, "diff", "--cached", "--raw", "-z")
         } else {

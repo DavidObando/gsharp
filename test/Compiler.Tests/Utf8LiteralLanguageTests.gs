@@ -172,14 +172,7 @@ async func Read(ch chan[int32], pending Task[int32]) int32 {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let lambda = `let read = async func(ch chan[int32]) int32 {
     return Consume(u8"AB".Slice(0, 1), RECEIVE)
-}`.Replace(
-            "RECEIVE",
-            if inferred {
-                "Take(ch)"
-            } else {
-                "<-ch"
-            }
-        )
+}`.Replace("RECEIVE", if inferred { "Take(ch)" } else { "<-ch" })
         let source = `package Utf8InitializerRoots
 import System
 func Take(ch chan[int32]) int32 -> <-ch
@@ -233,15 +226,7 @@ BODY
         let diagnostic = Assert.Single(
             output.Split('\n').Where((line string) -> line.Contains("GS0219", StringComparison.Ordinal))
         )
-        Assert.Contains(
-            if lambda {
-                "(7,"
-            } else {
-                "(6,"
-            },
-            diagnostic,
-            StringComparison.Ordinal
-        )
+        Assert.Contains(if lambda { "(7," } else { "(6," }, diagnostic, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Utf8InferredCall.dll")))
     }
@@ -2312,14 +2297,7 @@ Console.WriteLine(u8"Aé\0".Length)`)
         }
         let (code, stdout, stderr) = ByteStringLanguageTests.RunDriver(directory, driver, arguments)
         Assert.True(code == 0, stdout + stderr)
-        Assert.Equal(
-            "4\n",
-            if driver == "gsc.dll" {
-                fixture.Run(assembly)
-            } else {
-                stdout
-            }
-        )
+        Assert.Equal("4\n", if driver == "gsc.dll" { fixture.Run(assembly) } else { stdout })
     }
 
     @Theory

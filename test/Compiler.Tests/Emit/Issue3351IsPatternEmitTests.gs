@@ -94,23 +94,9 @@ Console.WriteLine(boxed is PATTERN)
 Console.WriteLine(boxed is PATTERN matched)
 Console.WriteLine(switch boxed { case PATTERN: "hit" default: "miss" })`
         let source = Source
-            .Replace(
-                "ANNOTATION",
-                if annotation {
-                    "QUALIFIED"
-                } else {
-                    string.Empty
-                }
-            )
+            .Replace("ANNOTATION", if annotation { "QUALIFIED" } else { string.Empty })
             .Replace("CONSTRUCTION", construction)
-            .Replace(
-                "PATTERN",
-                if annotation {
-                    "object"
-                } else {
-                    "QUALIFIED"
-                }
-            )
+            .Replace("PATTERN", if annotation { "object" } else { "QUALIFIED" })
         let expected = Encoding.UTF8.GetBytes(
             string.Join(
                 Environment.NewLine,
@@ -118,11 +104,7 @@ Console.WriteLine(switch boxed { case PATTERN: "hit" default: "miss" })`
                     label,
                     owner,
                     arity.ToString(),
-                    if arity == 0 {
-                        "none"
-                    } else {
-                        "Int32"
-                    },
+                    if arity == 0 { "none" } else { "Int32" },
                     "True",
                     "True",
                     "hit",
@@ -385,16 +367,8 @@ class Holder {
     }
 }
 Holder().Run()`
-        let argument = if receiver.Contains("?", StringComparison.Ordinal) {
-            "int32?"
-        } else {
-            "int32"
-        }
-        let packageName = if receiver.StartsWith("Demo.Deep.", StringComparison.Ordinal) {
-            "Demo.Deep"
-        } else {
-            "Demo"
-        }
+        let argument = if receiver.Contains("?", StringComparison.Ordinal) { "int32?" } else { "int32" }
+        let packageName = if receiver.StartsWith("Demo.Deep.", StringComparison.Ordinal) { "Demo.Deep" } else { "Demo" }
         let result = CompileAndRun(
             Source
                 .Replace("package Demo", "package " + packageName)

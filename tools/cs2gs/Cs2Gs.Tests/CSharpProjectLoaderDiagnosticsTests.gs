@@ -29,16 +29,8 @@ open class CSharpProjectLoaderDiagnosticsTests {
     @InlineData(false)
     @InlineData(true)
     func SpeculativeBodyInventory_SupersedesOriginalBody(boolAddNull bool) {
-        let originalWrite = if boolAddNull {
-            "Value = \"safe\";"
-        } else {
-            "Value = null;"
-        }
-        let replacementWrite = if boolAddNull {
-            "Value = null;"
-        } else {
-            "Value = \"safe\";"
-        }
+        let originalWrite = if boolAddNull { "Value = \"safe\";" } else { "Value = null;" }
+        let replacementWrite = if boolAddNull { "Value = null;" } else { "Value = \"safe\";" }
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Store { public static string Value = \"safe\"; public static string Other = \"safe\"; public static void Change() { " +
                 originalWrite +

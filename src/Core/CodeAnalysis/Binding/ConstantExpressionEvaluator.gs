@@ -432,13 +432,7 @@ internal shared class ConstantExpressionEvaluator {
         let unsignedType = if left.Type.IsSameAs(typeof(int64)) {
             typeof(uint64)
         } else {
-            (
-                if left.Type.IsSameAs(typeof(nint)) {
-                    typeof(nuint)
-                } else {
-                    typeof(uint32)
-                }
-            )
+            (if left.Type.IsSameAs(typeof(nint)) { typeof(nuint) } else { typeof(uint32) })
         }
         let shifted = Expression.RightShift(Expression.Convert(left, unsignedType), right)
         return Expression.Convert(shifted, left.Type)
@@ -727,11 +721,7 @@ internal shared class ConstantExpressionEvaluator {
     )
 
     private func GetNonNullableTarget(type TypeSymbol) TypeSymbol ->
-    if type.TryGetStatedNullableUnderlying(out var underlying) {
-        underlying
-    } else {
-        type
-    }
+    if type.TryGetStatedNullableUnderlying(out var underlying) { underlying } else { type }
 
     private func TryGetIntegralBounds(
         type Type,

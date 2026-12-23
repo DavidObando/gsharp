@@ -329,11 +329,7 @@ Cell
         }
 
         private func ProjectFile(projectReference string? = nil, outputType string? = nil) string {
-            let output = if outputType == nil {
-                string.Empty
-            } else {
-                "<OutputType>$outputType</OutputType>"
-            }
+            let output = if outputType == nil { string.Empty } else { "<OutputType>$outputType</OutputType>" }
             let reference = if projectReference == nil {
                 string.Empty
             } else {

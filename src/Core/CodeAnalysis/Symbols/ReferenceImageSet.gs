@@ -176,11 +176,7 @@ internal class ReferenceImageSet {
     /// Finds the module that owns an assembly simple name. The first module with the name owns it.
     /// @returns The module, or `null` when the set has no assembly with the name.
     internal func FindModule(simpleName string) MetadataModule? {
-        return if modulesByName.TryGetValue(simpleName, out var module) {
-            module
-        } else {
-            nil
-        }
+        return if modulesByName.TryGetValue(simpleName, out var module) { module } else { nil }
     }
 
     /// Gets the names that the name index holds for a searched module, in the order that reflection reports them.
@@ -201,11 +197,7 @@ internal class ReferenceImageSet {
         if module.TryGetDefinition(fullName, out var handle) {
             return ResolvedTypeReference(module, handle)
         }
-        return if snapshot.Forwarded[moduleIndex].TryGetValue(fullName, out var resolved) {
-            resolved
-        } else {
-            nil
-        }
+        return if snapshot.Forwarded[moduleIndex].TryGetValue(fullName, out var resolved) { resolved } else { nil }
     }
 
     /// Finds the type definition that a well-known name denotes.
@@ -249,11 +241,7 @@ internal class ReferenceImageSet {
     /// Gets the symbol of a resolved type definition, or `null` for a missing type.
     internal func GetTypeSymbol(resolved ResolvedTypeReference) MetadataTypeSymbol? {
         let module = resolved.Module
-        return if module == nil {
-            nil
-        } else {
-            module.GetTypeSymbol(resolved.Handle)
-        }
+        return if module == nil { nil } else { module.GetTypeSymbol(resolved.Handle) }
     }
 
     /// Resolves the type named by a TypeDef, TypeRef or TypeSpec handle to its definition.
@@ -281,19 +269,11 @@ internal class ReferenceImageSet {
             // The kind byte (class or value type) comes before the type handle.
             blob.ReadByte()
             let head = blob.ReadTypeHandle()
-            return if head.Kind == HandleKind.TypeSpecification {
-                nil
-            } else {
-                ResolveTypeEntity(module, head)
-            }
+            return if head.Kind == HandleKind.TypeSpecification { nil } else { ResolveTypeEntity(module, head) }
         }
         if code == SignatureTypeCode.TypeHandle {
             let head = blob.ReadTypeHandle()
-            return if head.Kind == HandleKind.TypeSpecification {
-                nil
-            } else {
-                ResolveTypeEntity(module, head)
-            }
+            return if head.Kind == HandleKind.TypeSpecification { nil } else { ResolveTypeEntity(module, head) }
         }
         return nil
     }
@@ -663,13 +643,7 @@ internal class ReferenceImageSet {
                 allPermanent = false
             }
             types.Add(modifier.Type)
-            required.Append(
-                if modifier.IsRequired {
-                    'r'
-                } else {
-                    'o'
-                }
-            )
+            required.Append(if modifier.IsRequired { 'r' } else { 'o' })
         }
         let modTypes = types.ToImmutable()
         let requiredFlags = required.ToString()
@@ -826,13 +800,7 @@ internal class ReferenceImageSet {
         if hasAnyVariadic {
             let sb = StringBuilder(normalizedFlags.Length)
             for flag in normalizedFlags {
-                sb.Append(
-                    if flag {
-                        '1'
-                    } else {
-                        '0'
-                    }
-                )
+                sb.Append(if flag { '1' } else { '0' })
             }
             variadicSuffix = sb.ToString()
         }

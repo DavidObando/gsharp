@@ -141,7 +141,9 @@ shared class GSharpFormatter {
                 // after its one-line text.
                 if columns.TryGetValue(candidate.Key, out var column) &&
                     ends.TryGetValue(EndProbe(candidate.Key), out var endOffset) &&
-                    column + candidate.Value.Length + LineEnd(broken, endOffset) - endOffset <= width {
+                    column +
+                    candidate.Value.Length +
+                    LineEnd(broken, endOffset) - endOffset <= width {
                     flatIfs[candidate.Key] = candidate.Value
                 }
             }
@@ -342,7 +344,8 @@ shared class GSharpFormatter {
                         }
                     }
                     if flatIfs.TryGetValue(position, out var flat) ||
-                        trialDepth > 0 && flatIfCandidates.TryGetValue(position, out flat) {
+                        trialDepth > 0 &&
+                        flatIfCandidates.TryGetValue(position, out flat) {
                         segment.Add(Doc.Probe(position))
                         segment.Add(Doc.Text(flat))
                         previous = tokens[last]

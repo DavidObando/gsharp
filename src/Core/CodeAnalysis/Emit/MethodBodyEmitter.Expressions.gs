@@ -290,11 +290,7 @@ internal partial class MethodBodyEmitter {
                     // exactly like C# `base.M(...)`. `callvirt` would re-dispatch
                     // through the v-table and re-enter the derived override.
                     this.il.OpCode(
-                        if (useCall || instCall.IsNonVirtualBaseCall) {
-                            ILOpCode.Call
-                        } else {
-                            ILOpCode.Callvirt
-                        }
+                        if (useCall || instCall.IsNonVirtualBaseCall) { ILOpCode.Call } else { ILOpCode.Callvirt }
                     )
                     this.il.Token(instCallHandle)
                     // Issue #832: when the receiver is a symbolic open-generic
@@ -656,13 +652,7 @@ internal partial class MethodBodyEmitter {
                 this.il.LoadString(this.outer.emitCtx.Metadata.GetOrAddUserString(s))
             }
             case b is bool {
-                this.il.LoadConstantI4(
-                    if b {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                this.il.LoadConstantI4(if b { 1 } else { 0 })
             }
             case sb is int8 {
                 this.il.LoadConstantI4(sb)
@@ -959,13 +949,7 @@ internal partial class MethodBodyEmitter {
         this.il.LoadConstantI4(lo)
         this.il.LoadConstantI4(mid)
         this.il.LoadConstantI4(hi)
-        this.il.LoadConstantI4(
-            if isNegative {
-                1
-            } else {
-                0
-            }
-        )
+        this.il.LoadConstantI4(if isNegative { 1 } else { 0 })
         this.il.LoadConstantI4(scale)
         let bigCtor = BclMember.Ctor(
             typeof(decimal),
@@ -1001,16 +985,8 @@ internal partial class MethodBodyEmitter {
                         for var trailing = dimension + 1; trailing < arr.RectangularLengths.Length; trailing++ {
                             stride *= arr.RectangularLengths[trailing]
                         }
-                        let index = if stride == 0 {
-                            0
-                        } else {
-                            remainder / stride
-                        }
-                        remainder = if stride == 0 {
-                            0
-                        } else {
-                            remainder % stride
-                        }
+                        let index = if stride == 0 { 0 } else { remainder / stride }
+                        remainder = if stride == 0 { 0 } else { remainder % stride }
                         this.il.LoadConstantI4(index)
                     }
                     this.EmitExpression(arr.Elements[flatIndex])
@@ -1230,11 +1206,7 @@ internal partial class MethodBodyEmitter {
         var setItem MethodInfo?
         try {
             ctor = dictType.GetConstructor(Type.EmptyTypes)
-            setItem = if literal.Entries.Length == 0 {
-                default(MethodInfo?)
-            } else {
-                dictType.GetMethod("set_Item")
-            }
+            setItem = if literal.Entries.Length == 0 { default(MethodInfo?) } else { dictType.GetMethod("set_Item") }
         } catch (NotSupportedException) {
             this.EmitMapLiteralSymbolic(literal)
             return
@@ -1843,13 +1815,7 @@ internal partial class MethodBodyEmitter {
             remainingIndex -= 7
         }
         let fieldName = "Item" + (remainingIndex + 1).ToString(CultureInfo.InvariantCulture)
-        this.il.OpCode(
-            if addressOnly {
-                ILOpCode.Ldflda
-            } else {
-                ILOpCode.Ldfld
-            }
-        )
+        this.il.OpCode(if addressOnly { ILOpCode.Ldflda } else { ILOpCode.Ldfld })
         if clrType!!.IsConstructedGenericType {
             this.il.Token(this.outer.memberRefs.GetFieldReferenceOnConstructedGeneric(clrType!!, fieldName))
             return
@@ -1880,26 +1846,14 @@ internal partial class MethodBodyEmitter {
         var start = 0
         var count = tupleType.Arity
         while index >= 7 {
-            this.il.OpCode(
-                if takeRestAddress {
-                    ILOpCode.Ldflda
-                } else {
-                    ILOpCode.Ldfld
-                }
-            )
+            this.il.OpCode(if takeRestAddress { ILOpCode.Ldflda } else { ILOpCode.Ldfld })
             this.il.Token(this.ResolveTupleFieldRef(tupleType, start, count, "Rest", fieldGenericArgIndex: 7))
             start += 7
             count -= 7
             index -= 7
         }
         let fieldName = "Item" + (index + 1).ToString(CultureInfo.InvariantCulture)
-        this.il.OpCode(
-            if addressOnly {
-                ILOpCode.Ldflda
-            } else {
-                ILOpCode.Ldfld
-            }
-        )
+        this.il.OpCode(if addressOnly { ILOpCode.Ldflda } else { ILOpCode.Ldfld })
         this.il.Token(this.ResolveTupleFieldRef(tupleType, start, count, fieldName, fieldGenericArgIndex: index))
     }
 
@@ -1912,11 +1866,7 @@ internal partial class MethodBodyEmitter {
             let restType = clrType.GetGenericArguments()[7]
             this.EmitTupleLiteral(elements, start + 7, count - 7, restType)
         }
-        let parameterCount = if count > 7 {
-            8
-        } else {
-            count
-        }
+        let parameterCount = if count > 7 { 8 } else { count }
         this.il.OpCode(ILOpCode.Newobj)
         if clrType.IsConstructedGenericType {
             this.il.Token(this.outer.memberRefs.GetCtorReferenceOnConstructedGeneric(clrType, parameterCount))
@@ -2147,13 +2097,7 @@ internal partial class MethodBodyEmitter {
                 if access.Receiver != nil {
                     this.EmitExplicitFieldReceiver(access.Receiver)
                 }
-                this.il.OpCode(
-                    if field.IsStatic {
-                        ILOpCode.Ldsflda
-                    } else {
-                        ILOpCode.Ldflda
-                    }
-                )
+                this.il.OpCode(if field.IsStatic { ILOpCode.Ldsflda } else { ILOpCode.Ldflda })
                 this.il.Token(
                     if access.StaticContainerType is {} staticContainerType {
                         this.outer.memberRefs.GetFieldReference(field, staticContainerType)
@@ -2294,11 +2238,7 @@ internal partial class MethodBodyEmitter {
     /// @param branch The bound branch expression.
     /// @param resultType The conditional/coalesce result type.
     private func EmitInterfaceMergeCastIfNeeded(branch BoundExpression, resultType TypeSymbol) {
-        let castTarget = if resultType.TryGetStatedNullableUnderlying(out var nrt) {
-            nrt
-        } else {
-            resultType
-        }
+        let castTarget = if resultType.TryGetStatedNullableUnderlying(out var nrt) { nrt } else { resultType }
         if !IsInterfaceTargetType(castTarget) {
             return
         }

@@ -287,12 +287,8 @@ internal shared class DeclaredProjectItems {
             .Attributes()
             .Where((attribute XAttribute) -> !attribute.IsNamespaceDeclaration)
             .Select((attribute XAttribute) -> XAttribute(XName?(attribute.Name.LocalName)!!, attribute.Value)),
-        element.Nodes().Select(
-            (node XNode) -> if node is XElement child {
-                cast[XNode](StripNamespaces(child))
-            } else {
-                node
-            }
-        )
+        element
+            .Nodes()
+            .Select((node XNode) -> if node is XElement child { cast[XNode](StripNamespaces(child)) } else { node })
     )
 }

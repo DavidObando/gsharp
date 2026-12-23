@@ -124,11 +124,7 @@ let a DateTime? = DateTime(2020, 1, 1)
 let b DateTime? = DateTime(2021, 1, 1)
 Console.WriteLine(a ` + "$op" + ` b)`)
         Assert.Equal(
-            if expected {
-                "True${Environment.NewLine}"
-            } else {
-                "False${Environment.NewLine}"
-            },
+            if expected { "True${Environment.NewLine}" } else { "False${Environment.NewLine}" },
             CompileAndRun(source)
         )
     }

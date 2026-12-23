@@ -64,14 +64,7 @@ class Issue6231PipelineCapabilitiesTests {
             let app = CorpusApp("test/capabilities", projectPath, TargetKind.Library)
             let context = NewContext(root, app, options, resolvedCompiler)
             let outcome = await TranslateStage().ExecuteAsync(context)
-            Assert.Equal(
-                if supported {
-                    StageStatus.Passed
-                } else {
-                    StageStatus.Failed
-                },
-                outcome.Status
-            )
+            Assert.Equal(if supported { StageStatus.Passed } else { StageStatus.Failed }, outcome.Status)
             if supported {
                 let emitted = string.Join(
                     "\n",
@@ -284,11 +277,7 @@ class Issue6231PipelineCapabilitiesTests {
         }
 
         private func CompilerImage(supported bool) []uint8 {
-            let visibility = if supported {
-                "public"
-            } else {
-                "internal"
-            }
+            let visibility = if supported { "public" } else { "internal" }
             let project = CSharpProjectLoader.LoadInMemory(
                 [](string, string){
                     (

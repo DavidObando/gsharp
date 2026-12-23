@@ -197,21 +197,9 @@ internal shared class PeAssemblyReferenceReader {
         }
 
         let heapSizes = data[tablesOffset + 6]
-        let stringWidth = if (heapSizes & 1) != 0 {
-            4
-        } else {
-            2
-        }
-        let guidWidth = if (heapSizes & 2) != 0 {
-            4
-        } else {
-            2
-        }
-        let blobWidth = if (heapSizes & 4) != 0 {
-            4
-        } else {
-            2
-        }
+        let stringWidth = if (heapSizes & 1) != 0 { 4 } else { 2 }
+        let guidWidth = if (heapSizes & 2) != 0 { 4 } else { 2 }
+        let blobWidth = if (heapSizes & 4) != 0 { 4 } else { 2 }
         let validMask = ReadUInt64(data, tablesOffset + 8)
 
         var cursor = tablesOffset + 24
@@ -281,11 +269,7 @@ internal shared class PeAssemblyReferenceReader {
             let virtualAddress = ReadUInt32(data, entry + 12)
             let rawSize = ReadUInt32(data, entry + 16)
             let rawPointer = ReadUInt32(data, entry + 20)
-            let span = if virtualSize > rawSize {
-                virtualSize
-            } else {
-                rawSize
-            }
+            let span = if virtualSize > rawSize { virtualSize } else { rawSize }
             if rva >= virtualAddress && rva < virtualAddress + span {
                 return cast[int32](rawPointer + (rva - virtualAddress))
             }
@@ -293,11 +277,7 @@ internal shared class PeAssemblyReferenceReader {
         throw InvalidDataException("PE RVA falls outside all sections.")
     }
 
-    private func TableIndexWidth(rows List[int32], table int32) int32 -> if rows[table] > 0xFFFF {
-        4
-    } else {
-        2
-    }
+    private func TableIndexWidth(rows List[int32], table int32) int32 -> if rows[table] > 0xFFFF { 4 } else { 2 }
 
     private func CodedIndexWidth(rows List[int32], tagBits int32, targets []int32) int32 {
         var maxRows = 0
@@ -307,11 +287,7 @@ internal shared class PeAssemblyReferenceReader {
             }
         }
         let threshold = 1 << (16 - tagBits)
-        return if maxRows >= threshold {
-            4
-        } else {
-            2
-        }
+        return if maxRows >= threshold { 4 } else { 2 }
     }
 
     private func GetTableRowSize(table int32, rows List[int32], s int32, g int32, b int32) int32 {

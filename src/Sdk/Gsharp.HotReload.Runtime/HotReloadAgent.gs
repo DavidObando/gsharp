@@ -291,13 +291,7 @@ shared class HotReloadAgent {
     private let Agents ConcurrentDictionary[string, Lazy[ProjectAgent]] = ConcurrentDictionary[
         string,
         Lazy[ProjectAgent]
-    ](
-        if OperatingSystem.IsWindows() {
-            StringComparer.OrdinalIgnoreCase
-        } else {
-            StringComparer.Ordinal
-        }
-    )
+    ](if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal })
     private let ManifestPaths ConcurrentDictionary[string, string] = ConcurrentDictionary[string, string](
         StringComparer.OrdinalIgnoreCase
     )

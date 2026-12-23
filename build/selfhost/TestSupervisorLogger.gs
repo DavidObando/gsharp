@@ -73,11 +73,7 @@ class TestSupervisorLogger : ITestLogger {
             if args.TestRunStatistics?.Stats == nil {
                 return 0
             }
-            return if args.TestRunStatistics!!.Stats!!.TryGetValue(outcome, out var count) {
-                count
-            } else {
-                int64(0)
-            }
+            return if args.TestRunStatistics!!.Stats!!.TryGetValue(outcome, out var count) { count } else { int64(0) }
         }
 
         @DllImport("libc", SetLastError = true)

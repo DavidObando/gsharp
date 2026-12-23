@@ -60,11 +60,7 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
         if hi < lo || hi > Length {
             throw ArgumentOutOfRangeException("hi")
         }
-        return if hi == lo {
-            default(ByteString)
-        } else {
-            ByteString(Owner, offset + lo, hi - lo)
-        }
+        return if hi == lo { default(ByteString) } else { ByteString(Owner, offset + lo, hi - lo) }
     }
 
     /// Returns an immutable view using logical-length-relative bounds.
@@ -161,11 +157,7 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
     func ToSlice() Slice[uint8] -> Slice[uint8].FromArray(ToArray())
 
     /// Copies into compact storage without retaining the original owner.
-    func Detach() ByteString -> if IsEmpty {
-        default(ByteString)
-    } else {
-        ByteString(ToArray(), 0, Length)
-    }
+    func Detach() ByteString -> if IsEmpty { default(ByteString) } else { ByteString(ToArray(), 0, Length) }
 
     /// Decodes UTF-8 with an explicit policy, without normalization or BOM stripping.
     /// Strict failures throw (cref:ByteStringEncodingException) at the malformed sequence's first byte.
@@ -357,11 +349,7 @@ struct ByteString : IEquatable[ByteString], IComparable[ByteString], IEnumerable
             }
             try {
                 let bytes = UTF8Encoding(false, policy == Utf16Encoding.Strict).GetBytes(text)
-                return if bytes.Length == 0 {
-                    default(ByteString)
-                } else {
-                    ByteString(bytes, 0, bytes.Length)
-                }
+                return if bytes.Length == 0 { default(ByteString) } else { ByteString(bytes, 0, bytes.Length) }
             } catch (ex EncoderFallbackException) {
                 throw ByteStringEncodingException(ByteStringInputKind.Utf16, ex.Index)
             }

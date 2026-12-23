@@ -195,17 +195,9 @@ internal class BindingServices {
         CallEffectSummary
     ] {
         if includeOverrides {
-            return if rootTakesSequence {
-                overridesSummariesUnderSequenceRoot
-            } else {
-                overridesSummaries
-            }
+            return if rootTakesSequence { overridesSummariesUnderSequenceRoot } else { overridesSummaries }
         }
-        return if rootTakesSequence {
-            directSummariesUnderSequenceRoot
-        } else {
-            directSummaries
-        }
+        return if rootTakesSequence { directSummariesUnderSequenceRoot } else { directSummaries }
     }
 
     /// Clears every cached call-effect summary.

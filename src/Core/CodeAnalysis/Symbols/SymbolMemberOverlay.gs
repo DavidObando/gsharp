@@ -157,11 +157,7 @@ internal class SymbolMemberOverlay {
             structMethods,
             ReferenceEqualityComparer.Instance
         )
-        this.hasStructMethods = if structMethods.Count > 0 {
-            1
-        } else {
-            0
-        }
+        this.hasStructMethods = if structMethods.Count > 0 { 1 } else { 0 }
         this.repointedTrees = repointedTrees
         this.topLevelDiagnosticRelocator = topLevelDiagnosticRelocator
     }
@@ -427,11 +423,7 @@ internal class SymbolMemberOverlay {
             return nil
         }
         lock materializeGate {
-            return if originalByMaterialized.TryGetValue(symbol, out var original) {
-                original
-            } else {
-                symbol
-            }
+            return if originalByMaterialized.TryGetValue(symbol, out var original) { original } else { symbol }
         }
     }
 
@@ -601,11 +593,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(unwrapped)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            types
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { types }
     }
 
     internal func MaterializeType_Locked(type TypeSymbol?) TypeSymbol? {
@@ -631,11 +619,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            types
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { types }
     }
 
     internal func MaterializeNullableTypeArray_Locked(types ImmutableArray[TypeSymbol?]) ImmutableArray[TypeSymbol?] {
@@ -654,11 +638,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            types
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { types }
     }
 
     internal func MaterializeInterfaceArray_Locked(interfaces ImmutableArray[InterfaceSymbol]) ImmutableArray[
@@ -679,11 +659,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            interfaces
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { interfaces }
     }
 
     internal func MaterializeFieldInitializerMap(
@@ -702,11 +678,7 @@ internal class SymbolMemberOverlay {
                 }
                 builder[materializedKey] = kv.Value
             }
-            return if changed {
-                builder.ToImmutable()
-            } else {
-                initializers
-            }
+            return if changed { builder.ToImmutable() } else { initializers }
         }
     }
 
@@ -760,11 +732,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            symbols
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { symbols }
     }
 
     internal func MaterializeFunctionArray(functions ImmutableArray[FunctionSymbol]) ImmutableArray[FunctionSymbol] {
@@ -783,11 +751,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            functions
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { functions }
     }
 
     internal func MaterializeParameterArray(parameters ImmutableArray[ParameterSymbol]) ImmutableArray[
@@ -808,11 +772,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            parameters
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { parameters }
     }
 
     internal func MaterializeFieldArray(fields ImmutableArray[FieldSymbol]) ImmutableArray[FieldSymbol] {
@@ -831,11 +791,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            fields
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { fields }
     }
 
     internal func MaterializePropertyArray(properties ImmutableArray[PropertySymbol]) ImmutableArray[PropertySymbol] {
@@ -854,11 +810,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            properties
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { properties }
     }
 
     internal func MaterializeEventArray(events ImmutableArray[EventSymbol]) ImmutableArray[EventSymbol] {
@@ -877,11 +829,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            events
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { events }
     }
 
     internal func MaterializeEnumMemberArray(members ImmutableArray[EnumMemberSymbol]) ImmutableArray[
@@ -902,11 +850,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            members
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { members }
     }
 
     internal func MaterializeConstructorArray(constructors ImmutableArray[ConstructorSymbol]) ImmutableArray[
@@ -927,11 +871,7 @@ internal class SymbolMemberOverlay {
             }
             builder?.Add(materialized)
         }
-        return if builder != nil {
-            builder.MoveToImmutable()
-        } else {
-            constructors
-        }
+        return if builder != nil { builder.MoveToImmutable() } else { constructors }
     }
 
     internal func MaterializeConstructor_Locked(ctor ConstructorSymbol) ConstructorSymbol {
@@ -997,28 +937,16 @@ internal class SymbolMemberOverlay {
     private func MaterializeCompositeType_Locked(type TypeSymbol) TypeSymbol {
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let inner = MaterializeType_Locked(nullableUnderlying) ?? nullableUnderlying
-            return if object.ReferenceEquals(inner, nullableUnderlying) {
-                type
-            } else {
-                NullableTypeSymbol.Get(inner)
-            }
+            return if object.ReferenceEquals(inner, nullableUnderlying) { type } else { NullableTypeSymbol.Get(inner) }
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
             let inner = MaterializeType_Locked(platformUnderlying) ?? platformUnderlying
-            return if object.ReferenceEquals(inner, platformUnderlying) {
-                type
-            } else {
-                PlatformTypeSymbol.Get(inner)
-            }
+            return if object.ReferenceEquals(inner, platformUnderlying) { type } else { PlatformTypeSymbol.Get(inner) }
         }
         switch type {
             case s is SliceTypeSymbol {
                 let inner = MaterializeType_Locked(s.ElementType) ?? s.ElementType
-                return if object.ReferenceEquals(inner, s.ElementType) {
-                    type
-                } else {
-                    SliceTypeSymbol.Get(inner)
-                }
+                return if object.ReferenceEquals(inner, s.ElementType) { type } else { SliceTypeSymbol.Get(inner) }
             }
             case a is ArrayTypeSymbol {
                 let inner = MaterializeType_Locked(a.ElementType) ?? a.ElementType
@@ -1038,27 +966,15 @@ internal class SymbolMemberOverlay {
             }
             case ptr is PointerTypeSymbol {
                 let inner = MaterializeType_Locked(ptr.PointeeType) ?? ptr.PointeeType
-                return if object.ReferenceEquals(inner, ptr.PointeeType) {
-                    type
-                } else {
-                    PointerTypeSymbol.Get(inner)
-                }
+                return if object.ReferenceEquals(inner, ptr.PointeeType) { type } else { PointerTypeSymbol.Get(inner) }
             }
             case br is ByRefTypeSymbol {
                 let inner = MaterializeType_Locked(br.PointeeType) ?? br.PointeeType
-                return if object.ReferenceEquals(inner, br.PointeeType) {
-                    type
-                } else {
-                    ByRefTypeSymbol.Get(inner)
-                }
+                return if object.ReferenceEquals(inner, br.PointeeType) { type } else { ByRefTypeSymbol.Get(inner) }
             }
             case seq is SequenceTypeSymbol {
                 let inner = MaterializeType_Locked(seq.ElementType) ?? seq.ElementType
-                return if object.ReferenceEquals(inner, seq.ElementType) {
-                    type
-                } else {
-                    SequenceTypeSymbol.Get(inner)
-                }
+                return if object.ReferenceEquals(inner, seq.ElementType) { type } else { SequenceTypeSymbol.Get(inner) }
             }
             case aseq is AsyncSequenceTypeSymbol {
                 let inner = MaterializeType_Locked(aseq.ElementType) ?? aseq.ElementType
@@ -1087,11 +1003,7 @@ internal class SymbolMemberOverlay {
             }
             case t is TupleTypeSymbol {
                 let elems = MaterializeTypeArray_Locked(t.ElementTypes)
-                return if elems.Equals(t.ElementTypes) {
-                    type
-                } else {
-                    TupleTypeSymbol.Get(elems, t.ElementNames)
-                }
+                return if elems.Equals(t.ElementTypes) { type } else { TupleTypeSymbol.Get(elems, t.ElementNames) }
             }
             case fn is FunctionTypeSymbol {
                 let paramTypes = MaterializeTypeArray_Locked(fn.ParameterTypes)
@@ -1779,11 +1691,7 @@ internal class SymbolMemberOverlay {
                 }
                 builder?.Add(materialized)
             }
-            return if builder != nil {
-                builder.MoveToImmutable()
-            } else {
-                symbols
-            }
+            return if builder != nil { builder.MoveToImmutable() } else { symbols }
         }
 
         private func MatSym[T Symbol](symbol T) T -> overlay.MaterializeSymbol_Locked(symbol) as T ?? symbol
@@ -1814,11 +1722,7 @@ internal class SymbolMemberOverlay {
                 }
                 builder?.Add(newExpr)
             }
-            return if builder != nil {
-                builder.MoveToImmutable()
-            } else {
-                expressions
-            }
+            return if builder != nil { builder.MoveToImmutable() } else { expressions }
         }
 
         private func MatStmtArray(statements ImmutableArray[BoundStatement]) ImmutableArray[BoundStatement] {
@@ -1837,11 +1741,7 @@ internal class SymbolMemberOverlay {
                 }
                 builder?.Add(newStmt)
             }
-            return if builder != nil {
-                builder.MoveToImmutable()
-            } else {
-                statements
-            }
+            return if builder != nil { builder.MoveToImmutable() } else { statements }
         }
 
         private func CopyCallMeta(
@@ -1956,11 +1856,7 @@ internal class SymbolMemberOverlay {
             let args = MatExprArray(node.Arguments)
             let typeArgs = MatTypeArray(node.MethodTypeArguments)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
-            let matReturn = if node.IsElidedConditionalCall {
-                default(TypeSymbol?)
-            } else {
-                MatType(node.Type)
-            }
+            let matReturn = if node.IsElidedConditionalCall { default(TypeSymbol?) } else { MatType(node.Type) }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
             if object.ReferenceEquals(receiver, node.Receiver) &&
                 object.ReferenceEquals(method, node.Method) &&
@@ -1993,11 +1889,7 @@ internal class SymbolMemberOverlay {
             let propSym = MatSymOpt(node.Property)
             let args = MatExprArray(node.Arguments)
             let typeArgs = MatTypeArray(node.MethodTypeArguments)
-            let matReturn = if node.IsElidedConditionalCall {
-                default(TypeSymbol?)
-            } else {
-                MatType(node.Type)
-            }
+            let matReturn = if node.IsElidedConditionalCall { default(TypeSymbol?) } else { MatType(node.Type) }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
             if object.ReferenceEquals(receiver, node.Receiver) &&
                 object.ReferenceEquals(iface, node.Interface) &&
@@ -2326,11 +2218,7 @@ internal class SymbolMemberOverlay {
 
         protected override func RewriteClrStaticCallExpression(node BoundClrStaticCallExpression) BoundExpression {
             let args = MatExprArray(node.Arguments)
-            let retType = if node.IsElidedConditionalCall {
-                node.Type
-            } else {
-                MatType(node.Type)
-            }
+            let retType = if node.IsElidedConditionalCall { node.Type } else { MatType(node.Type) }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
             if args.Equals(node.Arguments) &&
                 object.ReferenceEquals(retType, node.Type) &&
@@ -2369,11 +2257,7 @@ internal class SymbolMemberOverlay {
             let args = MatExprArray(node.Arguments)
             let typeArgs = MatNullableTypeArray(node.TypeArgumentSymbols)
             let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
-            let retType = if node.IsElidedConditionalCall {
-                node.Type
-            } else {
-                MatType(node.Type)
-            }
+            let retType = if node.IsElidedConditionalCall { node.Type } else { MatType(node.Type) }
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
             if object.ReferenceEquals(receiver, node.Receiver) &&
                 args.Equals(node.Arguments) &&
@@ -2906,16 +2790,8 @@ internal class SymbolMemberOverlay {
             var builder ImmutableArray[BoundSwitchExpressionArm].Builder? = nil
             for var i = 0; i < node.Arms.Length; i++ {
                 let arm = node.Arms[i]
-                let pattern = if arm.Pattern != nil {
-                    RewritePattern(arm.Pattern)
-                } else {
-                    default(BoundPattern?)
-                }
-                let guard_ = if arm.Guard != nil {
-                    RewriteExpression(arm.Guard)
-                } else {
-                    default(BoundExpression?)
-                }
+                let pattern = if arm.Pattern != nil { RewritePattern(arm.Pattern) } else { default(BoundPattern?) }
+                let guard_ = if arm.Guard != nil { RewriteExpression(arm.Guard) } else { default(BoundExpression?) }
                 let result = RewriteExpression(arm.Result)
                 if builder == nil &&
                     (
@@ -3187,11 +3063,7 @@ internal class SymbolMemberOverlay {
 
         protected override func RewriteGoStatement(node BoundGoStatement) BoundStatement {
             let expr = RewriteExpression(node.Expression)
-            let sink = if node.Sink != nil {
-                RewriteExpression(node.Sink)
-            } else {
-                default(BoundExpression?)
-            }
+            let sink = if node.Sink != nil { RewriteExpression(node.Sink) } else { default(BoundExpression?) }
             let resultCell = if node.ResultCell != nil {
                 RewriteExpression(node.ResultCell)
             } else {
@@ -3436,11 +3308,7 @@ internal shared class SymbolMemberOverlayContext {
             return node
         }
         let overlay = current
-        return if overlay != nil {
-            overlay.ResolveSyntax(node)
-        } else {
-            node
-        }
+        return if overlay != nil { overlay.ResolveSyntax(node) } else { node }
     }
 
     internal func ResolveNonNullSyntax[TNode SyntaxNode](node TNode) TNode {

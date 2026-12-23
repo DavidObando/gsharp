@@ -191,22 +191,14 @@ func WideProgNameU16() string;`
             let def = metadataReader.GetTypeDefinition(handle)
             let ns = metadataReader.GetString(def.Namespace)
             let name = metadataReader.GetString(def.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromReference(metadataReader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string {
             let typeRef = metadataReader.GetTypeReference(handle)
             let ns = metadataReader.GetString(typeRef.Namespace)
             let name = metadataReader.GetString(typeRef.Name)
-            return if string.IsNullOrEmpty(ns) {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if string.IsNullOrEmpty(ns) { name } else { ns + "." + name }
         }
 
         func GetTypeFromSpecification(
@@ -324,14 +316,7 @@ func WideProgNameU16() string;`
                     continue
                 }
                 let memberName = md.GetString(mr.Name)
-                result[memberName] = (
-                    if result.TryGetValue(memberName, out var c) {
-                        c
-                    } else {
-                        0
-                    }
-                ) +
-                    1
+                result[memberName] = (if result.TryGetValue(memberName, out var c) { c } else { 0 }) + 1
             }
             return result
         }

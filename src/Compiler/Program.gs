@@ -1435,16 +1435,8 @@ open class Program {
                 body = body.Substring(1)
             }
             let separator = IndexOfSwitchValueSeparator(body)
-            let name = if separator < 0 {
-                body
-            } else {
-                body.Substring(0, separator)
-            }
-            let value = if separator < 0 {
-                string.Empty
-            } else {
-                body.Substring(separator + 1)
-            }
+            let name = if separator < 0 { body } else { body.Substring(0, separator) }
+            let value = if separator < 0 { string.Empty } else { body.Substring(separator + 1) }
             let use = CompilerOptions.Table.Resolve(name.ToLowerInvariant()) ??
                 throw CommandLineException("Unrecognized option: $raw. Use /? or /help for usage.")
             if use.Entry.ValueKind == OptionValueKind.None && separator >= 0 {
@@ -1514,11 +1506,7 @@ open class Program {
                     } else {
                         resourceParts[1]
                     }
-                    let resourceAccess = if resourceParts.Length < 3 {
-                        "public"
-                    } else {
-                        resourceParts[2]
-                    }
+                    let resourceAccess = if resourceParts.Length < 3 { "public" } else { resourceParts[2] }
                     if string.IsNullOrWhiteSpace(resourcePath) || string.IsNullOrWhiteSpace(resourceName) {
                         throw CommandLineException("/resource requires a non-empty path and name.")
                     }
@@ -1683,11 +1671,7 @@ open class Program {
                     if string.IsNullOrEmpty(value) {
                         result.TreatAllWarningsAsErrors = promote
                     } else {
-                        let ids = if promote {
-                            result.WarnAsErrorIds
-                        } else {
-                            result.WarnNotAsErrorIds
-                        }
+                        let ids = if promote { result.WarnAsErrorIds } else { result.WarnNotAsErrorIds }
                         for id in ParseIdList(value) {
                             ids.Add(id)
                         }

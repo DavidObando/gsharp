@@ -288,11 +288,7 @@ internal class BatchFixer {
         return false
     }
 
-    private func InsertionRank(change TextChange) int32 -> if change.Span.Length == 0 {
-        0
-    } else {
-        1
-    }
+    private func InsertionRank(change TextChange) int32 -> if change.Span.Length == 0 { 0 } else { 1 }
 
     private class KeptFix {
         init(diagnostic Diagnostic, fix CodeFix) {

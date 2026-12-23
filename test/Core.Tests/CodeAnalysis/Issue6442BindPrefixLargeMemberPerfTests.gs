@@ -236,13 +236,8 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             Assert.Equal(1L, deltaPasses)
 
             // Verify exact parity against a completely fresh unbound compilation.
-            let freshTrees = trees.Select(
-                (t SyntaxTree) -> if object.ReferenceEquals(t, baseTree) {
-                    tree
-                } else {
-                    t
-                }
-            )
+            let freshTrees = trees
+                .Select((t SyntaxTree) -> if object.ReferenceEquals(t, baseTree) { tree } else { t })
                 .ToArray()
             let freshComp = Compilation(freshTrees){IsLibrary = true}
             let freshResult = freshComp.BindPrefix(tree, cut, options)
@@ -303,13 +298,8 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             Assert.Equal(1, succReport.ReboundBodyCount)
             Assert.Equal(0L, measurements.GetCounter("bodies.full-program-passes"))
 
-            let freshTrees = trees.Select(
-                (t SyntaxTree) -> if object.ReferenceEquals(t, baseTree) {
-                    tree
-                } else {
-                    t
-                }
-            )
+            let freshTrees = trees
+                .Select((t SyntaxTree) -> if object.ReferenceEquals(t, baseTree) { tree } else { t })
                 .ToArray()
             let freshComp = Compilation(freshTrees){IsLibrary = true}
             let freshResult = freshComp.BindPrefix(tree, cut, options)
@@ -430,14 +420,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             Assert.Equal(1, rep.ReboundBodyCount)
             Assert.Equal(0L, measurements.GetCounter("bodies.full-program-passes"))
             for entry in events.Counters {
-                work[entry.Key] = (
-                    if work.TryGetValue(entry.Key, out var value) {
-                        value
-                    } else {
-                        0
-                    }
-                ) +
-                    entry.Value
+                work[entry.Key] = (if work.TryGetValue(entry.Key, out var value) { value } else { 0 }) + entry.Value
             }
             prev = result
         }
@@ -780,11 +763,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
                 if sp.IsHidden {
                     sb.Append("  SP|${sp.Offset}|HIDDEN\n")
                 } else {
-                    let docName = if docNames.TryGetValue(sp.Document, out var n) {
-                        n
-                    } else {
-                        ""
-                    }
+                    let docName = if docNames.TryGetValue(sp.Document, out var n) { n } else { "" }
                     sb.Append(
                         "  SP|${sp.Offset}|${docName}|${sp.StartLine}:${sp.StartColumn}-${sp.EndLine}:${sp.EndColumn}\n"
                     )

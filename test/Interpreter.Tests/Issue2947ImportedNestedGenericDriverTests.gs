@@ -166,11 +166,7 @@ struct Holder[T] {
             var siteCount = 0
             var expected = 0
             for imported in[]bool{true, false} {
-                let outer = if imported {
-                    "glib.Outer"
-                } else {
-                    "LocalOuter"
-                }
+                let outer = if imported { "glib.Outer" } else { "LocalOuter" }
                 for argument in[]string{"T", "int32", "List[int32]"} {
                     for depth in[]string{string.Empty, ".Mid"} {
                         for kind in[]string{"enum", "struct", "class"} {
@@ -179,40 +175,20 @@ struct Holder[T] {
                             }
                             siteCount++
                             let suffix = switch kind {
-                                case "enum": if depth.Length == 0 {
-                                    "Color"
-                                } else {
-                                    "Tone"
-                                }
+                                case "enum": if depth.Length == 0 { "Color" } else { "Tone" }
                                 case "struct": "Value"
                                 default: "Ref"
                             }
                             let type = "$outer[$argument]$depth.$suffix"
-                            let expression = if kind == "enum" {
-                                type + ".Green"
-                            } else {
-                                "default($type)"
-                            }
+                            let expression = if kind == "enum" { type + ".Green" } else { "default($type)" }
                             source.AppendLine("        var value$siteCount $type = $expression")
                             switch kind {
                                 case "enum" {
                                     source.AppendLine("        total += int32(value$siteCount)")
                                     expected += if depth.Length == 0 {
-                                        (
-                                            if imported {
-                                                5
-                                            } else {
-                                                2
-                                            }
-                                        )
+                                        (if imported { 5 } else { 2 })
                                     } else {
-                                        (
-                                            if imported {
-                                                8
-                                            } else {
-                                                4
-                                            }
-                                        )
+                                        (if imported { 8 } else { 4 })
                                     }
                                 }
                                 case "struct" {

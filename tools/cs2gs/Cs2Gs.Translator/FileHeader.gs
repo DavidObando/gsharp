@@ -72,11 +72,7 @@ internal shared class FileHeader {
         var endedBeforeToken = false
         for trivia in first.LeadingTrivia {
             if trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) {
-                start = if start < 0 {
-                    trivia.SpanStart
-                } else {
-                    start
-                }
+                start = if start < 0 { trivia.SpanStart } else { start }
                 end = trivia.Span.End
                 lineBreaks = 0
             } else if trivia.IsKind(SyntaxKind.EndOfLineTrivia) {

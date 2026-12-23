@@ -100,11 +100,7 @@ open class Issue5136GeneratedChildrenTests {
                     end = Math.Max(end, child.Span.End)
                     any = true
                 }
-                let expected = if any {
-                    TextSpan.FromBounds(start, end)
-                } else {
-                    TextSpan(0, 0)
-                }
+                let expected = if any { TextSpan.FromBounds(start, end) } else { TextSpan(0, 0) }
                 Assert.True(
                     expected.Equals(node.Span),
                     "${node.GetType().Name}: expected ${expected}, got ${node.Span}"

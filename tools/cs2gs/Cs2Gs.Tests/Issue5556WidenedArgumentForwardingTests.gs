@@ -113,13 +113,7 @@ public partial class Holder {
     public Holder(Node value) { stored = value; }
     private void Use() => Sink(stored);
     private static partial void Sink(Node value);
-` + (
-                if prepopulated {
-                    "    private static void Forward(Node value) { }\n"
-                } else {
-                    ""
-                }
-            ) + `
+` + (if prepopulated { "    private static void Forward(Node value) { }\n" } else { "" }) + `
     private static int Argument() { trace += "a"; return 1; }
     public static void Main() {
         try { new Holder(null!).Use(); }
@@ -128,32 +122,16 @@ public partial class Holder {
 }
 `)
             for effectful in[]bool{false, true} {
-                let name = if effectful {
-                    "Effectful"
-                } else {
-                    "Safe"
-                }
-                let prefix = if effectful == effectfulFirst {
-                    "01"
-                } else {
-                    "02"
-                }
+                let name = if effectful { "Effectful" } else { "Safe" }
+                let prefix = if effectful == effectfulFirst { "01" } else { "02" }
                 let project = Path.Combine(native, "$prefix-$name")
                 Directory.CreateDirectory(project)
                 File.WriteAllText(
                     Path.Combine(project, "Probe.csproj"),
                     `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup><ItemGroup><Compile Include="../Shared.cs" Link="Shared.cs" /></ItemGroup></Project>`
                 )
-                let argument = if effectful {
-                    "Argument()"
-                } else {
-                    "1"
-                }
-                let forwarding = if prepopulated && !effectful {
-                    "Forward(value); "
-                } else {
-                    ""
-                }
+                let argument = if effectful { "Argument()" } else { "1" }
+                let forwarding = if prepopulated && !effectful { "Forward(value); " } else { "" }
                 File.WriteAllText(
                     Path.Combine(project, "Implementation.cs"),
                     `public partial class Holder { private static partial void Sink(Node value) { ` +
@@ -170,11 +148,7 @@ public partial class Holder {
                         "dotnet",
                         []string{Path.Combine(project, "bin", "Release", "net10.0", "Probe.dll")}
                     ),
-                    if effectful {
-                        "sa"
-                    } else {
-                        "s"
-                    }
+                    if effectful { "sa" } else { "s" }
                 )
             }
             Issue5581ExpandedParamsNullElementsTests.AssertProcess(
@@ -592,11 +566,7 @@ public class Holder {
                     AssertPinnedNil(directory, printed, compiled)
                 }
             },
-            if acceptsNil {
-                "s"
-            } else {
-                "sa"
-            }
+            if acceptsNil { "s" } else { "sa" }
         )
     }
 

@@ -312,11 +312,7 @@ internal shared class RepositoryMirror {
 
     private func DirectoryOf(relativePath string) string {
         let separator = relativePath.LastIndexOfAny([]char{'/', Path.DirectorySeparatorChar})
-        return if separator < 0 {
-            string.Empty
-        } else {
-            relativePath.Substring(0, separator)
-        }
+        return if separator < 0 { string.Empty } else { relativePath.Substring(0, separator) }
     }
 
     private func RetargetProjectReferences(
@@ -582,11 +578,7 @@ internal shared class RepositoryMirror {
         }
         if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) {
             yield source
-            let fullRoot string? = if sourceRoot == nil {
-                default(string?)
-            } else {
-                Path.GetFullPath(sourceRoot)
-            }
+            let fullRoot string? = if sourceRoot == nil { default(string?) } else { Path.GetFullPath(sourceRoot) }
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(source)) ||
                 (
                     fullRoot != nil &&

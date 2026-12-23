@@ -99,12 +99,7 @@ internal shared class DelegateRefKindUtilities {
 
     private func GetObservableParameterOffset(
         literal BoundFunctionLiteralExpression
-    ) int32 -> if literal.ClosedFirstArgument != nil &&
-        literal.Function.Parameters.Length > 0 {
-        1
-    } else {
-        0
-    }
+    ) int32 -> if literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0 { 1 } else { 0 }
 
     internal func MaterializeSynthesizedRefDelegateResultType(
         resultType TypeSymbol?,
@@ -405,11 +400,7 @@ internal shared class DelegateRefKindUtilities {
 
     internal func GetParameterRefKinds(method MethodInfo, skipFirstParameter bool = false) ImmutableArray[RefKind] {
         let parameters = method.GetParameters()
-        let offset = if skipFirstParameter {
-            1
-        } else {
-            0
-        }
+        let offset = if skipFirstParameter { 1 } else { 0 }
         let refKinds = ImmutableArray.CreateBuilder[RefKind](parameters.Length - offset)
         for var i = offset; i < parameters.Length; i++ {
             refKinds.Add(GetParameterRefKind(parameters[i]))
@@ -462,11 +453,7 @@ internal shared class DelegateRefKindUtilities {
     }
 
     private func GetParameterRefKinds(function FunctionSymbol, receiver BoundExpression?) ImmutableArray[RefKind] {
-        let parameterOffset = if function.IsExtension && receiver != nil {
-            1
-        } else {
-            0
-        }
+        let parameterOffset = if function.IsExtension && receiver != nil { 1 } else { 0 }
         let refKinds = ImmutableArray.CreateBuilder[RefKind](function.Parameters.Length - parameterOffset)
         for var i = parameterOffset; i < function.Parameters.Length; i++ {
             refKinds.Add(function.Parameters[i].RefKind)

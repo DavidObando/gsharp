@@ -153,11 +153,7 @@ partial class TypeClauseSyntax : SyntaxNode {
         FunctionParameterEllipsisTokens = ImmutableArray[SyntaxToken?].Empty
         OpenBracketToken = openBracketToken
         LengthToken = lengthToken
-        ArrayCommaTokens = if arrayCommaTokens.IsDefault {
-            ImmutableArray[SyntaxToken].Empty
-        } else {
-            arrayCommaTokens
-        }
+        ArrayCommaTokens = if arrayCommaTokens.IsDefault { ImmutableArray[SyntaxToken].Empty } else { arrayCommaTokens }
         CloseBracketToken = closeBracketToken
         Identifier = identifier
         TypeArgumentOpenBracketToken = typeArgumentOpenBracketToken
@@ -223,11 +219,7 @@ partial class TypeClauseSyntax : SyntaxNode {
         FunctionParameterEllipsisTokens = ImmutableArray[SyntaxToken?].Empty
         OpenBracketToken = openBracketToken
         LengthToken = lengthToken
-        ArrayCommaTokens = if arrayCommaTokens.IsDefault {
-            ImmutableArray[SyntaxToken].Empty
-        } else {
-            arrayCommaTokens
-        }
+        ArrayCommaTokens = if arrayCommaTokens.IsDefault { ImmutableArray[SyntaxToken].Empty } else { arrayCommaTokens }
         CloseBracketToken = closeBracketToken
         Identifier = identifier
         QualifierDotTokens = if qualifierDotTokens.IsDefault {
@@ -419,11 +411,7 @@ partial class TypeClauseSyntax : SyntaxNode {
         FunctionParameterEllipsisTokens = ImmutableArray[SyntaxToken?].Empty
         OpenBracketToken = openBracketToken
         LengthToken = lengthToken
-        ArrayCommaTokens = if arrayCommaTokens.IsDefault {
-            ImmutableArray[SyntaxToken].Empty
-        } else {
-            arrayCommaTokens
-        }
+        ArrayCommaTokens = if arrayCommaTokens.IsDefault { ImmutableArray[SyntaxToken].Empty } else { arrayCommaTokens }
         CloseBracketToken = closeBracketToken
         ArrayElementType = arrayElementType
         QuestionToken = questionToken
@@ -674,11 +662,7 @@ partial class TypeClauseSyntax : SyntaxNode {
     }
 
     /// Gets rectangular-array rank, or zero for other type clauses.
-    prop RectangularRank int32 -> if ArrayCommaTokens.IsDefaultOrEmpty {
-        0
-    } else {
-        ArrayCommaTokens.Length + 1
-    }
+    prop RectangularRank int32 -> if ArrayCommaTokens.IsDefaultOrEmpty { 0 } else { ArrayCommaTokens.Length + 1 }
 
     /// Gets the closing bracket token, or `null` for non-array types.
     prop CloseBracketToken SyntaxToken? {

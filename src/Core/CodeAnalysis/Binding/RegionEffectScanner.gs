@@ -917,11 +917,7 @@ internal sealed class RegionEffectScanner {
                             binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
                     ) {
                     // A comparison with `nil` is a null test unless the other operand is a non-nullable value type.
-                    let other = if IsNilLiteral(binary.Left) {
-                        binary.Right
-                    } else {
-                        binary.Left
-                    }
+                    let other = if IsNilLiteral(binary.Left) { binary.Right } else { binary.Left }
                     var inner ExpressionSyntax = other
                     while inner is ParenthesizedExpressionSyntax parenthesized {
                         inner = parenthesized.Expression
@@ -956,19 +952,11 @@ internal sealed class RegionEffectScanner {
                 let index = cast[IndexExpressionSyntax](node)
                 RecordMemberRead()
                 RecordRead(
-                    if receiver != nil {
-                        AppendPath(receiverPath, index.Target)
-                    } else {
-                        BuildPath(index.Target)
-                    },
+                    if receiver != nil { AppendPath(receiverPath, index.Target) } else { BuildPath(index.Target) },
                     nil
                 )
                 RecordIndexAccess(
-                    if receiver != nil {
-                        AppendPath(receiverPath, index.Target)
-                    } else {
-                        BuildPath(index.Target)
-                    },
+                    if receiver != nil { AppendPath(receiverPath, index.Target) } else { BuildPath(index.Target) },
                     index,
                     node.Span.Start
                 )
@@ -1491,22 +1479,12 @@ internal sealed class RegionEffectScanner {
             PlaceWrite(
                 write.Name,
                 write.Position,
-                if shadowed {
-                    RegionWriteProof.None
-                } else {
-                    write.Proof
-                },
+                if shadowed { RegionWriteProof.None } else { write.Proof },
                 write.ConstructedTypeName,
                 write.RightSideName,
                 // A nested scan does not see a pattern variable of the enclosing region (Q4).
                 write.RightSideDeclaration ??
-                    (
-                        if write.RightSideName is {} rightName {
-                            DeclarationKind(rightName)
-                        } else {
-                            default(string?)
-                        }
-                    ),
+                    (if write.RightSideName is {} rightName { DeclarationKind(rightName) } else { default(string?) }),
                 write.ViaCallArgument,
                 write.FollowedByExit
             )
@@ -1570,13 +1548,7 @@ internal sealed class RegionEffectScanner {
             }
             let arguments = List[RegionReceiverPath?]()
             for argument in call.Arguments {
-                arguments.Add(
-                    if argument == nil {
-                        default(RegionReceiverPath?)
-                    } else {
-                        Rebase(argument)
-                    }
-                )
+                arguments.Add(if argument == nil { default(RegionReceiverPath?) } else { Rebase(argument) })
             }
             current.Calls[i] = RegionCall(
                 kind,
@@ -1598,13 +1570,7 @@ internal sealed class RegionEffectScanner {
         for var i = operatorsBefore; i < current.Operators.Count; i++ {
             let rebased = List[RegionReceiverPath?]()
             for operand in current.Operators[i].Operands {
-                rebased.Add(
-                    if operand == nil {
-                        default(RegionReceiverPath?)
-                    } else {
-                        Rebase(operand)
-                    }
-                )
+                rebased.Add(if operand == nil { default(RegionReceiverPath?) } else { Rebase(operand) })
             }
             current.Operators[i] = RegionOperator(
                 current.Operators[i].Kind,
@@ -1615,16 +1581,8 @@ internal sealed class RegionEffectScanner {
         for var i = conversionsBefore; i < current.Conversions.Count; i++ {
             let conversion = current.Conversions[i]
             current.Conversions[i] = RegionConversion(
-                if conversion.Source == nil {
-                    default(RegionReceiverPath?)
-                } else {
-                    Rebase(conversion.Source)
-                },
-                if conversion.Target == nil {
-                    default(RegionReceiverPath?)
-                } else {
-                    Rebase(conversion.Target)
-                },
+                if conversion.Source == nil { default(RegionReceiverPath?) } else { Rebase(conversion.Source) },
+                if conversion.Target == nil { default(RegionReceiverPath?) } else { Rebase(conversion.Target) },
                 conversion.SourceIsBuiltInByForm,
                 conversion.SourceIsNil,
                 conversion.OperatorArms,
@@ -1646,16 +1604,8 @@ internal sealed class RegionEffectScanner {
         for var i = patternTestsBefore; i < current.PatternTests.Count; i++ {
             let test = current.PatternTests[i]
             current.PatternTests[i] = RegionPatternTest(
-                if test.Subject == nil {
-                    default(RegionReceiverPath?)
-                } else {
-                    Rebase(test.Subject)
-                },
-                if test.Value == nil {
-                    default(RegionReceiverPath?)
-                } else {
-                    Rebase(test.Value)
-                },
+                if test.Subject == nil { default(RegionReceiverPath?) } else { Rebase(test.Subject) },
+                if test.Value == nil { default(RegionReceiverPath?) } else { Rebase(test.Value) },
                 test.ValueIsNull,
                 CandidateUnlessDeclared(test.Candidate),
                 RebaseConstantValue(test.ConstantValue)
@@ -1680,13 +1630,7 @@ internal sealed class RegionEffectScanner {
             let access = accesses[i]
             let arguments = List[RegionReceiverPath?]()
             for argument in access.Arguments {
-                arguments.Add(
-                    if argument == nil {
-                        default(RegionReceiverPath?)
-                    } else {
-                        Rebase(argument)
-                    }
-                )
+                arguments.Add(if argument == nil { default(RegionReceiverPath?) } else { Rebase(argument) })
             }
             accesses[i] = RegionCall(
                 access.Kind,
@@ -1696,11 +1640,7 @@ internal sealed class RegionEffectScanner {
                 false,
                 access.Position,
                 nil,
-                if access.Receiver == nil {
-                    default(RegionReceiverPath?)
-                } else {
-                    Rebase(access.Receiver)
-                },
+                if access.Receiver == nil { default(RegionReceiverPath?) } else { Rebase(access.Receiver) },
                 arguments,
                 access.ArgumentForms
             )
@@ -2202,11 +2142,7 @@ internal sealed class RegionEffectScanner {
         if operand == nil {
             return
         }
-        let text = if modifier == nil {
-            "ref"
-        } else {
-            modifier.Text
-        }
+        let text = if modifier == nil { "ref" } else { modifier.Text }
         if text == "in" {
             Visit(operand)
             return
@@ -2608,19 +2544,11 @@ internal sealed class RegionEffectScanner {
             }
             argumentForms.Add(form)
             arguments.Add(
-                if form == RegionArgumentForm.Path {
-                    BuildPath(argument)
-                } else {
-                    default(RegionReceiverPath?)
-                }
+                if form == RegionArgumentForm.Path { BuildPath(argument) } else { default(RegionReceiverPath?) }
             )
         }
         // In a constant pattern the access can name a generic type (`o is List[int32]`); the consumer decides.
-        let accesses = if constantPatternDepth > 0 {
-            current.PatternIndexAccesses
-        } else {
-            current.IndexAccesses
-        }
+        let accesses = if constantPatternDepth > 0 { current.PatternIndexAccesses } else { current.IndexAccesses }
         accesses.Add(
             RegionCall(
                 RegionCallKind.MemberInvocation,
@@ -2781,11 +2709,7 @@ internal sealed class RegionEffectScanner {
                 case reference is RefArgumentExpressionSyntax {
                     NodesVisited++
                     let text = reference.RefKindModifier.Text
-                    let name = if reference.Expression == nil {
-                        default(string?)
-                    } else {
-                        NameOf(reference.Expression)
-                    }
+                    let name = if reference.Expression == nil { default(string?) } else { NameOf(reference.Expression) }
                     if text == "in" {
                         if name != nil {
                             byValue.Add(OperandName(name))
@@ -3042,11 +2966,7 @@ internal sealed class RegionEffectScanner {
         out path RegionReceiverPath?
     ) {
         form = ArgumentForm(argument)
-        path = if form == RegionArgumentForm.Path {
-            BuildPath(argument)
-        } else {
-            default(RegionReceiverPath?)
-        }
+        path = if form == RegionArgumentForm.Path { BuildPath(argument) } else { default(RegionReceiverPath?) }
         var unwrapped = argument
         while unwrapped is ParenthesizedExpressionSyntax parenthesized {
             unwrapped = parenthesized.Expression
@@ -3116,13 +3036,7 @@ internal sealed class RegionEffectScanner {
                 }
                 let arguments = List[RegionReceiverPath?](step.Arguments.Count)
                 for argument in step.Arguments {
-                    arguments.Add(
-                        if argument == nil {
-                            default(RegionReceiverPath?)
-                        } else {
-                            Rebase(argument)
-                        }
-                    )
+                    arguments.Add(if argument == nil { default(RegionReceiverPath?) } else { Rebase(argument) })
                 }
                 steps.Add(RegionReceiverStep(step.Kind, step.Name, arguments, step.ArgumentForms, step.CallSyntax))
             }
@@ -3256,11 +3170,7 @@ internal sealed class RegionEffectScanner {
         current.PatternTests.Add(
             RegionPatternTest(
                 patternSubject,
-                if isNull {
-                    default(RegionReceiverPath?)
-                } else {
-                    BuildPath(unwrapped)
-                },
+                if isNull { default(RegionReceiverPath?) } else { BuildPath(unwrapped) },
                 isNull,
                 tested,
                 BuildConstantValue(unwrapped)
@@ -3282,11 +3192,7 @@ internal sealed class RegionEffectScanner {
 
     private func FirstSegment(name string) string {
         let dot = name.IndexOf('.')
-        return if dot < 0 {
-            name
-        } else {
-            name.Substring(0, dot)
-        }
+        return if dot < 0 { name } else { name.Substring(0, dot) }
     }
 
     // The type patterns that test the subject itself, through parentheses, `not`, `and` and `or`.
@@ -3320,11 +3226,7 @@ internal sealed class RegionEffectScanner {
         if type.Identifier == nil || type.IsArray || type.IsTuple || type.IsFunction || type.IsFunctionPointer {
             return RegionTypeTest(name, nil, 0, mayBeConstant, declaredInRegion, type)
         }
-        let arity = if type.TypeArguments is {} arguments {
-            arguments.Count
-        } else {
-            0
-        }
+        let arity = if type.TypeArguments is {} arguments { arguments.Count } else { 0 }
         return RegionTypeTest(name, type.DottedName, arity, mayBeConstant, declaredInRegion, type)
     }
 

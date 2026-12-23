@@ -65,14 +65,7 @@ func Probe(absent bool) {
 Probe(true)
 Console.Write(";")
 Probe(false)
-`.Replace(
-            " COALESCE",
-            if coalesce {
-                " ?? nil"
-            } else {
-                ""
-            }
-        )
+`.Replace(" COALESCE", if coalesce { " ?? nil" } else { "" })
         let (code, diagnostics) = fixture.TryCompile(source, "Probe5565", true, "/r:" + library)
         Assert.True(code == 0, diagnostics)
         let app = Path.Combine(fixture.Directory, "Probe5565.dll")

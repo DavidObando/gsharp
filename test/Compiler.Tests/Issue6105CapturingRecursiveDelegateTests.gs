@@ -243,11 +243,7 @@ func Run() string {
 }
 System.Console.Write(Run())`
         Issue5392ConstructedInterfaceMethodDriverTests.CompileVerifyAndRun(
-            if infer {
-                source.Replace("let inferred Step = first", "let inferred = first")
-            } else {
-                source
-            },
+            if infer { source.Replace("let inferred Step = first", "let inferred = first") } else { source },
             "54,57,60;7,53,True",
             "6105"
         )

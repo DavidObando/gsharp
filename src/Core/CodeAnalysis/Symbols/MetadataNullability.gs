@@ -417,11 +417,7 @@ internal shared class MetadataNullability {
                 } else {
                     ConstructedMetadataTypeSymbol(constructed.Definition, builtArgs)
                 }
-                applied = if isValue {
-                    rebuilt
-                } else {
-                    NullabilityImportRule.ApplyConcrete(rebuilt, outerState)
-                }
+                applied = if isValue { rebuilt } else { NullabilityImportRule.ApplyConcrete(rebuilt, outerState) }
             }
         } else if core is MetadataFunctionPointerTypeSymbol fp {
             // Function pointers occupy a leading `0` placeholder byte before their return and
@@ -498,11 +494,7 @@ internal shared class MetadataNullability {
             }
             subBuilder.Add(MetadataCustomModifier(subModType, modifier.IsRequired))
         }
-        let finalModifiers = if changed {
-            subBuilder.MoveToImmutable()
-        } else {
-            modifiers
-        }
+        let finalModifiers = if changed { subBuilder.MoveToImmutable() } else { modifiers }
         if set.IsConsumerIndependent(type) && AllModifiersConsumerIndependent(set, finalModifiers) {
             return set.GetModified(type, finalModifiers)
         }
@@ -626,15 +618,7 @@ internal shared class MetadataNullability {
         let reader = module.Reader
         for attributeHandle in reader.GetCustomAttributes(entity) {
             let attribute = reader.GetCustomAttribute(attributeHandle)
-            if !IsAttribute(
-                reader,
-                attribute,
-                if context {
-                    NullableContextName
-                } else {
-                    NullableName
-                }
-            ) {
+            if !IsAttribute(reader, attribute, if context { NullableContextName } else { NullableName }) {
                 continue
             }
             // NullableAttribute has two constructors: (byte) and (byte[]). The constructor's own signature says which
@@ -664,11 +648,7 @@ internal shared class MetadataNullability {
     /// short, or a null or oversized array, is not a declaration and gives the default array.
     internal func DecodePayload(payload []uint8, isArray bool) ImmutableArray[uint8] {
         if !isArray {
-            return if payload.Length >= 1 {
-                ImmutableArray.Create(payload[0])
-            } else {
-                default(ImmutableArray[uint8])
-            }
+            return if payload.Length >= 1 { ImmutableArray.Create(payload[0]) } else { default(ImmutableArray[uint8]) }
         }
         if payload.Length < 4 {
             return default(ImmutableArray[uint8])

@@ -117,11 +117,7 @@ public ` + "${(if reabstract { "abstract " } else { "" })}" + `class Bridge : Co
     @InlineData(true, true)
     func MatchingImportedWriteAccessorKindsPreserveSlotsAndDispatch(init bool, reabstract bool) {
         let contract = ContractSource(init)
-        let write = if init {
-            "init"
-        } else {
-            "set"
-        }
+        let write = if init { "init" } else { "set" }
         using let reference = CSharpFixture(contract)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = (`package ImportedInitKind

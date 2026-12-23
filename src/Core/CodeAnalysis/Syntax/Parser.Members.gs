@@ -191,11 +191,7 @@ open partial class Parser {
             }
             break
         }
-        return if sawPartial {
-            scan
-        } else {
-            offset
-        }
+        return if sawPartial { scan } else { offset }
     }
 
     /// ADR-0192 / issue #4301: consumes a `partial` token that sits at
@@ -1745,11 +1741,7 @@ open partial class Parser {
             let conversionKindToken = NextToken()
             isConversionOperator = true
             conversionIsExplicit = conversionKindToken.Text == "explicit"
-            let conversionName = if conversionIsExplicit {
-                "op_Explicit"
-            } else {
-                "op_Implicit"
-            }
+            let conversionName = if conversionIsExplicit { "op_Explicit" } else { "op_Implicit" }
             return SyntaxToken(
                 syntaxTree,
                 SyntaxKind.IdentifierToken,
@@ -2014,16 +2006,8 @@ open partial class Parser {
                     Diagnostics.ReportTypeParameterConstraintConflict(
                         conflictingClassKw.Location,
                         identifier.ValueText,
-                        if classQuestionToken != nil {
-                            "class?"
-                        } else {
-                            "class"
-                        },
-                        if conflictingHasQuestion {
-                            "class?"
-                        } else {
-                            "class"
-                        }
+                        if classQuestionToken != nil { "class?" } else { "class" },
+                        if conflictingHasQuestion { "class?" } else { "class" }
                     )
                 } else {
                     break

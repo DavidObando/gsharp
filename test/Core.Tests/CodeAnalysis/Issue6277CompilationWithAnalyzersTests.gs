@@ -407,16 +407,8 @@ func Helper(s string) string -> s
                 func() {
                     barrier.SignalAndWait()
                     for var iter = 0; iter < iterations; iter++ {
-                        let target = if isAlpha {
-                            compA
-                        } else {
-                            compB
-                        }
-                        let expectedFile = if isAlpha {
-                            "alpha.gs"
-                        } else {
-                            "beta.gs"
-                        }
+                        let target = if isAlpha { compA } else { compB }
+                        let expectedFile = if isAlpha { "alpha.gs" } else { "beta.gs" }
                         let diagnostics = target.WithAnalyzers(analyzers).GetAnalyzerDiagnostics()
                         let diag = Assert.Single(diagnostics)
                         Assert.Equal("PROBE6277_STATE", diag.Id)
@@ -1383,11 +1375,7 @@ class UnmarkedAnalyzer : GSharpDiagnosticAnalyzer {
             context.RegisterCompilationAction(
                 (ctx CompilationAnalysisContext) -> {
                     Thread.Yield()
-                    let status = if state == 1 {
-                        "OK"
-                    } else {
-                        "MISMATCH"
-                    }
+                    let status = if state == 1 { "OK" } else { "MISMATCH" }
                     ctx.ReportDiagnostic(Diagnostic.Create(Rule, default(TextLocation), status))
                 }
             )

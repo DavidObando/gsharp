@@ -43,11 +43,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
 
     protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
         let literal = cast[BoundFunctionLiteralExpression](this.RewriteFunctionLiteralExpression(node.Literal))
-        return if literal == node.Literal {
-            node
-        } else {
-            BoundLocalFunctionDeclaration(node.Syntax, literal)
-        }
+        return if literal == node.Literal { node } else { BoundLocalFunctionDeclaration(node.Syntax, literal) }
     }
 
     protected override func RewriteManagedReferenceExpression(
@@ -67,11 +63,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 return this.CapturePointer(dereference.Operand, type, readOnly)
             }
             case index is BoundIndexExpression {
-                let factoryName = if index.Index.Type == TypeSymbol.NInt {
-                    "FromArrayNative"
-                } else {
-                    "FromArray"
-                }
+                let factoryName = if index.Index.Type == TypeSymbol.NInt { "FromArrayNative" } else { "FromArray" }
                 let arrayFactory = RequiredClr(type).GetMethods().Single((m MethodInfo) -> m.Name == factoryName)
                 return BoundClrStaticCallExpression(
                     location.Syntax,
@@ -105,11 +97,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 return this.Capture(address.Operand, type, readOnly)
             }
             case index is BoundClrIndexExpression {
-                let name = if readOnly {
-                    "GetReadOnlyManagedReference"
-                } else {
-                    "GetManagedReference"
-                }
+                let name = if readOnly { "GetReadOnlyManagedReference" } else { "GetManagedReference" }
                 let runtimeType = Invariant.Required(
                     index.Indexer.DeclaringType,
                     "a CLR indexer has a runtime declaring type",
@@ -125,11 +113,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
             }
             case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
                 ManagedReferenceTypes.TryGetElement(call.Receiver.Type, out _, out var sourceReadOnly)
-                return if readOnly && !sourceReadOnly {
-                    Call(call.Receiver, "AsReadOnly", type)
-                } else {
-                    call.Receiver
-                }
+                return if readOnly && !sourceReadOnly { Call(call.Receiver, "AsReadOnly", type) } else { call.Receiver }
             }
             default {
                 throw InvalidOperationException("Unplanned persistent pointer origin: ${pointer.Kind}.")
@@ -206,11 +190,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
             isOpen: false,
             isOverride: true
         ){
-            ReturnRefKind = if readOnly {
-                RefKind.RefReadOnly
-            } else {
-                RefKind.Ref
-            },
+            ReturnRefKind = if readOnly { RefKind.RefReadOnly } else { RefKind.Ref },
             ExternalOverriddenMethod = OverrideBase(type).GetMethods().Single((m MethodInfo) -> m.Name == "Borrow"),
             ExternalOverrideContainingType = type
         }

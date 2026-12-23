@@ -612,11 +612,7 @@ internal shared class ClrSignatureMetadata {
 
     private func FindBaseReuseSlotMethod(declaringType Type, method MethodInfo) MethodInfo? {
         const flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-        let methodArity = if method.IsGenericMethod {
-            method.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let methodArity = if method.IsGenericMethod { method.GetGenericArguments().Length } else { 0 }
         var methodParams []ParameterInfo
         try {
             methodParams = method.GetParameters()
@@ -656,11 +652,7 @@ internal shared class ClrSignatureMetadata {
                     !string.Equals(candidate.Name, method.Name, StringComparison.Ordinal) {
                     continue
                 }
-                let candidateArity = if candidate.IsGenericMethod {
-                    candidate.GetGenericArguments().Length
-                } else {
-                    0
-                }
+                let candidateArity = if candidate.IsGenericMethod { candidate.GetGenericArguments().Length } else { 0 }
                 if candidateArity != methodArity {
                     continue
                 }
@@ -818,16 +810,8 @@ internal shared class ClrSignatureMetadata {
         if !leftModified && !rightModified {
             return true
         }
-        let leftReq = if leftModified {
-            left.GetRequiredCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
-        let rightReq = if rightModified {
-            right.GetRequiredCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
+        let leftReq = if leftModified { left.GetRequiredCustomModifiers() } else { Array.Empty[Type]() }
+        let rightReq = if rightModified { right.GetRequiredCustomModifiers() } else { Array.Empty[Type]() }
         if leftReq.Length != rightReq.Length {
             return false
         }
@@ -836,16 +820,8 @@ internal shared class ClrSignatureMetadata {
                 return false
             }
         }
-        let leftOpt = if leftModified {
-            left.GetOptionalCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
-        let rightOpt = if rightModified {
-            right.GetOptionalCustomModifiers()
-        } else {
-            Array.Empty[Type]()
-        }
+        let leftOpt = if leftModified { left.GetOptionalCustomModifiers() } else { Array.Empty[Type]() }
+        let rightOpt = if rightModified { right.GetOptionalCustomModifiers() } else { Array.Empty[Type]() }
         if leftOpt.Length != rightOpt.Length {
             return false
         }
@@ -1017,11 +993,7 @@ internal shared class ClrSignatureMetadata {
         }
         let ifaceMatcher = SignatureMatcher(derivedInterface, nil)
         let slotParams = slot.GetParameters()
-        let slotGenericArity = if slot.IsGenericMethod {
-            slot.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let slotGenericArity = if slot.IsGenericMethod { slot.GetGenericArguments().Length } else { 0 }
         for handle in methodImpls {
             let impl = reader.GetMethodImplementation(handle)
             if impl.MethodBody.Kind != HandleKind.MethodDefinition {
@@ -1088,11 +1060,7 @@ internal shared class ClrSignatureMetadata {
             return nil
         }
         let matches = candidates.Where(predicate).ToArray()
-        return if matches.Length == 1 {
-            matches[0]
-        } else {
-            default(Type?)
-        }
+        return if matches.Length == 1 { matches[0] } else { default(Type?) }
     }
 
     private func Match(reader MetadataReader, handle EntityHandle, matcher SignatureMatcher, candidates []Type) Type {
@@ -1136,11 +1104,7 @@ internal shared class ClrSignatureMetadata {
             if blob.ReadUInt16() != 1 {
                 throw InvalidDataException("malformed relationship nullability metadata")
             }
-            let count = if blob.RemainingBytes == 3 {
-                1
-            } else {
-                blob.ReadInt32()
-            }
+            let count = if blob.RemainingBytes == 3 { 1 } else { blob.ReadInt32() }
             if count < 0 || count > blob.RemainingBytes - 2 {
                 throw InvalidDataException("malformed relationship nullability metadata")
             }
@@ -1157,11 +1121,7 @@ internal shared class ClrSignatureMetadata {
             }
             flags = values.MoveToImmutable()
         }
-        return if flags.IsDefault {
-            ClrNullability.ReadNullableContext(enclosing)
-        } else {
-            flags
-        }
+        return if flags.IsDefault { ClrNullability.ReadNullableContext(enclosing) } else { flags }
     }
 
     private func ReadTupleElementNames(
@@ -1225,11 +1185,7 @@ internal shared class ClrSignatureMetadata {
     }
 
     private func QualifiedName(namespaceName string, name string) string ->
-    if namespaceName.Length == 0 {
-        name
-    } else {
-        namespaceName + "." + name
-    }
+    if namespaceName.Length == 0 { name } else { namespaceName + "." + name }
 
     private func ScopeName(reader MetadataReader, handle EntityHandle, owner Assembly) string {
         if handle.Kind == HandleKind.TypeReference {
@@ -1543,16 +1499,8 @@ internal shared class ClrSignatureMetadata {
             // SignatureDecoder invokes GetModifiedType inner-to-outer (reverse blob order), which matches
             // the reverse-blob order returned by reflection's GetRequiredCustomModifiers()/GetOptionalCustomModifiers()
             // (see MetadataModifiedTypeSymbol.gs). Append so ModifiersMatch aligns element-for-element.
-            let required = if isRequired {
-                baseInfo.Required.Add(modifier)
-            } else {
-                baseInfo.Required
-            }
-            let optional = if isRequired {
-                baseInfo.Optional
-            } else {
-                baseInfo.Optional.Add(modifier)
-            }
+            let required = if isRequired { baseInfo.Required.Add(modifier) } else { baseInfo.Required }
+            let optional = if isRequired { baseInfo.Optional } else { baseInfo.Optional.Add(modifier) }
             let core = baseInfo.Core
             let result = func(actual Type) bool {
                 if !core(actual) {

@@ -406,17 +406,7 @@ Console.WriteLine(lookup.Count)`, "GS0159"}
                     let typeRef = md.GetTypeReference(TypeReferenceHandle(parent))
                     let ns = md.GetString(typeRef.Namespace)
                     let typeName = md.GetString(typeRef.Name)
-                    names.Add(
-                        (
-                            if ns.Length == 0 {
-                                typeName
-                            } else {
-                                ns + "." + typeName
-                            }
-                        ) +
-                            "::" +
-                            name
-                    )
+                    names.Add((if ns.Length == 0 { typeName } else { ns + "." + typeName }) + "::" + name)
                 } else {
                     names.Add(name)
                 }

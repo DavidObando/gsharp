@@ -539,11 +539,7 @@ public sealed class SampleAnalyzerTests
                     "Gsharp.NET.Sdk/1.0.0",
                     Dictionary[string, string](StringComparer.OrdinalIgnoreCase),
                     isAnalyzerTestProject,
-                    analyzerVerifierPackageVersion: if isAnalyzerTestProject {
-                        "1.0.0"
-                    } else {
-                        default(string?)
-                    }
+                    analyzerVerifierPackageVersion: if isAnalyzerTestProject { "1.0.0" } else { default(string?) }
                 )
             } finally {
                 if Directory.Exists(root) {

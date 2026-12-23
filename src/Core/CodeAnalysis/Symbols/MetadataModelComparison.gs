@@ -223,11 +223,7 @@ internal shared class MetadataModelComparison {
                     continue
                 }
                 let found = resolver.FindTypeForComparison(assemblyName, fullName)
-                let expected = if found == nil {
-                    "missing"
-                } else {
-                    Identify(found)
-                }
+                let expected = if found == nil { "missing" } else { Identify(found) }
                 let actualText = Describe(actual)
                 if !string.Equals(expected, actualText, StringComparison.OrdinalIgnoreCase) {
                     result.Add(ModelDisagreement("Q1.type-reference", Subject(module, handle), expected, actualText))
@@ -245,11 +241,7 @@ internal shared class MetadataModelComparison {
         for fullName in set.WellKnown.FullNames {
             let actual = set.WellKnown.TryGet(fullName)!!
             let found = ExpectedWellKnown(resolver, fullName)
-            let expected = if found == nil {
-                "missing"
-            } else {
-                Identify(found)
-            }
+            let expected = if found == nil { "missing" } else { Identify(found) }
             let actualText = Describe(actual)
             if !string.Equals(expected, actualText, StringComparison.OrdinalIgnoreCase) {
                 result.Add(ModelDisagreement("Q1.well-known", fullName, expected, actualText))
@@ -263,11 +255,7 @@ internal shared class MetadataModelComparison {
     private func ExpectedWellKnown(resolver ReferenceResolver, fullName string) Type? {
         if !WellKnownTypes.RequiresCoreLibrary(fullName) {
             var found Type? = nil
-            return if resolver.TryResolveType(fullName, false, out found) {
-                found
-            } else {
-                nil
-            }
+            return if resolver.TryResolveType(fullName, false, out found) { found } else { nil }
         }
         var firstCoreLibrary Type? = nil
         for assembly in resolver.Assemblies {
@@ -304,11 +292,7 @@ internal shared class MetadataModelComparison {
                 module.TryGetDefinition(fullName, out var handle)
                 let symbol = module.GetTypeSymbol(handle)
                 let type = resolver.FindTypeForComparison(module.Identity.Name, fullName)
-                let expected = if type == nil {
-                    "missing"
-                } else {
-                    DescribeType(type)
-                }
+                let expected = if type == nil { "missing" } else { DescribeType(type) }
                 let actual = DescribeSymbol(symbol)
                 if expected != actual {
                     result.Add(
@@ -389,11 +373,7 @@ internal shared class MetadataModelComparison {
             return "none"
         }
         let layout = type.StructLayoutAttribute
-        return if layout == nil {
-            "none"
-        } else {
-            "${layout.Value}:${layout.Pack}:${layout.Size}:${layout.CharSet}"
-        }
+        return if layout == nil { "none" } else { "${layout.Value}:${layout.Pack}:${layout.Size}:${layout.CharSet}" }
     }
 
     internal func DescribeTypeAttributes(symbol MetadataTypeSymbol) string {
@@ -457,16 +437,8 @@ internal shared class MetadataModelComparison {
         if !UnionTypeMetadata.TryGetUnionInfo(type, out var info) {
             return "not-union"
         }
-        let provider = if info.UsesMemberProvider {
-            "IUnionMembers"
-        } else {
-            "self"
-        }
-        let hasVal = if info.HasValueGetter != nil {
-            "1"
-        } else {
-            "0"
-        }
+        let provider = if info.UsesMemberProvider { "IUnionMembers" } else { "self" }
+        let hasVal = if info.HasValueGetter != nil { "1" } else { "0" }
         let cases = string.Join(
             ",",
             info.CreationMembers.Select(
@@ -488,16 +460,8 @@ internal shared class MetadataModelComparison {
         if !UnionTypeMetadata.TryGetUnionInfo(symbol, out var info) {
             return "not-union"
         }
-        let provider = if info.UsesMemberProvider {
-            "IUnionMembers"
-        } else {
-            "self"
-        }
-        let hasVal = if info.HasValueProperty {
-            "1"
-        } else {
-            "0"
-        }
+        let provider = if info.UsesMemberProvider { "IUnionMembers" } else { "self" }
+        let hasVal = if info.HasValueProperty { "1" } else { "0" }
         let cases = string.Join(
             ",",
             info.CreationMembers.Select(
@@ -519,11 +483,7 @@ internal shared class MetadataModelComparison {
         if !ClosedTypeMetadata.TryGetDirectDerivedTypes(type, out var derived, out var isComplete) {
             return "open"
         }
-        let tag = if isComplete {
-            "closed:"
-        } else {
-            "closed-incomplete:"
-        }
+        let tag = if isComplete { "closed:" } else { "closed-incomplete:" }
         return tag + string.Join(",", derived.Select((d Type) -> d.FullName ?? d.Name))
     }
 
@@ -531,11 +491,7 @@ internal shared class MetadataModelComparison {
         if !ClosedTypeMetadata.TryGetDirectDerivedTypes(symbol, out var derived, out var isComplete) {
             return "open"
         }
-        let tag = if isComplete {
-            "closed:"
-        } else {
-            "closed-incomplete:"
-        }
+        let tag = if isComplete { "closed:" } else { "closed-incomplete:" }
         return tag + string.Join(",", derived.Select((d MetadataTypeSymbol) -> d.FullName))
     }
 
@@ -634,20 +590,12 @@ internal shared class MetadataModelComparison {
         }
         let isRuntime = type.IsRuntimeProvidedType()
         let rawName = type.Name
-        let rawNamespace = if type.DeclaringType == nil {
-            type.Namespace ?? ""
-        } else {
-            ""
-        }
+        let rawNamespace = if type.DeclaringType == nil { type.Namespace ?? "" } else { "" }
         let own = string.Join(
             "|",
             type.FullName ?? "",
             rawName,
-            if isRuntime {
-                MetadataTypeNameReader.Escape(rawNamespace)
-            } else {
-                rawNamespace
-            },
+            if isRuntime { MetadataTypeNameReader.Escape(rawNamespace) } else { rawNamespace },
             string.Join(",", parameters),
             type.IsInterface,
             type.IsAbstract,
@@ -706,11 +654,7 @@ internal shared class MetadataModelComparison {
         }
         if resolutionScope.Kind == HandleKind.TypeReference {
             let outer = SpellReference(reader, cast[TypeReferenceHandle](resolutionScope), out assemblyName)
-            return if outer == nil {
-                nil
-            } else {
-                outer + "+" + segment
-            }
+            return if outer == nil { nil } else { outer + "+" + segment }
         }
         return nil
     }

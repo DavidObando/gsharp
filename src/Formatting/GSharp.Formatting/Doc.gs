@@ -174,11 +174,7 @@ internal abstract class Doc {
             }
         }
 
-        func Text(text string) Doc -> if string.IsNullOrEmpty(text) {
-            Empty
-        } else {
-            cast[Doc](TextDoc(text))
-        }
+        func Text(text string) Doc -> if string.IsNullOrEmpty(text) { Empty } else { cast[Doc](TextDoc(text)) }
 
         func Concat(documents IEnumerable[Doc]) Doc {
             var result = Empty
@@ -316,11 +312,7 @@ internal abstract class Doc {
                         let broken = brokenGroups.Contains(conditional.Group)
                         pending.Push(
                             RenderItem(
-                                item.Indentation + if broken {
-                                    conditional.Indentation
-                                } else {
-                                    0
-                                },
+                                item.Indentation + if broken { conditional.Indentation } else { 0 },
                                 item.Mode,
                                 conditional.Document
                             )

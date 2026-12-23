@@ -299,16 +299,8 @@ partial class SemanticModel {
                 }
                 let returnType = SubstituteMemberType(owner, function.Type)
                 let parameters = SubstituteParameters(owner, function.Parameters, out var parametersChanged)
-                let receiver = if function.ReceiverType != nil {
-                    owner
-                } else {
-                    default(TypeSymbol?)
-                }
-                let staticOwner = if function.StaticOwnerType != nil {
-                    owner
-                } else {
-                    default(TypeSymbol?)
-                }
+                let receiver = if function.ReceiverType != nil { owner } else { default(TypeSymbol?) }
+                let staticOwner = if function.StaticOwnerType != nil { owner } else { default(TypeSymbol?) }
                 if object.ReferenceEquals(returnType, function.Type) &&
                     !parametersChanged &&
                     object.ReferenceEquals(receiver, function.ReceiverType) &&
@@ -387,11 +379,7 @@ partial class SemanticModel {
             }
             builder.Add(copy)
         }
-        return if changed {
-            builder.MoveToImmutable()
-        } else {
-            parameters
-        }
+        return if changed { builder.MoveToImmutable() } else { parameters }
     }
 
     private func SubstituteMemberType(owner TypeSymbol, type TypeSymbol) TypeSymbol -> switch owner {
@@ -522,11 +510,7 @@ partial class SemanticModel {
             return clrEvent.Declaration
         }
         let syntax = symbol.DeclaringSyntaxNodes
-        return if syntax.IsDefaultOrEmpty {
-            default(SyntaxNode?)
-        } else {
-            syntax[0]
-        }
+        return if syntax.IsDefaultOrEmpty { default(SyntaxNode?) } else { syntax[0] }
     }
 
     private func MetadataMemberOf(symbol Symbol) Symbol? -> switch symbol {
@@ -719,16 +703,8 @@ partial class SemanticModel {
             if !ClrTypeUtilities.EmittedMemberNameMatches(method, function.Name) {
                 return false
             }
-            let arity = if method.IsGenericMethod {
-                method.GetGenericArguments().Length
-            } else {
-                0
-            }
-            let sourceArity = if function.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                function.TypeParameters.Length
-            }
+            let arity = if method.IsGenericMethod { method.GetGenericArguments().Length } else { 0 }
+            let sourceArity = if function.TypeParameters.IsDefaultOrEmpty { 0 } else { function.TypeParameters.Length }
             if arity != sourceArity {
                 return false
             }
@@ -760,11 +736,7 @@ partial class SemanticModel {
                 return false
             }
             let arity = method.GenericParameters.Parameters.Length
-            let sourceArity = if function.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                function.TypeParameters.Length
-            }
+            let sourceArity = if function.TypeParameters.IsDefaultOrEmpty { 0 } else { function.TypeParameters.Length }
             if arity != sourceArity {
                 return false
             }
@@ -1050,16 +1022,8 @@ partial class SemanticModel {
             if !object.Equals(left.Declaration, right.Declaration) || !left.Receiver.Equals(right.Receiver) {
                 return false
             }
-            let leftLen = if left.TypeArguments.IsDefault {
-                0
-            } else {
-                left.TypeArguments.Length
-            }
-            let rightLen = if right.TypeArguments.IsDefault {
-                0
-            } else {
-                right.TypeArguments.Length
-            }
+            let leftLen = if left.TypeArguments.IsDefault { 0 } else { left.TypeArguments.Length }
+            let rightLen = if right.TypeArguments.IsDefault { 0 } else { right.TypeArguments.Length }
             if leftLen != rightLen {
                 return false
             }
@@ -1098,11 +1062,7 @@ partial class SemanticModel {
 
     private func NormalizeExtensionSymbolTypeArgs(typeArgs ImmutableArray[TypeSymbol?]) ImmutableArray[
         TypeSymbol?
-    ] -> if typeArgs.IsDefaultOrEmpty {
-        ImmutableArray[TypeSymbol?].Empty
-    } else {
-        typeArgs
-    }
+    ] -> if typeArgs.IsDefaultOrEmpty { ImmutableArray[TypeSymbol?].Empty } else { typeArgs }
 
     private func ImportedStaticExtensionMethodSymbol(
         receiver TypeSymbol,
@@ -1169,15 +1129,7 @@ partial class SemanticModel {
                 let propType = if extProperty.Getter is {} getter {
                     MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
                 } else if extProperty.Setter is {} setter &&
-                    setter
-                        .GetParameters()
-                        .Length >= (
-                            if extProperty.IsStatic {
-                                1
-                            } else {
-                                2
-                            }
-                        ) {
+                    setter.GetParameters().Length >= (if extProperty.IsStatic { 1 } else { 2 }) {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         normalizedReceiver,
                         setter,
@@ -1203,11 +1155,7 @@ partial class SemanticModel {
                 }
                 let symbol = PropertySymbol(
                     extProperty.Name,
-                    if propType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        propType
-                    },
+                    if propType is ByRefTypeSymbol byRef { byRef.PointeeType } else { propType },
                     ClrAccessibility(extProperty.SkeletonProperty.GetAccessors(true)),
                     hasGetter: extProperty.Getter != nil,
                     hasSetter: extProperty.Setter != nil,
@@ -1296,11 +1244,7 @@ partial class SemanticModel {
                 }
                 let rawSymbol = PropertySymbol(
                     extIndexer.Name,
-                    if propType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        propType
-                    },
+                    if propType is ByRefTypeSymbol byRef { byRef.PointeeType } else { propType },
                     ClrAccessibility(extIndexer.SkeletonProperty.GetAccessors(true)),
                     hasGetter: extIndexer.Getter != nil,
                     hasSetter: extIndexer.Setter != nil,
@@ -1864,16 +1808,8 @@ partial class SemanticModel {
             if !object.ReferenceEquals(left.Item1, right.Item1) {
                 return false
             }
-            let leftLen = if left.Item2.IsDefault {
-                0
-            } else {
-                left.Item2.Length
-            }
-            let rightLen = if right.Item2.IsDefault {
-                0
-            } else {
-                right.Item2.Length
-            }
+            let leftLen = if left.Item2.IsDefault { 0 } else { left.Item2.Length }
+            let rightLen = if right.Item2.IsDefault { 0 } else { right.Item2.Length }
             if leftLen != rightLen {
                 return false
             }
@@ -2243,11 +2179,7 @@ partial class SemanticModel {
             if name != nil && !MetadataMemberNameMatches(definition, ev.Name, name, &scopeNames) {
                 continue
             }
-            let adder = if !ev.Adder.IsNil {
-                module.GetMethodSymbol(ev.Adder)
-            } else {
-                default(MetadataMethodSymbol?)
-            }
+            let adder = if !ev.Adder.IsNil { module.GetMethodSymbol(ev.Adder) } else { default(MetadataMethodSymbol?) }
             if adder == nil || (adder.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
                 continue
             }
@@ -2453,11 +2385,7 @@ partial class SemanticModel {
     /// Returns the symbol of an imported member as read at [`receiver`](paramref): one instance per
     /// member and receiver, so two queries answer the same symbol.
     private func ImportedMemberSymbol(receiverType TypeSymbol?, member MemberInfo) Symbol {
-        let receiver = if receiverType == nil {
-            default(TypeSymbol?)
-        } else {
-            UnwrapNullability(receiverType)
-        }
+        let receiver = if receiverType == nil { default(TypeSymbol?) } else { UnwrapNullability(receiverType) }
         let key = (member, receiver)
         return importedMembers.GetOrAdd(
             key,
@@ -2491,11 +2419,7 @@ partial class SemanticModel {
                 let accessor = getter ?? setter
                 let symbol = PropertySymbol(
                     property.Name,
-                    if propertyType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        propertyType
-                    },
+                    if propertyType is ByRefTypeSymbol byRef { byRef.PointeeType } else { propertyType },
                     ClrAccessibility(property.GetAccessors(true)),
                     hasGetter: property.CanRead,
                     hasSetter: property.CanWrite,

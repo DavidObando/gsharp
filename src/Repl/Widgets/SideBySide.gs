@@ -43,29 +43,13 @@ class SideBySide : Renderable, IRenderable {
         for var i = 0; i < rows; i++ {
             let row = List[Segment]()
             row.AddRange(
-                SegmentGrid.PadLine(
-                    if i < leftLines.Count {
-                        leftLines[i]
-                    } else {
-                        SegmentLine()
-                    },
-                    leftWidth,
-                    fill
-                )
+                SegmentGrid.PadLine(if i < leftLines.Count { leftLines[i] } else { SegmentLine() }, leftWidth, fill)
             )
             if gap > 0 {
                 row.Add(Segment(String(' ', gap), fill ?? Style.Plain, nil))
             }
             row.AddRange(
-                SegmentGrid.PadLine(
-                    if i < rightLines.Count {
-                        rightLines[i]
-                    } else {
-                        SegmentLine()
-                    },
-                    rightWidth,
-                    fill
-                )
+                SegmentGrid.PadLine(if i < rightLines.Count { rightLines[i] } else { SegmentLine() }, rightWidth, fill)
             )
             outLines.Add(row)
         }

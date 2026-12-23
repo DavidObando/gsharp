@@ -20,18 +20,8 @@ class Issue6074ConstructorInitializerTests {
     func InvalidTarget_RejectsImageAndCompilesSuggestedRemedy(kind string, target string, prefix string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let hasBase = kind == "source"
-        let baseClause = if hasBase {
-            " : Base"
-        } else if kind == "interface" {
-            " : IDisposable"
-        } else {
-            ""
-        }
-        let designatedClause = if hasBase {
-            " : base(Mark(\"b\", value))"
-        } else {
-            ""
-        }
+        let baseClause = if hasBase { " : Base" } else if kind == "interface" { " : IDisposable" } else { "" }
+        let designatedClause = if hasBase { " : base(Mark(\"b\", value))" } else { "" }
         let source = `import System
 var calls int32 = 0
 func Mark(label string, value int32) int32 {
@@ -77,16 +67,7 @@ Console.Write(calls)
         )
         let assembly = fixture.Compile(corrected, "convenience", true)
         IlVerifier.Verify(assembly)
-        Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                if hasBase {
-                    "abB42D42:2"
-                } else {
-                    "aD42:1"
-                }
-            ),
-            fixture.RunBytes(assembly)
-        )
+        Assert.Equal(Encoding.UTF8.GetBytes(if hasBase { "abB42D42:2" } else { "aD42:1" }), fixture.RunBytes(assembly))
         if hasBase {
             let genuineBase = source.Replace(": " + target + "(", ": base(", StringComparison.Ordinal)
             let baseAssembly = fixture.Compile(genuineBase, "genuine-base", true)
@@ -114,14 +95,7 @@ func Last() int32 -> 9
         Assert.Equal(1, diagnostic.Location.StartLine)
         Assert.Equal(13 + prefix.Length, diagnostic.Location.StartCharacter)
         Assert.Equal("banana", tree.Text.ToString(diagnostic.Location.Span))
-        Assert.Equal(
-            if owner == "let value = object" {
-                2
-            } else {
-                1
-            },
-            tree.Diagnostics.Length
-        )
+        Assert.Equal(if owner == "let value = object" { 2 } else { 1 }, tree.Diagnostics.Length)
         let methods = Descendants(tree.Root).OfType[FunctionDeclarationSyntax]().ToArray()
         Assert.Equal(
             []string{"After", "Last"},
