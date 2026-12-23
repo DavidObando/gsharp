@@ -354,16 +354,8 @@ internal partial class StatementBinder {
         if restoredConditionKills != nil {
             EndThenBranchConditionKills(restoredConditionKills)
         }
-        let callableElseExit = if !hasElse {
-            callableElseEntry
-        } else {
-            CaptureExternalCallableAliases()
-        }
-        let nonNullByRefElseExit = if !hasElse {
-            nonNullByRefElseEntry
-        } else {
-            CaptureNonNullByRefVariables()
-        }
+        let callableElseExit = if !hasElse { callableElseEntry } else { CaptureExternalCallableAliases() }
+        let nonNullByRefElseExit = if !hasElse { nonNullByRefElseEntry } else { CaptureNonNullByRefVariables() }
         RestoreJoinedExternalCallableAliases(callableThenExit, callableElseExit)
         RestoreJoinedNonNullByRefVariables(nonNullByRefThenExit, nonNullByRefElseExit)
         return (clauses, guard_, thenBranch, elseBranch)
@@ -420,11 +412,7 @@ internal partial class StatementBinder {
                     .ToImmutableArray()
             )
         }
-        let usableGuard = if guard_ is BoundErrorExpression {
-            default(BoundExpression?)
-        } else {
-            guard_
-        }
+        let usableGuard = if guard_ is BoundErrorExpression { default(BoundExpression?) } else { guard_ }
         // One `if` per valid non-final binding, plus the final `if` when the
         // final binding is valid or a guard is present.
         let last = clauses.Length - 1
@@ -539,11 +527,7 @@ internal partial class StatementBinder {
             index + 1,
             $guard,
             thenStatement,
-            if test == nil {
-                elseStatement
-            } else {
-                nil
-            }
+            if test == nil { elseStatement } else { nil }
         )
         if test == nil {
             statements.AddRange(rest)
@@ -609,11 +593,7 @@ internal partial class StatementBinder {
             )
         }
         let declaration = BoundVariableDeclaration(binding, bound.Variable, bound.Initializer)
-        return if bound.IsValid {
-            (bound.Variable, bound.Underlying, declaration)
-        } else {
-            (nil, nil, declaration)
-        }
+        return if bound.IsValid { (bound.Variable, bound.Underlying, declaration) } else { (nil, nil, declaration) }
     }
 
     /// ADR-0071 / issue #708: standalone fallback for binding
@@ -864,11 +844,7 @@ internal partial class StatementBinder {
                 lifts[kv.Key] = kv.Value
             }
         }
-        return if lifts.Count > 0 {
-            lifts
-        } else {
-            default(Dictionary[AccessPath, TypeSymbol]?)
-        }
+        return if lifts.Count > 0 { lifts } else { default(Dictionary[AccessPath, TypeSymbol]?) }
     }
 
     /// ADR-0166: binds a statement with the given pattern variables declared in
@@ -1111,11 +1087,7 @@ internal partial class StatementBinder {
         }
         let filtered = Dictionary[AccessPath, TypeSymbol](leftFrame)
         ClearAssignedRootsForConditionOperand(rightOperand, filtered, aliases)
-        return if filtered.Count == 0 {
-            default(Dictionary[AccessPath, TypeSymbol]?)
-        } else {
-            filtered
-        }
+        return if filtered.Count == 0 { default(Dictionary[AccessPath, TypeSymbol]?) } else { filtered }
     }
 
     /// ADR-0208 R18 (#5534, #5545): when the condition's effects removed a fact on the path that [`isExpr`](paramref)
@@ -1164,11 +1136,7 @@ internal partial class StatementBinder {
         isExpr BoundIsExpression,
         callableAliases IReadOnlyCollection[VariableSymbol]? = nil
     ) bool {
-        let pattern = if isExpr.Pattern is BoundNotPattern notPattern {
-            notPattern.Pattern
-        } else {
-            isExpr.Pattern
-        }
+        let pattern = if isExpr.Pattern is BoundNotPattern notPattern { notPattern.Pattern } else { isExpr.Pattern }
         if RunsNoCode(pattern) {
             return false
         }
@@ -2403,11 +2371,7 @@ internal partial class StatementBinder {
             b Dictionary[AccessPath, TypeSymbol]?
         ) Dictionary[AccessPath, TypeSymbol]? {
             if a == nil || a.Count == 0 {
-                return if (b == nil || b.Count == 0) {
-                    default(Dictionary[AccessPath, TypeSymbol]?)
-                } else {
-                    b
-                }
+                return if (b == nil || b.Count == 0) { default(Dictionary[AccessPath, TypeSymbol]?) } else { b }
             }
             if b == nil || b.Count == 0 {
                 return a
@@ -2710,16 +2674,8 @@ internal partial class StatementBinder {
                 return (nil, nil)
             }
             return (
-                if provesWhenTrue {
-                    frame
-                } else {
-                    default(Dictionary[AccessPath, TypeSymbol]?)
-                },
-                if provesWhenFalse {
-                    frame
-                } else {
-                    default(Dictionary[AccessPath, TypeSymbol]?)
-                }
+                if provesWhenTrue { frame } else { default(Dictionary[AccessPath, TypeSymbol]?) },
+                if provesWhenFalse { frame } else { default(Dictionary[AccessPath, TypeSymbol]?) }
             )
         }
 
@@ -2756,11 +2712,7 @@ internal partial class StatementBinder {
             if postEffects != nil {
                 clearAssignedRoots(postEffects, frame, callableAliases)
             }
-            return if frame.Count > 0 {
-                frame
-            } else {
-                default(Dictionary[AccessPath, TypeSymbol]?)
-            }
+            return if frame.Count > 0 { frame } else { default(Dictionary[AccessPath, TypeSymbol]?) }
         }
 
         private func CollectNullConditionalChainNarrowings(
@@ -3110,25 +3062,9 @@ internal partial class StatementBinder {
             }
             let narrowThen = returnValue != negate
             let frame = if narrowThen {
-                (
-                    (
-                        if thenFrame == nil {
-                            (thenFrame = Dictionary[AccessPath, TypeSymbol]())
-                        } else {
-                            thenFrame
-                        }
-                    )!!
-                )
+                ((if thenFrame == nil { (thenFrame = Dictionary[AccessPath, TypeSymbol]()) } else { thenFrame })!!)
             } else {
-                (
-                    (
-                        if elseFrame == nil {
-                            (elseFrame = Dictionary[AccessPath, TypeSymbol]())
-                        } else {
-                            elseFrame
-                        }
-                    )!!
-                )
+                ((if elseFrame == nil { (elseFrame = Dictionary[AccessPath, TypeSymbol]()) } else { elseFrame })!!)
             }
             for name in members {
                 NarrowClrReceiverMember(receiver.Type, call.Method.DeclaringType, receiverPath, name, frame)
@@ -3439,11 +3375,7 @@ internal partial class StatementBinder {
                 // (&var) when the CLR parameter is declared `out T`.
                 if ClrNullability.TryGetMaybeNullWhen(parameter, out var maybeNullWhenReturnValue) {
                     let rawArg = arguments[i]
-                    let widenArg = if rawArg is BoundAddressOfExpression addrOf {
-                        addrOf.Operand
-                    } else {
-                        rawArg
-                    }
+                    let widenArg = if rawArg is BoundAddressOfExpression addrOf { addrOf.Operand } else { rawArg }
                     if widenArg is BoundVariableExpression widenVarExpr &&
                         (!restrictBareVariableToLocalsAndParams || widenVarExpr.Variable is LocalVariableSymbol) &&
                         !widenVarExpr.Variable.Type.IsStatedNullable &&
@@ -3963,11 +3895,7 @@ internal partial class StatementBinder {
         ) BoundExpression? {
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
             for var i = 0; i < arguments.Length; i++ {
-                let refKind = if i < parameters.Length {
-                    parameters[i].RefKind
-                } else {
-                    RefKind.None
-                }
+                let refKind = if i < parameters.Length { parameters[i].RefKind } else { RefKind.None }
                 if i != excludeArgumentIndex && IsByRefArgument(arguments[i], refKind) {
                     statements.Add(BuildCompetingRefWriteStatement(arguments[i]))
                 }
@@ -4119,11 +4047,7 @@ internal partial class StatementBinder {
             }
             let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
             for var i = 0; i < arguments.Length; i++ {
-                let refKind = if i < parameters.Length {
-                    parameters[i].RefKind
-                } else {
-                    RefKind.None
-                }
+                let refKind = if i < parameters.Length { parameters[i].RefKind } else { RefKind.None }
                 if i != excludeArgumentIndex && IsByRefArgument(arguments[i], refKind) {
                     hasRefArgs = true
                     builder.Add(arguments[i])
@@ -4265,25 +4189,9 @@ internal partial class StatementBinder {
             var elseFrame Dictionary[AccessPath, TypeSymbol]? = frames.Else
             let narrowThen = negate
             let frame = if narrowThen {
-                (
-                    (
-                        if thenFrame == nil {
-                            (thenFrame = Dictionary[AccessPath, TypeSymbol]())
-                        } else {
-                            thenFrame
-                        }
-                    )!!
-                )
+                ((if thenFrame == nil { (thenFrame = Dictionary[AccessPath, TypeSymbol]()) } else { thenFrame })!!)
             } else {
-                (
-                    (
-                        if elseFrame == nil {
-                            (elseFrame = Dictionary[AccessPath, TypeSymbol]())
-                        } else {
-                            elseFrame
-                        }
-                    )!!
-                )
+                ((if elseFrame == nil { (elseFrame = Dictionary[AccessPath, TypeSymbol]()) } else { elseFrame })!!)
             }
             frame[target] = underlying
             return (thenFrame, elseFrame)

@@ -11,14 +11,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 class BoundFieldAccessExpression : BoundExpression {
     internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
         let member = KnownAttributes.GetUseSiteField(Field, StructType)
-        recorder.Member(
-            member,
-            if StructType != nil {
-                "${StructType.Name}.${member.Name}"
-            } else {
-                nil
-            }
-        )
+        recorder.Member(member, if StructType != nil { "${StructType.Name}.${member.Name}" } else { nil })
     }
 
     /// Initializes a new instance of the (cref:BoundFieldAccessExpression) class.

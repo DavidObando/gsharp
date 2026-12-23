@@ -111,11 +111,7 @@ open class OverloadResolutionPropertyTests {
         if comparison == 0 {
             return true
         }
-        let expected = if comparison < 0 {
-            first
-        } else {
-            second
-        }
+        let expected = if comparison < 0 { first } else { second }
         let forward = ClrOverloadResolution.CompareNumericTargets(firstTarget, secondTarget, source)
         let reverse = ClrOverloadResolution.CompareNumericTargets(secondTarget, firstTarget, source)
         if forward != -reverse {

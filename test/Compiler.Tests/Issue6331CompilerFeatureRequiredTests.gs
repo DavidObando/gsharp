@@ -384,11 +384,7 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
     func RequiredMembers_ValueAndOverriddenMembers_Execute(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
-        let member = if expression.StartsWith("RequiredOverride") {
-            "BaseValue"
-        } else {
-            "Value"
-        }
+        let member = if expression.StartsWith("RequiredOverride") { "BaseValue" } else { "Value" }
         let program = fixture.Compile(
             "import System\nimport FeatureLib6331\nlet value = " +
                 expression +
@@ -468,24 +464,8 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
         )
         let construction = "let value = Wrapper{}"
         let unrelated = "let value = 1"
-        let beforeText = "package P\nfunc Use() { " +
-            (
-                if removeConstruction {
-                    construction
-                } else {
-                    unrelated
-                }
-            ) +
-            " }"
-        let afterText = "package P\nfunc Use() { " +
-            (
-                if removeConstruction {
-                    unrelated
-                } else {
-                    construction
-                }
-            ) +
-            " }"
+        let beforeText = "package P\nfunc Use() { " + (if removeConstruction { construction } else { unrelated }) + " }"
+        let afterText = "package P\nfunc Use() { " + (if removeConstruction { unrelated } else { construction }) + " }"
         let before = SyntaxTree.Parse(SourceText.From(beforeText, "body.gs"))
         let after = SyntaxTree.Parse(SourceText.From(afterText, "body.gs"))
         using let original = Compilation(references, declarations, before){IsLibrary = true}

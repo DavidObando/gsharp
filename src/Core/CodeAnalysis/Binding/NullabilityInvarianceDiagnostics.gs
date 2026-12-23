@@ -283,11 +283,7 @@ internal shared class NullabilityInvarianceDiagnostics {
 
     private func FormatArrayWidening(info NullabilityInvarianceInfo, src string, dst string) string {
         if info.ReadOnlyViewTypeName is {} viewName && info.ReadOnlyViewElementDisplay is {} elem {
-            let outerSuffix = if info.ReadOnlyViewIsOuterNullable {
-                "?"
-            } else {
-                ""
-            }
+            let outerSuffix = if info.ReadOnlyViewIsOuterNullable { "?" } else { "" }
             return "Arrays are invariant in element nullability (unlike C#; writing 'nil' through '$dst' would store null in '$src'). Use '$viewName[$elem]$outerSuffix' or 'IEnumerable[$elem]$outerSuffix' for read-only access, declare the source as '$dst', or copy the elements."
         }
         return "Arrays are invariant in element nullability (unlike C#; writing 'nil' through '$dst' would store null in '$src'). Declare the source as '$dst' or copy the elements."
@@ -300,11 +296,7 @@ internal shared class NullabilityInvarianceDiagnostics {
             "declare the source as '$dst'"
         }
         if info.ReadOnlyViewTypeName is {} viewName && info.ReadOnlyViewElementDisplay is {} elem {
-            let outerSuffix = if info.ReadOnlyViewIsOuterNullable {
-                "?"
-            } else {
-                ""
-            }
+            let outerSuffix = if info.ReadOnlyViewIsOuterNullable { "?" } else { "" }
             if viewName == "IEnumerable" {
                 return "'$name' is invariant in its type argument's nullability (writing 'nil' through '$dst' would store null in '$src'). Use 'IEnumerable[$elem]$outerSuffix' for read-only access, $sourceRemedy, or copy the elements."
             }
@@ -490,11 +482,7 @@ internal shared class NullabilityInvarianceDiagnostics {
         isTargetSzArray bool
     ) string? {
         if isTargetSzArray {
-            return if isSourceSzArray {
-                "IReadOnlyList"
-            } else {
-                nil
-            }
+            return if isSourceSzArray { "IReadOnlyList" } else { nil }
         }
         let targetFullName = GetGenericDefinitionFullName(bareTarget)
         let sourceFullName = GetGenericDefinitionFullName(bareSource)
@@ -533,11 +521,7 @@ internal shared class NullabilityInvarianceDiagnostics {
     }
 
     private func GetGenericDefinitionFullName(bareTarget TypeSymbol) string? ->
-    if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareTarget, out var fullName) {
-        fullName
-    } else {
-        nil
-    }
+    if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareTarget, out var fullName) { fullName } else { nil }
 
     private func GetTypeParameterVariance(bareTarget TypeSymbol, index int32) TypeParameterVariance {
         if bareTarget is InterfaceSymbol sourceInterface {
@@ -584,10 +568,6 @@ internal shared class NullabilityInvarianceDiagnostics {
         }
         let rawName = BindingAuxHandleQueries.GetContainerRawDisplayName(bareTarget)
         let tick = rawName.IndexOf('`')
-        return if tick > 0 {
-            rawName.Substring(0, tick)
-        } else {
-            rawName
-        }
+        return if tick > 0 { rawName.Substring(0, tick) } else { rawName }
     }
 }

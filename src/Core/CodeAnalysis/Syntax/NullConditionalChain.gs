@@ -140,11 +140,7 @@ shared class NullConditionalChain {
     func NextNullConditionalHop(hop SyntaxNode) ExpressionSyntax? {
         let hops = HopsInChain(ChainTop(hop))
         let index = IndexOfHop(hops, hop)
-        return if index >= 0 && index + 1 < hops.Count {
-            hops[index + 1]
-        } else {
-            default(ExpressionSyntax?)
-        }
+        return if index >= 0 && index + 1 < hops.Count { hops[index + 1] } else { default(ExpressionSyntax?) }
     }
 
     /// True when [`hop`](paramref) is the LAST operator of its chain
@@ -279,11 +275,7 @@ shared class NullConditionalChain {
     private func ReceiverBounds(hop SyntaxNode, top ExpressionSyntax)(Start int32, End int32) {
         let hops = HopsInChain(top)
         let index = IndexOfHop(hops, hop)
-        let start = if index <= 0 {
-            top.Span.Start
-        } else {
-            NullConditionalTokenStart(hops[index - 1]) + 1
-        }
+        let start = if index <= 0 { top.Span.Start } else { NullConditionalTokenStart(hops[index - 1]) + 1 }
         return (start, top.Span.End)
     }
 

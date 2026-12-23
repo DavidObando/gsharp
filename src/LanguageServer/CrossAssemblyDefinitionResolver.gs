@@ -141,11 +141,7 @@ internal shared class CrossAssemblyDefinitionResolver {
             return true
         }
         let pdbMethodToken int32? = switch member.Kind {
-            case ImportedMemberKind.Method: if member.MetadataToken != 0 {
-                member.MetadataToken
-            } else {
-                nil
-            }
+            case ImportedMemberKind.Method: if member.MetadataToken != 0 { member.MetadataToken } else { nil }
             case ImportedMemberKind.Property or ImportedMemberKind.Event: member.AccessorMetadataToken
             default: default(int32?)
         }
@@ -593,11 +589,7 @@ internal shared class CrossAssemblyDefinitionResolver {
             if object.ReferenceEquals(tree, originalTree) || ServerPathIdentity.AreSame(tree.Text?.FileName, fileName) {
                 let currents = List[DelegateDeclarationSyntax]()
                 CollectDelegateDeclarations(tree.Root, currents)
-                return if index < currents.Count {
-                    currents[index]
-                } else {
-                    default(DelegateDeclarationSyntax?)
-                }
+                return if index < currents.Count { currents[index] } else { default(DelegateDeclarationSyntax?) }
             }
         }
         return nil

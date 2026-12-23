@@ -145,11 +145,7 @@ shared class TupleElementNamesReader {
                             // Skip the unnamed positions of the synthesized Rest node.
                             position = Math.Min(names.Length, position + tuple.Arity - i)
                         }
-                        let elementLayout = if elementLayouts != nil {
-                            elementLayouts[i]
-                        } else {
-                            default(Type?)
-                        }
+                        let elementLayout = if elementLayouts != nil { elementLayouts[i] } else { default(Type?) }
                         elements.Add(Apply(tuple.ElementTypes[i], names, &position, elementLayout))
                     }
                     return TupleTypeSymbol.Get(elements.MoveToImmutable(), elementNames.MoveToImmutable())
@@ -401,11 +397,7 @@ shared class TupleElementNamesReader {
                 }
                 let element = type.GetElementPositions()[0]
                 let applied = Apply(element, names, &position, elementLayout)
-                return if object.ReferenceEquals(applied, element) {
-                    type
-                } else {
-                    SliceTypeSymbol.Get(applied)
-                }
+                return if object.ReferenceEquals(applied, element) { type } else { SliceTypeSymbol.Get(applied) }
             }
             case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var closedClr) &&
                 closedClr.IsGenericType &&
@@ -505,11 +497,7 @@ shared class TupleElementNamesReader {
             if (arguments.Length is < 2 or > 8) {
                 return false
             }
-            let directCount = if arguments.Length == 8 {
-                7
-            } else {
-                arguments.Length
-            }
+            let directCount = if arguments.Length == 8 { 7 } else { arguments.Length }
             for var i = 0; i < directCount; i++ {
                 elementTypes.Add(arguments[i])
             }
@@ -536,11 +524,7 @@ shared class TupleElementNamesReader {
             if (arguments.Length is < 2 or > 8) {
                 return false
             }
-            let directCount = if arguments.Length == 8 {
-                7
-            } else {
-                arguments.Length
-            }
+            let directCount = if arguments.Length == 8 { 7 } else { arguments.Length }
             for var i = 0; i < directCount; i++ {
                 elementTypes.Add(arguments[i])
             }
@@ -563,11 +547,7 @@ shared class TupleElementNamesReader {
         if (clrArguments.Length is < 2 or > 8) {
             return false
         }
-        let clrDirectCount = if clrArguments.Length == 8 {
-            7
-        } else {
-            clrArguments.Length
-        }
+        let clrDirectCount = if clrArguments.Length == 8 { 7 } else { clrArguments.Length }
         for var i = 0; i < clrDirectCount; i++ {
             elementTypes.Add(
                 TypeSymbol.FromClrTypeWithoutNullability(clrArguments[i], NullabilityFreeReason.TypeStructure)
@@ -606,24 +586,12 @@ shared class TupleElementNamesReader {
             if arguments == nil {
                 return nil
             }
-            let directCount = if arguments.Length == 8 {
-                7
-            } else {
-                arguments.Length
-            }
+            let directCount = if arguments.Length == 8 { 7 } else { arguments.Length }
             for var i = 0; i < directCount; i++ {
                 result.Add(arguments[i])
             }
-            current = if arguments.Length == 8 {
-                arguments[7]
-            } else {
-                default(Type?)
-            }
+            current = if arguments.Length == 8 { arguments[7] } else { default(Type?) }
         }
-        return if result.Count == arity {
-            result.ToArray()
-        } else {
-            default([]?Type)
-        }
+        return if result.Count == arity { result.ToArray() } else { default([]?Type) }
     }
 }

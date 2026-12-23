@@ -176,11 +176,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             case d is DelegateTypeSymbol: d.PackageName
             default: string.Empty
         }
-        return if string.IsNullOrEmpty(packageName) {
-            body
-        } else {
-            "$packageName.$body"
-        }
+        return if string.IsNullOrEmpty(packageName) { body } else { "$packageName.$body" }
     }
 
     private func FormatTypeArgument(
@@ -585,13 +581,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 continue
             }
             if current is MetadataArrayTypeSymbol mdArr {
-                suffixes.Add(
-                    if mdArr.IsVector {
-                        "[]"
-                    } else {
-                        "[*]"
-                    }
-                )
+                suffixes.Add(if mdArr.IsVector { "[]" } else { "[*]" })
                 current = mdArr.ElementType
                 continue
             }
@@ -848,11 +838,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
         if args.Length < 2 || args.Length > 8 {
             return false
         }
-        let directCount = if args.Length == 8 {
-            7
-        } else {
-            args.Length
-        }
+        let directCount = if args.Length == 8 { 7 } else { args.Length }
         for var i = 0; i < directCount; i++ {
             elementTypes.Add(args[i])
         }

@@ -134,13 +134,7 @@ shared class SymbolPrinter {
     }
 
     private func WriteVariableTo(symbol VariableSymbol, writer TextWriter) {
-        writer.WriteKeyword(
-            if symbol.IsReadOnly {
-                SyntaxKind.ConstKeyword
-            } else {
-                SyntaxKind.VarKeyword
-            }
-        )
+        writer.WriteKeyword(if symbol.IsReadOnly { SyntaxKind.ConstKeyword } else { SyntaxKind.VarKeyword })
         writer.WriteSpace()
         writer.WriteIdentifier(symbol.Name)
         if symbol.Type != nil {

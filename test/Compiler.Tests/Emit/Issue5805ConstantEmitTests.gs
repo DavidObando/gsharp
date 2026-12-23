@@ -263,11 +263,7 @@ Console.WriteLine(P.ClassNil == nil && P.DefaultNil == nil && P.InterfaceNil == 
                         "/out:$outputPath",
                         "/targetframework:net10.0",
                         "/nowarn:GS9100",
-                        if library {
-                            "/target:library"
-                        } else {
-                            "/target:exe"
-                        }
+                        if library { "/target:library" } else { "/target:exe" }
                     }
                 for reference in assemblyReferences {
                     args.Add("/r:$reference")

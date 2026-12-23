@@ -84,14 +84,7 @@ func Main() {
     Console.Write(Object.ReferenceEquals(view, value))
     Console.Write(Base[uint32].Read(Base[uint32]()))
 }
-`.Replace(
-            "@TYPE@",
-            if inherited {
-                "Derived"
-            } else {
-                "Resource"
-            }
-        )
+`.Replace("@TYPE@", if inherited { "Derived" } else { "Resource" })
         let oracle = `using System;
 using UpcastControl;
 class Resource : IDisposable { public void Dispose() { Console.Write("D"); } }
@@ -108,14 +101,7 @@ class Program {
         Console.Write(Base<uint>.Read(new Base<uint>()));
     }
 }
-`.Replace(
-            "@TYPE@",
-            if inherited {
-                "Derived"
-            } else {
-                "Resource"
-            }
-        )
+`.Replace("@TYPE@", if inherited { "Derived" } else { "Resource" })
         Check(fixture, source, oracle, "RD1True1")
     }
 
@@ -350,16 +336,8 @@ class Program {
             }
         }
         let oracleParent = parent.Replace("[Item]", "<Item>")
-        let argument = if symbolic {
-            "List[Item]"
-        } else {
-            "int32"
-        }
-        let oracleArgument = if symbolic {
-            "List<Item>"
-        } else {
-            "int"
-        }
+        let argument = if symbolic { "List[Item]" } else { "int32" }
+        let oracleArgument = if symbolic { "List<Item>" } else { "int" }
         let source = `import System
 import System.Collections.Generic
 import UpcastControl
@@ -391,14 +369,7 @@ func Main() {
             ).Replace(
                 "@ARG@",
                 argument
-            ).Replace(
-                "@READ@",
-                if symbolic {
-                    "Observe.Source[Item]"
-                } else {
-                    "Observe.Int"
-                }
-            )
+            ).Replace("@READ@", if symbolic { "Observe.Source[Item]" } else { "Observe.Int" })
         let oracle = `using System;
 using System.Collections.Generic;
 using UpcastControl;
@@ -428,23 +399,12 @@ class Program {
             ).Replace(
                 "@ARG@",
                 oracleArgument
-            ).Replace(
-                "@READ@",
-                if symbolic {
-                    "Observe.Source<Item>"
-                } else {
-                    "Observe.Int"
-                }
-            )
+            ).Replace("@READ@", if symbolic { "Observe.Source<Item>" } else { "Observe.Int" })
         Check(
             fixture,
             source,
             oracle,
-            if symbolic {
-                "RRT7S5TrueTrue21"
-            } else {
-                "RRI3S5TrueTrue21"
-            },
+            if symbolic { "RRT7S5TrueTrue21" } else { "RRI3S5TrueTrue21" },
             contractSource: MultiContract
         )
     }
@@ -456,16 +416,8 @@ class Program {
     func SymbolicSequenceJoin_PreservesEnumerationIdentityAndEffects(kind string, from string, to string) {
         using let fixture = CSharpFixture(Contract, assemblyName: "UpcastContract", deterministic: true)
         let isAsync = kind == "async"
-        let asyncPrefix = if isAsync {
-            "async "
-        } else {
-            ""
-        }
-        let awaitPrefix = if isAsync {
-            "await "
-        } else {
-            ""
-        }
+        let asyncPrefix = if isAsync { "async " } else { "" }
+        let awaitPrefix = if isAsync { "await " } else { "" }
         let source = `import System
 import UpcastControl
 class Item {
@@ -508,25 +460,14 @@ func Up(value @FROM@) @TO@ -> value
                 awaitPrefix
             ).Replace(
                 "@VALUESFROM@",
-                if isAsync {
-                    "async sequence[Item]"
-                } else {
-                    "sequence[Item]"
-                }
+                if isAsync { "async sequence[Item]" } else { "sequence[Item]" }
             ).Replace(
                 "@FROM@",
                 from
             ).Replace(
                 "@TO@",
                 to
-            ).Replace(
-                "@VALUE@",
-                if kind == "array" {
-                    "[]Item{Item(3), Item(4)}"
-                } else {
-                    "Values()"
-                }
-            )
+            ).Replace("@VALUE@", if kind == "array" { "[]Item{Item(3), Item(4)}" } else { "Values()" })
         let oracle = `using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -568,11 +509,7 @@ class Program {
                 awaitPrefix
             ).Replace(
                 "@VALUESFROM@",
-                if isAsync {
-                    "IAsyncEnumerable<Item>"
-                } else {
-                    "IEnumerable<Item>"
-                }
+                if isAsync { "IAsyncEnumerable<Item>" } else { "IEnumerable<Item>" }
             ).Replace(
                 "@FROM@",
                 if isAsync {
@@ -593,33 +530,14 @@ class Program {
                 }
             ).Replace(
                 "@RETURN@",
-                if isAsync {
-                    "Task<int>"
-                } else {
-                    "int"
-                }
+                if isAsync { "Task<int>" } else { "int" }
             ).Replace(
                 "@MAIN@",
-                if isAsync {
-                    "Task"
-                } else {
-                    "void"
-                }
+                if isAsync { "Task" } else { "void" }
             ).Replace(
                 "@WAIT@",
-                if isAsync {
-                    "await Task.CompletedTask;"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "@VALUE@",
-                if kind == "array" {
-                    "new[] { new Item(3), new Item(4) }"
-                } else {
-                    "Values()"
-                }
-            )
+                if isAsync { "await Task.CompletedTask;" } else { "" }
+            ).Replace("@VALUE@", if kind == "array" { "new[] { new Item(3), new Item(4) }" } else { "Values()" })
         Check(fixture, source, oracle, "EE7EE74True1")
     }
 
@@ -1366,16 +1284,7 @@ class Program {
         ) + `    }
     }
 `
-        Check(
-            fixture,
-            source,
-            oracle,
-            if nullable {
-                "1TrueTrue"
-            } else {
-                "1"
-            }
-        )
+        Check(fixture, source, oracle, if nullable { "1TrueTrue" } else { "1" })
     }
 
     @Fact
@@ -1486,11 +1395,7 @@ class Program {
     @InlineData("out chan", "Payload")
     func SourceClass_DoesNotInheritReferenceChangingProjection(view string, element string) {
         using let fixture = CSharpFixture(Contract, assemblyName: "UpcastContract", deterministic: true)
-        let target = if view == "Reader" || view == "Writer" {
-            "Channel" + view
-        } else {
-            view
-        }
+        let target = if view == "Reader" || view == "Writer" { "Channel" + view } else { view }
         let declaration = "func View(value Wrap) " + target + "[" + element + "] -> "
         let source = "import System.Threading.Channels\nstruct Payload { var Value uint32 }\n" +
             "class Wrap : Channel[" +
@@ -2002,11 +1907,7 @@ namespace MultiControl {
     }
 
     private func Verify(image string, contract string?) {
-        let extra = if contract != nil {
-            []string{contract}
-        } else {
-            Array.Empty[string]()
-        }
+        let extra = if contract != nil { []string{contract} } else { Array.Empty[string]() }
         IlVerifier.Verify(image, additionalReferences: extra)
     }
 

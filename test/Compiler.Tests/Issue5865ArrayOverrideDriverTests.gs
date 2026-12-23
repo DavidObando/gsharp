@@ -13,21 +13,9 @@ class Issue5865ArrayOverrideDriverTests {
     @InlineData(true, true)
     func Review1CompatibleConstructedInterfacesCannotHideNullableResults(array bool, wide bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let value = if array {
-            "Box[]"
-        } else {
-            "Box"
-        }
-        let nullable = if array {
-            "Box?[]"
-        } else {
-            "Box?"
-        }
-        let other = if array {
-            "string[]"
-        } else {
-            "string"
-        }
+        let value = if array { "Box[]" } else { "Box" }
+        let nullable = if array { "Box?[]" } else { "Box?" }
+        let other = if array { "string[]" } else { "string" }
         let target = if wide {
             if array {
                 "object[]"
@@ -70,26 +58,10 @@ class Issue5865ArrayOverrideDriverTests {
     @InlineData(true)
     func Review1ExactNonNullInterfaceWinsOverNullableVariantAndExecutes(array bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let target = if array {
-            "object[]"
-        } else {
-            "object"
-        }
-        let nullable = if array {
-            "Box?[]"
-        } else {
-            "Box?"
-        }
-        let value = if array {
-            "new object[] { new object() }"
-        } else {
-            "new object()"
-        }
-        let nestedCheck = if array {
-            "if (item[0] == null) throw new System.Exception(\"element\");"
-        } else {
-            ""
-        }
+        let target = if array { "object[]" } else { "object" }
+        let nullable = if array { "Box?[]" } else { "Box?" }
+        let value = if array { "new object[] { new object() }" } else { "new object()" }
+        let nestedCheck = if array { "if (item[0] == null) throw new System.Exception(\"element\");" } else { "" }
         let native = fixture.CompileCSharp(
             "#nullable enable\nusing System.Collections;\nusing System.Collections.Generic;\nnamespace Exact5865;\n" +
                 "public sealed class Box {}\npublic abstract class Contract { public abstract IEnumerable<$target> Read(); }\n" +
@@ -212,21 +184,9 @@ class Issue5865ArrayOverrideDriverTests {
                 if context == "disable" && nullableBase {
                     continue
                 }
-                let nativeResult = if nullableBase {
-                    nativeType.Replace("Box", "Box?")
-                } else {
-                    nativeType
-                }
-                let nativeReturn = if wrapped {
-                    "$envelope<$nativeResult>"
-                } else {
-                    nativeResult
-                }
-                let read = if wrapped {
-                    "rows.Read().GetAwaiter().GetResult()"
-                } else {
-                    "rows.Read()"
-                }
+                let nativeResult = if nullableBase { nativeType.Replace("Box", "Box?") } else { nativeType }
+                let nativeReturn = if wrapped { "$envelope<$nativeResult>" } else { nativeResult }
+                let read = if wrapped { "rows.Read().GetAwaiter().GetResult()" } else { "rows.Read()" }
                 let name = "native" + context + nullableBase.ToString()
                 let native = fixture.CompileCSharp(
                     "#nullable $context\nusing System.Collections.Generic;\nusing System.Threading.Tasks;\nnamespace Array5865;\n" +
@@ -235,11 +195,7 @@ class Issue5865ArrayOverrideDriverTests {
                     name
                 )
                 for nullableSource in[]bool{false, true} {
-                    let resultType = if nullableSource {
-                        sourceType.Replace("Box", "Box?")
-                    } else {
-                        sourceType
-                    }
+                    let resultType = if nullableSource { sourceType.Replace("Box", "Box?") } else { sourceType }
                     let value = if nullableSource {
                         sourceValue.Replace("Box", "Box?").Replace("Box?()", "nil")
                     } else {
@@ -257,11 +213,7 @@ class Issue5865ArrayOverrideDriverTests {
                     } else {
                         "ValueTask[$resultType]($value)"
                     }
-                    let modifier = if isAsync {
-                        "async "
-                    } else {
-                        ""
-                    }
+                    let modifier = if isAsync { "async " } else { "" }
                     let source = "package Array5865\nimport System\nimport System.Collections.Generic\nimport System.Threading.Tasks\n" +
                         "class Rows : Contract {\n    override ${modifier}func Read() $returnType -> $result\n}\n" +
                         "Console.Write(Observer.Probe(Rows()))"
@@ -276,13 +228,7 @@ class Issue5865ArrayOverrideDriverTests {
                         let dll = fixture.Compile(source, outputName, true, "/r:" + native)
                         IlVerifier.Verify(dll, []string{native})
                         Assert.Equal(
-                            Encoding.UTF8.GetBytes(
-                                if nullableSource {
-                                    "7"
-                                } else {
-                                    "9"
-                                }
-                            ),
+                            Encoding.UTF8.GetBytes(if nullableSource { "7" } else { "9" }),
                             fixture.RunBytes(dll)
                         )
                     }

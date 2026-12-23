@@ -146,11 +146,7 @@ public sealed class FixedArrayContract { }
 using System.Reflection;
 [assembly: Opaque]
 ` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]"
-            } else {
-                ""
-            }
+            if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"2\")]" } else { "" }
         ) + "\npublic class Contract { }\n", "OpaqueContract", dependency)
         File.Delete(dependency)
         let (code, diagnostics) = fixture.TryCompile(
@@ -191,11 +187,7 @@ using System.Reflection;
             "/assemblyname:Gsharp.Runtime.Values",
             "/refout:" + runtimeReference
         )
-        let owner = if referenceAssemblies {
-            runtimeReference
-        } else {
-            runtime
-        }
+        let owner = if referenceAssemblies { runtimeReference } else { runtime }
         let newerSource = source.Replace(
             "@assembly: AssemblyMetadata",
             "@assembly: AssemblyFileVersion(\"99.2.0.0\")\n@assembly: AssemblyMetadata",
@@ -209,11 +201,7 @@ using System.Reflection;
             "/assemblyname:Gsharp.Runtime.Values",
             "/refout:" + newerReference
         )
-        let consumerOwner = if referenceAssemblies {
-            newerReference
-        } else {
-            owner
-        }
+        let consumerOwner = if referenceAssemblies { newerReference } else { owner }
         let producerReference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let consumerReference = Path.Combine(fixture.Directory, "consumer.ref.dll")
         let producer = fixture.Compile(
@@ -237,16 +225,8 @@ using System.Reflection;
             Client(),
             "FixedClient",
             owner,
-            if referenceAssemblies {
-                producerReference
-            } else {
-                producer
-            },
-            if referenceAssemblies {
-                consumerReference
-            } else {
-                consumer
-            }
+            if referenceAssemblies { producerReference } else { producer },
+            if referenceAssemblies { consumerReference } else { consumer }
         )
         let images = Dictionary[string, []uint8](StringComparer.Ordinal)
         for path in[]string{
@@ -297,16 +277,8 @@ using System.Reflection;
             Client(),
             "FixedClient",
             owner,
-            if referenceAssemblies {
-                producerReference
-            } else {
-                producer
-            },
-            if referenceAssemblies {
-                consumerReference
-            } else {
-                consumer
-            }
+            if referenceAssemblies { producerReference } else { producer },
+            if referenceAssemblies { consumerReference } else { consumer }
         )
         for image in images.OrderBy((item KeyValuePair[string, []uint8]) -> item.Key, StringComparer.Ordinal) {
             Assert.Equal(image.Value, File.ReadAllBytes(image.Key))
@@ -372,22 +344,14 @@ using System.Reflection;
     @InlineData("oversize", "noncanonical")
     func MarkedForeignShapeClaimsFailClosed(shape string, reason string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let actual = if shape == "oversize" {
-            TypeName(33, "int", true)
-        } else {
-            shape
-        }
+        let actual = if shape == "oversize" { TypeName(33, "int", true) } else { shape }
         let contract = fixture.CompileCSharp(`
 using System.Reflection;
 using System.Collections.Generic;
 using Gsharp.Values.FixedArrays.V1;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 public static class FalseFixedShape` + (
-            if actual.StartsWith("Branch<T", StringComparison.Ordinal) {
-                "<T>"
-            } else {
-                ""
-            }
+            if actual.StartsWith("Branch<T", StringComparison.Ordinal) { "<T>" } else { "" }
         ) + ` {
 ` + (
             if actual.StartsWith("ref ", StringComparison.Ordinal) {
@@ -517,11 +481,7 @@ public class Claim { }
             } else {
                 expectedVersion
             }
-            let layout = if kind == "layout" {
-                "LayoutKind.Auto"
-            } else {
-                "LayoutKind.Sequential"
-            }
+            let layout = if kind == "layout" { "LayoutKind.Auto" } else { "LayoutKind.Sequential" }
             let built = CompileClient(fixture, `
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -537,25 +497,11 @@ namespace Gsharp.Values.FixedArrays.V1 {
         }
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public class Claim { }
 `, "Claim")
-        let first = if conflictingFirst {
-            secondOwner
-        } else {
-            validOwner
-        }
-        let second = if conflictingFirst {
-            validOwner
-        } else {
-            secondOwner
-        }
+        let first = if conflictingFirst { secondOwner } else { validOwner }
+        let second = if conflictingFirst { validOwner } else { secondOwner }
         let (code, diagnostics) = fixture.TryCompile(
             "package DuplicateOwner\nfunc Main() { }\n",
             "duplicate-owner",
@@ -592,13 +538,7 @@ public class Claim { }
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = CompileClient(fixture, `
 using System.Reflection;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public class MissingOwnerClaim { }
 `, "MissingOwnerClaim")
         let loaded = EmittedFixture.Load(contract)
@@ -663,11 +603,7 @@ public class MissingOwnerClaim { }
             } else {
                 expectedVersion
             }
-            let layout = if kind == "layout" {
-                "LayoutKind.Auto"
-            } else {
-                "LayoutKind.Sequential"
-            }
+            let layout = if kind == "layout" { "LayoutKind.Auto" } else { "LayoutKind.Sequential" }
             let built = CompileClient(fixture, `
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -683,25 +619,11 @@ namespace Gsharp.Values.FixedArrays.V1 {
         }
         let claim = fixture.CompileCSharp(`
 using System.Reflection;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public class RuntimeClaim { }
 `, "RuntimeClaim")
-        let first = if conflictingFirst {
-            secondOwner
-        } else {
-            validOwner
-        }
-        let second = if conflictingFirst {
-            validOwner
-        } else {
-            secondOwner
-        }
+        let first = if conflictingFirst { secondOwner } else { validOwner }
+        let second = if conflictingFirst { validOwner } else { secondOwner }
         let sourceFile = Path.Combine(fixture.Directory, "runtime-owner.gs")
         File.WriteAllText(sourceFile, "package RuntimeOwner\nfunc Main() { }\n")
         using let output = StringWriter()
@@ -751,21 +673,13 @@ public class RuntimeClaim { }
             case "static-field": "public static Branch<int,Empty<int>,Leaf<int>> Bad;"
             default: ""
         }
-        let leafInterface = if scenario == "interface" {
-            " : IParent<Branch<int,Empty<int>,Leaf<int>>>"
-        } else {
-            ""
-        }
+        let leafInterface = if scenario == "interface" { " : IParent<Branch<int,Empty<int>,Leaf<int>>>" } else { "" }
         let branchExtra = if scenario == "static-method" {
             "public static Branch<string,Leaf<string?>,Leaf<string?>> BadMethod() => default;"
         } else {
             ""
         }
-        let parentInterface = if scenario == "interface" {
-            "public interface IParent<T> { }"
-        } else {
-            ""
-        }
+        let parentInterface = if scenario == "interface" { "public interface IParent<T> { }" } else { "" }
         let ownerRef = Path.Combine(referenceDirectory, "Gsharp.Runtime.Values.dll")
         let owner = CompileClientWithReference(fixture, `
 using System.Reflection;
@@ -779,11 +693,7 @@ namespace Gsharp.Values.FixedArrays.V1 {
     [StructLayout(LayoutKind.Sequential)] public struct Branch<T,L,R> where L:struct where R:struct { public L Left; public R Right; ` + branchExtra + ` }
 }
 `, "Gsharp.Runtime.Values", ownerRef)
-        let marker = if marked {
-            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-        } else {
-            ""
-        }
+        let marker = if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
         let facadeRef = Path.Combine(referenceDirectory, "CarrierFacade.dll")
         let facade = CompileClientWithReference(fixture, `
 using System.Reflection;
@@ -794,16 +704,8 @@ using Gsharp.Values.FixedArrays.V1;
 [assembly: TypeForwardedTo(typeof(Leaf<>))]
 [assembly: TypeForwardedTo(typeof(Branch<,,>))]
 `, "CarrierFacade", facadeRef, owner)
-        let importedOwner = if referenceAssembly {
-            ownerRef
-        } else {
-            owner
-        }
-        let importedFacade = if referenceAssembly {
-            facadeRef
-        } else {
-            facade
-        }
+        let importedOwner = if referenceAssembly { ownerRef } else { owner }
+        let importedFacade = if referenceAssembly { facadeRef } else { facade }
         let outputDll = Path.Combine(fixture.Directory, "carrier-member-check.dll")
         let (code, diagnostics) = fixture.TryCompile(
             "package CarrierMemberCheck\nfunc Main() { }\n",
@@ -845,11 +747,7 @@ using Gsharp.Values.FixedArrays.V1;
         }
         let targetRef = Path.Combine(referenceDirectory, "DeepTarget.dll")
         let target = fixture.CompileCSharpWithReference(source.ToString(), "DeepTarget", targetRef)
-        let marker = if marked {
-            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-        } else {
-            ""
-        }
+        let marker = if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
         let facadeRef = Path.Combine(referenceDirectory, "DeepFacade.dll")
         let facade = fixture.CompileCSharpWithReference(`
 using System.Reflection;
@@ -857,16 +755,8 @@ using System.Runtime.CompilerServices;
 ` + marker + `
 [assembly: TypeForwardedTo(typeof(N0))]
 `, "DeepFacade", facadeRef, target)
-        let importedTarget = if referenceAssembly {
-            targetRef
-        } else {
-            target
-        }
-        let importedFacade = if referenceAssembly {
-            facadeRef
-        } else {
-            facade
-        }
+        let importedTarget = if referenceAssembly { targetRef } else { target }
+        let importedFacade = if referenceAssembly { facadeRef } else { facade }
         let outputDll = Path.Combine(fixture.Directory, "deep-forward.dll")
         let (code, diagnostics) = fixture.TryCompile(
             "package DeepForward\nfunc Main() { }\n",
@@ -1033,11 +923,7 @@ using System.Runtime.CompilerServices;
         references.Add("/reference:" + endDll)
         for var i = hopCount - 1; i >= 0; i-- {
             let name = "Hop" + i.ToString()
-            let nextName = if i == hopCount - 1 {
-                "HopEnd"
-            } else {
-                "Hop" + (i + 1).ToString()
-            }
+            let nextName = if i == hopCount - 1 { "HopEnd" } else { "Hop" + (i + 1).ToString() }
             let hopDll = EmitSyntheticForwarderAssembly(
                 Path.Combine(fixture.Directory, name + ".dll"),
                 name,
@@ -1105,16 +991,8 @@ using System.Runtime.CompilerServices;
             "HopApi",
             marked: true
         )
-        let importedMiddle = if referenceAssembly {
-            middleRef
-        } else {
-            middle
-        }
-        let importedTarget = if referenceAssembly {
-            targetRef
-        } else {
-            target
-        }
+        let importedMiddle = if referenceAssembly { middleRef } else { middle }
+        let importedTarget = if referenceAssembly { targetRef } else { target }
         let outputDll = Path.Combine(fixture.Directory, "multihop-consumer.dll")
         let (code, diagnostics) = fixture.TryCompile(
             "package MultiHopConsumer\nfunc Main() { }\n",
@@ -1158,13 +1036,7 @@ public static class InMemTargetApi {
         let facadePath = fixture.CompileCSharp(`
 using System.Reflection;
 using System.Runtime.CompilerServices;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 [assembly: TypeForwardedTo(typeof(InMemTargetApi))]
 `, "InMemFacade", targetPath)
         let targetBytes = File.ReadAllBytes(targetPath)
@@ -1295,13 +1167,7 @@ public static class VersionedApi {
         File.Move(fixture.CompileCSharp(`
 using System.Reflection;
 using System.Runtime.CompilerServices;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 [assembly: TypeForwardedTo(typeof(VersionedApi))]
 `, "VersionedFacade", v2Path), facadePath)
         let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
@@ -1350,13 +1216,7 @@ namespace BesideNs {
         File.Move(fixture.CompileCSharp(`
 using System.Reflection;
 using System.Runtime.CompilerServices;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 [assembly: TypeForwardedTo(typeof(BesideApi))]
 [assembly: TypeForwardedTo(typeof(BesideNs.BesideNamespacedApi))]
 `, "BesideFacade", targetPath), facadePath)
@@ -1397,11 +1257,7 @@ using System.Runtime.CompilerServices;
         if marked && scenario != "valid" {
             Assert.NotEqual(0, code)
             Assert.Contains("beside-consumer.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
-            let expectedFragment = if scenario == "missing" {
-                "unresolved"
-            } else {
-                "noncanonical"
-            }
+            let expectedFragment = if scenario == "missing" { "unresolved" } else { "noncanonical" }
             Assert.Contains(expectedFragment, diagnostics, StringComparison.Ordinal)
         } else {
             Assert.True(code == 0, diagnostics)
@@ -1455,19 +1311,11 @@ using System.Runtime.CompilerServices;
 `, "DowngradeFacade", v2Path), facadePath)
         let isProbed = scenario == "downgrade-probed" || scenario == "rollforward-probed"
         let isRollForward = scenario == "rollforward-loaded" || scenario == "rollforward-probed"
-        let targetSourcePath = if isRollForward {
-            v3Path
-        } else {
-            v1Path
-        }
+        let targetSourcePath = if isRollForward { v3Path } else { v1Path }
         if isProbed {
             File.Copy(targetSourcePath, Path.Combine(probeDir, "DowngradeTarget.dll"))
         }
-        let explicitRefs = if isProbed {
-            []string{facadePath}
-        } else {
-            []string{facadePath, targetSourcePath}
-        }
+        let explicitRefs = if isProbed { []string{facadePath} } else { []string{facadePath, targetSourcePath} }
         using let resolver = ReferenceResolver.WithRuntimeReferences(
             explicitRefs,
             ReferenceResolver.CaptureHostAssemblies()
@@ -1913,11 +1761,7 @@ public static class SecondMarkedConsumer { }
     @InlineData(true)
     func MarkedAssemblyNestedTaggedObjectNullableAttributeFailsClosedBeforeReflection(useTypeSpecParent bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let suffix = if useTypeSpecParent {
-            "TypeSpec"
-        } else {
-            "MethodDef"
-        }
+        let suffix = if useTypeSpecParent { "TypeSpec" } else { "MethodDef" }
         let markedPath = EmitSyntheticNestedObjectNullableAttributeAssembly(
             Path.Combine(fixture.Directory, "MarkedNestedNullableAttr_" + suffix + ".dll"),
             "MarkedNestedNullableAttr_" + suffix,
@@ -2020,11 +1864,7 @@ namespace ValidFlowNs {
     @InlineData(false)
     func MarkedAssemblyClosureTemplateVisitBudgetEnforcedWhileGroundTemplatesMemoize(groundTemplate bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if groundTemplate {
-            "SharedGroundTemplate2500"
-        } else {
-            "SharedVarTemplate2500"
-        }
+        let asmName = if groundTemplate { "SharedGroundTemplate2500" } else { "SharedVarTemplate2500" }
         let markedPath = EmitSyntheticSharedTemplate2500RootsAssembly(
             Path.Combine(fixture.Directory, asmName + ".dll"),
             asmName,
@@ -2156,24 +1996,12 @@ namespace FlatEnumAttrNs {
     @InlineData(true)
     func MarkedAssemblyLinearGenericDepthGrowthFailsClosedBeforeReflection(exceedDepth bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if exceedDepth {
-            "MarkedLinearDepthOver"
-        } else {
-            "MarkedLinearDepthWithin"
-        }
+        let asmName = if exceedDepth { "MarkedLinearDepthOver" } else { "MarkedLinearDepthWithin" }
         let markedPath = EmitSyntheticLinearGenericDepthAssembly(
             Path.Combine(fixture.Directory, asmName + ".dll"),
             asmName,
-            if exceedDepth {
-                64
-            } else {
-                4
-            },
-            if exceedDepth {
-                200
-            } else {
-                20
-            }
+            if exceedDepth { 64 } else { 4 },
+            if exceedDepth { 200 } else { 20 }
         )
         let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
         let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
@@ -2578,11 +2406,7 @@ namespace ValidTypeAttrNs {
         deepBlob.WriteByte(0x08)
         deepBlob.WriteInt32(0)
         deepBlob.WriteUInt16(0)
-        let targetHandle EntityHandle = if attributeName == "NotNullWhenAttribute" {
-            paramHandle
-        } else {
-            methodHandle
-        }
+        let targetHandle EntityHandle = if attributeName == "NotNullWhenAttribute" { paramHandle } else { methodHandle }
         metadata.AddCustomAttribute(targetHandle, flowCtorHandle, metadata.GetOrAddBlob(deepBlob))
         let peBuilder = System
             .Reflection
@@ -3210,11 +3034,7 @@ namespace ValidTypeAttrNs {
                 TypeAttributes.Public | TypeAttributes.Class,
                 default(StringHandle),
                 metadata.GetOrAddString(
-                    if groundTemplate {
-                        "GroundRoot" + i.ToString()
-                    } else {
-                        "VarRoot" + i.ToString() + "`1"
-                    }
+                    if groundTemplate { "GroundRoot" + i.ToString() } else { "VarRoot" + i.ToString() + "`1" }
                 ),
                 sharedBaseSpec,
                 MetadataTokens.FieldDefinitionHandle(1),
@@ -3956,11 +3776,7 @@ using System.Runtime.CompilerServices;
     @InlineData(true)
     func MarkedAssemblySharedGenericDiamondWithTypeDefAndTypeRefAliasesCompilesCleanly(crossAssemblyForwarder bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let suffix = if crossAssemblyForwarder {
-            "CrossFwd"
-        } else {
-            "SelfRef"
-        }
+        let suffix = if crossAssemblyForwarder { "CrossFwd" } else { "SelfRef" }
         let args = List[string]()
         let sourcePath = Path.Combine(fixture.Directory, "alias-diamond-" + suffix + ".gs")
         let outputPath = Path.Combine(fixture.Directory, "alias-diamond-" + suffix + ".dll")
@@ -4519,11 +4335,7 @@ if (implicitLoad) {
     @InlineData(false)
     func MarkedAssemblySharedAndCumulativeTemplateBudgetsEnforced(reuseSingleTypeSpec bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if reuseSingleTypeSpec {
-            "SharedTypeSpecReuse"
-        } else {
-            "CumulativeTemplateOverflow"
-        }
+        let asmName = if reuseSingleTypeSpec { "SharedTypeSpecReuse" } else { "CumulativeTemplateOverflow" }
         let markedPath = EmitSyntheticTemplateBudgetAssembly(
             Path.Combine(fixture.Directory, asmName + ".dll"),
             asmName,
@@ -6167,11 +5979,7 @@ public struct CrtpNum : ICrtpNumber<CrtpNum> { }
         let fieldSig = BlobBuilder()
         fieldSig.WriteByte(0x06)
         if scenario == "ptr-depth-at-limit" || scenario == "ptr-depth-over-limit" {
-            let count = if scenario == "ptr-depth-at-limit" {
-                255
-            } else {
-                256
-            }
+            let count = if scenario == "ptr-depth-at-limit" { 255 } else { 256 }
             for var i = 0; i < count; i++ {
                 fieldSig.WriteByte(0x0F)
             }
@@ -6187,11 +5995,7 @@ public struct CrtpNum : ICrtpNumber<CrtpNum> { }
             // Field has prefix PTRs + CMOD_OPT(TypeSpec#1) + I4:
             // At depth = prefix, ValidateEntityHandle is called at depth = prefix + 1,
             // checking (prefix + 1) + 100 <= 256 -> prefix <= 155 passes, prefix == 156 fails!
-            let prefix = if scenario == "cached-typespec-depth-at-limit" {
-                155
-            } else {
-                156
-            }
+            let prefix = if scenario == "cached-typespec-depth-at-limit" { 155 } else { 156 }
             for var i = 0; i < prefix; i++ {
                 fieldSig.WriteByte(0x0F)
             }
@@ -6201,11 +6005,7 @@ public struct CrtpNum : ICrtpNumber<CrtpNum> { }
         } else {
             // Cached TypeSpec DAG expansion: TS_1 = I4 (Nodes=2); TS_{k+1} = CMOD_OPT(TS_k) CMOD_OPT(TS_k) I4 (Nodes = 2*n_k + 4).
             // k=12 -> 12284 <= 16384 (passes); k=13 -> 24572 > 16384 (fails with GS0630).
-            let levels = if scenario == "cached-typespec-dag-within-limit" {
-                12
-            } else {
-                13
-            }
+            let levels = if scenario == "cached-typespec-dag-within-limit" { 12 } else { 13 }
             metadata.AddTypeSpecification(metadata.GetOrAddBlob([]uint8{0x08}))
             for var k = 2; k <= levels; k++ {
                 let prevCoded = ((k - 1) << 2) | 2
@@ -6529,11 +6329,7 @@ return 1;
     @InlineData(false)
     func EscapedNameWithCrossAssemblyForwarderCycleDoesNotOverflow(marked bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let prefix = if marked {
-            "MarkedEscapedFwdCycle"
-        } else {
-            "UnmarkedEscapedFwdCycle"
-        }
+        let prefix = if marked { "MarkedEscapedFwdCycle" } else { "UnmarkedEscapedFwdCycle" }
         let aPath = EmitSyntheticForwarderAssembly(
             Path.Combine(fixture.Directory, prefix + "A.dll"),
             prefix + "A",
@@ -7115,20 +6911,8 @@ return 1;
     @InlineData(false, true)
     func CyclicNestedTypeDefinitionFailsClosedWhenMarkedAndStaysSafeWhenUnmarked(marked bool, escapedBeforeCycle bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = (
-            if marked {
-                "Marked"
-            } else {
-                "Unmarked"
-            }
-        ) +
-            (
-                if escapedBeforeCycle {
-                    "EscapedCyclicNested5236"
-                } else {
-                    "CyclicNested5236"
-                }
-            )
+        let asmName = (if marked { "Marked" } else { "Unmarked" }) +
+            (if escapedBeforeCycle { "EscapedCyclicNested5236" } else { "CyclicNested5236" })
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitCyclicNestedTypeAssembly(dllPath, asmName, marked, escapedBeforeCycle)
         let sourcePath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.gs")
@@ -7213,11 +6997,7 @@ return 1;
 public static class ValidExternalApi {
     public static int Answer() => 42;
 }
-`, if loadFromBytes {
-            "ValidExternalBytesLib"
-        } else {
-            "ValidExternalDeletedLib"
-        })
+`, if loadFromBytes { "ValidExternalBytesLib" } else { "ValidExternalDeletedLib" })
         let bytes = File.ReadAllBytes(libPath)
         let tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList()
         if !loadFromBytes {
@@ -7252,21 +7032,9 @@ public static class ValidExternalApi {
     func ExternalMlcAssemblyAttributeCyclicNestedDeclaringTypeDoesNotOverflow(marked bool, loadFromStream bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let asmName = "ExternalMlcCyclicAttr_" +
-            (
-                if marked {
-                    "Marked"
-                } else {
-                    "Unmarked"
-                }
-            ) +
+            (if marked { "Marked" } else { "Unmarked" }) +
             "_" +
-            (
-                if loadFromStream {
-                    "Stream"
-                } else {
-                    "Path"
-                }
-            )
+            (if loadFromStream { "Stream" } else { "Path" })
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitCyclicNestedAssemblyAttributeAssembly(dllPath, asmName, marked)
         let runnerPath = fixture.CompileCSharpExecutable(`
@@ -7307,14 +7075,7 @@ return 1;
         let (exitCode, output) = RunIsolatedDotnetExecChild(
             fixture.Directory,
             runnerPath,
-            []string{
-                dllPath,
-                if loadFromStream {
-                    "stream"
-                } else {
-                    "path"
-                }
-            }
+            []string{dllPath, if loadFromStream { "stream" } else { "path" }}
         )
         if marked {
             Assert.Equal(1, exitCode)
@@ -7330,11 +7091,7 @@ return 1;
     @InlineData(true)
     func ExternalMlcMalformedAssemblyMetadataAttributeDoesNotOverflow(loadFromStream bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if loadFromStream {
-            "ExternalMlcBadMarkerStream"
-        } else {
-            "ExternalMlcBadMarkerPath"
-        }
+        let asmName = if loadFromStream { "ExternalMlcBadMarkerStream" } else { "ExternalMlcBadMarkerPath" }
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitMalformedNestedObjectAssemblyMetadataAssembly(dllPath, asmName)
         let runnerPath = fixture.CompileCSharpExecutable(`
@@ -7375,14 +7132,7 @@ return 1;
         let (exitCode, output) = RunIsolatedDotnetExecChild(
             fixture.Directory,
             runnerPath,
-            []string{
-                dllPath,
-                if loadFromStream {
-                    "stream"
-                } else {
-                    "path"
-                }
-            }
+            []string{dllPath, if loadFromStream { "stream" } else { "path" }}
         )
         Assert.Equal(1, exitCode)
         Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
@@ -7821,14 +7571,7 @@ return 1;
         let (exitCode, output) = RunIsolatedDotnetExecChild(
             fixture.Directory,
             runnerPath,
-            []string{
-                libPath,
-                if registered {
-                    "registered"
-                } else {
-                    "unregistered"
-                }
-            }
+            []string{libPath, if registered { "registered" } else { "unregistered" }}
         )
         if registered {
             Assert.True(exitCode == 0, output)
@@ -7848,14 +7591,7 @@ return 1;
         let hostDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "pkt-host-" + scenario)).FullName
         let depDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "pkt-dep-" + scenario)).FullName
         let depName = "PktMismatchDep_" + scenario.Replace("-", "_")
-        let depPath = Path.Combine(
-            if scenario == "probed-beside" {
-                hostDir
-            } else {
-                depDir
-            },
-            depName + ".dll"
-        )
+        let depPath = Path.Combine(if scenario == "probed-beside" { hostDir } else { depDir }, depName + ".dll")
         if scenario != "genuinely-missing" {
             File.Move(fixture.CompileCSharp(`
 public class PktDepType {
@@ -8000,11 +7736,7 @@ public static class LongChainApi {
 `, tailName), tailPath)
         for var i = hops - 1; i >= 0; i-- {
             let curName = "LongChainHop" + i.ToString()
-            let nextName = if i == hops - 1 {
-                tailName
-            } else {
-                "LongChainHop" + (i + 1).ToString()
-            }
+            let nextName = if i == hops - 1 { tailName } else { "LongChainHop" + (i + 1).ToString() }
             let _ = EmitSyntheticForwarderAssembly(
                 Path.Combine(chainDir, curName + ".dll"),
                 curName,
@@ -8073,11 +7805,7 @@ return exitCode;
             .FullName
         let targetName = "ExtMlcFwdTarget_" + mode.Replace("-", "_")
         let targetPath = Path.Combine(
-            if mode == "registered-custom-lookup" {
-                customOnlyDir
-            } else {
-                extDir
-            },
+            if mode == "registered-custom-lookup" { customOnlyDir } else { extDir },
             targetName + ".dll"
         )
         File.Move(fixture.CompileCSharp(`
@@ -8369,11 +8097,7 @@ public static class ShadowMiddleOnly { }
 public interface IDefaultHopIface<T> { }
 public class DefaultHopBase<T> { }
 `, facadeName), compileFacadePath)
-        let forwardedTypeName = if kind == "interface" {
-            "IDefaultHopIface`1"
-        } else {
-            "DefaultHopBase`1"
-        }
+        let forwardedTypeName = if kind == "interface" { "IDefaultHopIface`1" } else { "DefaultHopBase`1" }
         let facadePath = EmitSyntheticForwarderAssembly(
             Path.Combine(workDir, facadeName + ".dll"),
             facadeName,
@@ -8470,11 +8194,7 @@ try {
     @InlineData(false)
     func MarkedAssemblyModuleRefSelfBaseCycleFailsClosedBeforeReflection(sameModule bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if sameModule {
-            "ModuleRefSelfCycleHost"
-        } else {
-            "ModuleRefOtherModHost"
-        }
+        let asmName = if sameModule { "ModuleRefSelfCycleHost" } else { "ModuleRefOtherModHost" }
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitSyntheticModuleRefBaseAssembly(dllPath, asmName, sameModule)
         let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
@@ -8648,11 +8368,7 @@ public static class CrossAsmApi {
         alsoClaimNativeProtocol bool
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if alsoClaimNativeProtocol {
-            "StreamDeepAsmAttrWithNative"
-        } else {
-            "StreamDeepAsmAttrPlain"
-        }
+        let asmName = if alsoClaimNativeProtocol { "StreamDeepAsmAttrWithNative" } else { "StreamDeepAsmAttrPlain" }
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitSyntheticDeepNestedAssemblyAttributeAssembly(dllPath, asmName, alsoClaimNativeProtocol)
         let runnerPath = fixture.CompileCSharpExecutable(`
@@ -9984,11 +9700,7 @@ try {
         capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
         capabilityBlob.WriteUInt16(0)
         metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
-        let targetModName = if sameModule {
-            assemblyName + ".dll"
-        } else {
-            "OtherModule.netmodule"
-        }
+        let targetModName = if sameModule { assemblyName + ".dll" } else { "OtherModule.netmodule" }
         let modRef = metadata.AddModuleReference(metadata.GetOrAddString(targetModName))
         let baseTypeRef = metadata.AddTypeReference(modRef, default(StringHandle), metadata.GetOrAddString("CycleSelf"))
         metadata.AddTypeDefinition(
@@ -10137,11 +9849,7 @@ try {
             metadata.GetOrAddString(depAssemblyName),
             Version(1, 0, 0, 0),
             default(StringHandle),
-            if depPublicKeyToken != nil {
-                metadata.GetOrAddBlob(depPublicKeyToken)
-            } else {
-                default(BlobHandle)
-            },
+            if depPublicKeyToken != nil { metadata.GetOrAddBlob(depPublicKeyToken) } else { default(BlobHandle) },
             default(AssemblyFlags),
             default(BlobHandle)
         )
@@ -10618,11 +10326,7 @@ try {
     func MarkedReexportedTypesAreValidatedCompletely(marked bool, scenario string, referenceAssembly bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
-        let marker = if marked {
-            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-        } else {
-            ""
-        }
+        let marker = if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
         let facadeReference = Path.Combine(referenceDirectory, "ReexportFacade.dll")
         if scenario == "canonical-branch" {
             let facade = fixture.CompileCSharpWithReference(`
@@ -10634,11 +10338,7 @@ using Gsharp.Values.FixedArrays.V1;
 [assembly: TypeForwardedTo(typeof(Leaf<>))]
 [assembly: TypeForwardedTo(typeof(Branch<,,>))]
 `, "ReexportFacade", facadeReference)
-            let imported = if referenceAssembly {
-                facadeReference
-            } else {
-                facade
-            }
+            let imported = if referenceAssembly { facadeReference } else { facade }
             let (code, diagnostics) = fixture.TryCompile(
                 "package ReexportConsumer\nfunc Main() { }\n",
                 "reexport-canonical",
@@ -10663,16 +10363,8 @@ using System.Runtime.CompilerServices;
 ` + marker + `
 [assembly: TypeForwardedTo(typeof(Gsharp.Values.FixedArrays.V1.Leaf<>))]
 `, "ReexportFacade", facadeReference, lookalikeTarget)
-            let importedFacade = if referenceAssembly {
-                facadeReference
-            } else {
-                facade
-            }
-            let importedTarget = if referenceAssembly {
-                lookalikeRef
-            } else {
-                lookalikeTarget
-            }
+            let importedFacade = if referenceAssembly { facadeReference } else { facade }
+            let importedTarget = if referenceAssembly { lookalikeRef } else { lookalikeTarget }
             let (code, diagnostics) = fixture.TryCompile(
                 "package ReexportLookalikeConsumer\nfunc Main() { }\n",
                 "reexport-lookalike",
@@ -10723,16 +10415,8 @@ using System.Runtime.CompilerServices;
 ` + marker + `
 [assembly: TypeForwardedTo(typeof(ForwardedApi))]
 `, "ReexportFacade", facadeReference, target)
-        let importedFacade = if referenceAssembly {
-            facadeReference
-        } else {
-            facade
-        }
-        let importedTarget = if referenceAssembly {
-            targetRef
-        } else {
-            target
-        }
+        let importedFacade = if referenceAssembly { facadeReference } else { facade }
+        let importedTarget = if referenceAssembly { targetRef } else { target }
         let references = if scenario == "missing-target" {
             []string{"/reference:" + importedFacade}
         } else {
@@ -10783,11 +10467,7 @@ namespace FixedForeign {
         };
     }
 }`, "FixedForeign", reference)
-        let imported = if referenceAssembly {
-            reference
-        } else {
-            foreign
-        }
+        let imported = if referenceAssembly { reference } else { foreign }
         let app = fixture.Compile(`
 package FixedForeignConsumer
 import FixedForeign
@@ -10835,13 +10515,7 @@ func Main() { Needs(Exports.Text().Left.Item) }
         using let fixture = NativeSliceLanguageTests.Fixture()
         let foreign = fixture.CompileCSharp(`
 using System.Reflection;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 namespace Gsharp.Values.FixedArrays.V1 {
     public struct Leaf<T> { public T Item; }
     public static class Lookalike { public static Leaf<int> Value; }
@@ -10885,14 +10559,7 @@ public class Child: Parent<` + shape + `> { }
             "package BadInheritance\nfunc Main() { }\n",
             "bad-inheritance",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         Assert.NotEqual(0, code)
         Assert.Contains("GS0630", diagnostics, StringComparison.Ordinal)
@@ -10942,13 +10609,7 @@ namespace Gsharp.Values.FixedArrays.V1 {
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public interface Parent<T> { }
 public interface Child: Parent<` + shape + `> { }
 `, "InterfaceShape", reference)
@@ -10956,14 +10617,7 @@ public interface Child: Parent<` + shape + `> { }
             "package InterfaceConsumer\nfunc Main() { }\n",
             "interface-shape",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         if marked && shapeCase != "valid" {
             Assert.NotEqual(0, code)
@@ -11004,13 +10658,7 @@ public interface Child: Parent<` + shape + `> { }
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public interface Parent<T> { }
 ` + (
             if method {
@@ -11023,14 +10671,7 @@ public interface Parent<T> { }
             "package ConstraintConsumer\nfunc Main() { }\n",
             "constraint-shape",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         if marked && !valid {
             Assert.NotEqual(0, code)
@@ -11064,14 +10705,7 @@ package InterfaceNullRejected
 import InterfaceNullable
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
-`, "interface-null-rejected", true, "/reference:" +
-            (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+`, "interface-null-rejected", true, "/reference:" + (if referenceAssembly { reference } else { foreign }))
         Assert.NotEqual(0, code)
         Assert.Contains("interface-null-rejected.gs(5,21,5,46): error GS0154:", diagnostics, StringComparison.Ordinal)
     }
@@ -11093,34 +10727,17 @@ public class Api<T> {
     public static void Consume<U>() where U: Parent<Branch<T,Leaf<T?>,Leaf<T?>>> { }
 }
 `, "ConstraintBase", baseReference)
-        let baseImport = if referenceAssembly {
-            baseReference
-        } else {
-            baseContract
-        }
+        let baseImport = if referenceAssembly { baseReference } else { baseContract }
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
-public class ClosedApi: Api<` + (
-            if valid {
-                "string?"
-            } else {
-                "string"
-            }
-        ) + `> { }
+public class ClosedApi: Api<` + (if valid { "string?" } else { "string" }) + `> { }
 `, "InheritedConstraint", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package ConstraintConsumer\nfunc Main() { }\n",
             "inherited-constraint",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ),
+            "/reference:" + (if referenceAssembly { reference } else { foreign }),
             "/reference:" + baseImport
         )
         if valid {
@@ -11150,44 +10767,23 @@ public class ClosedApi: Api<` + (
         let reference = Path.Combine(fixture.Directory, "transitive-relationship.ref.dll")
         let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
         let baseReference = Path.Combine(referenceDirectory, "TransitiveBase.dll")
-        let kind = if interfaceType {
-            "interface"
-        } else {
-            "class"
-        }
+        let kind = if interfaceType { "interface" } else { "class" }
         let baseContract = fixture.CompileCSharpWithReference(`
 using Gsharp.Values.FixedArrays.V1;
 public ` + kind + ` Parent<T> { }
 public ` + kind + ` Middle<T>: Parent<Branch<T,Leaf<T?>,Leaf<T?>>> { }
 `, "TransitiveBase", baseReference)
-        let baseImport = if referenceAssembly {
-            baseReference
-        } else {
-            baseContract
-        }
+        let baseImport = if referenceAssembly { baseReference } else { baseContract }
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
-public ` + kind + ` Child: Middle<` + (
-            if valid {
-                "string?"
-            } else {
-                "string"
-            }
-        ) + `> { }
+public ` + kind + ` Child: Middle<` + (if valid { "string?" } else { "string" }) + `> { }
 `, "TransitiveRelationship", reference, baseImport)
         let (code, diagnostics) = fixture.TryCompile(
             "package TransitiveConsumer\nfunc Main() { }\n",
             "transitive-relationship",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ),
+            "/reference:" + (if referenceAssembly { reference } else { foreign }),
             "/reference:" + baseImport
         )
         if valid {
@@ -11215,21 +10811,11 @@ public class Parent<T> {
     public Parent(Branch<T,Leaf<T?>,Leaf<T?>> value) { }
 }
 `, "ConstructorBase", baseReference)
-        let baseImport = if referenceAssembly {
-            baseReference
-        } else {
-            baseContract
-        }
+        let baseImport = if referenceAssembly { baseReference } else { baseContract }
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
-public class Child: Parent<` + (
-            if valid {
-                "string?"
-            } else {
-                "string"
-            }
-        ) + `> {
+public class Child: Parent<` + (if valid { "string?" } else { "string" }) + `> {
     public Child(): base(default) { }
 }
 `, "ConstructorNullable", reference, baseImport)
@@ -11237,14 +10823,7 @@ public class Child: Parent<` + (
             "package ConstructorConsumer\nfunc Main() { }\n",
             "constructor-nullable",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ),
+            "/reference:" + (if referenceAssembly { reference } else { foreign }),
             "/reference:" + baseImport
         )
         if valid {
@@ -11276,11 +10855,7 @@ public class Child: Parent<` + (
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
 ` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
+            if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
         ) + (
             if memberCarrier {
                 `
@@ -11302,14 +10877,7 @@ public interface Child: Left,Right { }
             "package AmbiguousConsumer\nfunc Main() { }\n",
             "ambiguous-interface",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         if marked {
             Assert.NotEqual(0, code)
@@ -11351,26 +10919,13 @@ func Main() {
     Console.WriteLine(Api.Make().Echo("ok"))
     Console.WriteLine(Api.Make().Echo(3))
 }
-`, "interface-overloads", true, "/reference:" +
-            (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+`, "interface-overloads", true, "/reference:" + (if referenceAssembly { reference } else { foreign }))
         IlVerifier.Verify(foreign)
         IlVerifier.Verify(reference)
         IlVerifier.Verify(consumer, []string{foreign})
         Assert.Equal("typed:ok\n4\n", fixture.Run(consumer))
         using let resolver = ReferenceResolver.WithReferences(
-            []string{
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            }
+            []string{if referenceAssembly { reference } else { foreign }}
         )
         Assert.True(resolver.TryResolveType("MultipleInterfaces.Child", out var child))
         let receiver = TypeSymbol.FromClrTypeWithoutNullability(child, NullabilityFreeReason.ResolvedTypeName)
@@ -11415,28 +10970,12 @@ namespace RightIdentity { public interface Side: IdentityContracts.Parent<Contra
 using System.Reflection;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 namespace IdentityBridge { public interface Child: ` + (
-            if reverse {
-                "RightIdentity.Side,LeftIdentity.Side"
-            } else {
-                "LeftIdentity.Side,RightIdentity.Side"
-            }
+            if reverse { "RightIdentity.Side,LeftIdentity.Side" } else { "LeftIdentity.Side,RightIdentity.Side" }
         ) + ` { } }
 `, "IdentityBridge", reference, common, left, right)
-        let selectedLeft = if referenceAssembly {
-            leftReference
-        } else {
-            left
-        }
-        let selectedRight = if referenceAssembly {
-            rightReference
-        } else {
-            right
-        }
-        let selected = if referenceAssembly {
-            reference
-        } else {
-            foreign
-        }
+        let selectedLeft = if referenceAssembly { leftReference } else { left }
+        let selectedRight = if referenceAssembly { rightReference } else { right }
+        let selected = if referenceAssembly { reference } else { foreign }
         let (code, diagnostics) = fixture.TryCompile(
             "package IdentityConsumer\nfunc Main() { }\n",
             "identity-consumer",
@@ -11495,20 +11034,10 @@ namespace IdentityBridge { public interface Child: ` + (
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?>> Value; }
 `, "UnreadableAnnotations", reference)
-        let targetPath = if referenceAssembly {
-            reference
-        } else {
-            foreign
-        }
+        let targetPath = if referenceAssembly { reference } else { foreign }
         using let original = ReferenceResolver.WithReferences([]string{targetPath, typeof(Slice[_]).Assembly.Location})
         let assembly = original.Assemblies.Single(
             (candidate Assembly) -> candidate.GetName().Name == "UnreadableAnnotations"
@@ -11585,14 +11114,7 @@ namespace MemberDiamond {
 import MemberDiamond
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Item) }
-`, "member-diamond-rejected", true, "/reference:" +
-            (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+`, "member-diamond-rejected", true, "/reference:" + (if referenceAssembly { reference } else { foreign }))
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0154:", diagnostics, StringComparison.Ordinal)
         Assert.DoesNotContain("error GS0630:", diagnostics, StringComparison.Ordinal)
@@ -11629,24 +11151,11 @@ public static class Api { public static Child Make() => new Implementation(); }
 import System
 import SharedDiamonds
 func Main() { Console.WriteLine(Api.Make().Echo("bounded")) }
-`, "shared-diamonds", true, "/reference:" +
-            (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+`, "shared-diamonds", true, "/reference:" + (if referenceAssembly { reference } else { foreign }))
         IlVerifier.Verify(consumer, []string{foreign})
         Assert.Equal("bounded\n", fixture.Run(consumer))
         using let resolver = ReferenceResolver.WithReferences(
-            []string{
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            }
+            []string{if referenceAssembly { reference } else { foreign }}
         )
         Assert.True(resolver.TryResolveType("SharedDiamonds.Child", out var child))
         let receiver = TypeSymbol.FromClrTypeWithoutNullability(child, NullabilityFreeReason.ResolvedTypeName)
@@ -11688,14 +11197,7 @@ public interface Child: Box<Leaf<Outer.Element>> { }
             "package NestedForwarderConsumer\nfunc Main() { }\n",
             "nested-forwarder",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                ),
+            "/reference:" + (if referenceAssembly { reference } else { foreign }),
             "/reference:" + facade,
             "/reference:" + target
         )
@@ -11713,11 +11215,7 @@ public interface Child: Box<Leaf<Outer.Element>> { }
     func FixedInterfaceRowsResolveFrameworkForwarders(valid bool, referenceAssembly bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let reference = Path.Combine(fixture.Directory, "framework-interface.ref.dll")
-        let shape = if valid {
-            "Leaf<string?>"
-        } else {
-            "Branch<string,Leaf<string?>,Leaf<string?>>"
-        }
+        let shape = if valid { "Leaf<string?>" } else { "Branch<string,Leaf<string?>,Leaf<string?>>" }
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
@@ -11728,14 +11226,7 @@ public interface Child: System.Collections.Generic.IEnumerable<` + shape + `> { 
             "package FrameworkConsumer\nfunc Main() { }\n",
             "framework-interface",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         if valid {
             Assert.True(code == 0, diagnostics)
@@ -11767,13 +11258,7 @@ public interface Child: System.Collections.Generic.IEnumerable<` + shape + `> { 
         let source = `
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (
-            if marked {
-                "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
-            } else {
-                ""
-            }
-        ) + `
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + `
 public static unsafe class Api { public static ` + signature + ` Value; }
 `
         let paths = ReferenceResolver
@@ -11806,14 +11291,7 @@ public static unsafe class Api { public static ` + signature + ` Value; }
             "package UnsafeConsumer\nfunc Main() { }\n",
             "unsafe-fixed",
             true,
-            "/reference:" +
-                (
-                    if referenceAssembly {
-                        reference
-                    } else {
-                        foreign
-                    }
-                )
+            "/reference:" + (if referenceAssembly { reference } else { foreign })
         )
         if marked {
             Assert.NotEqual(0, code)
@@ -11844,14 +11322,7 @@ package InheritedNullRejected
 import InheritedNullable
 func Needs(value string) { }
 func Main() { Needs(Api.Make().Item.Left.Item) }
-`, "inherited-null-rejected", true, "/reference:" +
-            (
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                }
-            ))
+`, "inherited-null-rejected", true, "/reference:" + (if referenceAssembly { reference } else { foreign }))
         Assert.NotEqual(0, code)
         Assert.Contains("GS0154", diagnostics, StringComparison.Ordinal)
         Assert.Contains("inherited-null-rejected.gs(5,21,5,46)", diagnostics, StringComparison.Ordinal)
@@ -12006,16 +11477,8 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
     shared {
         private func TypeName(length int32, element string, csharp bool) string {
-            let begin = if csharp {
-                "<"
-            } else {
-                "["
-            }
-            let close = if csharp {
-                ">"
-            } else {
-                "]"
-            }
+            let begin = if csharp { "<" } else { "[" }
+            let close = if csharp { ">" } else { "]" }
             return if length == 0 {
                 "Empty" + begin + element + close
             } else {

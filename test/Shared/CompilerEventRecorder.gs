@@ -35,18 +35,10 @@ sealed class CompilerEventRecorder : EventListener {
     }
 
     /// Gets the summed amount of a counter event.
-    func Counter(name string) int64 -> if counters.TryGetValue(name, out var value) {
-        value
-    } else {
-        0
-    }
+    func Counter(name string) int64 -> if counters.TryGetValue(name, out var value) { value } else { 0 }
 
     /// Gets the number of times a phase started.
-    func PhaseStarts(name string) int64 -> if phaseStarts.TryGetValue(name, out var value) {
-        value
-    } else {
-        0
-    }
+    func PhaseStarts(name string) int64 -> if phaseStarts.TryGetValue(name, out var value) { value } else { 0 }
 
     /// Gets the measurement request whose events this recorder receives.
     prop Measurements CompilationMeasurements -> measurements!!
@@ -163,11 +155,7 @@ sealed class CompilerEventRecorder : EventListener {
         ) List[string] {
             let violations = List[string]()
             for entry in large {
-                let before = if small.TryGetValue(entry.Key, out var value) {
-                    value
-                } else {
-                    0
-                }
+                let before = if small.TryGetValue(entry.Key, out var value) { value } else { 0 }
                 if float64(entry.Value) > float64(before) * maxRatio + 64.0 {
                     violations.Add("${entry.Key}: $before -> ${entry.Value}")
                 }

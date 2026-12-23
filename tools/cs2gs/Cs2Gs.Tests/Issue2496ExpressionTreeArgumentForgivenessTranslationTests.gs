@@ -141,31 +141,11 @@ public static class Repro
     public static void Run(Builder<Item> builder) =>
         builder.HasIndex(item => item.Name!);
 }`).Replace(
-            "DIRECTIVE",
-            if nullable {
-                "#nullable enable"
-            } else {
-                "#nullable disable"
-            }
-        )
-            .Replace(
-                "TYPE",
-                if nullable {
-                    "string?"
-                } else {
-                    "string"
-                }
-            ))
+                "DIRECTIVE",
+                if nullable { "#nullable enable" } else { "#nullable disable" }
+            ).Replace("TYPE", if nullable { "string?" } else { "string" }))
         Assert.Contains(
-            "HasIndex((item Item) -> item.Name" +
-                (
-                    if nullable {
-                        "!!"
-                    } else {
-                        ""
-                    }
-                ) +
-                ")",
+            "HasIndex((item Item) -> item.Name" + (if nullable { "!!" } else { "" }) + ")",
             printed,
             StringComparison.Ordinal
         )

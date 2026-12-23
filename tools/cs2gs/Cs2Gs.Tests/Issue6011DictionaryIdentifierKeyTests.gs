@@ -444,11 +444,7 @@ public static class EnabledHalf {
             enArr.Items.First().ToString();
     }
 }`
-        let body = if disabledFirst {
-            disabledBlock + "\n" + enabledBlock
-        } else {
-            enabledBlock + "\n" + disabledBlock
-        }
+        let body = if disabledFirst { disabledBlock + "\n" + enabledBlock } else { enabledBlock + "\n" + disabledBlock }
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;
 using System.Collections.Generic;

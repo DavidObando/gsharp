@@ -37,11 +37,7 @@ class BaseConstructorInitializer {
         Arguments = arguments
         ClrConstructor = clrConstructor
         GSharpBaseType = nil
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            ImmutableArray[RefKind].Empty
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { ImmutableArray[RefKind].Empty } else { argumentRefKinds }
     }
 
     /// Initializes a new instance of the (cref:BaseConstructorInitializer) class targeting a GSharp base

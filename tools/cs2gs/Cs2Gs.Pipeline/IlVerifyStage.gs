@@ -186,11 +186,7 @@ class IlVerifyStage : IMigrationStage {
                 return string.Empty
             }
             let oneLine = value.Replace("\r", " ").Replace("\n", " ").Trim()
-            return if oneLine.Length <= 200 {
-                oneLine
-            } else {
-                oneLine.Substring(0, 200)
-            }
+            return if oneLine.Length <= 200 { oneLine } else { oneLine.Substring(0, 200) }
         }
 
         // `error.Method` is the `Type::Method(sig)` skeleton (IlVerifyRunner); the

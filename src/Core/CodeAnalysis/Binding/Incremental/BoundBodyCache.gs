@@ -167,16 +167,8 @@ internal class BoundBodyCache {
         let entry = Entry(
             member,
             loweredBody,
-            if diagnostics.IsDefault {
-                ImmutableArray[Diagnostic].Empty
-            } else {
-                diagnostics
-            },
-            if failedCalls.IsDefault {
-                ImmutableArray[BoundErrorExpression].Empty
-            } else {
-                failedCalls
-            }
+            if diagnostics.IsDefault { ImmutableArray[Diagnostic].Empty } else { diagnostics },
+            if failedCalls.IsDefault { ImmutableArray[BoundErrorExpression].Empty } else { failedCalls }
         )
         lock mutationGate {
             // Evict the previous body for this member (if any and if different):

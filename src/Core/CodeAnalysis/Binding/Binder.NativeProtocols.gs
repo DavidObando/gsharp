@@ -228,11 +228,7 @@ partial class Binder {
         location TextLocation,
         speculative bool = false
     ) NativeProtocolEntryPlan? {
-        let registry = if speculative {
-            StructuralAdapterRegistry()
-        } else {
-            $scope.GetStructuralAdapterRegistry()
-        }
+        let registry = if speculative { StructuralAdapterRegistry() } else { $scope.GetStructuralAdapterRegistry() }
         let entry = StructSymbol(
             "<>ProtocolEntry${registry.Counter++}",
             ImmutableArray[FieldSymbol].Empty,
@@ -453,11 +449,7 @@ partial class Binder {
                         importedExtensionCandidates.Any(
                             (method MethodInfo) -> {
                                 let receiver = method.GetParameters()[0].ParameterType
-                                let shape = if receiver.IsByRef {
-                                    receiver.GetElementType()
-                                } else {
-                                    receiver
-                                }
+                                let shape = if receiver.IsByRef { receiver.GetElementType() } else { receiver }
                                 // An open receiver may apply after inference; it is not negative evidence.
                                 return shape != nil &&
                                     (

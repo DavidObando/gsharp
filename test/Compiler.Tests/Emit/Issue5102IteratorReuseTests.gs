@@ -162,11 +162,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
             (probe Type) -> {
                 let events = List[string]()
                 let argument = []int32{3}
-                let directName = if generic {
-                    "DirectTyped"
-                } else {
-                    "DirectObject"
-                }
+                let directName = if generic { "DirectTyped" } else { "DirectObject" }
                 let direct = cast[IEnumerator](
                     probe.GetMethod(directName)!!.Invoke(nil, []object? {events, argument})!!
                 )
@@ -188,11 +184,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.False(neverStarted.MoveNext())
                 Assert.Empty(events)
 
-                let nestedName = if generic {
-                    "NestedDirectTyped"
-                } else {
-                    "NestedDirectObject"
-                }
+                let nestedName = if generic { "NestedDirectTyped" } else { "NestedDirectObject" }
                 let nested = cast[IEnumerator](probe.GetMethod(nestedName)!!.Invoke(nil, []object? {events})!!)
                 Assert.Empty(events)
                 Assert.True(nested.MoveNext())
@@ -204,11 +196,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 cast[IDisposable](nested).Dispose()
 
                 events.Clear()
-                let enumerableName = if generic {
-                    "EnumerableTyped"
-                } else {
-                    "EnumerableObject"
-                }
+                let enumerableName = if generic { "EnumerableTyped" } else { "EnumerableObject" }
                 let enumerable = cast[IEnumerable](
                     probe.GetMethod(enumerableName)!!.Invoke(nil, []object? {events, 12})!!
                 )

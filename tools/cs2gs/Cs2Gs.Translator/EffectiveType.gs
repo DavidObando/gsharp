@@ -476,11 +476,7 @@ internal class EpochTrackedDictionary[TKey, TValue] {
     init(epoch OverlayEpochCounter, comparer IEqualityComparer[TKey]? = nil, ignoreDefaultInsert bool = false) {
         this.epoch = epoch
         this.ignoreDefaultInsert = ignoreDefaultInsert
-        this.inner = if comparer == nil {
-            Dictionary[TKey, TValue]()
-        } else {
-            Dictionary[TKey, TValue](comparer)
-        }
+        this.inner = if comparer == nil { Dictionary[TKey, TValue]() } else { Dictionary[TKey, TValue](comparer) }
     }
 
     prop Count int32 -> this.inner.Count
@@ -556,11 +552,7 @@ internal class EpochTrackedDictionary[TKey, TValue] {
     func GetEnumerator() Dictionary[TKey, TValue].Enumerator -> this.inner.GetEnumerator()
 
     func Snapshot(comparer IEqualityComparer[TKey]? = nil) Dictionary[TKey, TValue] ->
-    if comparer == nil {
-        Dictionary[TKey, TValue](this.inner)
-    } else {
-        Dictionary[TKey, TValue](this.inner, comparer)
-    }
+    if comparer == nil { Dictionary[TKey, TValue](this.inner) } else { Dictionary[TKey, TValue](this.inner, comparer) }
 
     shared {
         private func IsDefaultValue(value TValue) bool -> EqualityComparer[TValue].Default.Equals(
@@ -640,11 +632,7 @@ internal class EpochTrackedHashSet[T] {
 
     init(epoch OverlayEpochCounter, comparer IEqualityComparer[T]? = nil) {
         this.epoch = epoch
-        this.inner = if comparer == nil {
-            HashSet[T]()
-        } else {
-            HashSet[T](comparer)
-        }
+        this.inner = if comparer == nil { HashSet[T]() } else { HashSet[T](comparer) }
     }
 
     prop Count int32 -> this.inner.Count

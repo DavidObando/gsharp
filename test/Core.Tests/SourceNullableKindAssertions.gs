@@ -21,17 +21,7 @@ internal shared class SourceNullableKindAssertions {
             .Where((d Diagnostic) -> d.IsError)
             .ToArray()
         let errors = allErrors.Where((d Diagnostic) -> d.Id == "GS0641").ToArray()
-        Assert.Equal(
-            count +
-                (
-                    if otherError == nil {
-                        0
-                    } else {
-                        1
-                    }
-                ),
-            allErrors.Length
-        )
+        Assert.Equal(count + (if otherError == nil { 0 } else { 1 }), allErrors.Length)
         Assert.Equal(count, errors.Length)
         if otherError != nil {
             Assert.Single(allErrors.Where((d Diagnostic) -> d.Id == otherError))

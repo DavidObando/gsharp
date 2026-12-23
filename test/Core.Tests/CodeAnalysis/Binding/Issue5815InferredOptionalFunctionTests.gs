@@ -23,11 +23,7 @@ class Issue5815InferredOptionalFunctionTests {
         } else {
             "var Callback ((int32) -> int32) -> int32 = func(f (int32) -> int32) int32 { return f(7) }"
         }
-        let baseType = if inherited {
-            " : List[string?]"
-        } else {
-            ""
-        }
+        let baseType = if inherited { " : List[string?]" } else { "" }
         let result = EmittedOracle.Evaluate(
             "import System.Collections.Generic\nclass Holder$baseType {\n$member\n}\n" +
                 "Holder().Callback((x int32) -> x + 1)"
@@ -344,11 +340,7 @@ public class C[T] : ISource[T] {}
 class C[T] : ISource[T] {}
 `
         }
-        let prefix = if nested {
-            "Outer[int32]."
-        } else {
-            ""
-        }
+        let prefix = if nested { "Outer[int32]." } else { "" }
         let result = EmittedOracle.Evaluate(
             declarations + "func MakeSource[T](value T) " + prefix + "ISource[T] -> " + prefix + `C[T]()
 let f = (x int32 = 7) -> x
@@ -377,11 +369,7 @@ f()`)
         let valid = EmittedOracle.Evaluate(declaration + "f()")
         Assert.Empty(valid.Diagnostics)
         Assert.Equal(
-            if type == "float64" {
-                object(float64.PositiveInfinity)
-            } else {
-                object(float32.PositiveInfinity)
-            },
+            if type == "float64" { object(float64.PositiveInfinity) } else { object(float32.PositiveInfinity) },
             valid.Value
         )
         let result = EmittedOracle.Evaluate(
@@ -601,15 +589,7 @@ class Issue5872SignedInt64BoundaryTests {
         Assert.Empty(result.Diagnostics)
         Assert.Equal(int64.MinValue, result.Value)
         for prefix in[]string{"", "+", "-("} {
-            let expression = prefix +
-                magnitude +
-                (
-                    if prefix == "-(" {
-                        ")"
-                    } else {
-                        ""
-                    }
-                )
+            let expression = prefix + magnitude + (if prefix == "-(" { ")" } else { "" })
             let tree = SyntaxTree.Parse("let value = " + expression)
             let diagnostic = Assert.Single(tree.Diagnostics)
             Assert.Equal("GS0004", diagnostic.Id)

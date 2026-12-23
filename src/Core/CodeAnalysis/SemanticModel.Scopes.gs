@@ -207,11 +207,7 @@ partial class SemanticModel {
             }
             // The one declaration-order rule: a local is visible from the end of its own
             // declaration, or from where its region starts when that is later.
-            let start = if hoisted {
-                LocalFunctionGroupStart(anchor)
-            } else {
-                Math.Max(region.Start, anchor.Span.End)
-            }
+            let start = if hoisted { LocalFunctionGroupStart(anchor) } else { Math.Max(region.Start, anchor.Span.End) }
             if !RegionContains(start, region.End, position, region.Owner) {
                 continue
             }

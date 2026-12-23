@@ -264,11 +264,7 @@ class Holder {
             var outer StructSymbol? = nil
             for var i = 0; i < depth; i++ {
                 let type = StructSymbol(
-                    if i == 0 {
-                        outermost
-                    } else {
-                        "Inner"
-                    },
+                    if i == 0 { outermost } else { "Inner" },
                     ImmutableArray[FieldSymbol].Empty,
                     Accessibility.Public,
                     declaration: nil,

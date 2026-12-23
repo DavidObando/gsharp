@@ -201,14 +201,7 @@ Console.WriteLine(RunAsync().GetAwaiter().GetResult()!!.Host)`
                 Console.SetOut(previousOut)
                 Console.SetError(previousError)
             }
-            IlVerifier.Verify(
-                outputPath,
-                if helperPath == nil {
-                    default([]?string)
-                } else {
-                    []string{helperPath}
-                }
-            )
+            IlVerifier.Verify(outputPath, if helperPath == nil { default([]?string) } else { []string{helperPath} })
             using let process Process? = Process.Start(
                 ProcessStartInfo("dotnet"){
                     ArgumentList = {

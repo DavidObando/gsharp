@@ -341,16 +341,8 @@ Console.WriteLine(value.Read())`
                             let token = BitConverter.ToInt32(il, offset)
                             yield method.Module.ResolveField(
                                 token,
-                                if type.IsGenericType {
-                                    type.GetGenericArguments()
-                                } else {
-                                    default([]?Type)
-                                },
-                                if method.IsGenericMethod {
-                                    method.GetGenericArguments()
-                                } else {
-                                    default([]?Type)
-                                }
+                                if type.IsGenericType { type.GetGenericArguments() } else { default([]?Type) },
+                                if method.IsGenericMethod { method.GetGenericArguments() } else { default([]?Type) }
                             )!!
                         }
                         offset += OperandSize(opCode.OperandType, il, offset)

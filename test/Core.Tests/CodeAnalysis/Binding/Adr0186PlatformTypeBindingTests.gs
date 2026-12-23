@@ -1706,11 +1706,7 @@ func G(s string?, tag string = "") string {
                     .Diagnostics
                     .Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> DiagnosticLine(d.Id, d.Message))
                     .ToArray(),
-                if emit.Success {
-                    pe.ToArray()
-                } else {
-                    Array.Empty[uint8]()
-                }
+                if emit.Success { pe.ToArray() } else { Array.Empty[uint8]() }
             )
         }
 

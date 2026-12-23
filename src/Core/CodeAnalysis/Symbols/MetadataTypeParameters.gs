@@ -136,11 +136,7 @@ internal class MetadataGenericParameterSet {
     ) {
         Parameters = parameters
         Constraints = constraints
-        Attributes = if attributes.IsDefault {
-            ImmutableArray[GenericParameterAttributes].Empty
-        } else {
-            attributes
-        }
+        Attributes = if attributes.IsDefault { ImmutableArray[GenericParameterAttributes].Empty } else { attributes }
     }
 
     internal prop Parameters ImmutableArray[TypeParameterSymbol]

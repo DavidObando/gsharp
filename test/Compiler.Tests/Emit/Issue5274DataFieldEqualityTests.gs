@@ -243,16 +243,8 @@ func Main() { Consumer.Run() }
     @InlineData(9)
     func HashBoundary_KeepsFieldTypesAndOrder(count int32) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let ninth = if count == 9 {
-            ", Last T"
-        } else {
-            string.Empty
-        }
-        let lastArgument = if count == 9 {
-            ", 9"
-        } else {
-            string.Empty
-        }
+        let ninth = if count == 9 { ", Last T" } else { string.Empty }
+        let lastArgument = if count == 9 { ", 9" } else { string.Empty }
         let expectedHash = if count == 9 {
             `var h HashCode
     h.Add[int32](1)
@@ -301,14 +293,7 @@ func Main() {
             typeof(float32),
             typeof(uint8)
         }
-        AssertTypedCalls(
-            type,
-            if count == 9 {
-                fields.Append(typeof(int32)).ToArray()
-            } else {
-                fields
-            }
-        )
+        AssertTypedCalls(type, if count == 9 { fields.Append(typeof(int32)).ToArray() } else { fields })
         AssertOutputBytes(dll, "True\nTrue\nTrue\n")
         AssertNotAnImplicitReference(fixture, "HashBoundary.Many[int32]", 29)
     }

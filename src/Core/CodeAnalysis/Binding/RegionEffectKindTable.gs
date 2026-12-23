@@ -59,11 +59,7 @@ internal shared class RegionEffectKindTable {
         if IsTokenKind(kind) {
             return RegionEffectClass.Token
         }
-        return if classes.TryGetValue(kind, out var effectClass) {
-            effectClass
-        } else {
-            RegionEffectClass.Unknown
-        }
+        return if classes.TryGetValue(kind, out var effectClass) { effectClass } else { RegionEffectClass.Unknown }
     }
 
     /// Whether the kind is a token or a keyword, which the table does not list.

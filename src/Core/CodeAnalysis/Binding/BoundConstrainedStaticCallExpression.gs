@@ -68,11 +68,7 @@ class BoundConstrainedStaticCallExpression : BoundCallOperationExpression {
         TypeParameter = typeParameter
         ClrMethod = clrMethod
         _arguments = arguments
-        ArgumentRefKinds = if argumentRefKinds.IsDefault {
-            default(ImmutableArray[RefKind])
-        } else {
-            argumentRefKinds
-        }
+        ArgumentRefKinds = if argumentRefKinds.IsDefault { default(ImmutableArray[RefKind]) } else { argumentRefKinds }
         ReturnType = returnType
         ConstrainedInterfaceType = constrainedInterfaceType
         TypeArgumentSymbols = if typeArgumentSymbols.IsDefault {

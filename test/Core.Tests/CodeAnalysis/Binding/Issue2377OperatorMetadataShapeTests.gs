@@ -103,11 +103,7 @@ func (a Vector2) operator -() Vector2 {
 
 func (a Money) operator ` + "$op" + `(b Money) bool_or_money -> a.Amount ` + "$op" + ` b.Amount`).Replace(
             "bool_or_money",
-            if op == "<" || op == "<=" || op == ">" || op == ">=" {
-                "bool"
-            } else {
-                "int32"
-            }
+            if op == "<" || op == "<=" || op == ">" || op == ">=" { "bool" } else { "int32" }
         )
         let compilation = Compile(source)
         let moneyStruct = cast[StructSymbol](

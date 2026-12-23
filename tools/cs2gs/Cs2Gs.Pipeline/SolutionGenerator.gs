@@ -57,11 +57,7 @@ internal shared class SolutionGenerator {
             for sourceProject in ReadProjects(sourceSolution) {
                 let canonical = Path.GetFullPath(sourceProject)
                 targetProjects.Add(
-                    if generatedProjectPaths.TryGetValue(canonical, out var generated) {
-                        generated
-                    } else {
-                        canonical
-                    }
+                    if generatedProjectPaths.TryGetValue(canonical, out var generated) { generated } else { canonical }
                 )
             }
             if !targetProjects.Any(

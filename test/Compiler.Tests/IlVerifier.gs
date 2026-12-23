@@ -441,11 +441,7 @@ internal shared class IlVerifier {
                 TaskContinuationOptions.OnlyOnFaulted
             )
             let Grab = func(task Task[string]) string {
-                return if task.Wait(KillGraceMilliseconds) {
-                    task.Result
-                } else {
-                    UnavailableOutput
-                }
+                return if task.Wait(KillGraceMilliseconds) { task.Result } else { UnavailableOutput }
             }
             let timedOutStdout = Grab(stdoutTask)
             let timedOutStderr = Grab(stderrTask)

@@ -61,11 +61,7 @@ namespace Demo
                 nullableMode
             ).Replace(
                 "string?",
-                if nullableMode == "disable" {
-                    "string"
-                } else {
-                    "string?"
-                }
+                if nullableMode == "disable" { "string" } else { "string?" }
             ), "3 0 0 3 0 0 3 0 3 0 True False False True False False 3")
     }
 

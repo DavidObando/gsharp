@@ -2877,16 +2877,8 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         mb.AddAssembly(
             mb.GetOrAddString(assemblyName),
             version,
-            if string.IsNullOrEmpty(cultureName) {
-                default(StringHandle)
-            } else {
-                mb.GetOrAddString(cultureName)
-            },
-            if publicKeyToken.IsDefaultOrEmpty {
-                default(BlobHandle)
-            } else {
-                mb.GetOrAddBlob(publicKeyToken)
-            },
+            if string.IsNullOrEmpty(cultureName) { default(StringHandle) } else { mb.GetOrAddString(cultureName) },
+            if publicKeyToken.IsDefaultOrEmpty { default(BlobHandle) } else { mb.GetOrAddBlob(publicKeyToken) },
             default(AssemblyFlags),
             AssemblyHashAlgorithm.Sha1
         )

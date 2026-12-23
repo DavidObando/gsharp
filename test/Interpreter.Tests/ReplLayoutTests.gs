@@ -27,11 +27,7 @@ open class ReplLayoutTests {
     func ScreenLoadPreservesByteLiteralSourceEncoding(valid bool) {
         let path = Path.Combine(Environment.CurrentDirectory, "bytestring-load-" + Guid.NewGuid().ToString("N") + ".gs")
         let prefix = Encoding.UTF8.GetBytes("b\"")
-        let payload = if valid {
-            Encoding.UTF8.GetBytes("\uFFFD")
-        } else {
-            []uint8{0xFF}
-        }
+        let payload = if valid { Encoding.UTF8.GetBytes("\uFFFD") } else { []uint8{0xFF} }
         let suffix = Encoding.UTF8.GetBytes("\".Length")
         File.WriteAllBytes(path, prefix.Concat(payload).Concat(suffix).ToArray())
         try {

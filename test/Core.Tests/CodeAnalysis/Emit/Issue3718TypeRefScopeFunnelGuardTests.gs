@@ -101,11 +101,7 @@ open class Issue3718TypeRefScopeFunnelGuardTests {
                 return string.Empty
             }
             let commentIndex = line.IndexOf("//", StringComparison.Ordinal)
-            let code = if commentIndex >= 0 {
-                line.Substring(0, commentIndex)
-            } else {
-                line
-            }
+            let code = if commentIndex >= 0 { line.Substring(0, commentIndex) } else { line }
             return Regex.Replace(code, "\"[^\"]*\"", "\"\"")
         }
     }

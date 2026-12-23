@@ -425,13 +425,7 @@ shared class ProjectDiscovery {
                 }
                 let colon = body.IndexOf(':')
                 let equals = body.IndexOf('=')
-                let separator = if colon < 0 {
-                    equals
-                } else if equals < 0 {
-                    colon
-                } else {
-                    Math.Min(colon, equals)
-                }
+                let separator = if colon < 0 { equals } else if equals < 0 { colon } else { Math.Min(colon, equals) }
                 if separator < 0 {
                     continue
                 }

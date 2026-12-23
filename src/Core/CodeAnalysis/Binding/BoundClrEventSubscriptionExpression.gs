@@ -16,13 +16,7 @@ import System.Reflection
 class BoundClrEventSubscriptionExpression : BoundExpression {
     internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
         recorder.Member(Event)
-        recorder.Member(
-            if IsAdd {
-                Event.AddMethod
-            } else {
-                Event.RemoveMethod
-            }
-        )
+        recorder.Member(if IsAdd { Event.AddMethod } else { Event.RemoveMethod })
     }
 
     init(

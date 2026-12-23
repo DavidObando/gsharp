@@ -255,11 +255,7 @@ stdout:
 stderr:
 ` + "$compileErr"))
             if verifyIl {
-                let extraRefs []?string = if helperPath != nil {
-                    []string{helperPath}
-                } else {
-                    default([]?string)
-                }
+                let extraRefs []?string = if helperPath != nil { []string{helperPath} } else { default([]?string) }
                 IlVerifier.Verify(outPath, extraRefs)
             }
             // The helper DLL must sit beside the test exe so the runtime can

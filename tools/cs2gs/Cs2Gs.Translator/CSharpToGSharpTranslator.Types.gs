@@ -601,11 +601,7 @@ partial class CSharpToGSharpTranslator {
         // result, so C# `async Task` → null (void) and `async Task<T>` → `T`.
         private func MapDelegateLikeReturnType(symbol IMethodSymbol?, isAsync bool, location Location) GTypeReference? {
             if symbol!!.ReturnsVoid {
-                return if isAsync {
-                    NamedTypeReference("void")
-                } else {
-                    default(NamedTypeReference?)
-                }
+                return if isAsync { NamedTypeReference("void") } else { default(NamedTypeReference?) }
             }
             let returnType = TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.SyntaxDispatch)
             if isAsync &&
@@ -1198,11 +1194,7 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             )
-            return if statements.Count == 0 {
-                value
-            } else {
-                cast[GExpression](BlockExpression(statements, value))
-            }
+            return if statements.Count == 0 { value } else { cast[GExpression](BlockExpression(statements, value)) }
         }
 
         // Issues #3501/#4832: C# target-types every switch-expression arm to
@@ -1430,11 +1422,7 @@ partial class CSharpToGSharpTranslator {
             body GExpression?,
             declarations List[GStatement]
         ) GExpression? {
-            return if declarations.Count == 0 {
-                body
-            } else {
-                cast[GExpression](BlockExpression(declarations, body))
-            }
+            return if declarations.Count == 0 { body } else { cast[GExpression](BlockExpression(declarations, body)) }
         }
 
         private func MaterializeMutableSwitchPatternLocals(
@@ -1480,11 +1468,7 @@ partial class CSharpToGSharpTranslator {
                             this.EmittedName(symbol, symbol.Name)
                         },
                         declaredType,
-                        initializer: if initialize {
-                            matchedValue
-                        } else {
-                            default(GExpression?)
-                        }
+                        initializer: if initialize { matchedValue } else { default(GExpression?) }
                     )
                 )
             }
@@ -2017,11 +2001,7 @@ partial class CSharpToGSharpTranslator {
             this.state.SyntheticLabelCounters.TryGetValue(key, out var ordinal)
             ordinal++
             this.state.SyntheticLabelCounters[key] = ordinal
-            let name = if ordinal == 1 {
-                "__$prefix"
-            } else {
-                "__$prefix$ordinal"
-            }
+            let name = if ordinal == 1 { "__$prefix" } else { "__$prefix$ordinal" }
             this.state.SyntheticLabelNames[node!!] = name
             return name
         }
@@ -2230,11 +2210,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     names.FirstOrDefault((name string) -> name != "_")
                 }
-                let preferredName = if firstName != nil {
-                    firstName + "Item"
-                } else {
-                    "deconstructedItem"
-                }
+                let preferredName = if firstName != nil { firstName + "Item" } else { "deconstructedItem" }
                 let pair = this.AllocateDeconstructionTempName(node.Variable, preferredName)
                 let statements = List[GStatement](
                     body.Statements.Count + extractions.Count + conversions.Count + 1
@@ -2574,11 +2550,7 @@ partial class CSharpToGSharpTranslator {
             }
             conversions.Add(
                 LocalDeclarationStatement(
-                    if this.IsLocalReassigned(local) {
-                        BindingKind.Var
-                    } else {
-                        BindingKind.Let
-                    },
+                    if this.IsLocalReassigned(local) { BindingKind.Var } else { BindingKind.Let },
                     this.EmittedName(single, single.Identifier),
                     mappedType,
                     initializer: if hasSlot && !conversion.IsIdentity {
@@ -3875,11 +3847,7 @@ partial class CSharpToGSharpTranslator {
                 return captureName
             }
             let name = this.EmittedName(variable, variable.Identifier)
-            return if uniquify {
-                Uniquify(name, usedDesignators)
-            } else {
-                name
-            }
+            return if uniquify { Uniquify(name, usedDesignators) } else { name }
         }
 
         private func NewMutableSwitchPatternCaptureName(
@@ -4244,20 +4212,10 @@ partial class CSharpToGSharpTranslator {
             if projectedSource != nil {
                 if (
                     queryOperator.ReducedFrom ??
-                        (
-                            if queryOperator.IsExtensionMethod {
-                                queryOperator
-                            } else {
-                                default(IMethodSymbol?)
-                            }
-                        )
+                        (if queryOperator.IsExtensionMethod { queryOperator } else { default(IMethodSymbol?) })
                 ) is {} reducedFrom &&
                     reducedFrom.Parameters.Length > 0 {
-                    let constructedMethod = if queryOperator.ReducedFrom != nil {
-                        queryOperator
-                    } else {
-                        reducedFrom
-                    }
+                    let constructedMethod = if queryOperator.ReducedFrom != nil { queryOperator } else { reducedFrom }
                     if reducedFrom.IsGenericMethod {
                         let openExtension = reducedFrom.OriginalDefinition
                         let openReceiverType = TranslationContext.GetRawCSharpParameterType(
@@ -4370,20 +4328,8 @@ partial class CSharpToGSharpTranslator {
                             let descending = ordering.AscendingOrDescendingKeyword.IsKind(
                                 Microsoft.CodeAnalysis.CSharp.SyntaxKind.DescendingKeyword
                             )
-                            let method = (
-                                if first {
-                                    "OrderBy"
-                                } else {
-                                    "ThenBy"
-                                }
-                            ) +
-                                (
-                                    if descending {
-                                        "Descending"
-                                    } else {
-                                        string.Empty
-                                    }
-                                )
+                            let method = (if first { "OrderBy" } else { "ThenBy" }) +
+                                (if descending { "Descending" } else { string.Empty })
                             current = this.QueryCall(current, method, $scope, ordering.Expression)
                             first = false
                         }
@@ -4913,11 +4859,7 @@ partial class CSharpToGSharpTranslator {
                 case qualified is QualifiedNameSyntax {
                     let left string? = this.RenderUnboundGenericName(qualified.Left)
                     let right string? = this.RenderUnboundGenericName(qualified.Right)
-                    return if left == nil || right == nil {
-                        default(string?)
-                    } else {
-                        left + "." + right
-                    }
+                    return if left == nil || right == nil { default(string?) } else { left + "." + right }
                 }
                 case alias is AliasQualifiedNameSyntax {
                     // `global::` (or another extern alias) has no G# spelling;

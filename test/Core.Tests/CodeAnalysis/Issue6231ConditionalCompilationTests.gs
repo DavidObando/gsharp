@@ -40,11 +40,7 @@ unsafe func Run(sink Sink) {
 }`
         let compilation = Compilation(SyntaxTree.Parse(source)){
             IsLibrary = true,
-            PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("A")
-            } else {
-                nil
-            }
+            PreprocessorSymbols = if enabled { ImmutableHashSet.Create("A") } else { nil }
         }
         let error = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
         Assert.Equal("GS0405", error.Id)
@@ -180,13 +176,7 @@ unsafe func Run(sink Sink) {
         Assert.Equal(int64(2), measurements.GetCounter("conditional.metadata.reads"))
         Assert.InRange(measurements.GetCounter("conditional.metadata.base-scans"), int64(1), int64(2))
         Assert.Equal(
-            int64(
-                if member == "Log" {
-                    128
-                } else {
-                    0
-                }
-            ),
+            int64(if member == "Log" { 128 } else { 0 }),
             measurements.GetCounter("conditional.symbols.queried")
         )
         Assert.False(KnownAttributes.IsConditionallyElided(imported, present, tree.Root))
@@ -243,11 +233,7 @@ func Read(c C?, value int32) {
         let compilation = Compilation(tree){
             IsLibrary = true,
             IncrementalBodyReuse = true,
-            PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("A")
-            } else {
-                ImmutableHashSet[string].Empty
-            }
+            PreprocessorSymbols = if enabled { ImmutableHashSet.Create("A") } else { ImmutableHashSet[string].Empty }
         }
         AssertOriginalReceiverIndexed(compilation, tree, enabled)
         let editedSource = source.Replace("let after = 1", "let after = 2", StringComparison.Ordinal)
@@ -355,11 +341,7 @@ func Read(c C?, value int32) {
         let compilation = Compilation(tree){
             IsLibrary = true,
             IncrementalBodyReuse = true,
-            PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("A")
-            } else {
-                ImmutableHashSet[string].Empty
-            }
+            PreprocessorSymbols = if enabled { ImmutableHashSet.Create("A") } else { ImmutableHashSet[string].Empty }
         }
         AssertIndexedConditionalOperands(compilation, tree, enabled)
         let editedSource = source.Replace("c.Log(value)", "c.Log(value + 1)", StringComparison.Ordinal)
@@ -487,11 +469,7 @@ class Child : Parent {
 }`
         let compilation = Compilation(SyntaxTree.Parse(source)){
             IsLibrary = true,
-            PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("A")
-            } else {
-                ImmutableHashSet[string].Empty
-            }
+            PreprocessorSymbols = if enabled { ImmutableHashSet.Create("A") } else { ImmutableHashSet[string].Empty }
         }
         let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
         Assert.Equal("GS0379", diagnostic.Id)
@@ -532,15 +510,7 @@ class Child : Parent {
     @InlineData(`shared { @If(ENABLED) public var Saved int32 }`, true)
     func ProtocolShapeRestrictions_InspectOnlyActiveMembers(member string, enabled bool) {
         let source = "protocol P { " +
-            member.Replace(
-                "ENABLED",
-                if enabled {
-                    "true"
-                } else {
-                    "false"
-                },
-                StringComparison.Ordinal
-            ) +
+            member.Replace("ENABLED", if enabled { "true" } else { "false" }, StringComparison.Ordinal) +
             " }"
         let tree = SyntaxTree.Parse(source)
         Assert.Empty(tree.Diagnostics.Where((d Diagnostic) -> d.IsError))
@@ -568,11 +538,7 @@ class Child : Parent {
 }`
         let compilation = Compilation(SyntaxTree.Parse(source)){
             IsLibrary = true,
-            PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("A")
-            } else {
-                ImmutableHashSet[string].Empty
-            }
+            PreprocessorSymbols = if enabled { ImmutableHashSet.Create("A") } else { ImmutableHashSet[string].Empty }
         }
         let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0379"))
         Assert.Equal(source.IndexOf("Ping(1)", StringComparison.Ordinal), diagnostic.Location.Span.Start)
@@ -1084,22 +1050,12 @@ func Disabled() { let outside = 0 }
         const prefix = "package P\nimport System\nfunc Use() {\nlet n int32 = Console.Title\nlet done = 0\n"
         let source = prefix +
             "}\n@DefineSymbol(\"HIDE\") @If(@defined(\"HIDE\")) " +
-            (
-                if isPartial {
-                    "partial "
-                } else {
-                    ""
-                }
-            ) +
+            (if isPartial { "partial " } else { "" }) +
             "class Console { shared { let Title int32 = 0 } }\n"
         let tree = SyntaxTree.Parse(SourceText.From(source, "hiding.gs"))
         let compilation = Compilation(tree){IsLibrary = true}
         for enabled in[]bool{false, true, false} {
-            compilation.PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("HIDE")
-            } else {
-                nil
-            }
+            compilation.PreprocessorSymbols = if enabled { ImmutableHashSet.Create("HIDE") } else { nil }
             let errors = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToArray()
             if enabled {
                 Assert.Empty(errors)
@@ -1120,11 +1076,7 @@ func Disabled() { let outside = 0 }
                 let hidden = enabled && remainder == PrefixRemainder.KeepDeclarations
                 let prefixModel = result.Compilation.GetSemanticModel(result.SyntaxTree)
                 Assert.Equal(
-                    if hidden {
-                        TypeSymbol.Int32
-                    } else {
-                        TypeSymbol.String
-                    },
+                    if hidden { TypeSymbol.Int32 } else { TypeSymbol.String },
                     prefixModel.GetTypeInfo(access).Type
                 )
                 Assert.Equal("Title", prefixModel.GetSymbolInfo(access).Symbol!!.Name)
@@ -1146,14 +1098,7 @@ func Disabled() { let outside = 0 }
                         },
                         report.Finality
                     )
-                    Assert.Equal(
-                        if remainder == PrefixRemainder.Nothing {
-                            "later-type"
-                        } else {
-                            ""
-                        },
-                        report.Reason
-                    )
+                    Assert.Equal(if remainder == PrefixRemainder.Nothing { "later-type" } else { "" }, report.Reason)
                 }
             }
         }
@@ -1171,16 +1116,8 @@ func Disabled() { let outside = 0 }
         } else {
             ""
         }
-        let value = if shape == "intrinsic" {
-            "@defined(\"ACTIVE\")"
-        } else {
-            "s.Length"
-        }
-        let target = if shape == "intrinsic" {
-            "string"
-        } else {
-            "bool"
-        }
+        let value = if shape == "intrinsic" { "@defined(\"ACTIVE\")" } else { "s.Length" }
+        let target = if shape == "intrinsic" { "string" } else { "bool" }
         let source = "func Use(s string) {\nlet isolated = @defined(\"LOCAL\")\n" +
             statement +
             "let b " +
@@ -1195,20 +1132,8 @@ func Disabled() { let outside = 0 }
                     ""
                 } else {
                     "@file:DefineSymbol(\"LOCAL\")\n" +
-                        (
-                            if suppress {
-                                "@file:UndefineSymbol(\"ACTIVE\")\n"
-                            } else {
-                                ""
-                            }
-                        ) +
-                        (
-                            if shape == "file" {
-                                "@file:If(@defined(\"ACTIVE\"))\n"
-                            } else {
-                                ""
-                            }
-                        ) +
+                        (if suppress { "@file:UndefineSymbol(\"ACTIVE\")\n" } else { "" }) +
+                        (if shape == "file" { "@file:If(@defined(\"ACTIVE\"))\n" } else { "" }) +
                         "@If(@defined(\"ACTIVE\") && @defined(\"LOCAL\")) " +
                         "func (self string) Length() System.Text.StringBuilder -> System.Text.StringBuilder()\n"
                 },
@@ -1219,11 +1144,7 @@ func Disabled() { let outside = 0 }
         let options = PrefixBindOptions(PrefixRemainder.Nothing)
         var previous PrefixBindResult? = nil
         for enabled in[]bool{false, true, false} {
-            compilation.PreprocessorSymbols = if enabled {
-                ImmutableHashSet.Create("ACTIVE")
-            } else {
-                nil
-            }
+            compilation.PreprocessorSymbols = if enabled { ImmutableHashSet.Create("ACTIVE") } else { nil }
             let completeError = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
             Assert.Equal("GS0155", completeError.Id)
             let span = TextSpan(source.LastIndexOf(value, StringComparison.Ordinal), value.Length)
@@ -1240,21 +1161,10 @@ func Disabled() { let outside = 0 }
                     Assert.Equal(span, report.Diagnostic.Location.Span)
                     let active = enabled && !suppress && shape != "intrinsic"
                     Assert.Equal(
-                        if active {
-                            DiagnosticFinality.FutureDependent
-                        } else {
-                            DiagnosticFinality.Final
-                        },
+                        if active { DiagnosticFinality.FutureDependent } else { DiagnosticFinality.Final },
                         report.Finality
                     )
-                    Assert.Equal(
-                        if active {
-                            "later-type"
-                        } else {
-                            ""
-                        },
-                        report.Reason
-                    )
+                    Assert.Equal(if active { "later-type" } else { "" }, report.Reason)
                     let query = result
                         .SyntaxTree
                         .Root

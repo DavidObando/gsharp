@@ -19,11 +19,7 @@ open class Issue2457CrossFileDelegateTypeBindingTests {
     @InlineData(true)
     @InlineData(false)
     func SamePackageTypes_ResolveInDelegateConstraintsParametersAndReturns_RegardlessOfFileOrder(delegateFirst bool) {
-        let sources = if delegateFirst {
-            []string{Delegates, Types}
-        } else {
-            []string{Types, Delegates}
-        }
+        let sources = if delegateFirst { []string{Delegates, Types} } else { []string{Types, Delegates} }
         AssertNoErrors(sources)
     }
 

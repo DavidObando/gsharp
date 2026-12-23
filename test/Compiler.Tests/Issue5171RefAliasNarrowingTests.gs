@@ -45,18 +45,8 @@ func Run(ref a C?, xs ` + bufferType + `) int32 {
 }
 let items = []C?{C{}}
 ` + (
-            if disjoint {
-                "let buffer = []int32{7}\n"
-            } else {
-                ""
-            }
-        ) + "Console.WriteLine(Run(ref items[0], " + (
-            if disjoint {
-                "buffer"
-            } else {
-                "items"
-            }
-        ) + "))\n"
+            if disjoint { "let buffer = []int32{7}\n" } else { "" }
+        ) + "Console.WriteLine(Run(ref items[0], " + (if disjoint { "buffer" } else { "items" }) + "))\n"
         let directory = Path.Combine(AppContext.BaseDirectory, "erased-array-effects", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
         try {
@@ -76,14 +66,7 @@ let items = []C?{C{}}
             IlVerifier.Verify(output)
             let (runExit, stdout) = RunDotnet(output)
             Assert.Equal(0, runExit)
-            let expected = (
-                if disjoint {
-                    "1"
-                } else {
-                    "-1"
-                }
-            ) +
-                Environment.NewLine
+            let expected = (if disjoint { "1" } else { "-1" }) + Environment.NewLine
             Assert.Equal(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(stdout))
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -121,26 +104,14 @@ public readonly struct Token {
                 "func Guard(left Token, right Token) int32 {\n    let ref box Box = Store.Value\n"
             } else {
                 "func Guard(" +
-                    (
-                        if rootKind == "ref" {
-                            "ref "
-                        } else {
-                            ""
-                        }
-                    ) +
+                    (if rootKind == "ref" { "ref " } else { "" }) +
                     "box Box, left Token, right Token) int32 {\n"
             }
             let call = if rootKind == "alias" {
                 "Guard(default(Token), default(Token))"
             } else {
                 "Guard(" +
-                    (
-                        if rootKind == "ref" {
-                            "ref "
-                        } else {
-                            ""
-                        }
-                    ) +
+                    (if rootKind == "ref" { "ref " } else { "" }) +
                     "Store.Value, default(Token), default(Token))"
             }
             let source = "import System\nimport RootReplacement\n" +
@@ -255,11 +226,7 @@ class SourceEvents {
 class PlainEvents { event Changed Action }
 func Guard[T init()](ref text string?, ref box Box, source SourceEvents, external Events, plain PlainEvents) int32 {
 ` + (
-                if rootKind == "value" {
-                    "    let owned = box\n"
-                } else {
-                    ""
-                }
+                if rootKind == "value" { "    let owned = box\n" } else { "" }
             ) + "    if " + root + " == nil { return 0 }\n    " + action + "\n    return " + root + `.Length
 }
 func Main() {
@@ -333,11 +300,7 @@ func Probe(values List[IEnumerable[int32]], callback Func[IEnumerable[int32], IE
 }
 func Guard(ref text string?, values List[IEnumerable[int32]]) int32 {
     if text == nil { return 0 }
-    ` + if inHelper {
-                "Probe(values, $callback)"
-            } else {
-                call
-            } + `
+    ` + if inHelper { "Probe(values, $callback)" } else { call } + `
     return text.Length
 }
 func Main() {
@@ -482,11 +445,7 @@ func Guard(ref text string?, item ` + type + `) int32 {
     return text.Length
 }
 func Main() { let _ = Guard(ref Store.Value, ` + (
-                if type == "object" {
-                    "Formatted()"
-                } else {
-                    "(Formatted(), 1)"
-                }
+                if type == "object" { "Formatted()" } else { "(Formatted(), 1)" }
             ) + `) }`
             let output = Path.Combine(directory, "Formatting.dll")
             let (exit, log) = Compile(directory, source, output, []string{library.AssemblyPath})
@@ -691,11 +650,7 @@ func Main() { }
         private func ExpectedDiagnostic(path string, source string) string {
             let marker = "/* expect GS0158 */"
             let marked = source.IndexOf(marker, StringComparison.Ordinal)
-            let start = if marked < 0 {
-                0
-            } else {
-                marked + marker.Length
-            }
+            let start = if marked < 0 { 0 } else { marked + marker.Length }
             let dot = source.IndexOf(".Value", start, StringComparison.Ordinal)
             Assert.True(dot >= 0, "the case must read `.Value` once")
             Assert.True(

@@ -310,13 +310,7 @@ partial class TestParityStage : IMigrationStage {
         let (exit, stdout, stderr, timedOut) = RunProgram(context.EmittedAssemblyPath, context.ProjectOutputDir)
         let parity = StdoutParity.CompareFile(context.App.StdoutGolden, stdout)
         let note = "stdout parity: exit=$exit; match=${parity.IsMatch}; timedOut=$timedOut." +
-            (
-                if parity.IsMatch {
-                    string.Empty
-                } else {
-                    " " + parity.Describe()
-                }
-            ) +
+            (if parity.IsMatch { string.Empty } else { " " + parity.Describe() }) +
             (
                 if string.IsNullOrWhiteSpace(stderr) {
                     string.Empty
@@ -667,13 +661,7 @@ stderr:
                 }
             )
             .Select((attribute AttributeSyntax) -> attribute.Name.ToString())
-            .Select(
-                (name string) -> if name.Contains('.') {
-                    name.Substring(name.LastIndexOf('.') + 1)
-                } else {
-                    name
-                }
-            )
+            .Select((name string) -> if name.Contains('.') { name.Substring(name.LastIndexOf('.') + 1) } else { name })
             .Any(
                 (name string) -> string.Equals(name, "Fact", StringComparison.Ordinal) ||
                     string.Equals(name, "FactAttribute", StringComparison.Ordinal)
@@ -878,11 +866,7 @@ stderr:
                 return string.Empty
             }
             let trimmed = value.Trim()
-            return if trimmed.Length <= 2000 {
-                trimmed
-            } else {
-                trimmed.Substring(trimmed.Length - 2000)
-            }
+            return if trimmed.Length <= 2000 { trimmed } else { trimmed.Substring(trimmed.Length - 2000) }
         }
     }
 }

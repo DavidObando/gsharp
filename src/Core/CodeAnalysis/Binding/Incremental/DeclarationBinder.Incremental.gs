@@ -264,13 +264,7 @@ partial class DeclarationBinder {
                         asyncOrIteratorKind: if methodSyntax.IsAsync {
                             "async"
                         } else {
-                            (
-                                if methodSyntax.IsSuspend {
-                                    "suspend"
-                                } else {
-                                    default(string?)
-                                }
-                            )
+                            (if methodSyntax.IsSuspend { "suspend" } else { default(string?) })
                         }
                     )
                     if parameterName != "_" && !seenParameterNames.Add(parameterName) {

@@ -319,21 +319,9 @@ func ExpressionGuard(maybe string?, obj object) int32 {
     @InlineData(false)
     @InlineData(true)
     func PatternFlowAndTupleLoops_SelectTheBoundSymbol(expressionForm bool) {
-        let prefix = if expressionForm {
-            "return "
-        } else {
-            ""
-        }
-        let tail = if expressionForm {
-            "value.Length"
-        } else {
-            "return value.Length"
-        }
-        let otherwise = if expressionForm {
-            "0"
-        } else {
-            "return 0"
-        }
+        let prefix = if expressionForm { "return " } else { "" }
+        let tail = if expressionForm { "value.Length" } else { "return value.Length" }
+        let otherwise = if expressionForm { "0" } else { "return 0" }
         let source = `func Use(x object) { }
 func Run(maybe string?, obj object, pairs [](int32, int32)) int32 {
     PREFIXif let value = maybe {
@@ -385,21 +373,9 @@ func Run(maybe string?, obj object, pairs [](int32, int32)) int32 {
     @InlineData(false)
     @InlineData(true)
     func GuardDelegateCallee_ResolvesThePatternVariable(expressionForm bool) {
-        let prefix = if expressionForm {
-            "return "
-        } else {
-            ""
-        }
-        let tail = if expressionForm {
-            "1"
-        } else {
-            "return 1"
-        }
-        let otherwise = if expressionForm {
-            "0"
-        } else {
-            "return 0"
-        }
+        let prefix = if expressionForm { "return " } else { "" }
+        let tail = if expressionForm { "1" } else { "return 1" }
+        let otherwise = if expressionForm { "0" } else { "return 0" }
         let source = `import System
 func Run(maybe string?, obj object) int32 {
     PREFIXif let value = maybe && obj is Action value {

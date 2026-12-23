@@ -233,13 +233,7 @@ shared class DocumentationIdProvider {
             }
             case array is MetadataArrayTypeSymbol {
                 AppendMetadataTypeReference(builder, array.ElementType)
-                builder.Append(
-                    if array.IsVector {
-                        "[]"
-                    } else {
-                        "[0:]"
-                    }
-                )
+                builder.Append(if array.IsVector { "[]" } else { "[0:]" })
                 return
             }
             case rect is RectangularArrayTypeSymbol {
@@ -248,14 +242,7 @@ shared class DocumentationIdProvider {
                 return
             }
             case tp is TypeParameterSymbol {
-                builder.Append(
-                    if tp.IsMethodTypeParameter {
-                        "``"
-                    } else {
-                        "`"
-                    }
-                )
-                    .Append(tp.Ordinal)
+                builder.Append(if tp.IsMethodTypeParameter { "``" } else { "`" }).Append(tp.Ordinal)
                 return
             }
             case def is MetadataTypeSymbol {
@@ -355,13 +342,7 @@ shared class DocumentationIdProvider {
 
     private func AppendMethodName(builder StringBuilder, method MethodBase) {
         if method.IsConstructor {
-            builder.Append(
-                if method.IsStatic {
-                    "#cctor"
-                } else {
-                    "#ctor"
-                }
-            )
+            builder.Append(if method.IsStatic { "#cctor" } else { "#ctor" })
             return
         }
         builder.Append(EncodeName(method.Name))
@@ -426,14 +407,7 @@ shared class DocumentationIdProvider {
             return
         }
         if type.IsGenericParameter {
-            builder.Append(
-                if type.DeclaringMethod != nil {
-                    "``"
-                } else {
-                    "`"
-                }
-            )
-                .Append(type.GenericParameterPosition)
+            builder.Append(if type.DeclaringMethod != nil { "``" } else { "`" }).Append(type.GenericParameterPosition)
             return
         }
         AppendConstructedTypeReference(builder, type)
@@ -445,11 +419,7 @@ shared class DocumentationIdProvider {
         if !string.IsNullOrEmpty(outermost.Namespace) {
             builder.Append(outermost.Namespace).Append('.')
         }
-        let allArgs = if type.IsGenericType {
-            type.GetGenericArguments()
-        } else {
-            Array.Empty[Type]()
-        }
+        let allArgs = if type.IsGenericType { type.GetGenericArguments() } else { Array.Empty[Type]() }
         var consumed = 0
         for var i = 0; i < chain.Count; i++ {
             if i > 0 {
@@ -495,11 +465,7 @@ shared class DocumentationIdProvider {
     }
 
     private func LevelArity(level Type) int32 {
-        let own = if level.IsGenericType {
-            level.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let own = if level.IsGenericType { level.GetGenericArguments().Length } else { 0 }
         let enclosing = if level.DeclaringType is {IsGenericType: true} declaring {
             declaring.GetGenericArguments().Length
         } else {
@@ -510,11 +476,7 @@ shared class DocumentationIdProvider {
 
     private func StripArity(name string) string {
         let tick = name.IndexOf('`')
-        return if tick >= 0 {
-            name.Substring(0, tick)
-        } else {
-            name
-        }
+        return if tick >= 0 { name.Substring(0, tick) } else { name }
     }
 
     // Explicit interface implementations encode the interface in the member name:

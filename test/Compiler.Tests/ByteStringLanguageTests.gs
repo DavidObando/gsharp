@@ -204,14 +204,7 @@ func Main() {
         }
         let (code, stdout, stderr) = RunDriver(directory, driver, arguments)
         Assert.True(code == 0, stdout + stderr)
-        Assert.Equal(
-            "1\n",
-            if driver == "gsc.dll" {
-                fixture.Run(assembly)
-            } else {
-                stdout
-            }
-        )
+        Assert.Equal("1\n", if driver == "gsc.dll" { fixture.Run(assembly) } else { stdout })
     }
 
     @Theory
