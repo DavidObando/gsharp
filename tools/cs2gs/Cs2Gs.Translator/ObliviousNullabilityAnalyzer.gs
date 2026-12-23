@@ -7719,10 +7719,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             if symbol == nil ||
                 !IsEmittedByRun(symbol, graphs) ||
                 // A params-to-params handoff is linked by ClassifyNullArgumentParamsRead.
-                !IsNullArgumentCollectionElementCandidate(
-                    NullArgumentCollectionElementDeclaration(symbol),
-                    normalFormParams && symbol is IParameterSymbol{IsParams: true}
-                ) {
+            !IsNullArgumentCollectionElementCandidate(
+                NullArgumentCollectionElementDeclaration(symbol),
+                normalFormParams && symbol is IParameterSymbol{IsParams: true}
+            ) {
                 return false
             }
         }

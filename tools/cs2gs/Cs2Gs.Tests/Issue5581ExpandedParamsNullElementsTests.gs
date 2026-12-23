@@ -310,11 +310,7 @@ public static class P {
         // Issue #6725: under `??` the converted carrier is still a conversion boundary, because
         // the conversion runs before the coalesce.
         let value = "outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>()"
-        let returned = if coalesce {
-            "($value) ?? new List<string>()"
-        } else {
-            value
-        }
+        let returned = if coalesce { "($value) ?? new List<string>()" } else { value }
         WithTranslation(`
 #nullable enable
 using System;
@@ -436,17 +432,33 @@ public static class P {
             printed string,
             compiled ProcessRunResult
         ) -> {
-            Assert.Contains("Count(xs ...List[string])", printed)
-            Assert.DoesNotContain("List[string?]", printed)
+            Assert.Contains(
+                "Count(xs ...List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
             // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746);
             // the typed default and its fallback share the pinned element type, so `??` resolves.
-            Assert.NotEqual(0, compiled.ExitCode)
-            Assert.Contains("default(List[string]) ?? Empty()", printed)
-            Assert.DoesNotContain("GS0267", compiled.Output)
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
             Assert.Contains(
-                "error GS0154: Parameter 'xs' requires a value of type 'string' but was given a value of type 'nil'",
+                "default(List[string]) ?? Empty()",
+                printed
+            )
+            Assert.DoesNotContain(
+                "GS0267",
                 compiled.Output
             )
+            Assert
+                .Contains(
+                    "error GS0154: Parameter 'xs' requires a value of type 'string' but was given a value of type 'nil'",
+                    compiled.Output
+                )
         })
     }
 
