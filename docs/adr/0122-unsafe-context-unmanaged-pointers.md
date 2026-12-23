@@ -162,7 +162,10 @@ native-int (`nint`) arithmetic and reinterpret conversions, so **no new
   by-ref path);
 - **indexing** `p[i]` read/write → `*(p + i)`;
 - **arithmetic** `p + i` / `p - i` → `*T((nint)p ± (nint)i * sizeof(T))`
-  (scaled by the static pointee size);
+  (scaled by a constant only for the fixed-size primitives; every other
+  pointee, including `nint`, `nuint`, pointers and structs, is scaled by the
+  CIL `sizeof T` opcode so that 32-bit targets use their 4-byte pointer size,
+  issue #6766);
 - **difference** `p - q` (both the same `*T`) → `((nint)p - (nint)q) / sizeof(T)`
   as `nint`, the scaled element count (issue #1032; mismatched `*T - *U`
   remains an error);
