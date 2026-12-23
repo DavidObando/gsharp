@@ -7908,29 +7908,30 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let owner ISymbol? = if symbol is IParameterSymbol{ContainingSymbol: {} container} { container } else { symbol }
         let ownerId = if owner?.OriginalDefinition is IMethodSymbol{MethodKind: MethodKind.LocalFunction} function {
-            LocalFunctionNullArgumentIds.GetValue(
-                function,
-                (method IMethodSymbol) -> {
-                    let reference = method.DeclaringSyntaxReferences.FirstOrDefault()
-                    return StrongBox[string?](
-                        if reference == nil {
-                            default(string?)
-                        } else {
-                            let path = reference.SyntaxTree.FilePath
-                            "F:" +
-                                (
-                                    if string.IsNullOrEmpty(path) {
-                                        NullArgumentTreeChecksum(reference.SyntaxTree)
-                                    } else {
-                                        path
-                                    }
-                                ) +
-                                ":" +
-                                reference.Span.Start.ToString(CultureInfo.InvariantCulture)
-                        }
-                    )
-                }
-            )
+            LocalFunctionNullArgumentIds
+                .GetValue(
+                    function,
+                    (method IMethodSymbol) -> {
+                        let reference = method.DeclaringSyntaxReferences.FirstOrDefault()
+                        return StrongBox[string?](
+                            if reference == nil {
+                                default(string?)
+                            } else {
+                                let path = reference.SyntaxTree.FilePath
+                                "F:" +
+                                    (
+                                        if string.IsNullOrEmpty(path) {
+                                            NullArgumentTreeChecksum(reference.SyntaxTree)
+                                        } else {
+                                            path
+                                        }
+                                    ) +
+                                    ":" +
+                                    reference.Span.Start.ToString(CultureInfo.InvariantCulture)
+                            }
+                        )
+                    }
+                )
                 .Value
         } else {
             owner?.OriginalDefinition.GetDocumentationCommentId()

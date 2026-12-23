@@ -445,10 +445,9 @@ async func Run() {
     let converted = cast[object](Holder.Number())
     let authored = await System.Threading.Tasks.Task.FromResult("authored")
 }
-`.Replace(
-                "RESULT_TYPE",
-                if array { "[]string" } else { "string" }
-            ).Replace("RESULT", if array { "[]string{\"value\"}" } else { "\"value\"" })
+`
+            .Replace("RESULT_TYPE", if array { "[]string" } else { "string" })
+            .Replace("RESULT", if array { "[]string{\"value\"}" } else { "\"value\"" })
         let (compilation, model, tree) = CreateQualifierModel(source)
         let expected = compilation
             .GlobalScope
@@ -505,10 +504,9 @@ class Holder {
     func Run() { let first = this.Read(this.Value)[^1] }
 }
 EXTENSION
-`.Replace(
-                "INSTANCE",
-                if extension { "" } else { "suspend func Read(value int32) string -> \"selected\"" }
-            ).Replace(
+`
+            .Replace("INSTANCE", if extension { "" } else { "suspend func Read(value int32) string -> \"selected\"" })
+            .Replace(
                 "EXTENSION",
                 if extension { "suspend func (receiver Holder) Read(value int32) string -> \"selected\"" } else { "" }
             )
@@ -548,19 +546,12 @@ class HolderOWNER_GENERIC {
         let first = TARGET.ReadCALL_GENERIC(this.Value)[^1]
     }
 }
-`.Replace(
-                "OWNER_GENERIC",
-                if generic { "[T]" } else { "" }
-            ).Replace(
-                "METHOD_GENERIC",
-                if generic { "[U]" } else { "" }
-            ).Replace(
-                "CALL_GENERIC",
-                if generic { "[bool]" } else { "" }
-            ).Replace(
-                "TARGET",
-                if generic { "Holder[int32]" } else { "Holder" }
-            ).Replace("CALLER", if asyncCaller { "async " } else { "" })
+`
+            .Replace("OWNER_GENERIC", if generic { "[T]" } else { "" })
+            .Replace("METHOD_GENERIC", if generic { "[U]" } else { "" })
+            .Replace("CALL_GENERIC", if generic { "[bool]" } else { "" })
+            .Replace("TARGET", if generic { "Holder[int32]" } else { "Holder" })
+            .Replace("CALLER", if asyncCaller { "async " } else { "" })
         let (compilation, model, tree) = CreateQualifierModel(source)
         let owner = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
         let run = owner.Methods.Single((f FunctionSymbol) -> f.Name == "Run")
@@ -642,10 +633,9 @@ CALLER_OPEN
     let first = Holder.First(1)[^1]
     let second = Holder.Second(2)[^1]
 CALLER_CLOSE
-`.Replace(
-                "CALLER_OPEN",
-                if blocking { "" } else { "suspend func Run() {" }
-            ).Replace("CALLER_CLOSE", if blocking { "" } else { "}" })
+`
+            .Replace("CALLER_OPEN", if blocking { "" } else { "suspend func Run() {" })
+            .Replace("CALLER_CLOSE", if blocking { "" } else { "}" })
         let (_, model, tree) = CreateQualifierModel(source)
         let original = CompletionInitializer(model, tree, "first")
         let other = CompletionInitializer(model, tree, "second")
@@ -813,7 +803,8 @@ class Box {
     }
     SHARED_CLOSE
 }
-`.Replace(
+`
+            .Replace(
                 "DECLARATION",
                 if mode == 0 {
                     "prop Address System.Uri? { get; }"
@@ -822,16 +813,11 @@ class Box {
                 } else {
                     "prop Address System.Uri -> System.Uri(\"https://example.test/path\")"
                 }
-            ).Replace(
-                "SHARED_OPEN",
-                if mode > 0 { "shared {" } else { "" }
-            ).Replace(
-                "SHARED_CLOSE",
-                if mode > 0 { "}" } else { "" }
-            ).Replace(
-                "GUARD_OPEN",
-                if mode == 0 { "if Address != nil {" } else { "" }
-            ).Replace("GUARD_CLOSE", if mode == 0 { "}" } else { "" })
+            )
+            .Replace("SHARED_OPEN", if mode > 0 { "shared {" } else { "" })
+            .Replace("SHARED_CLOSE", if mode > 0 { "}" } else { "" })
+            .Replace("GUARD_OPEN", if mode == 0 { "if Address != nil {" } else { "" })
+            .Replace("GUARD_CLOSE", if mode == 0 { "}" } else { "" })
         let (_, model, tree) = CreateQualifierModel(source)
         let root = QualifierInitializer(tree, "first")
         let call = Assert.IsType[BoundImportedInstanceCallExpression](model.GetBoundNode(root))
@@ -880,16 +866,11 @@ class Box {
         GUARD_CLOSE
     }
 }
-`.Replace(
-                "NULLABLE",
-                if narrowed { "?" } else { "" }
-            ).Replace(
-                "FIELD_KIND",
-                if narrowed { "let" } else { "var" }
-            ).Replace(
-                "GUARD_OPEN",
-                if narrowed { "if Address != nil {" } else { "" }
-            ).Replace("GUARD_CLOSE", if narrowed { "}" } else { "" })
+`
+            .Replace("NULLABLE", if narrowed { "?" } else { "" })
+            .Replace("FIELD_KIND", if narrowed { "let" } else { "var" })
+            .Replace("GUARD_OPEN", if narrowed { "if Address != nil {" } else { "" })
+            .Replace("GUARD_CLOSE", if narrowed { "}" } else { "" })
         let (_, model, tree) = CreateQualifierModel(source)
         let root = QualifierInitializer(tree, "first")
         let call = Assert.IsType[BoundImportedInstanceCallExpression](model.GetBoundNode(root))
@@ -1125,10 +1106,9 @@ func Run() {
     let first = FIRST
     let second = SECOND
 }
-`.Replace(
-                "FIRST",
-                if imported { "M.Abs(1)" } else { "Box[int32?].Pick[int32](1)" }
-            ).Replace("SECOND", if imported { "M.Sign(1)" } else { "Box[int32?].Other(1)" })
+`
+            .Replace("FIRST", if imported { "M.Abs(1)" } else { "Box[int32?].Pick[int32](1)" })
+            .Replace("SECOND", if imported { "M.Sign(1)" } else { "Box[int32?].Other(1)" })
         let (_, model, tree) = CreateQualifierModel(source)
         let (_, qualifier, read) = QueryQualifier(model, QualifierInitializer(tree, "first"))
         let (_, _, other) = QueryQualifier(model, QualifierInitializer(tree, "second"))

@@ -258,16 +258,11 @@ func Run(x int32NOOP) int32 {
     TAIL
 }
 Console.WriteLine(Run(1ARGUMENT))
-`.Replace(
-                            "REGION",
-                            region
-                        ).Replace(
-                            "TAIL",
-                            if arms.Contains("text.Length") { "return 2" } else { "return text.Length" }
-                        ).Replace(
-                            "NOOP",
-                            if inFinally { "" } else { ", noop () -> void" }
-                        ).Replace("ARGUMENT", if inFinally { "" } else { ", func() { }" })
+`
+                        .Replace("REGION", region)
+                        .Replace("TAIL", if arms.Contains("text.Length") { "return 2" } else { "return text.Length" })
+                        .Replace("NOOP", if inFinally { "" } else { ", noop () -> void" })
+                        .Replace("ARGUMENT", if inFinally { "" } else { ", func() { }" })
                     yield []object{"switch_${inFinally}_${arms}", source, true}
                     var safe = source.Replace("action = mutate", "action = noop").Replace("\"safe\"", "\"ok\"")
                     if inFinally {
@@ -353,21 +348,12 @@ func Read(value object?PARAMETER) int32 {
     return 0
 }
 Console.WriteLine(Read(nilARGUMENT))
-`.Replace(
-                "READ",
-                if rejected { "let length = text.Length" } else { "" }
-            ).Replace(
-                "BODY",
-                body
-            ).Replace(
-                "PARAMETER",
-                if rejected { ", replacement C" } else { "" }
-            ).Replace(
-                "ARGUMENT",
-                if rejected { ", C()" } else { "" }
-            ).Replace(
-                "COUNT",
-                if rejected { "2" } else { "1" }
-            ).Replace("RETURN", if rejected { "if i == 1 { return length }" } else { "return text.Length" })
+`
+            .Replace("READ", if rejected { "let length = text.Length" } else { "" })
+            .Replace("BODY", body)
+            .Replace("PARAMETER", if rejected { ", replacement C" } else { "" })
+            .Replace("ARGUMENT", if rejected { ", C()" } else { "" })
+            .Replace("COUNT", if rejected { "2" } else { "1" })
+            .Replace("RETURN", if rejected { "if i == 1 { return length }" } else { "return text.Length" })
     }
 }

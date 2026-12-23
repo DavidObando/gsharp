@@ -270,15 +270,10 @@ func Main() {
     Console.WriteLine(a.Equals(b))
     Console.WriteLine(a.GetHashCode() == b.GetHashCode())
     Console.WriteLine(a.GetHashCode() == expected)
-}`.Replace(
-                "NINTH",
-                ninth,
-                StringComparison.Ordinal
-            ).Replace(
-                "LAST",
-                lastArgument,
-                StringComparison.Ordinal
-            ).Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
+}`
+            .Replace("NINTH", ninth, StringComparison.Ordinal)
+            .Replace("LAST", lastArgument, StringComparison.Ordinal)
+            .Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
         IlVerifier.Verify(dll)
         let type = EmittedFixture.Load(dll).GetType("HashBoundary.Many`1", throwOnError: true)!!.MakeGenericType(
             typeof(int32)

@@ -842,23 +842,24 @@ internal shared class NativeProtocolMetadata {
         return entries
     }
 
-    private func HasNativeImage(assembly Assembly) bool -> nativeImages.GetValue(
-        assembly,
-        (image Assembly) -> {
-            if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(image, out var metadata) {
-                return StrongBox[bool](HasNativeMarkerInMetadata(image, metadata))
-            }
-            using let stream = ReferenceResolver.OpenAssemblyImage(image)
-            if stream == nil {
-                if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
-                    return StrongBox[bool](false)
+    private func HasNativeImage(assembly Assembly) bool -> nativeImages
+        .GetValue(
+            assembly,
+            (image Assembly) -> {
+                if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(image, out var metadata) {
+                    return StrongBox[bool](HasNativeMarkerInMetadata(image, metadata))
                 }
-                return StrongBox[bool](true)
+                using let stream = ReferenceResolver.OpenAssemblyImage(image)
+                if stream == nil {
+                    if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
+                        return StrongBox[bool](false)
+                    }
+                    return StrongBox[bool](true)
+                }
+                using let pe = PEReader(stream)
+                return StrongBox[bool](HasNativeMarkerInReader(image, pe.GetMetadataReader()))
             }
-            using let pe = PEReader(stream)
-            return StrongBox[bool](HasNativeMarkerInReader(image, pe.GetMetadataReader()))
-        }
-    )
+        )
         .Value
 
     private func HasNativeMarkerInMetadata(
