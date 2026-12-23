@@ -410,6 +410,90 @@ public static class P {
         }, "2|0")
     }
 
+    /// Issue #6725: virtual methods and interface carriers share the params eligibility rule, so
+    /// the typed default records the widened contract wherever the parameter widens.
+    @Theory
+    @InlineData("public class C { public virtual int Count(params List<string> xs) => xs.Count; }", "List<string>")
+    @InlineData("public class C { public int Count(params IEnumerable<string> xs) => xs.Count(); }", "IEnumerable<string>")
+    func Issue6725_CoalescedTypedDefault_NormalFormParams_SharesTheParamsRule(
+        declaration string,
+        carrier string
+    ) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+` + declaration + `
+public static class P {
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        var c = new C();
+        Console.Write(c.Count(null!, "x") + "|" + c.Count(default(` + carrier + `) ?? Empty()));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "default(IEnumerable[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
+        }, "2|0")
+    }
+
+    /// Issue #6725: an `IList<string>` params carrier is not an allowed container, so the
+    /// argument pins the parameter and the typed default and its fallback keep one element type.
+    @Fact
+    func Issue6725_CoalescedTypedDefault_IListNormalFormParams_PinsTheParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class C { public int Count(params IList<string> xs) => xs.Count; }
+public static class P {
+    static List<string> Empty() => new List<string>();
+    public static void Main() {
+        var c = new C();
+        Console.Write(c.Count(null!, "x") + "|" + c.Count(default(IList<string>) ?? Empty()));
+    }
+}
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "string?",
+                printed
+            )
+            Assert.Contains(
+                "default(IList[string]) ?? Empty()",
+                printed
+            )
+            // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746).
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.DoesNotContain(
+                "GS0155",
+                compiled.Output
+            )
+        }, "2|0")
+    }
+
     /// Issue #6725: with an overload, a normal-form params typed default is rejected, and the
     /// rejection pins the parameter, so the default and the fallback keep one element type.
     @Fact

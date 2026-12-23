@@ -7733,10 +7733,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         normalFormParams bool = false
     ) {
         let declaration = NullArgumentCollectionElementDeclaration(target)
-        if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration, normalFormParams) {
-            return
-        }
         if normalFormParams {
+            // The params parameter's own eligibility rule decides whether its typed defaults need
+            // a recorded contract, so the two decisions cannot disagree.
+            if declaration == nil || !IsNullArgumentCandidate(declaration) {
+                return
+            }
             // The params argument classification owns every other leaf; a typed default
             // whose widened contract cannot be recorded pins the parameter's own key.
             for (leaf, _, _) in NullArgumentBranchLeaves(value, model) {
@@ -7749,6 +7751,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                 }
             }
+            return
+        }
+        if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
             return
         }
         if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
