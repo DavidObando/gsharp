@@ -151,6 +151,8 @@ ALLOWED_PROJECT_TARGETS = {
         "a5cdae11e88a4cadadc6f9c1e59c713f2f9a8150e14896c6ba5a01ae1d64019c",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpHotReloadRuntime"):
         "1acb9836d2fd29a80d1afdad36b4b71ebcd0b7d87994268dc1000ad8d4c7d4bd",
+    ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpXunitAnalyzers"):
+        "18547074b17906d920df9257b76e5c9911742165db9b0bea536cca71054bc33c",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpChannelsRuntime"):
         "f533f2a88afa65d616d35378a5c90a58478c00de6ec7f48457bf01858ce61d65",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpValuesRuntime"):
@@ -3702,6 +3704,7 @@ class Controller:
             ("src/Sdk/Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj", "tools/hotreload/"),
             ("src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj", "tools/channels/"),
             ("src/Sdk/Gsharp.Runtime.Values/Gsharp.Runtime.Values.gsproj", "tools/values/"),
+            ("src/Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj", "tools/analyzers/"),
         ):
             if project not in plan["isolated"]:
                 continue
@@ -3731,7 +3734,7 @@ class Controller:
             replacements[package_path] = (self.stage1 / source_path).read_bytes()
         replaced_prefixes = (
             "tools/compiler/", "tools/task/",
-            "tools/hotreload/", "tools/channels/", "tools/values/",
+            "tools/hotreload/", "tools/channels/", "tools/values/", "tools/analyzers/",
             "tools/formatter/", "tools/gsgen/", "tools/extensions/",
             "Sdk/", "build/",
         )
