@@ -7244,12 +7244,18 @@ partial class Binder {
         let options = binderCtx.Services.AttributeUseSiteOptions
         return TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out _) ||
             TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out _) ||
-            options.EnableTrimAnalyzer &&
-                TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresUnreferencedCode, out _) ||
-            options.EnableAotAnalyzer &&
-                TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresDynamicCode, out _) ||
-            options.EnableSingleFileAnalyzer &&
-                TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+            (
+                options.EnableTrimAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+            ) ||
+            (
+                options.EnableAotAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresDynamicCode, out _)
+            ) ||
+            (
+                options.EnableSingleFileAnalyzer &&
+                    TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+            )
     }
 
     private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {

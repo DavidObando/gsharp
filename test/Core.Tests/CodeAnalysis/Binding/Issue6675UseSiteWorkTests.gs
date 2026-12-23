@@ -40,7 +40,9 @@ open class Issue6675UseSiteWorkTests {
     }
 
     private func BindIntercepted(count int32) {
-        let user = StringBuilder("package App\nshared class Origin { public func Original(value int32) int32 -> value }\n")
+        let user = StringBuilder(
+            "package App\nshared class Origin { public func Original(value int32) int32 -> value }\n"
+        )
         for var i = 0; i < count; i++ {
             user.Append("func Run$i() int32 -> Origin.Original($i)\n")
         }
@@ -79,6 +81,7 @@ class InterceptsLocationAttribute : Attribute {
             IsLibrary = true
         }
         let obsolete = Assert.Single(compilation.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0204")
-        Assert.Equal(5, obsolete.Location.StartLine)
+        // Zero-based: the `F0()` call in `F1`.
+        Assert.Equal(4, obsolete.Location.StartLine)
     }
 }
