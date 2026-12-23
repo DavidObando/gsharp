@@ -1827,7 +1827,8 @@ internal partial class OverloadResolver {
         explicitTypeArgCount int32 = 0,
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         receiverType TypeSymbol? = nil,
-        receiverPrepended bool = false
+        receiverPrepended bool = false,
+        bindLambdasPerCandidate bool = true
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -2242,11 +2243,12 @@ internal partial class OverloadResolver {
                     paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, candSubstitution)
                 }
                 paramTypes[i] = paramType
-                let inferredLambdaType = InferDeferredLambdaArgumentType(
-                    boundArguments[i],
-                    paramType,
-                    out var lambdaBodyFails
-                )
+                var lambdaBodyFails = false
+                let inferredLambdaType = if bindLambdasPerCandidate {
+                    InferDeferredLambdaArgumentType(boundArguments[i], paramType, out lambdaBodyFails)
+                } else {
+                    nil
+                }
                 if lambdaBodyFails {
                     lambdaFailedCandidates.Add(cand)
                 }
@@ -2326,14 +2328,26 @@ internal partial class OverloadResolver {
             )
         }
         // Issue #6748: a candidate whose delegate a lambda argument does not convert to is not applicable. When no
-        // candidate remains, none is better, so the call reports the ambiguity. The lambda's argument type is the
-        // function type that every remaining candidate infers.
+        // candidate remains, rank them as before per-candidate binding, so the call reports its usual error. The
+        // lambda's argument type is the function type that every remaining candidate infers.
         let lambdaApplicableCount = data.Count(
             (rank UserCandidateRankData) -> !lambdaFailedCandidates.Contains(rank.Candidate)
         )
-        if data.Count > 1 && lambdaApplicableCount == 0 {
-            ambiguous = true
-            return nil
+        if lambdaApplicableCount == 0 && lambdaFailedCandidates.Count > 0 {
+            return SelectBestUserOverloadCore(
+                candidates,
+                argumentCount,
+                argumentNames,
+                boundArguments,
+                callSyntax,
+                out ambiguous,
+                out nullSafetyFailure,
+                explicitTypeArgCount,
+                explicitTypeArguments,
+                receiverType,
+                receiverPrepended,
+                bindLambdasPerCandidate: false
+            )
         }
         let inferredLambdaTypes = Dictionary[int32, TypeSymbol?]()
         if lambdaApplicableCount > 0 {
