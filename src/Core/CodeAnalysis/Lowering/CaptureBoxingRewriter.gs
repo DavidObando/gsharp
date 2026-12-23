@@ -191,7 +191,6 @@ internal shared class CaptureBoxingRewriter {
             // Stop: a nested block introduces its own scope. Its out-var boxes
             // are allocated when the rewriter recurses into that block, keeping
             // loop-body captures fresh per iteration.
-
         }
 
         /// ```xmldoc
@@ -383,11 +382,7 @@ internal shared class CaptureBoxingRewriter {
                     builder.Add(newStatement)
                 }
             }
-            return if builder == nil {
-                node
-            } else {
-                BoundBlockStatement(nil, builder.ToImmutable())
-            }
+            return if builder == nil { node } else { BoundBlockStatement(nil, builder.ToImmutable()) }
         }
 
         /// ```xmldoc
@@ -1108,11 +1103,7 @@ internal shared class CaptureBoxingRewriter {
             object.ReferenceEquals(statement, entryPointBody) {
             statement = finalFunctions[program.EntryPoint]
         }
-        let combinedStructs = if newStructs.Count == 0 {
-            program.Structs
-        } else {
-            program.Structs.AddRange(newStructs)
-        }
+        let combinedStructs = if newStructs.Count == 0 { program.Structs } else { program.Structs.AddRange(newStructs) }
         let result = BoundProgram(
             program.EntryPointPackage,
             program.Packages,
@@ -1303,11 +1294,7 @@ internal shared class CaptureBoxingRewriter {
             // For captured parameters: the parameter remains in the function
             // signature; a sibling local of the box type is added at entry
             // and its contents are seeded from the parameter once.
-            let slotName = if variable is ParameterSymbol p {
-                "<>__boxed_" + p.Name
-            } else {
-                variable.Name
-            }
+            let slotName = if variable is ParameterSymbol p { "<>__boxed_" + p.Name } else { variable.Name }
             let boxLocal = LocalVariableSymbol(slotName, isReadOnly: false, type: boxReference)
             retainedCaptureTypes.TryGetValue(variable, out var retainedCaptureType)
             let retainedCapture = if retainedCaptureType == nil {
@@ -1427,21 +1414,7 @@ internal shared class CaptureBoxingRewriter {
 
     private func BuildBoxStatements(box BoxedVariable, initialValue BoundExpression?) ImmutableArray[BoundStatement] {
         let statements = ImmutableArray.CreateBuilder[BoundStatement](
-            1 +
-                (
-                    if initialValue == nil {
-                        0
-                    } else {
-                        1
-                    }
-                ) +
-                (
-                    if box.RetainedCapture == nil {
-                        0
-                    } else {
-                        1
-                    }
-                )
+            1 + (if initialValue == nil { 0 } else { 1 }) + (if box.RetainedCapture == nil { 0 } else { 1 })
         )
         statements.Add(
             BoundVariableDeclaration(

@@ -307,11 +307,7 @@ internal partial class ExpressionBinder {
             $scope.TryCreateSemanticAggregate(clrType, out var importedAggregate) {
             aggregate = importedAggregate
         }
-        return if aggregate?.IsData == true {
-            aggregate
-        } else {
-            default(StructSymbol?)
-        }
+        return if aggregate?.IsData == true { aggregate } else { default(StructSymbol?) }
     }
 
     private func BindObjectCreationExpression(syntax ObjectCreationExpressionSyntax) BoundExpression {
@@ -380,7 +376,6 @@ internal partial class ExpressionBinder {
                 // appropriate diagnostic (unfound member, unassignable, or the
                 // defensive not-collection-initializable report when
                 // BindExpression is reached on the braced value).
-
             }
             let assignment BoundExpression? = BindObjectInitializerAssignment(tempVar, resultType, initSyntax)
             if assignment == nil {
@@ -1160,11 +1155,7 @@ internal partial class ExpressionBinder {
                         syntax.SyntaxTree.Text.ToString(syntax.Span),
                         RetiredBuiltins.GetReplacementGuidance(
                             name,
-                            if arguments.Count > 0 {
-                                arguments[0].Type
-                            } else {
-                                default(TypeSymbol?)
-                            },
+                            if arguments.Count > 0 { arguments[0].Type } else { default(TypeSymbol?) },
                             argumentTexts
                         )
                     )
@@ -1955,11 +1946,7 @@ internal partial class ExpressionBinder {
         let boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
         let symbolicCtorDelegateTargets = Dictionary[int32, TypeSymbol]()
         for var i = 0; i < syntax.Arguments.Count; i++ {
-            let argName = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[i]
-            }
+            let argName = if argumentNames.IsDefault { default(string?) } else { argumentNames[i] }
             // Issue #1502: when the constructed type carries a same-compilation
             // user-defined type argument (e.g. `Lazy[Foo]`), the closed CLR ctor
             // parameter shape is type-erased (`Func<object>`), so target-typing a
@@ -2185,7 +2172,8 @@ internal partial class ExpressionBinder {
                         BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
                         method,
                         index
-                    )
+                    ),
+                anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments)
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -2417,20 +2405,12 @@ internal partial class ExpressionBinder {
             symbolicTypeArgs
         )
         let ctorRefKinds = ComputeArgumentRefKinds(ctorParameters)
-        let ctorDownstreamMapping = if ctorIsExpanded {
-            default(ImmutableArray[int32])
-        } else {
-            ctorMapping
-        }
+        let ctorDownstreamMapping = if ctorIsExpanded { default(ImmutableArray[int32]) } else { ctorMapping }
         var ctorParameterTypeOverrides Dictionary[int32, TypeSymbol]? = nil
         if symbolicCtorDelegateTargets.Count > 0 {
             ctorParameterTypeOverrides = Dictionary[int32, TypeSymbol]()
             for pair in symbolicCtorDelegateTargets {
-                let parameterIndex = if ctorMapping.IsDefault {
-                    pair.Key
-                } else {
-                    ctorMapping[pair.Key]
-                }
+                let parameterIndex = if ctorMapping.IsDefault { pair.Key } else { ctorMapping[pair.Key] }
                 ctorParameterTypeOverrides[parameterIndex] = pair.Value
             }
         }
@@ -2603,16 +2583,8 @@ internal partial class ExpressionBinder {
         }
         let parameters = candidates[0].GetParameters()
         for var index = 0; index < boundArguments.Count; index++ {
-            let name string? = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[index]
-            }
-            let parameterIndex = if name == nil {
-                index
-            } else {
-                FindClrParameterIndex(parameters, name)
-            }
+            let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[index] }
+            let parameterIndex = if name == nil { index } else { FindClrParameterIndex(parameters, name) }
             if parameterIndex < 0 || parameterIndex >= parameters.Length {
                 return false
             }
@@ -2694,11 +2666,7 @@ internal partial class ExpressionBinder {
                 if ByRefStorageMatching.TryGetStorageType(boundArguments[index]) is not{} storage {
                     continue
                 }
-                let name string? = if argumentNames.IsDefault {
-                    default(string?)
-                } else {
-                    argumentNames[index]
-                }
+                let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[index] }
                 for constructor in constructors {
                     let parameters = constructor.GetParameters()
                     if !ClrOverloadResolution.TryMapSourceArgumentsToParameters(
@@ -2794,16 +2762,8 @@ internal partial class ExpressionBinder {
             var parameterName string? = nil
             for constructor in constructors {
                 let parameters = constructor.GetParameters()
-                let name string? = if argumentNames.IsDefault {
-                    default(string?)
-                } else {
-                    argumentNames[index]
-                }
-                let parameterIndex = if name == nil {
-                    index
-                } else {
-                    FindClrParameterIndex(parameters, name)
-                }
+                let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[index] }
+                let parameterIndex = if name == nil { index } else { FindClrParameterIndex(parameters, name) }
                 if parameterIndex < 0 ||
                     parameterIndex >= parameters.Length ||
                     RefCapabilities.GetParameterRefKind(parameters[parameterIndex]) != RefKind.Out {
@@ -2851,11 +2811,7 @@ internal partial class ExpressionBinder {
                         } else {
                             syntax.Identifier.ValueText
                         },
-                        calleeMethod: if constructors.Count == 1 {
-                            constructors[0]
-                        } else {
-                            default(MethodBase?)
-                        },
+                        calleeMethod: if constructors.Count == 1 { constructors[0] } else { default(MethodBase?) },
                         methodCandidates: ctorCandidates,
                         symbolicDeclaringType: symbolicDeclaringType
                     )
@@ -2903,20 +2859,12 @@ internal partial class ExpressionBinder {
             if inlineOut.IsDiscard || inlineOut.DeclaredType != nil {
                 continue
             }
-            let name string? = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[index]
-            }
+            let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[index] }
             var matchingConstructor ConstructorInfo? = nil
             var matchingParameterIndex = -1
             for constructor in constructors {
                 let parameters = constructor.GetParameters()
-                let parameterIndex = if name == nil {
-                    index
-                } else {
-                    FindClrParameterIndex(parameters, name)
-                }
+                let parameterIndex = if name == nil { index } else { FindClrParameterIndex(parameters, name) }
                 if parameterIndex < 0 ||
                     parameterIndex >= parameters.Length ||
                     RefCapabilities.GetParameterRefKind(parameters[parameterIndex]) != RefKind.Out {
@@ -2965,11 +2913,7 @@ internal partial class ExpressionBinder {
             if refArgument.DeclaredType != nil {
                 continue
             }
-            let parameterIndex = if parameterMapping.IsDefault {
-                i
-            } else {
-                parameterMapping[i]
-            }
+            let parameterIndex = if parameterMapping.IsDefault { i } else { parameterMapping[i] }
             let parameter = parameters[parameterIndex]
             let pointeeType = ResolveConstructorParameterPointeeType(
                 constructor,
@@ -3136,11 +3080,7 @@ internal partial class ExpressionBinder {
                 inferReturnTypeFromBody: inferReturnTypeFromBody,
                 isExpressionTreeTarget: isExpressionTreeTarget
             )
-            return if applyTargetConversion {
-                convertToTarget(bound)
-            } else {
-                bound
-            }
+            return if applyTargetConversion { convertToTarget(bound) } else { bound }
         }
         var accepted = false
         let literal = lambdas.BindLambdaExpression(
@@ -3156,11 +3096,7 @@ internal partial class ExpressionBinder {
             isExpressionTreeTarget: isExpressionTreeTarget
         )
         keepsNaturalType = accepted
-        return if accepted || !applyTargetConversion {
-            literal
-        } else {
-            convertToTarget(literal)
-        }
+        return if accepted || !applyTargetConversion { literal } else { convertToTarget(literal) }
     }
 
     // Issue #5569: whether a candidate slot that is not a delegate takes a literal of the natural CLR type.
@@ -3213,11 +3149,7 @@ internal partial class ExpressionBinder {
             return -1
         }
         let index = sourceArgIndex + paramOffset
-        return if index < 0 {
-            -1
-        } else {
-            index
-        }
+        return if index < 0 { -1 } else { index }
     }
 
     private func ConvertLiteralToNominalDelegate(
@@ -3535,11 +3467,7 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out nestedType Type?,
         @NotNullWhen(true) out declaringContainer Type?
     ) bool {
-        let metaName = if arity > 0 {
-            simpleName + "`" + arity.ToString()
-        } else {
-            simpleName
-        }
+        let metaName = if arity > 0 { simpleName + "`" + arity.ToString() } else { simpleName }
         if !TryResolveNestedClrTypeForUseSite(containingType, metaName, out nestedType, out declaringContainer) {
             return false
         }
@@ -3660,11 +3588,7 @@ internal partial class ExpressionBinder {
             out var plainNested,
             out var plainDeclaring
         ) {
-            let outerArity = if plainDeclaring.IsGenericType {
-                plainDeclaring.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let outerArity = if plainDeclaring.IsGenericType { plainDeclaring.GetGenericArguments().Length } else { 0 }
             let ownArity = if plainNested.IsGenericTypeDefinition {
                 plainNested.GetGenericArguments().Length - outerArity
             } else {
@@ -4078,11 +4002,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             let isVariadic = method.Parameters[paramLen - 1].IsVariadic
-            let fixedParamCount = if isVariadic {
-                paramLen - 1
-            } else {
-                paramLen
-            }
+            let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
             var requiredParamCount = fixedParamCount
             for var i = fixedParamCount - 1; i >= 0; i-- {
                 if !method.Parameters[i].HasExplicitDefaultValue {
@@ -4104,11 +4024,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             let isVariadic = HasParamArrayAttribute(parameters[paramLen - 1])
-            let fixedParamCount = if isVariadic {
-                paramLen - 1
-            } else {
-                paramLen
-            }
+            let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
             var requiredParamCount = fixedParamCount
             for var i = fixedParamCount - 1; i >= 0; i-- {
                 if !parameters[i].IsOptional {
@@ -4221,16 +4137,8 @@ internal partial class ExpressionBinder {
             sourceIndex int32
         ) bool {
             let parameters = constructor.GetParameters()
-            let name string? = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[sourceIndex]
-            }
-            let parameterIndex = if name == nil {
-                sourceIndex
-            } else {
-                FindClrParameterIndex(parameters, name)
-            }
+            let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[sourceIndex] }
+            let parameterIndex = if name == nil { sourceIndex } else { FindClrParameterIndex(parameters, name) }
             return parameterIndex >= 0 &&
                 parameterIndex < parameters.Length &&
                 RefCapabilities.GetParameterRefKind(parameters[parameterIndex]) == RefKind.Out
@@ -4345,11 +4253,7 @@ internal partial class ExpressionBinder {
                 let isExpandedParams = last >= 0 &&
                     paramIndex >= last &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameters[last])
-                let effectiveParamIndex = if isExpandedParams {
-                    last
-                } else {
-                    paramIndex
-                }
+                let effectiveParamIndex = if isExpandedParams { last } else { paramIndex }
                 // Issue #5543: a literal is a plain value, so an `in` slot targets its pointee.
                 let rawParameterType = ConversionClassifier.GetPlainValueClrParameterType(
                     parameters[effectiveParamIndex]

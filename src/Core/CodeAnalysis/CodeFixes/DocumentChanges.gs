@@ -18,16 +18,8 @@ class DocumentChanges {
     init(tree SyntaxTree, changes ImmutableArray[TextChange], placeholders ImmutableArray[TextSpan]) {
         ArgumentNullException.ThrowIfNull(tree)
         Tree = tree
-        Changes = if changes.IsDefault {
-            ImmutableArray[TextChange].Empty
-        } else {
-            changes
-        }
-        Placeholders = if placeholders.IsDefault {
-            ImmutableArray[TextSpan].Empty
-        } else {
-            placeholders
-        }
+        Changes = if changes.IsDefault { ImmutableArray[TextChange].Empty } else { changes }
+        Placeholders = if placeholders.IsDefault { ImmutableArray[TextSpan].Empty } else { placeholders }
     }
 
     /// Gets the original tree.

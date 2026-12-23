@@ -199,16 +199,17 @@ internal shared class RepositoryMirror {
         let verbatim = RepositoryVerbatimSources.Compute(sourceRoot, sourceFiles)
         let copyAndTranslate = RepositoryVerbatimSources.ComputeCopyAndTranslate(sourceRoot, sourceFiles)
         let expected = HashSet[string](
-            sourceFiles!!.Where(
-                (path string) -> {
-                    let extension = Path.GetExtension(path)
-                    let translated = (
-                        extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(path)
-                    ) ||
-                        extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
-                    return !translated || !excludedScope!!.IsExcluded(path)
-                }
-            )
+            sourceFiles!!
+                .Where(
+                    (path string) -> {
+                        let extension = Path.GetExtension(path)
+                        let translated = (
+                            extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !verbatim.Contains(path)
+                        ) ||
+                            extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+                        return !translated || !excludedScope!!.IsExcluded(path)
+                    }
+                )
                 .SelectMany(
                     func(path string) IEnumerable[string] {
                         return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
@@ -312,11 +313,7 @@ internal shared class RepositoryMirror {
 
     private func DirectoryOf(relativePath string) string {
         let separator = relativePath.LastIndexOfAny([]char{'/', Path.DirectorySeparatorChar})
-        return if separator < 0 {
-            string.Empty
-        } else {
-            relativePath.Substring(0, separator)
-        }
+        return if separator < 0 { string.Empty } else { relativePath.Substring(0, separator) }
     }
 
     private func RetargetProjectReferences(
@@ -582,11 +579,7 @@ internal shared class RepositoryMirror {
         }
         if extension.Equals(".sln", StringComparison.OrdinalIgnoreCase) {
             yield source
-            let fullRoot string? = if sourceRoot == nil {
-                default(string?)
-            } else {
-                Path.GetFullPath(sourceRoot)
-            }
+            let fullRoot string? = if sourceRoot == nil { default(string?) } else { Path.GetFullPath(sourceRoot) }
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(source)) ||
                 (
                     fullRoot != nil &&

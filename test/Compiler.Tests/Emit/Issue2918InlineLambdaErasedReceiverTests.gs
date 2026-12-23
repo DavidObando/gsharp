@@ -444,11 +444,7 @@ func Main() {
         } else {
             "func Add(cb Predicate[T]) string { return \"pred\" }\nfunc Add(cb Func[T, bool]) string { return \"func\" }"
         }
-        let argument = if methodGroup {
-            "Always"
-        } else {
-            "(value int32) -> true"
-        }
+        let argument = if methodGroup { "Always" } else { "(value int32) -> true" }
         let source = (`package Issue3874StructuralAmbiguity
 import System
 
@@ -466,7 +462,7 @@ Console.WriteLine(Overloads[int32]().Add(` + "$argument" + `))`)
     @Theory
     @InlineData(false)
     @InlineData(true)
-    func NominalDelegateDisagreement_PreservesConstructorOverloadResolution(topLevel bool) {
+    func NominalDelegateDisagreement_ConstructorOverloadsAreAmbiguous(topLevel bool) {
         const declarations = `package Issue2948ConstructorNominalDisagreement
 import System
 import Issue2918Contracts
@@ -478,13 +474,18 @@ class Src {
         const statements = `let constructed = ConstructorDelegateOverloads[Src](
     (item) -> true)
 Console.WriteLine(constructed.Kind)`
-        Assert.Equal(
-            "func${Environment.NewLine}",
-            CompileVerifyLoadAndRun(
-                WithExecutionScope(declarations, statements, topLevel),
-                expectedSourceTypeName: nil,
-                allowDirectObjectParameter: true
-            )
+        // Issue #6705: Roslyn reports CS0121, because the lambda's return converts equally well to both
+        // delegates' `bool` returns.
+        let diagnostics = CompileExpectingFailure(WithExecutionScope(declarations, statements, topLevel))
+        let location = if topLevel { "(9,19," } else { "(10,19," }
+        Assert.True(
+            diagnostics
+                .Split('\n')
+                .Any(
+                    (line string) -> line.Contains(location, StringComparison.Ordinal) &&
+                        line.Contains("error GS0160", StringComparison.Ordinal)
+                ),
+            diagnostics
         )
     }
 

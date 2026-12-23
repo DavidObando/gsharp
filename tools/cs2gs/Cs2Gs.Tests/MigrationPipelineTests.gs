@@ -512,7 +512,6 @@ public delegate void GlobalCallback();`)
         for decoy in decoys {
             File.WriteAllText(decoy, String('x', 1024)) // not even valid JSON
             File.SetUnixFileMode(decoy, UnixFileMode.None) // canary: reading this throws
-
         }
         try {
             let method MethodInfo? = typeof(MigrationPipeline).GetMethod(
@@ -526,7 +525,6 @@ public delegate void GlobalCallback();`)
             let entry = Assert.Single(Assert.Single(result!!).Value)
             Assert.Equal("2026-01-01T00-00-00Z_aaaaaa", entry.RunId)
             Assert.Single(result!!) // exactly the one real fingerprint, nothing from the decoys
-
         } finally {
             // Restore permissions so test cleanup (temp-dir deletion) can proceed.
             for decoy in decoys {
@@ -743,11 +741,7 @@ public sealed class Marker
             } else {
                 fingerprint
             }
-            return if hex.Length <= 12 {
-                hex
-            } else {
-                hex.Substring(0, 12)
-            }
+            return if hex.Length <= 12 { hex } else { hex.Substring(0, 12) }
         }
 
         private func NewOutputRoot(label string) string {

@@ -6,6 +6,7 @@ package Cs2Gs.Tests
 
 import Cs2Gs.Pipeline
 import Cs2Gs.Translator.Loading
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
@@ -13,7 +14,6 @@ import System
 import System.IO
 import System.Linq
 import System.Reflection
-import System.Runtime.InteropServices
 import System.Threading
 import System.Threading.Tasks
 import Xunit
@@ -209,14 +209,13 @@ namespace Cs2GsAnalyzerRefTestGenerators
             return path
         }
 
-        private func RuntimeReferencePaths() []string {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let paths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly).ToList()
-            paths.Add(typeof(IIncrementalGenerator).Assembly.Location)
-            paths.Add(typeof(CSharpSyntaxTree).Assembly.Location)
-            paths.Add(typeof(ClassDeclarationSyntax).Assembly.Location)
-            return paths.Distinct().ToArray()
-        }
+        private func RuntimeReferencePaths() []string -> HostRuntime
+            .Assemblies()
+            .Append(typeof(IIncrementalGenerator).Assembly.Location)
+            .Append(typeof(CSharpSyntaxTree).Assembly.Location)
+            .Append(typeof(ClassDeclarationSyntax).Assembly.Location)
+            .Distinct()
+            .ToArray()
     }
 
     shared {

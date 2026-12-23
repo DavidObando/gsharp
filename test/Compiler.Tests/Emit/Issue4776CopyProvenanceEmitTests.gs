@@ -53,11 +53,7 @@ public static class Api {
 #nullable enable
     public static S<string> Required() => new("required");
 }`, "Platform", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         const source = `package PlatformApi5413
 import System.Collections.Generic
 import CopyPlatform5413
@@ -324,17 +320,7 @@ public static class Probe {
     private func NullableView(depth int32, container string, leaf string) string {
         var view = leaf
         for var level = 1; level <= depth; level++ {
-            view = container +
-                "[" +
-                view +
-                "]" +
-                (
-                    if level < depth {
-                        "?"
-                    } else {
-                        ""
-                    }
-                )
+            view = container + "[" + view + "]" + (if level < depth { "?" } else { "" })
         }
         return view
     }
@@ -367,11 +353,7 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(ReviewContract5413, "Contracts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
         let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
         let (code, output) = fixture.TryCompile(
@@ -406,16 +388,8 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(ReviewContract5413, "Contracts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
-        let modifier = if isOut {
-            "out"
-        } else {
-            "ref"
-        }
+        let selected = if useReference { reference } else { contract }
+        let modifier = if isOut { "out" } else { "ref" }
         let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
         let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
         let (code, output) = fixture.TryCompile(
@@ -616,11 +590,7 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(MixedReferenceContract5413, "Contracts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
         let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
         let (code, output) = fixture.TryCompile(
@@ -653,11 +623,7 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contracts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(MixedReferenceContract5413, "Contracts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
         let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
         let (code, output) = fixture.TryCompile(
@@ -757,11 +723,7 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contexts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformContextContract5413, "Contexts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let body = if context == "stored" {
             "public func Lift() (string?, string?) {\nlet pair = (Api.Get(), \"x\")\nreturn pair\n}"
         } else if context == "view" {
@@ -817,13 +779,7 @@ return $"{Api.Writes}|{Api.Calls}";`
             Assert.DoesNotContain("[approved", report, StringComparison.Ordinal)
         }
         let assemblies = EmittedFixture.LoadTogether(contract, api, caller)
-        let expected = if context == "stored" {
-            "True|x|1"
-        } else if context == "view" {
-            "True|view|1"
-        } else {
-            "1|0"
-        }
+        let expected = if context == "stored" { "True|x|1" } else if context == "view" { "True|view|1" } else { "1|0" }
         Assert.Equal(expected, assemblies[2].GetType("Probe")!!.GetMethod("Run")!!.Invoke(nil, nil))
         if context == "view" {
             let targets = []string{
@@ -881,21 +837,9 @@ return $"{Api.Writes}|{Api.Calls}";`
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Contexts.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformContextContract5413, "Contexts", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
-        let target = if nested {
-            "S[S[List[string?]]]"
-        } else {
-            "S[List[string?]]"
-        }
-        let expression = if nested {
-            "Api.NestedNullList()"
-        } else {
-            "Api.NullList()"
-        }
+        let selected = if useReference { reference } else { contract }
+        let target = if nested { "S[S[List[string?]]]" } else { "S[List[string?]]" }
+        let expression = if nested { "Api.NestedNullList()" } else { "Api.NullList()" }
         let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
         let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
         let (code, output) = fixture.TryCompile(
@@ -971,11 +915,7 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Outer.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformOuterContract5413, "Outer", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let body = if context == "outer" {
             "public func Lift(absent bool) IView[string?, string?] -> Api.Outer(absent)"
         } else if context == "nullable-outer" {
@@ -1160,37 +1100,13 @@ public static class Api {
         let runtimeReferences = HostRuntime.Assemblies()
         let reference = Path.Combine(fixture.Directory, "Arrays.ref.dll")
         let contract = fixture.CompileCSharpWithReference(PlatformArrayContract5413, "Arrays", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
-        let shape = if contravariant {
-            "ISink"
-        } else {
-            "IView"
-        }
+        let selected = if useReference { reference } else { contract }
+        let shape = if contravariant { "ISink" } else { "IView" }
         for element in[]string{"int32", "C"} {
-            let sourceArgument = if contravariant {
-                "[]$element"
-            } else {
-                "[3]$element"
-            }
-            let targetArgument = if contravariant {
-                "[3]$element"
-            } else {
-                "[]$element"
-            }
-            let values = if element == "C" {
-                "C(), C(), C()"
-            } else {
-                "10, 20, 30"
-            }
-            let make = if contravariant {
-                "Sink()"
-            } else {
-                "View($sourceArgument{$values})"
-            }
+            let sourceArgument = if contravariant { "[]$element" } else { "[3]$element" }
+            let targetArgument = if contravariant { "[3]$element" } else { "[]$element" }
+            let values = if element == "C" { "C(), C(), C()" } else { "10, 20, 30" }
+            let make = if contravariant { "Sink()" } else { "View($sourceArgument{$values})" }
             let rejectedReference = Path.Combine(fixture.Directory, "Rejected.ref.dll")
             let pdb = Path.Combine(fixture.Directory, "Rejected.pdb")
             let (code, output) = fixture.TryCompile(
@@ -1295,13 +1211,7 @@ if (matched.First != null || sliced.First != null || metadata.First != null || s
         let assemblies = EmittedFixture.LoadTogether(contract, api, caller)
         let actual = cast[string](assemblies[2].GetType("Probe")!!.GetMethod("Run")!!.Invoke(nil, nil)!!)
         Assert.Equal(
-            Encoding.UTF8.GetBytes(
-                if contravariant {
-                    "True|5|5"
-                } else {
-                    "True|5|0"
-                }
-            ),
+            Encoding.UTF8.GetBytes(if contravariant { "True|5|5" } else { "True|5|0" }),
             Encoding.UTF8.GetBytes(actual)
         )
     }
@@ -1333,11 +1243,7 @@ public static class Maker<U> {
         Api.Calls++; return new ViewImpl<string, U>("ordinary", value);
     }
 }`, "TupleContract", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         const source = `package TupleViews5413
 import TupleContract5413
 public class C {}
@@ -1457,11 +1363,7 @@ public static class Api {
     public static Box<string> Value() { Calls++; return new(null); }
     public static void Remember(object value) { Captures++; Last = value; }
 }`, "MapContract", reference)
-        let selected = if useReference {
-            reference
-        } else {
-            contract
-        }
+        let selected = if useReference { reference } else { contract }
         let helper = if platformKey {
             "public func Build[K](box Box[K]) map[K, string?] -> map[K, string?]{box.Value:nil}\n" +
                 "public func Objects[K](box Box[K], item C?) map[K, C?] -> map[K, C?]{box.Value:item}\n"
@@ -1469,16 +1371,8 @@ public static class Api {
             "public func Build[V](box Box[V]) map[string?, V] -> map[string?, V]{\"key\":box.Value}\n" +
                 "public func Objects[V](box Box[V], item C?) map[C?, V] -> map[C?, V]{item:box.Value}\n"
         }
-        let producer = if platformKey {
-            "Api.Key()"
-        } else {
-            "Api.Value()"
-        }
-        let symbolicArguments = if platformKey {
-            "string?, C?"
-        } else {
-            "C?, string?"
-        }
+        let producer = if platformKey { "Api.Key()" } else { "Api.Value()" }
+        let symbolicArguments = if platformKey { "string?, C?" } else { "C?, string?" }
         let prefix = "package MapViews5413\nimport MapContract5413\nimport System.Collections.Generic\npublic class C {}\n" +
             helper
         let source = prefix +
@@ -1504,11 +1398,7 @@ public static class Api {
         for var i = 0; i < first.Length; i++ {
             Assert.Equal(first[i], File.ReadAllBytes(([]string{api, apiReference, apiPdb})[i]))
         }
-        let symbolicCheck = if platformKey {
-            "symbolic[\"key\"] != item"
-        } else {
-            "symbolic[item] != null"
-        }
+        let symbolicCheck = if platformKey { "symbolic[\"key\"] != item" } else { "symbolic[item] != null" }
         let caller = fixture.CompileCSharp(`using System;
 using System.Reflection;
 using MapContract5413;
@@ -1628,11 +1518,7 @@ public class Exports {
         let arguments = []string{
             "/assemblyname:Api",
             "/refout:" + apiReference,
-            "/r:" + if useReference {
-                reference
-            } else {
-                contract
-            }
+            "/r:" + if useReference { reference } else { contract }
         }
         let api = fixture.Compile(source, "Api", executable: false, arguments)
         let firstImage = File.ReadAllBytes(api)
@@ -1744,11 +1630,7 @@ public static class Probe {
                 "\n",
             "Rejected",
             executable: false,
-            "/r:" + if useReference {
-                reference
-            } else {
-                contract
-            },
+            "/r:" + if useReference { reference } else { contract },
             "/refout:" + outputReference
         )
         let start = 28 + target.Length
@@ -1786,13 +1668,7 @@ public class Factory {
                 "/refout:" + reference
             )
             IlVerifier.Verify(producer)
-            references = []string{
-                "/r:" + if representation == "reference" {
-                    reference
-                } else {
-                    producer
-                }
-            }
+            references = []string{"/r:" + if representation == "reference" { reference } else { producer }}
             prefix = "import NullableCopy5405"
         }
         let image = fixture.Compile("import System\nimport System.Collections.Generic\n" + prefix + `
@@ -1956,12 +1832,7 @@ public class Api {
         }
     }
 }
-`, "Api", executable: false, "/assemblyname:Api", "/r:" +
-            if useReference {
-                reference
-            } else {
-                contract
-            })
+`, "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference { reference } else { contract })
         let caller = fixture.CompileCSharp(`using CopyContract5405;
 using System;
 public static class Probe {
@@ -2047,12 +1918,7 @@ public class Api {
 `).Replace(
             "MEMBER",
             member
-        ), "Api", executable: false, "/assemblyname:Api", "/r:" +
-            if useReference {
-                reference
-            } else {
-                contract
-            })
+        ), "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference { reference } else { contract })
         let caller = fixture.CompileCSharp((`using CopyMembers5405;
 using CopyMembersApi5405;
 using System;
@@ -2298,25 +2164,11 @@ public static class Probe {
         )
         let api Type? = assemblies[1].GetType("ClassCopyTree4776.Api")
         let owner = assemblies[1].GetType("ClassCopyTree4776.Leaf`1")!!.MakeGenericType(
-            if csType == "int" {
-                typeof(int32)
-            } else {
-                typeof(string)
-            }
+            if csType == "int" { typeof(int32) } else { typeof(string) }
         )
         let originalObject object? = Activator.CreateInstance(owner, 8)
-        let method = api!!.GetMethod(
-            if throughBase {
-                "Base"
-            } else {
-                "Build"
-            }
-        )!!.MakeGenericMethod(
-            if csType == "int" {
-                typeof(int32)
-            } else {
-                typeof(string)
-            }
+        let method = api!!.GetMethod(if throughBase { "Base" } else { "Build" })!!.MakeGenericMethod(
+            if csType == "int" { typeof(int32) } else { typeof(string) }
         )
         let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object? {originalObject}))
         let visitor = CopyVisitor()

@@ -711,11 +711,7 @@ class C {
         }
 
         private func Equivalent(found Symbol, bound Symbol) bool {
-            let effectiveFound = if found is TypeAliasSymbol alias {
-                alias.Target
-            } else {
-                found
-            }
+            let effectiveFound = if found is TypeAliasSymbol alias { alias.Target } else { found }
             if object.ReferenceEquals(effectiveFound, bound) {
                 return true
             }

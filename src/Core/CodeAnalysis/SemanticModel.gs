@@ -447,11 +447,7 @@ partial class SemanticModel {
                 } else {
                     current.ReusedStaticInits
                 }
-                let nextHasReusedTopLevel = if isTopLevel {
-                    false
-                } else {
-                    current.HasReusedTopLevelStatements
-                }
+                let nextHasReusedTopLevel = if isTopLevel { false } else { current.HasReusedTopLevelStatements }
                 let nextIndex = SemanticModel.Index(
                     nextBound,
                     nextDeclared,
@@ -546,11 +542,7 @@ partial class SemanticModel {
                     }: !object.ReferenceEquals(ptrVar.Variable, hop.Capture)
                     default: true
                 }
-                bound = if unwrapWhenNotNull {
-                    hop.WhenNotNull
-                } else {
-                    hop.Receiver
-                }
+                bound = if unwrapWhenNotNull { hop.WhenNotNull } else { hop.Receiver }
                 continue
             }
             // An assignment answers the variable, field or property it writes, never the receiver
@@ -1728,11 +1720,7 @@ partial class SemanticModel {
                 SemanticModel.GroupByName(localDeclarations),
                 structsByIdentifier,
                 typesByPartStart,
-                if hasBucket {
-                    bucket.ReusedBodies
-                } else {
-                    default(ImmutableDictionary[SyntaxNode, FunctionSymbol]?)
-                },
+                if hasBucket { bucket.ReusedBodies } else { default(ImmutableDictionary[SyntaxNode, FunctionSymbol]?) },
                 if hasBucket {
                     bucket.ReusedStaticInits
                 } else {

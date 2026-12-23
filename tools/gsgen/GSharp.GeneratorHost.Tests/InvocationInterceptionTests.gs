@@ -38,13 +38,7 @@ open class InvocationInterceptionTests {
         handles bool,
         constants bool
     ) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
         let source = `package App
 import System
@@ -84,11 +78,7 @@ shared class Program {
                 )
             )
         )
-        let finalUser = if stale {
-            GsSyntaxTree.Parse(SourceText.From("\n" + source, "Input.gs"))
-        } else {
-            user
-        }
+        let finalUser = if stale { GsSyntaxTree.Parse(SourceText.From("\n" + source, "Input.gs")) } else { user }
         using let combined = GsCompilation(references, []GsSyntaxTree{finalUser}.Concat(generated).ToArray()){
             IsLibrary = true
         }
@@ -126,13 +116,7 @@ shared class Program {
     @InlineData(true, false)
     @InlineData(true, true)
     func ImportedGenericOwner_InterceptorUsesSubstitutedParameter(wrongSignature bool, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         let user = GsSyntaxTree.Parse(SourceText.From(`package App
 import Fixture
@@ -143,11 +127,7 @@ shared class Program { public func Run() int32 -> Api[Payload].Consume(Payload{}
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
 import System
 class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
-        let parameter = if wrongSignature {
-            "object?"
-        } else {
-            "App.Payload"
-        }
+        let parameter = if wrongSignature { "object?" } else { "App.Payload" }
         let interceptor = GsSyntaxTree.Parse(
             SourceText.From(
                 "package Generated\nshared class Interceptor {\n" +
@@ -192,13 +172,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @InlineData(false)
     @InlineData(true)
     func ReducedExtensionCallWithLambda_KeepsSyntaxShapeForGenerators(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         using let references = ReferenceResolver.WithReferences(
             []string{typeof(string).Assembly.Location, fixture.Path}
@@ -251,13 +225,7 @@ shared class Program {
     @InlineData(false)
     @InlineData(true)
     func ReducedExtensionCallWithLiteralReceiver_KeepsConstantForGenerators(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         using let references = ReferenceResolver.WithReferences(
             []string{typeof(string).Assembly.Location, fixture.Path}
@@ -330,13 +298,7 @@ shared class Program {
     @InlineData("nested-parameter", false)
     @InlineData("nested-parameter", true)
     func ProjectedWitnesses_ResolveToTheBoundMethod(shape string, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         let body = switch shape {
             case "concat": "func Run() string -> string.Concat(\"a\", \"b\")"
@@ -387,13 +349,7 @@ shared class Program {
     @InlineData(false)
     @InlineData(true)
     func ProjectedWitnesses_WithoutResolvingForm_AreOmitted(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         let source = "package App\nimport Fixture\nfunc Run() int32 -> Gauge().Size()"
         using let references = ReferenceResolver.WithReferences(
@@ -455,11 +411,7 @@ shared class Program {
                 Assert.Fail("Witness did not resolve: " + invocation.ToString())
                 continue
             }
-            let target IMethodSymbol = if resolved.ReducedFrom is {} from {
-                from
-            } else {
-                resolved
-            }
+            let target IMethodSymbol = if resolved.ReducedFrom is {} from { from } else { resolved }
             let actual = target.OriginalDefinition.GetDocumentationCommentId()
             Assert.True(
                 DocumentationIdProvider.GetDocumentationId(expected) == actual,
@@ -478,13 +430,7 @@ shared class Program {
     @InlineData(false)
     @InlineData(true)
     func Projection_OmitsElidedConditionalCalls(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         let source = GsSyntaxTree.Parse(SourceText.From(`package App
 import Fixture
@@ -532,13 +478,7 @@ func Run() {
     @InlineData("conditional-target", false)
     @InlineData("conditional-target", true)
     func UnsupportedInterceptorSignatures_AreRejected(kind string, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         using let fixture = ScopedFixture()
         let source = if kind == "async-original" {
             `package App
@@ -714,22 +654,12 @@ class InterceptsLocationAttribute : Attribute {
     @InlineData("target-risky-clean-imported", true)
     @InlineData("both-risky", false)
     func RequiresDiagnostics_FollowTheEffectiveTarget(kind string, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let attributes = `@System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("trim")
 @System.Diagnostics.CodeAnalysis.RequiresDynamicCode("aot")
 @System.Diagnostics.CodeAnalysis.RequiresAssemblyFiles("files")
 `
-        let originalAttributes = if kind == "target-risky" {
-            ""
-        } else {
-            attributes
-        }
+        let originalAttributes = if kind == "target-risky" { "" } else { attributes }
         let targetAttributes = if kind.StartsWith("target-risky", StringComparison.Ordinal) || kind == "both-risky" {
             attributes
         } else {
@@ -758,11 +688,7 @@ class InterceptsLocationAttribute : Attribute {
         } else {
             "value int32"
         }
-        let targetBody = if kind.StartsWith("unsafe", StringComparison.Ordinal) {
-            "0"
-        } else {
-            "value"
-        }
+        let targetBody = if kind.StartsWith("unsafe", StringComparison.Ordinal) { "0" } else { "value" }
         let interceptor = "package Generated\nshared class Interceptor {\n" +
             "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
             key +
@@ -822,13 +748,7 @@ class InterceptsLocationAttribute : Attribute {
     @InlineData("loop", false)
     @InlineData("loop", true)
     func InterceptedCall_InvalidatesReachableNarrowing(kind string, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = switch kind {
             case "global": `package App
 var text string? = nil
@@ -901,13 +821,7 @@ func Use() int32 -> Run(ref State.Box.Item)`
             .First(
                 (node GsCallExpressionSyntax) -> node
                     .Identifier
-                    .ValueText == (
-                        if kind == "loop" {
-                            "Touch"
-                        } else {
-                            "Abs"
-                        }
-                    )
+                    .ValueText == (if kind == "loop" { "Touch" } else { "Abs" })
             )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
@@ -955,27 +869,14 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             .GetDiagnostics()
             .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
             .ToArray()
-        Assert.Equal(
-            if kind == "captured" {
-                1
-            } else {
-                0
-            },
-            removedErrors.Length
-        )
+        Assert.Equal(if kind == "captured" { 1 } else { 0 }, removedErrors.Length)
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
     func FieldInitializerLambda_SeesInterceptedTransitiveEffects(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 class Box { public var Item string? = "ok" }
 delegate Reader(ref text string?, box Box) int32;
@@ -1079,13 +980,7 @@ shared class Calls { public func Touch(box Box) int32 -> 1 }
     @InlineData(false)
     @InlineData(true)
     func InterceptedCall_PreservesUnreachableLocalNarrowing(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 shared class State { public var Text string? = nil }
 func Run(value string?) int32 {
@@ -1128,26 +1023,14 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @InlineData(true, false)
     @InlineData(true, true)
     func InterceptedCall_InvalidatesRefAliasNarrowing(transitive bool, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 class Box { public var Item string? = "ok" }
 shared class Calls { public func Touch(b Box) int32 -> 1 }
 func Wrapper(b Box) int32 -> Calls.Touch(b)
 func Run(ref s string?, b Box) int32 {
     if s == nil { return 0 }
-    ` + (
-            if transitive {
-                "Wrapper(b)"
-            } else {
-                "Calls.Touch(b)"
-            }
-        ) + `
+    ` + (if transitive { "Wrapper(b)" } else { "Calls.Touch(b)" }) + `
     return s.Length
 }`
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
@@ -1157,11 +1040,7 @@ func Run(ref s string?, b Box) int32 {
             .OfType[GsCallExpressionSyntax]()
             .Where((call GsCallExpressionSyntax) -> call.Identifier.ValueText == "Touch")
             .ToArray()
-        let touch = if transitive {
-            touches[0]
-        } else {
-            touches[touches.Length - 1]
-        }
+        let touch = if transitive { touches[0] } else { touches[touches.Length - 1] }
         let key = InvocationInterception.Key(touch)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
 import System
@@ -1196,13 +1075,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @InlineData(false)
     @InlineData(true)
     func TopLevelInterceptor_InvalidatesRefAliasNarrowing(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 class Box { public var Item string? = "ok" }
 shared class Calls { public func Touch(b Box) int32 -> 1 }
@@ -1254,13 +1127,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @InlineData(false)
     @InlineData(true)
     func IncrementalInterceptorMapping_RefreshesTransitiveNarrowing(handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 class Box { public var Item string? = "ok" }
 shared class Calls { public func Touch(b Box) int32 -> 1 }
@@ -1313,22 +1180,10 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @InlineData(true, false)
     @InlineData(true, true)
     func ConvertedCall_UsesInterceptorForRequiresDiagnostics(riskyTarget bool, handles bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let risk = "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n"
         let source = "package App\nshared class Origin {\n" +
-            (
-                if riskyTarget {
-                    ""
-                } else {
-                    risk
-                }
-            ) +
+            (if riskyTarget { "" } else { risk }) +
             "public func Original() int32 -> 1\n}\nfunc Run(flag bool) int64 { return if flag { Origin.Original() } else { 0 } }"
         let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
         let key = InvocationInterception.Key(
@@ -1341,13 +1196,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
             key +
             "\")\n" +
-            (
-                if riskyTarget {
-                    risk
-                } else {
-                    ""
-                }
-            ) +
+            (if riskyTarget { risk } else { "" }) +
             "public func Replace() int32 -> 2\n}"
         using let compilation = GsCompilation(
             []GsSyntaxTree{
@@ -1390,13 +1239,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             "func Run() {\n    let handler Handler = (" +
             modifier +
             " id int32) -> { " +
-            (
-                if modifier == "out" {
-                    "id = 1"
-                } else {
-                    "let _ = id"
-                }
-            ) +
+            (if modifier == "out" { "id = 1" } else { "let _ = id" }) +
             " }\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
         using let references = ReferenceResolver.WithReferences(
             []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
@@ -1510,11 +1353,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
             .ToArray()
         Assert.Equal(
-            if kind == "remove" || kind == "retarget" || kind == "duplicate" || kind == "signature" {
-                1
-            } else {
-                0
-            },
+            if kind == "remove" || kind == "retarget" || kind == "duplicate" || kind == "signature" { 1 } else { 0 },
             beforeDiagnostics.Length
         )
         using let fork = original.Fork(before, after)
@@ -1534,11 +1373,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
             .ToArray()
         Assert.Equal(
-            if kind == "remove" || kind == "duplicate" || kind == "signature" {
-                0
-            } else {
-                1
-            },
+            if kind == "remove" || kind == "duplicate" || kind == "signature" { 0 } else { 1 },
             expected.Length
         )
         Assert.Equal(
@@ -1604,11 +1439,7 @@ func First() int32 -> Origin.Original(1)
 func Other() int32 -> 0`
         let before = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
         let after = GsSyntaxTree.Parse(SourceText.From(source.Replace("-> 0", "-> 1"), "Input.gs"))
-        let targetTree = if targetNewFile {
-            after
-        } else {
-            before
-        }
+        let targetTree = if targetNewFile { after } else { before }
         let call = targetTree.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]().Single()
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
@@ -1634,14 +1465,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             .GetDiagnostics()
             .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
             .ToArray()
-        Assert.Equal(
-            if targetNewFile {
-                0
-            } else {
-                1
-            },
-            originalDiagnostics.Length
-        )
+        Assert.Equal(if targetNewFile { 0 } else { 1 }, originalDiagnostics.Length)
         using let fork = original.Fork(before, after)
         let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050").ToArray()
         using let fresh = GsCompilation(references, after, declaration, interceptor){
@@ -1652,14 +1476,7 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
             .GetDiagnostics()
             .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
             .ToArray()
-        Assert.Equal(
-            if targetNewFile {
-                1
-            } else {
-                0
-            },
-            expected.Length
-        )
+        Assert.Equal(if targetNewFile { 1 } else { 0 }, expected.Length)
         Assert.Equal(
             expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
             actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
@@ -1908,13 +1725,7 @@ func Run() {
     @InlineData(true, false)
     @InlineData(true, true)
     func Projection_OmitsInaccessibleNestedDelegateArguments(handles bool, privateContainer bool) {
-        using let mode = MetadataModel.Override(
-            if handles {
-                MetadataModelMode.Handles
-            } else {
-                MetadataModelMode.Mlc
-            }
-        )
+        using let mode = MetadataModel.Override(if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc })
         let source = `package App
 import System
 import GSharp.GeneratorHost.Tests

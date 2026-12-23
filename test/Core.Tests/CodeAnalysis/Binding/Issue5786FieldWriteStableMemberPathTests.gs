@@ -429,13 +429,7 @@ Run()
     @InlineData("        b.Other = nil\n        return b.Text.Length // READ", false)
     @InlineData("        return b.Text.Length", true)
     func ImportedExplicitLayoutFieldWrite_RemovesFact(body string, accepted bool) {
-        let libraryPath = EmitLibrary(
-            if accepted {
-                "read"
-            } else {
-                "write"
-            }
-        )
+        let libraryPath = EmitLibrary(if accepted { "read" } else { "write" })
         let source = `import System
 import Models
 

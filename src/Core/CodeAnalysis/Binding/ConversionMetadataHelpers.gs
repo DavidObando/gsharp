@@ -1318,11 +1318,7 @@ internal shared class ConversionMetadataHelpers {
         const prefix = "System.Runtime.CompilerServices.CallConv"
         let key = MetadataTypeKeys.Of(modifierType)
         let separator = key.IndexOf('!')
-        let fullName = if separator >= 0 {
-            key.Substring(separator + 1)
-        } else {
-            key
-        }
+        let fullName = if separator >= 0 { key.Substring(separator + 1) } else { key }
         if fullName.StartsWith(prefix, StringComparison.Ordinal) && fullName.Length > prefix.Length {
             shortName = fullName.Substring(prefix.Length)
             return true
@@ -1877,16 +1873,8 @@ internal shared class ConversionMetadataHelpers {
         // (including nested generic arguments) instead of calling NormalizeSourceLinkedType, which
         // falls back to unqualified name lookup when the legacy assembly is absent from the image set.
         if aIsHandle != bIsHandle {
-            let handleSide = if aIsHandle {
-                a
-            } else {
-                b
-            }
-            let legacySide = if aIsHandle {
-                b
-            } else {
-                a
-            }
+            let handleSide = if aIsHandle { a } else { b }
+            let legacySide = if aIsHandle { b } else { a }
             if TryCompareMixedHandleAndLegacyIdentity(handleSide, legacySide, out var mixedEqual) {
                 return mixedEqual
             }
@@ -2410,11 +2398,7 @@ internal shared class ConversionMetadataHelpers {
                 }
                 builder.Add(normElem)
             }
-            normalized = if changed {
-                TupleTypeSymbol.Get(builder.MoveToImmutable(), tuple.ElementNames)
-            } else {
-                type
-            }
+            normalized = if changed { TupleTypeSymbol.Get(builder.MoveToImmutable(), tuple.ElementNames) } else { type }
             return true
         }
         if type is ByRefTypeSymbol byRef {
@@ -3087,11 +3071,7 @@ internal shared class ConversionMetadataHelpers {
                             MetadataAttributes.IsReadOnlyName
                         )
                 )
-            returnRefKind = if isReadOnlyReturn {
-                RefKind.RefReadOnly
-            } else {
-                RefKind.Ref
-            }
+            returnRefKind = if isReadOnlyReturn { RefKind.RefReadOnly } else { RefKind.Ref }
             returnType = byRefRet.PointeeType
         } else {
             returnType = appliedReturn
@@ -3146,11 +3126,7 @@ internal shared class ConversionMetadataHelpers {
         } else {
             returnType
         }
-        let variadicFlags = if anyVariadic {
-            variadicBuilder.ToImmutable()
-        } else {
-            default(ImmutableArray[bool])
-        }
+        let variadicFlags = if anyVariadic { variadicBuilder.ToImmutable() } else { default(ImmutableArray[bool]) }
         functionType = FunctionTypeSymbol.Get(paramTypes.ToImmutable(), variadicFlags, effectiveReturn)
         return true
     }
@@ -3669,29 +3645,17 @@ internal shared class ConversionMetadataHelpers {
         target TypeSymbol
     ) int32 {
         if left.IsLifted != right.IsLifted {
-            return if left.IsLifted {
-                1
-            } else {
-                -1
-            }
+            return if left.IsLifted { 1 } else { -1 }
         }
         let leftExactSource = Conversion.ClassifyNonStructural(source, left.DeclaredParameterType).IsIdentity
         let rightExactSource = Conversion.ClassifyNonStructural(source, right.DeclaredParameterType).IsIdentity
         if leftExactSource != rightExactSource {
-            return if leftExactSource {
-                -1
-            } else {
-                1
-            }
+            return if leftExactSource { -1 } else { 1 }
         }
         let leftExactTarget = Conversion.ClassifyNonStructural(left.DeclaredReturnType, target).IsIdentity
         let rightExactTarget = Conversion.ClassifyNonStructural(right.DeclaredReturnType, target).IsIdentity
         if leftExactTarget != rightExactTarget {
-            return if leftExactTarget {
-                -1
-            } else {
-                1
-            }
+            return if leftExactTarget { -1 } else { 1 }
         }
         // More specific parameter type: leftParam converts to rightParam (but not vice versa).
         let leftParamToRight = Conversion
@@ -3701,11 +3665,7 @@ internal shared class ConversionMetadataHelpers {
             .ClassifyNonStructural(right.DeclaredParameterType, left.DeclaredParameterType)
             .IsImplicit
         if leftParamToRight != rightParamToLeft {
-            return if leftParamToRight {
-                -1
-            } else {
-                1
-            }
+            return if leftParamToRight { -1 } else { 1 }
         }
         // More specific return type: leftReturn converts to rightReturn (but not vice versa).
         let leftRetToRight = Conversion
@@ -3715,11 +3675,7 @@ internal shared class ConversionMetadataHelpers {
             .ClassifyNonStructural(right.DeclaredReturnType, left.DeclaredReturnType)
             .IsImplicit
         if leftRetToRight != rightRetToLeft {
-            return if leftRetToRight {
-                -1
-            } else {
-                1
-            }
+            return if leftRetToRight { -1 } else { 1 }
         }
         return 0
     }

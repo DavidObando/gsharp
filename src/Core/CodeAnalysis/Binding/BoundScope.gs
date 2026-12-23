@@ -617,11 +617,7 @@ partial class BoundScope {
         // giving up in this scope.
         let otherMatches = CollectExtensionFunctionMatchesFromOtherPackages(
             name,
-            if currentPackage != nil {
-                PackageQualifiedName(currentPackage, name)
-            } else {
-                default(string?)
-            },
+            if currentPackage != nil { PackageQualifiedName(currentPackage, name) } else { default(string?) },
             receiverType
         )
         if !otherMatches.IsDefaultOrEmpty {
@@ -1059,11 +1055,7 @@ partial class BoundScope {
             }
             let segments = qualifiedName.Substring(boundary + 1).Split('.')
             for var i = 0; i < segments.Length; i++ {
-                let arity = if i == segments.Length - 1 {
-                    preferredArity
-                } else {
-                    0
-                }
+                let arity = if i == segments.Length - 1 { preferredArity } else { 0 }
                 if TryLookupNestedTypeAliasInHierarchy(
                     current!!,
                     segments[i],
@@ -1164,11 +1156,7 @@ partial class BoundScope {
             }
             scope_ = scope_.Parent
         }
-        type = if ambiguous {
-            nil
-        } else {
-            match
-        }
+        type = if ambiguous { nil } else { match }
         return type != nil
     }
 
@@ -1242,11 +1230,7 @@ partial class BoundScope {
         if !TryLookupImport(name, out var import_) || !import_.IsAlias {
             return false
         }
-        let requestedArity = if preferredArity > 0 {
-            preferredArity
-        } else {
-            0
-        }
+        let requestedArity = if preferredArity > 0 { preferredArity } else { 0 }
         if TryLookupSourceTypeAliasTarget(import_, requestedArity, out type) {
             return true
         }
@@ -2209,11 +2193,7 @@ partial class BoundScope {
                 type = qualifiedMatch
                 return true
             }
-            let simpleKey = if preferredArity == 0 {
-                simpleName
-            } else {
-                MangleArity(simpleName, preferredArity)
-            }
+            let simpleKey = if preferredArity == 0 { simpleName } else { MangleArity(simpleName, preferredArity) }
             if TryGetTypeAliasInChain(simpleKey, out var simpleMatch) &&
                 IsNestedTypeMatch(simpleKey, simpleMatch, simpleName, containerDefinition) {
                 type = simpleMatch
@@ -2506,13 +2486,7 @@ partial class BoundScope {
         !perPassStateBoundary {
         Parent.GetBindingServices()
     } else {
-        (
-            if bindingServices == nil {
-                (bindingServices = BindingServices())
-            } else {
-                bindingServices
-            }
-        )!!
+        (if bindingServices == nil { (bindingServices = BindingServices()) } else { bindingServices })!!
     }
 
     /// Gets the per-compile-pass anonymous-class-literal type cache (issue
@@ -2522,13 +2496,7 @@ partial class BoundScope {
     internal func GetAnonymousTypeCache() AnonymousTypeCache -> if SynthesisParent != nil {
         Parent!!.GetAnonymousTypeCache()
     } else {
-        (
-            if anonymousTypeCache == nil {
-                (anonymousTypeCache = AnonymousTypeCache())
-            } else {
-                anonymousTypeCache
-            }
-        )!!
+        (if anonymousTypeCache == nil { (anonymousTypeCache = AnonymousTypeCache()) } else { anonymousTypeCache })!!
     }
 
     /// Issue #5281: makes this scope's chain share an anonymous-type cache
@@ -2893,11 +2861,7 @@ partial class BoundScope {
         if !TryLookupImport(name, out var import_) || !import_.IsAlias {
             return false
         }
-        let target = if preferredArity > 0 {
-            import_.Target + "`" + preferredArity.ToString()
-        } else {
-            import_.Target
-        }
+        let target = if preferredArity > 0 { import_.Target + "`" + preferredArity.ToString() } else { import_.Target }
         return TryResolveType(target, out type) && (preferredArity > 0 || !type.IsGenericTypeDefinition)
     }
 
@@ -2987,11 +2951,7 @@ partial class BoundScope {
         let separator = key.IndexOf('#')
         let nameWithArity = key.Substring(separator + 1)
         let aritySeparator = nameWithArity.LastIndexOf('`')
-        let name = if aritySeparator < 0 {
-            nameWithArity
-        } else {
-            nameWithArity.Substring(0, aritySeparator)
-        }
+        let name = if aritySeparator < 0 { nameWithArity } else { nameWithArity.Substring(0, aritySeparator) }
         aliasCandidates = UpsertAliasBucket(aliasCandidates, name, key, target)
         aliasCandidatesByArity = UpsertAliasBucket(aliasCandidatesByArity, nameWithArity, key, target)
         let leafName = name.Substring(name.LastIndexOf('.') + 1)
@@ -3081,11 +3041,7 @@ partial class BoundScope {
         var seen HashSet[string]? = nil
         var scope_ BoundScope? = this
         while scope_ != nil {
-            let index = if exactArity {
-                scope_.aliasCandidatesByArity
-            } else {
-                scope_.aliasCandidates
-            }
+            let index = if exactArity { scope_.aliasCandidatesByArity } else { scope_.aliasCandidates }
             if index.TryGetValue(name, out var bucket) {
                 for var i = 0; i < bucket.Length; i++ {
                     let pair = bucket[i]
@@ -3313,11 +3269,7 @@ partial class BoundScope {
             }
             scope_ = scope_.Parent
         }
-        return if builder == nil {
-            ImmutableArray[FunctionSymbol].Empty
-        } else {
-            builder.ToImmutable()
-        }
+        return if builder == nil { ImmutableArray[FunctionSymbol].Empty } else { builder.ToImmutable() }
     }
 
     /// Issue #2342 follow-up: runs the exact-match / generic-receiver-
@@ -3471,11 +3423,7 @@ partial class BoundScope {
             }
             scope_ = scope_.Parent
         }
-        return if builder == nil {
-            ImmutableArray[FunctionSymbol].Empty
-        } else {
-            builder.ToImmutable()
-        }
+        return if builder == nil { ImmutableArray[FunctionSymbol].Empty } else { builder.ToImmutable() }
     }
 
     /// Issue #2414: collects every extension-function overload visible from
@@ -3766,11 +3714,7 @@ partial class BoundScope {
         // Empty lexical scopes share their ancestor's index. Import additions replace the affected snapshots.
         let built = VisibleImportIndex(parentIndex, imports!!.ToImmutable())
         let previous = Interlocked.CompareExchange(&cachedImportIndex, built, cached)
-        return if object.ReferenceEquals(previous, cached) {
-            built
-        } else {
-            previous
-        }
+        return if object.ReferenceEquals(previous, cached) { built } else { previous }
     }
 
     @MemberNotNull("symbols", "symbolKeys")
@@ -3840,16 +3784,8 @@ partial class BoundScope {
             if ap.Length != bp.Length {
                 return false
             }
-            let aTypeParams = if a.TypeParameters.IsDefault {
-                0
-            } else {
-                a.TypeParameters.Length
-            }
-            let bTypeParams = if b.TypeParameters.IsDefault {
-                0
-            } else {
-                b.TypeParameters.Length
-            }
+            let aTypeParams = if a.TypeParameters.IsDefault { 0 } else { a.TypeParameters.Length }
+            let bTypeParams = if b.TypeParameters.IsDefault { 0 } else { b.TypeParameters.Length }
             if aTypeParams != bTypeParams {
                 return false
             }
@@ -4134,11 +4070,7 @@ partial class BoundScope {
 
         private func SigCallableParameters(f FunctionSymbol) ImmutableArray[
             ParameterSymbol
-        ] -> if f.ExplicitReceiverParameter == nil {
-            f.Parameters
-        } else {
-            f.Parameters.RemoveAt(0)
-        }
+        ] -> if f.ExplicitReceiverParameter == nil { f.Parameters } else { f.Parameters.RemoveAt(0) }
 
         /// Issue #1188 / #775: compares the type-parameter constraints of two
         /// extension functions for overload-identity purposes. Two extensions that

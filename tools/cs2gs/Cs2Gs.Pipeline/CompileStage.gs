@@ -8,6 +8,7 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Reflection.PortableExecutable
 import System.Threading
 import System.Threading.Tasks
 import GSharp.Core.CodeAnalysis
@@ -93,11 +94,7 @@ class CompileStage : IMigrationStage {
                         context.IsAnalyzerTestProject,
                         context.Options.RepositorySdkMoniker,
                         context.Options.RepositoryAnalyzerVerifierPackageVersion,
-                        if survey {
-                            NullAssertionPolishPass.SurveyWarningsNotAsErrors
-                        } else {
-                            default(string?)
-                        }
+                        if survey { NullAssertionPolishPass.SurveyWarningsNotAsErrors } else { default(string?) }
                     )
                 } else {
                     runner.Compile(
@@ -280,11 +277,7 @@ class CompileStage : IMigrationStage {
                     return nil
                 }
             }
-            return if files.Count == 1 {
-                files[0]
-            } else {
-                default(EmittedGsFile?)
-            }
+            return if files.Count == 1 { files[0] } else { default(EmittedGsFile?) }
         }
 
         // A basename can collide across sibling projects. The app's own files are the
@@ -295,11 +288,7 @@ class CompileStage : IMigrationStage {
                 return candidates[0]
             }
             let own = candidates.Where((f EmittedGsFile) -> !f.IsFromReferencedProject).ToArray()
-            return if own.Length == 1 {
-                own[0]
-            } else {
-                default(EmittedGsFile?)
-            }
+            return if own.Length == 1 { own[0] } else { default(EmittedGsFile?) }
         }
 
         private func NormalizeSeparators(path string?) string -> path!!.Replace('\\', '/')
@@ -331,7 +320,6 @@ class CompileStage : IMigrationStage {
                 File.WriteAllText(Path.Combine(context.ArtifactDir, "polish.log"), summary + Environment.NewLine)
             } catch (e Exception) when e is IOException || e is UnauthorizedAccessException {
                 // The artifact is advisory; never fail the stage over it.
-
             }
             if polish.RemainingReports > 0 {
                 Console.Error.WriteLine(
@@ -883,7 +871,8 @@ class CompileStage : IMigrationStage {
         /// Enumerates the shared-framework assemblies for the running runtime (the
         /// `Microsoft.NETCore.App` directory). This is the same shared framework
         /// the out-of-process `gsc` resolves against, so the paths are valid for
-        /// the compiler subprocess.
+        /// the compiler subprocess. On Windows the directory also holds native
+        /// libraries with the `.dll` extension, which gsc rejects as references.
         /// @returns The absolute paths of the shared-framework assemblies.
         private func FrameworkReferencePaths() IReadOnlyList[string] {
             let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
@@ -892,8 +881,19 @@ class CompileStage : IMigrationStage {
             }
             return Directory
                 .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
+                .Where(HasMetadata)
                 .OrderBy((p string) -> p, StringComparer.Ordinal)
                 .ToList()
+        }
+
+        /// Distinguishes a managed assembly from a native library by its PE header;
+        /// the name does not tell them apart (`System.IO.Compression.Native.dll`).
+        /// @param path The file to read.
+        /// @returns `true` when the file holds .NET metadata.
+        private func HasMetadata(path string) bool {
+            using let stream = File.OpenRead(path)
+            using let reader = PEReader(stream)
+            return reader.HasMetadata
         }
 
         /// Issue #3905: recognises a compiler process that DIED rather than
@@ -928,11 +928,7 @@ class CompileStage : IMigrationStage {
                     break
                 }
             }
-            let where = if frame == nil {
-                string.Empty
-            } else {
-                " First compiler frame: " + Truncate(frame) + "."
-            }
+            let where = if frame == nil { string.Empty } else { " First compiler frame: " + Truncate(frame) + "." }
             return " THE COMPILER CRASHED (" +
                 kind +
                 ") — this is a gsc bug, not a translation error;" +
@@ -945,11 +941,7 @@ class CompileStage : IMigrationStage {
                 return string.Empty
             }
             let oneLine = value.Replace("\r", " ").Replace("\n", " ").Trim()
-            return if oneLine.Length <= 200 {
-                oneLine
-            } else {
-                oneLine.Substring(0, 200)
-            }
+            return if oneLine.Length <= 200 { oneLine } else { oneLine.Substring(0, 200) }
         }
     }
 }

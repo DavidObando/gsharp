@@ -310,13 +310,7 @@ open class BuildTask : Task, ICancelableTask {
         if !string.IsNullOrEmpty(targetFramework) {
             args.Add("/targetframework:$targetFramework")
         }
-        args.Add(
-            if ParseBool(this.Optimization) {
-                "/optimize+"
-            } else {
-                "/optimize-"
-            }
-        )
+        args.Add(if ParseBool(this.Optimization) { "/optimize+" } else { "/optimize-" })
         if !string.IsNullOrEmpty(this.DebugType) {
             args.Add("/debug:${this.DebugType}")
         }
@@ -556,7 +550,6 @@ open class BuildTask : Task, ICancelableTask {
                         WorkerProcessClient.Kill(proc!!)
                     } catch (InvalidOperationException) {
                         // Process already exited.
-
                     }
                 }
             )
@@ -611,11 +604,7 @@ open class BuildTask : Task, ICancelableTask {
     }
 
     private func LogFailure(message string) {
-        let anchor = if this.Compile?.Length > 0 {
-            this.Compile!![0].ItemSpec
-        } else {
-            this.GsharpCompilerFullPath
-        }
+        let anchor = if this.Compile?.Length > 0 { this.Compile!![0].ItemSpec } else { this.GsharpCompilerFullPath }
         this.Log.LogError(nil, "GS9998", nil, anchor, 1, 1, 1, 1, message)
     }
 
@@ -631,33 +620,13 @@ open class BuildTask : Task, ICancelableTask {
             this.Log.LogMessage(MessageImportance.Low, line)
             return
         }
-        let file = if match!!.Groups["file"].Success {
-            match!!.Groups["file"].Value.Trim()
-        } else {
-            default(string?)
-        }
+        let file = if match!!.Groups["file"].Success { match!!.Groups["file"].Value.Trim() } else { default(string?) }
         let code = match!!.Groups["code"].Value.Trim()
         let message = match!!.Groups["msg"].Value
-        let startLine = if match!!.Groups["l1"].Success {
-            int32.Parse(match!!.Groups["l1"].Value)
-        } else {
-            0
-        }
-        let startColumn = if match!!.Groups["c1"].Success {
-            int32.Parse(match!!.Groups["c1"].Value)
-        } else {
-            0
-        }
-        let endLine = if match!!.Groups["l2"].Success {
-            int32.Parse(match!!.Groups["l2"].Value)
-        } else {
-            0
-        }
-        let endColumn = if match!!.Groups["c2"].Success {
-            int32.Parse(match!!.Groups["c2"].Value)
-        } else {
-            0
-        }
+        let startLine = if match!!.Groups["l1"].Success { int32.Parse(match!!.Groups["l1"].Value) } else { 0 }
+        let startColumn = if match!!.Groups["c1"].Success { int32.Parse(match!!.Groups["c1"].Value) } else { 0 }
+        let endLine = if match!!.Groups["l2"].Success { int32.Parse(match!!.Groups["l2"].Value) } else { 0 }
+        let endColumn = if match!!.Groups["c2"].Success { int32.Parse(match!!.Groups["c2"].Value) } else { 0 }
         switch match!!.Groups["sev"].Value {
             case "error" {
                 this.Log.LogError(nil, code, nil, file, startLine, startColumn, endLine, endColumn, message)

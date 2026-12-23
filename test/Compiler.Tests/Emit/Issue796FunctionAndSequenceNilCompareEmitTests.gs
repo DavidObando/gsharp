@@ -222,11 +222,7 @@ stdout:
 stderr:
 ` + "$compileErr"))
                 IlVerifier.Verify(outPath)
-                let methodIl = if methodName != nil {
-                    ReadMethodIl(outPath, methodName)
-                } else {
-                    Array.Empty[uint8]()
-                }
+                let methodIl = if methodName != nil { ReadMethodIl(outPath, methodName) } else { Array.Empty[uint8]() }
                 let psi = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,

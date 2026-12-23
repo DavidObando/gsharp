@@ -93,11 +93,7 @@ shared class InlayHintComputer {
         let args = call.Arguments.ToArray()
         let parameters = func_.Parameters
         // Skip receiver parameter for method calls
-        let paramOffset = if func_.ExplicitReceiverParameter != nil {
-            1
-        } else {
-            0
-        }
+        let paramOffset = if func_.ExplicitReceiverParameter != nil { 1 } else { 0 }
         for var i = 0; i < args.Length && i + paramOffset < parameters.Length; i++ {
             let param = parameters[i + paramOffset]
             let arg = args[i]

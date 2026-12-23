@@ -3549,11 +3549,7 @@ open class Issue5144ConversionHandleBackedTests {
 
         let changedRef = ByRefTypeSymbol.Get(TypeSymbol.Int64)
         let substituted = input.Substitute(
-            (type TypeSymbol) -> if object.ReferenceEquals(type, byRef) {
-                changedRef
-            } else {
-                type
-            }
+            (type TypeSymbol) -> if object.ReferenceEquals(type, byRef) { changedRef } else { type }
         )
         Assert.Equal(RefKind.In, substituted.GetParameterRefKind(0))
         Assert.Equal(RefKind.RefReadOnly, substituted.ReturnRefKind)

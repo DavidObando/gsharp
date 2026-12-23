@@ -25,11 +25,7 @@ shared class InlinePrompt {
             try {
                 key = Console.ReadKey(intercept: true)
             } catch (InvalidOperationException) {
-                return if sb.Length == 0 {
-                    default(string?)
-                } else {
-                    sb.ToString()
-                }
+                return if sb.Length == 0 { default(string?) } else { sb.ToString() }
             }
             switch key.Key {
                 case ConsoleKey.Enter {
@@ -68,7 +64,6 @@ shared class InlinePrompt {
             Terminal.Flush()
         } catch {
             // Best effort: the frame re-render after evaluation restores the screen anyway.
-
         }
     }
 

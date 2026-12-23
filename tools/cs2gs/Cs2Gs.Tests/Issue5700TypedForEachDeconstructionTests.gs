@@ -117,11 +117,7 @@ class Issue5700TypedForEachDeconstructionTests {
               foreach (var callback in callbacks) result += callback() + ",";
               return result;`).Replace(
                 "TARGET",
-                if shape.EndsWith("inferred", StringComparison.Ordinal) {
-                    "var (a, b)"
-                } else {
-                    "(string a, int b)"
-                }
+                if shape.EndsWith("inferred", StringComparison.Ordinal) { "var (a, b)" } else { "(string a, int b)" }
             )
             case "by-reference conversion" or
                 "by-reference numeric" or
@@ -169,14 +165,16 @@ namespace TypedForEach {
         }
         public static ASYNCRESULT Run() { STATEMENT }
     }
-}`).Replace(
+}`)
+            .Replace(
                 "EXTRATYPES",
                 if shape == "captured widened record" {
                     "public class Node { public int Value; } public record Entry(Node Item, int Id);"
                 } else {
                     string.Empty
                 }
-            ).Replace(
+            )
+            .Replace(
                 "EXTRAMEMBER",
                 if shape.StartsWith("captured tainted list", StringComparison.Ordinal) {
                     "public static bool Try(out string value) { value = null; return false; } " +
@@ -188,26 +186,14 @@ namespace TypedForEach {
                     return s.Length;
                 }`).Replace(
                         "TYPE",
-                        if shape.Contains("numeric", StringComparison.Ordinal) {
-                            "long"
-                        } else {
-                            "Wrapper"
-                        }
+                        if shape.Contains("numeric", StringComparison.Ordinal) { "long" } else { "Wrapper" }
                     )
                 } else {
                     string.Empty
                 }
-            ).Replace(
-                "STATEMENT",
-                statement
-            ).Replace(
-                "ASYNCRESULT",
-                if shape == "await" {
-                    "async Task<string>"
-                } else {
-                    "string"
-                }
             )
+            .Replace("STATEMENT", statement)
+            .Replace("ASYNCRESULT", if shape == "await" { "async Task<string>" } else { "string" })
         let printed = Verify(
             if shape.StartsWith("by-reference", StringComparison.Ordinal) &&
                 !shape.EndsWith("oblivious", StringComparison.Ordinal) {

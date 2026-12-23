@@ -46,11 +46,12 @@ open class Issue3721ShardCostModelTests {
             Path.Combine(temp.Path, "no-such-costs.json")
         }
         let shards = RunGenerator(runDir, shards: 4, costs)
-        let scheduled = shards.SelectMany(
-            func(shard []string) IEnumerable[string] {
-                return shard
-            }
-        )
+        let scheduled = shards
+            .SelectMany(
+                func(shard []string) IEnumerable[string] {
+                    return shard
+                }
+            )
             .ToArray()
         Assert.Equal(scheduled.Length, scheduled.Distinct().Count())
         Assert.Equal(
@@ -101,11 +102,12 @@ open class Issue3721ShardCostModelTests {
         let shards = RunGenerator(runDir, shards: 3, costs)
         Assert.Equal(
             TranslatedApps.OrderBy((a string) -> a, StringComparer.Ordinal),
-            shards.SelectMany(
-                func(shard []string) IEnumerable[string] {
-                    return shard
-                }
-            )
+            shards
+                .SelectMany(
+                    func(shard []string) IEnumerable[string] {
+                        return shard
+                    }
+                )
                 .OrderBy((a string) -> a, StringComparer.Ordinal)
         )
     }
@@ -146,7 +148,6 @@ open class Issue3721ShardCostModelTests {
                 Directory.Delete(this.Path, recursive: true)
             } catch (IOException) {
                 // Best-effort cleanup.
-
             }
         }
     }

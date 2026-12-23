@@ -47,16 +47,8 @@ internal shared class PInvokeBinder {
             diagnostics.ReportPInvokeMixedDllAndLibraryImport(identifierLocation, function.Name)
         }
         let isLibraryImport = libraryImport != nil && dllImport == nil
-        let attribute = if isLibraryImport {
-            libraryImport
-        } else {
-            (dllImport ?? libraryImport)
-        }
-        let attributeName = if isLibraryImport {
-            "LibraryImport"
-        } else {
-            "DllImport"
-        }
+        let attribute = if isLibraryImport { libraryImport } else { (dllImport ?? libraryImport) }
+        let attributeName = if isLibraryImport { "LibraryImport" } else { "DllImport" }
         // Validate function shape: no body, no instance/static-receiver,
         // no async, no generic, no extension, no ref-return. These rules
         // mirror ADR-0086 §1 / ADR-0092 §1 — the v1 surface area is identical
@@ -277,12 +269,10 @@ internal shared class PInvokeBinder {
                 // ownership of the native handle. This guard precedes the
                 // class-return / unsupported-type rejections so an imported
                 // BCL handle type (e.g. SafeFileHandle) is never misclassified.
-
             } else if function.Type is DelegateTypeSymbol returnDelegate {
                 diagnostics.ReportPInvokeDelegateReturnNotSupported(returnLocation, returnDelegate.Name)
             } else if function.Type is FunctionPointerTypeSymbol {
                 // FNPTR return is accepted directly.
-
             } else if IsStructMarshallingType(function.Type) {
                 if !function.Type.IsValueType {
                     // ADR-0093 §4 — classes are not supported as P/Invoke
@@ -748,11 +738,7 @@ internal shared class PInvokeBinder {
                     } else {
                         "ref without @In"
                     },
-                    if parameter.RefKind == RefKind.Out {
-                        "In"
-                    } else {
-                        "Out"
-                    }
+                    if parameter.RefKind == RefKind.Out { "In" } else { "Out" }
                 )
             }
         }
@@ -960,7 +946,6 @@ internal shared class PInvokeBinder {
     private func IsCompatibleMarshalAs(unmanagedType UnmanagedType, paramType TypeSymbol?) bool {
         if paramType == nil || paramType == TypeSymbol.Error {
             return true // already reported as a separate diagnostic
-
         }
         if paramType == TypeSymbol.String {
             return unmanagedType == UnmanagedType.CustomMarshaler || IsStringOnlyMarshalAs(unmanagedType)
@@ -1072,11 +1057,7 @@ internal shared class PInvokeBinder {
         }
         diagnostics.ReportDllImportInvalidFunctionShape(
             syntax.Identifier.Location,
-            if isDllImport {
-                "DllImport"
-            } else {
-                "LibraryImport"
-            },
+            if isDllImport { "DllImport" } else { "LibraryImport" },
             method.Name,
             "instance methods are not supported; P/Invoke methods are static, so declare it inside the type's 'shared { }' block"
         )
@@ -1105,11 +1086,7 @@ internal shared class PInvokeBinder {
         }
         diagnostics.ReportDllImportInvalidFunctionShape(
             syntax.Identifier.Location,
-            if KnownAttributes.FindDllImport(function.Attributes) != nil {
-                "DllImport"
-            } else {
-                "LibraryImport"
-            },
+            if KnownAttributes.FindDllImport(function.Attributes) != nil { "DllImport" } else { "LibraryImport" },
             function.Name,
             "members of generic types are not supported"
         )

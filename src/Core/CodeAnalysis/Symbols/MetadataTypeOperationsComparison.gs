@@ -45,7 +45,7 @@ internal shared class MetadataTypeOperationsComparison {
                 module.TryGetDefinition(fullName, out var handle)
                 let symbol = module.GetTypeSymbol(handle)
                 let clrType = resolver.FindTypeForComparison(module.Identity.Name, fullName)
-                if clrType == nil {
+                if clrType == nil || MetadataModelComparison.IsRuntimeComProjection(clrType) {
                     continue
                 }
                 let subject = module.Identity.Name + "!" + fullName
@@ -179,11 +179,7 @@ internal shared class MetadataTypeOperationsComparison {
         } else {
             ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String)
         }
-        let clrArgs = if arity == 1 {
-            []Type{probes.Int32Clr}
-        } else {
-            []Type{probes.Int32Clr, probes.StringClr}
-        }
+        let clrArgs = if arity == 1 { []Type{probes.Int32Clr} } else { []Type{probes.Int32Clr, probes.StringClr} }
 
         // Q14: Compare generic type construction, substituted base type, substituted interfaces, and member signatures.
         if symbol.IsBaseChainComplete && !HasMissingDirectInterfaces(symbol) {
@@ -745,11 +741,7 @@ internal shared class MetadataTypeOperationsComparison {
                     changed = true
                 }
             }
-            return if changed {
-                constraint.GetGenericTypeDefinition().MakeGenericType(newArgs)
-            } else {
-                constraint
-            }
+            return if changed { constraint.GetGenericTypeDefinition().MakeGenericType(newArgs) } else { constraint }
         }
         return constraint
     }
@@ -925,11 +917,7 @@ internal shared class MetadataTypeOperationsComparison {
                 return true
             }
             let next = current.BaseDefinition
-            current = if next == nil || !next.IsResolved {
-                nil
-            } else {
-                set.GetTypeSymbol(next)
-            }
+            current = if next == nil || !next.IsResolved { nil } else { set.GetTypeSymbol(next) }
         }
         return false
     }
@@ -947,11 +935,7 @@ internal shared class MetadataTypeOperationsComparison {
             return (nil, nil)
         }
         let clr = resolver.FindTypeForComparison(sym.Module.Identity.Name, sym.FullName)
-        return if clr != nil {
-            (sym, clr)
-        } else {
-            (nil, nil)
-        }
+        return if clr != nil { (sym, clr) } else { (nil, nil) }
     }
 }
 

@@ -212,21 +212,9 @@ public class Outer[A, B] : Base[B] {}`
     }
 }`
         }
-        let qualifier = if inherited {
-            "Outer[bool, int32]"
-        } else {
-            "Outer[int32].Middle[string]"
-        }
-        let typeQualifier = if inherited {
-            "Base[int32]"
-        } else {
-            qualifier
-        }
-        let nativeQualifier = if inherited {
-            "Outer<bool, int>"
-        } else {
-            "Outer<int>.Middle<string>"
-        }
+        let qualifier = if inherited { "Outer[bool, int32]" } else { "Outer[int32].Middle[string]" }
+        let typeQualifier = if inherited { "Base[int32]" } else { qualifier }
+        let nativeQualifier = if inherited { "Outer<bool, int>" } else { "Outer<int>.Middle<string>" }
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.Compile((`package NestedOwner4803
 import System
@@ -268,11 +256,7 @@ public static class NativeConsumer {
         Assert.Equal(GetMethod(api, "Ordinary").ReturnType, Invoke(api, "Brace").GetType())
         Assert.Equal(-7, ReadValue(Invoke(api, "Simple")))
         Assert.Equal(
-            if inherited {
-                []Type{typeof(int32)}
-            } else {
-                []Type{typeof(int32), typeof(string)}
-            },
+            if inherited { []Type{typeof(int32)} } else { []Type{typeof(int32), typeof(string)} },
             GetMethod(api, "Ordinary").ReturnType.GenericTypeArguments
         )
     }

@@ -161,11 +161,7 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
     }
 }`.Replace(
             "__WRITER__",
-            if stderr {
-                "System.Console.Error"
-            } else {
-                "System.Console"
-            }
+            if stderr { "System.Console.Error" } else { "System.Console" }
         ), "RawDiagnosticGenerator", executable: false)
         let projectFile = Path.Combine(directory, "Generators.proj")
         let project = XDocument.Load(projectFile)
@@ -343,7 +339,6 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
                     child.WaitForExit()
                 } catch (ex ArgumentException) {
                     // The owned helper already exited.
-
                 }
             }
             Assert.True(execution.Wait(10000), "The cancelled task did not stop after helper cleanup.")
@@ -386,13 +381,7 @@ class BlockingTool {
         }
         start.ArgumentList.Add(compiler)
         start.ArgumentList.Add("/nologo")
-        start.ArgumentList.Add(
-            if executable {
-                "/target:exe"
-            } else {
-                "/target:library"
-            }
-        )
+        start.ArgumentList.Add(if executable { "/target:exe" } else { "/target:library" })
         start.ArgumentList.Add("/out:$tool")
         let references = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty).Split(
             Path.PathSeparator,

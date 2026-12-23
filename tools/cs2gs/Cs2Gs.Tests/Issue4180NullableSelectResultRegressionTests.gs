@@ -373,17 +373,11 @@ public static class Probe
     static int Run(Type type) => INVOCATION;
 
     public static void Main() => Console.WriteLine(Run(TYPE));
-}`.Replace(
-                "INVOCATION",
-                invocation,
-                StringComparison.Ordinal
-            ).Replace(
+}`
+            .Replace("INVOCATION", invocation, StringComparison.Ordinal)
+            .Replace(
                 "TYPE",
-                if requiresBridge {
-                    "typeof(string)"
-                } else {
-                    "typeof(List<>).GetGenericArguments()[0]"
-                },
+                if requiresBridge { "typeof(string)" } else { "typeof(List<>).GetGenericArguments()[0]" },
                 StringComparison.Ordinal
             ))
         AssertCompilesAndRuns(printed, expectedOutput, requiresBridge)
@@ -453,15 +447,10 @@ public static class Probe
 
     public static void Main() =>
         Console.WriteLine(Run(typeof(List<>).GetGenericArguments()[0]));
-}`.Replace(
-                "CARRIER",
-                carrier,
-                StringComparison.Ordinal
-            ).Replace(
-                "ENVELOPE",
-                envelope,
-                StringComparison.Ordinal
-            ).Replace("CONVERSION", taskConversion, StringComparison.Ordinal))
+}`
+            .Replace("CARRIER", carrier, StringComparison.Ordinal)
+            .Replace("ENVELOPE", envelope, StringComparison.Ordinal)
+            .Replace("CONVERSION", taskConversion, StringComparison.Ordinal))
         AssertCompilesAndRuns(printed, "0", requiresBridge: false)
     }
 

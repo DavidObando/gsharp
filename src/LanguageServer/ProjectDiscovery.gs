@@ -147,7 +147,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the default below.
-
         }
         return defaultName
     }
@@ -173,7 +172,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the empty default below.
-
         }
         return string.Empty
     }
@@ -199,7 +197,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the AssemblyName-derived default below.
-
         }
         return (assemblyName ?? Path.GetFileNameWithoutExtension(projectFilePath))
     }
@@ -348,15 +345,16 @@ shared class ProjectDiscovery {
         }
         // Multi-targeted or multi-configuration projects produce one .rsp per (TFM, Configuration).
         // Pick the most recently written so the LSP tracks whatever the user last built.
-        let rspPath = candidates.OrderByDescending(
-            (p string) -> {
-                try {
-                    return File.GetLastWriteTimeUtc(p)
-                } catch (IOException) {
-                    return DateTime.MinValue
+        let rspPath = candidates
+            .OrderByDescending(
+                (p string) -> {
+                    try {
+                        return File.GetLastWriteTimeUtc(p)
+                    } catch (IOException) {
+                        return DateTime.MinValue
+                    }
                 }
-            }
-        )
+            )
             .First()
         let references = ParseReferencesFromResponseFile(rspPath)
         let targetingPacks = ParseTargetingPacksFromResponseFile(rspPath, projectDir)
@@ -425,13 +423,7 @@ shared class ProjectDiscovery {
                 }
                 let colon = body.IndexOf(':')
                 let equals = body.IndexOf('=')
-                let separator = if colon < 0 {
-                    equals
-                } else if equals < 0 {
-                    colon
-                } else {
-                    Math.Min(colon, equals)
-                }
+                let separator = if colon < 0 { equals } else if equals < 0 { colon } else { Math.Min(colon, equals) }
                 if separator < 0 {
                     continue
                 }

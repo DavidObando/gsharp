@@ -42,7 +42,6 @@ shared class GeneratorRunner {
         func AddDependencyLocation(fullPath string) {
             // Dependencies are resolved beside this analyzer, not another
             // analyzer with a different version of the same dependency.
-
         }
 
         func LoadFromPath(fullPath string) Assembly -> LoadFromAssemblyPath(Path.GetFullPath(fullPath))
@@ -61,20 +60,12 @@ shared class GeneratorRunner {
             }
             let candidate = dependencies.ResolveAssemblyToPath(name) ??
                 Path.Combine(directory, (name.Name ?? string.Empty) + ".dll")
-            return if File.Exists(candidate) {
-                LoadFromPath(candidate)
-            } else {
-                nil
-            }
+            return if File.Exists(candidate) { LoadFromPath(candidate) } else { nil }
         }
 
         protected override func LoadUnmanagedDll(name string) IntPtr {
             let path = dependencies.ResolveUnmanagedDllToPath(name)
-            return if path == nil {
-                IntPtr.Zero
-            } else {
-                LoadUnmanagedDllFromPath(path)
-            }
+            return if path == nil { IntPtr.Zero } else { LoadUnmanagedDllFromPath(path) }
         }
 
         func Dispose() -> Unload()
@@ -171,11 +162,7 @@ shared class GeneratorRunner {
         let generators = List[ISourceGenerator]()
         let contexts = List[IDisposable]()
         let loaders = Dictionary[string, GeneratorRunner.AnalyzerAssemblyLoader](
-            if OperatingSystem.IsWindows() {
-                StringComparer.OrdinalIgnoreCase
-            } else {
-                StringComparer.Ordinal
-            }
+            if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal }
         )
         let analyzerHashes = HashSet[string](StringComparer.Ordinal)
         for path in analyzerAssemblyPaths {

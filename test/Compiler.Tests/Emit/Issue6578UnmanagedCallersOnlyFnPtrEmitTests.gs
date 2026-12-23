@@ -292,21 +292,9 @@ struct Box[T] {
 }
 struct Payload { var Value Box[int32] }
 `
-        let type = if nested {
-            "Payload"
-        } else {
-            "Box[int32]"
-        }
-        let annotation = if callback {
-            "@UnmanagedCallersOnly"
-        } else {
-            "@DllImport(\"native\")"
-        }
-        let body = if callback {
-            " { return 7 }"
-        } else {
-            ";"
-        }
+        let type = if nested { "Payload" } else { "Box[int32]" }
+        let annotation = if callback { "@UnmanagedCallersOnly" } else { "@DllImport(\"native\")" }
+        let body = if callback { " { return 7 }" } else { ";" }
         let local = source + annotation + " func Probe(value " + type + ") int32" + body
         let imported = "import System.Runtime.InteropServices\n" +
             annotation +
@@ -328,11 +316,7 @@ struct Payload { var Value Box[int32] }
         } else {
             Assert.NotEqual(0, localResult.Code)
             Assert.NotEqual(0, importedResult.Code)
-            let diagnostic = if nested {
-                "GS0349"
-            } else {
-                "GS0323"
-            }
+            let diagnostic = if nested { "GS0349" } else { "GS0323" }
             Assert.Contains("error " + diagnostic + ":", localResult.Diagnostics)
             Assert.Contains("error " + diagnostic + ":", importedResult.Diagnostics)
             Assert.Equal(1, Regex.Matches(localResult.Diagnostics, "error GS[0-9]+:").Count)
@@ -982,7 +966,6 @@ unsafe func Main() {
             IlVerifier.Verify(first.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
         } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) {
             // Known dotnet-ilverify limitation for `calli`; the no-calli test below runs strict IlVerifier.
-
         }
         let output = Run(first.Path)
         Assert.Equal("15,15,21,25,25,True,True,105,55,True,True,True,True,True,True", output)
@@ -1223,11 +1206,7 @@ namespace Contracts {
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
             let arguments = List[string]{
-                if executable {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                },
+                if executable { "/target:exe" } else { "/target:library" },
                 "/targetframework:net10.0",
                 "/deterministic+",
                 "/debug:none",

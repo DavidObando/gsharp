@@ -195,11 +195,7 @@ class BoundGlobalScope {
         Structs = structs
         Interfaces = interfaces
         Enums = enums
-        Delegates = if delegates.IsDefault {
-            ImmutableArray[DelegateTypeSymbol].Empty
-        } else {
-            delegates
-        }
+        Delegates = if delegates.IsDefault { ImmutableArray[DelegateTypeSymbol].Empty } else { delegates }
         EntryPoint = entryPoint
         Statements = statements
     }
@@ -671,11 +667,7 @@ class BoundGlobalScope {
             Structs,
             Interfaces,
             Enums,
-            if delegates.IsDefault {
-                Delegates
-            } else {
-                delegates
-            },
+            if delegates.IsDefault { Delegates } else { delegates },
             EntryPoint,
             Statements
         )

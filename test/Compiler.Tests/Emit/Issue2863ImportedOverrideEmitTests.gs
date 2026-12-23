@@ -208,14 +208,7 @@ func Main() {
   }
 }`)
                 }
-                IlVerifier.Verify(
-                    dllPath,
-                    if libDll != nil {
-                        []string{libDll}
-                    } else {
-                        default([]?string)
-                    }
-                )
+                IlVerifier.Verify(dllPath, if libDll != nil { []string{libDll} } else { default([]?string) })
                 let psi = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,

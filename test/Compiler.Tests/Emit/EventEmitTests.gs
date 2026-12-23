@@ -750,7 +750,6 @@ class Probe {
             probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object?]())
         } catch {
             // ignored — the registration alone exercises the verifier
-
         }
     }
 
@@ -908,11 +907,7 @@ class A5StatBus {
                 compileExit = Program.Main(
                     []string{
                         "/out:" + outPath,
-                        if library {
-                            "/target:library"
-                        } else {
-                            "/target:exe"
-                        },
+                        if library { "/target:library" } else { "/target:exe" },
                         "/targetframework:net10.0",
                         srcPath
                     }

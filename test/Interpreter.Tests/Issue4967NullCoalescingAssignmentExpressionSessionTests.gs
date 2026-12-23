@@ -88,11 +88,7 @@ import System.Runtime.CompilerServices
 var box = StrongBox[DictionaryEntry](DictionaryEntry("key", nil))`)
         Assert.False(declaration.HasError, string.Join("; ", declaration.Diagnostics))
         let assignment = engine.Evaluate(
-            if valuePosition {
-                `(box.Value.Value ??= "v")`
-            } else {
-                `box.Value.Value ??= "v"`
-            }
+            if valuePosition { `(box.Value.Value ??= "v")` } else { `box.Value.Value ??= "v"` }
         )
         Assert.False(assignment.HasError, string.Join("; ", assignment.Diagnostics))
         if valuePosition {

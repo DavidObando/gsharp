@@ -242,11 +242,7 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                 }
             }
         )
-        let permanenceVisits = if counters.TryGetValue("types.permanence-visits", out var visits) {
-            visits
-        } else {
-            0
-        }
+        let permanenceVisits = if counters.TryGetValue("types.permanence-visits", out var visits) { visits } else { 0 }
         Assert.True(permanenceVisits <= 64, "Interning walked $permanenceVisits nodes for permanence.")
     }
 

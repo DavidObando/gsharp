@@ -165,11 +165,7 @@ internal class RuntimeAsyncCapabilities {
                 if paramType.IsByRef {
                     continue
                 }
-                let arity = if method.IsGenericMethodDefinition {
-                    method.GetGenericArguments().Length
-                } else {
-                    0
-                }
+                let arity = if method.IsGenericMethodDefinition { method.GetGenericArguments().Length } else { 0 }
                 switch method.Name {
                     case "Await" {
                         if arity == 0 && IsVoid(method.ReturnType) {

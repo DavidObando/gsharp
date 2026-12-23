@@ -207,11 +207,7 @@ shared class TestNameParity {
             return name
         }
         let open_ = name.IndexOf('(')
-        return if open_ < 0 {
-            name
-        } else {
-            name.Substring(0, open_)
-        }
+        return if open_ < 0 { name } else { name.Substring(0, open_) }
     }
 
     private func Tally(names IEnumerable[string]) Dictionary[string, NameTally] {

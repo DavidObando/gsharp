@@ -196,11 +196,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                 NestedRegionResult(
                     HashSet[VariableSymbol](input),
                     trackedBefore,
-                    if exit == nil {
-                        default(HashSet[VariableSymbol]?)
-                    } else {
-                        HashSet[VariableSymbol](exit)
-                    }
+                    if exit == nil { default(HashSet[VariableSymbol]?) } else { HashSet[VariableSymbol](exit) }
                 )
             )
         }
@@ -874,17 +870,9 @@ internal shared class DefiniteAssignmentAnalyzer {
                 continue
             }
             anyNormal = true
-            normalExit = if normalExit == nil {
-                HashSet[VariableSymbol](exit)
-            } else {
-                Intersect(normalExit, exit)
-            }
+            normalExit = if normalExit == nil { HashSet[VariableSymbol](exit) } else { Intersect(normalExit, exit) }
         }
-        return if anyNormal {
-            normalExit
-        } else {
-            default(HashSet[VariableSymbol]?)
-        }
+        return if anyNormal { normalExit } else { default(HashSet[VariableSymbol]?) }
     }
 
     /// The predecessor's exit state along [`branch`](paramref): the
@@ -1326,11 +1314,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                 continue
             }
             anyReachable = true
-            meet = if meet == nil {
-                catchExit
-            } else {
-                Intersect(meet, catchExit)
-            }
+            meet = if meet == nil { catchExit } else { Intersect(meet, catchExit) }
         }
         // If neither the try body nor any catch can complete normally, the
         // outer CFG's synthetic fall-through is unreachable. Unreachable is
@@ -2516,18 +2500,10 @@ internal shared class DefiniteAssignmentAnalyzer {
     ) {
         // An explicit receiver parameter is part of the signature but not of
         // the bound argument list (OverloadResolver's parameterOffset).
-        let offset = if parameters.Length == arguments.Length + 1 && parameters[0].IsReceiverParameter {
-            1
-        } else {
-            0
-        }
+        let offset = if parameters.Length == arguments.Length + 1 && parameters[0].IsReceiverParameter { 1 } else { 0 }
         var pendingAssigned List[VariableSymbol]? = nil
         for var i = 0; i < arguments.Length; i++ {
-            let refKind = if i + offset < parameters.Length {
-                parameters[i + offset].RefKind
-            } else {
-                RefKind.None
-            }
+            let refKind = if i + offset < parameters.Length { parameters[i + offset].RefKind } else { RefKind.None }
             ProcessCallArgument(
                 arguments[i],
                 refKind,
@@ -2566,11 +2542,7 @@ internal shared class DefiniteAssignmentAnalyzer {
     ) {
         var pendingAssigned List[VariableSymbol]? = nil
         for var i = 0; i < arguments.Length; i++ {
-            let refKind = if !refKinds.IsDefault && i < refKinds.Length {
-                refKinds[i]
-            } else {
-                RefKind.None
-            }
+            let refKind = if !refKinds.IsDefault && i < refKinds.Length { refKinds[i] } else { RefKind.None }
             ProcessCallArgument(
                 arguments[i],
                 refKind,

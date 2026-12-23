@@ -187,11 +187,7 @@ open class ClrNullabilityTests {
         let nested = Assert.IsAssignableFrom[PropertyInfo](receiverClr.GetProperty("Nested"))
         let projected = MemberLookup.GetClrPropertyTypeSymbol(receiver, nested)
         let imported = Assert.IsType[ImportedTypeSymbol](
-            if projected is NullabilityAnnotatedTypeSymbol annotated {
-                annotated.BaseType
-            } else {
-                projected
-            }
+            if projected is NullabilityAnnotatedTypeSymbol annotated { annotated.BaseType } else { projected }
         )
         let importedClr = Assert.IsAssignableFrom[Type](imported.ClrType)
         let element = if imported.TypeArguments.IsDefaultOrEmpty {
@@ -554,7 +550,6 @@ public static class Sample
         Assert.False(ClrNullability.IsPositionNonNull(flags, 1)) // 2 → nullable
         Assert.False(ClrNullability.IsPositionNonNull(flags, 2)) // 0 oblivious → nullable
         Assert.False(ClrNullability.IsPositionNonNull(flags, 9)) // beyond length → nullable
-
     }
 
     @Fact
@@ -611,11 +606,7 @@ public static class Sample
     @InlineData(nil)
     @InlineData(uint8(2))
     func SzArray_NullableScalarOrAbsentFlags_PropagateToElement(scalar uint8?) {
-        let flags = if (scalar != nil) {
-            ImmutableArray.Create(scalar)
-        } else {
-            ImmutableArray[uint8].Empty
-        }
+        let flags = if (scalar != nil) { ImmutableArray.Create(scalar) } else { ImmutableArray[uint8].Empty }
         let decoded = ClrNullability.SymbolFromFlagsOffset(typeof([]string), flags, 0)
         if scalar != nil {
             let symbol = Assert.IsType[NullableTypeSymbol](decoded)

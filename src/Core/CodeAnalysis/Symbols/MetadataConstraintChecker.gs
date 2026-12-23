@@ -122,11 +122,7 @@ internal shared class MetadataConstraintChecker {
         failClosedOnMissingConstraint bool = true
     ) MetadataConstraintCheckResult {
         let ownerParamCount = method.Owner.TypeParameters.Length
-        let providedOwnerCount = if declaringTypeArguments.IsDefault {
-            0
-        } else {
-            declaringTypeArguments.Length
-        }
+        let providedOwnerCount = if declaringTypeArguments.IsDefault { 0 } else { declaringTypeArguments.Length }
         let paramSet = method.GenericParameters
         let methodParamCount = paramSet.Parameters.Length
         if providedOwnerCount != ownerParamCount ||
@@ -304,36 +300,6 @@ internal shared class MetadataConstraintChecker {
         argument TypeSymbol,
         context CompilationImportContext?
     ) bool {
-        if argument is TypeParameterSymbol tp {
-            return MetadataAssignability.TypeParameterHasDefaultConstructorConstraint(tp)
-        }
-        if MetadataAssignability.IsValueType(set, argument) {
-            if MetadataTypeSubstitution.TryGetMetadataDefinition(set, argument) is {} valueDef {
-                return !valueDef.Kinds.IsAbstract
-            }
-            return true
-        }
-        if argument is MetadataArrayTypeSymbol ||
-            argument is RectangularArrayTypeSymbol ||
-            argument is ArrayTypeSymbol ||
-            argument is SliceTypeSymbol ||
-            argument is DelegateTypeSymbol ||
-            argument is FunctionTypeSymbol ||
-            argument is InterfaceSymbol {
-            return false
-        }
-        if argument is StructSymbol sourceClass {
-            if sourceClass.IsAbstract {
-                return false
-            }
-            if !sourceClass.EffectiveExplicitConstructors.IsDefaultOrEmpty {
-                return sourceClass.EffectiveExplicitConstructors.Any(
-                    (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
-                        ctor.Function.Accessibility == Accessibility.Public
-                )
-            }
-            return !sourceClass.HasPrimaryConstructor
-        }
         let effective = if MetadataTypeSubstitution.TryProjectToMetadataShape(
             set,
             argument,
@@ -345,29 +311,20 @@ internal shared class MetadataConstraintChecker {
         } else {
             argument
         }
-        let def = MetadataTypeSubstitution.TryGetMetadataDefinition(set, effective)
-        if def == nil || def.IsInterface || def.Kinds.IsAbstract || def.Kinds.IsDelegate {
-            return false
-        }
-        return HasPublicParameterlessInstanceConstructor(def)
-    }
-
-    private func HasPublicParameterlessInstanceConstructor(definition MetadataTypeSymbol) bool {
-        for method in definition.Methods {
-            if !string.Equals(method.Name, ".ctor", StringComparison.Ordinal) {
-                continue
+        if effective is not TypeParameterSymbol {
+            if MetadataTypeSubstitution.TryGetMetadataDefinition(set, effective) is {} def {
+                return !def.Kinds.IsDelegate &&
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Binding
+                        .MemberLookupHandleQueries
+                        .SatisfiesMetadataDefaultConstructorConstraint(def)
             }
-            let flags = method.Flags
-            if (flags & MethodAttributes.Static) != 0 {
-                continue
-            }
-            if (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
-                continue
-            }
-            if method.Signature.Parameters.Length == 0 {
+            if MetadataAssignability.IsValueType(set, effective) {
                 return true
             }
         }
-        return false
+        return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(effective)
     }
 }

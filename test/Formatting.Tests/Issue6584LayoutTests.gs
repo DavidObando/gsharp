@@ -337,6 +337,221 @@ func Literal() []int32 -> []int32{1, 2}
         )
     }
 
+    // Defect 4: an if-expression that fits on its line stays on it, like any other group.
+    @Fact
+    func Format_KeepsAShortIfExpressionOnOneLine() {
+        AssertFormats(`func Sample(property string) string -> if property == "Features" {
+    "runtime-async=on"
+} else {
+    "true"
+}
+`, `func Sample(property string) string -> if property == "Features" { "runtime-async=on" } else { "true" }
+`)
+    }
+
+    // An `else if` chain is one layout: all on one line when it fits, every block broken otherwise.
+    @Fact
+    func Format_LaysOutAnElseIfChainAsOneUnit() {
+        AssertFormats(`func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 { "zero with a much longer text" } else if n == 1 { "one with a much longer text too" } else { "many" }
+    return short + long
+}
+`, `func Name(n int32) string {
+    let short = if n == 0 { "zero" } else if n == 1 { "one" } else { "many" }
+    let long = if n == 0 {
+        "zero with a much longer text"
+    } else if n == 1 {
+        "one with a much longer text too"
+    } else {
+        "many"
+    }
+    return short + long
+}
+`)
+    }
+
+    // A block with a statement, a comment or a function literal keeps its lines; an argument stays inline.
+    @Fact
+    func Format_BreaksAnIfExpressionWhoseBlocksCannotBeFlat() {
+        AssertFormats(`func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 { Count(func(x int32) bool { return x > 0 }) } else { 0 }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`, `func F(n int32) int32 {
+    let a = if n > 0 {
+        Log()
+        n
+    } else {
+        0
+    }
+    let b = if n > 0 {
+        // positive
+        n
+    } else {
+        0
+    }
+    let c = if n > 0 {
+        Count(
+            func(x int32) bool {
+                return x > 0
+            }
+        )
+    } else {
+        0
+    }
+    return Use(if n > 0 { n } else { 0 }, a + b + c)
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsAnIfExpressionOnOneLineOnlyWhenItsWholeLineFits() {
+        // 120 columns.
+        AssertFormats(`func F(c bool) string -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}
+`, `func F(c bool) string -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }
+`)
+        // 121 columns.
+        let broken = `func F(c bool) string -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}
+`
+        AssertFormats(broken, broken)
+        // 120 columns with `.Length`.
+        AssertFormats(`func F(c bool) int32 -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}.Length
+`, `func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+`)
+        // 121 columns with `.Length`: the if-expression stays broken, and the parameter list doesn't break
+        // to make room for it.
+        let brokenWithSuffix = `func F(c bool) int32 -> if c {
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+} else {
+    ""
+}.Length
+`
+        AssertFormats(brokenWithSuffix, brokenWithSuffix)
+        AssertFormats(`func F(c bool) int32 -> if c { "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } else { "" }.Length
+`, brokenWithSuffix)
+    }
+
+    @Fact
+    func Format_TriesEachNestedIfExpressionOnceOnOneLine() {
+        // The statement in the innermost block keeps every level broken, so every trial fails.
+        var source = "if c {\nLog()\n1\n} else { 0 }"
+        for var level = 1; level < 30; level++ {
+            source = "if c { G(" + source + ") } else { 0 }"
+        }
+        source = "func F(c bool) int32 -> " + source + "\n"
+        Assert.Equal(30, GSharpFormatter.CountIfExpressionTrials(SourceText.From(source)))
+        AssertFormats(source, "func F(c bool) int32 -> " + BrokenNest(30, 0) + "\n")
+    }
+
+    // The broken layout of levels nested if-expressions, `if c { G(…) } else { 0 }`, at indentation.
+    // The innermost one is `if c { Log() 1 } else { 0 }`.
+    private func BrokenNest(levels int32, indentation int32) string {
+        let pad = String(' ', indentation)
+        let body = if levels == 1 {
+            pad + "    Log()\n" + pad + "    1\n"
+        } else {
+            pad + "    G(\n" + pad + "        " + BrokenNest(levels - 1, indentation + 8) + "\n" + pad + "    )\n"
+        }
+        return "if c {\n" + body + pad + "} else {\n" + pad + "    0\n" + pad + "}"
+    }
+
+    @Fact
+    func Format_PutsEachCallAfterAMultiLineStringOnItsOwnLineWhenALaterCallHoldsABlock() {
+        AssertFormats(
+            "func RenderHover(others int32) {\n    sb.Append(`\n\n*(+ `).Append(others).Append(if others == 1 { Log()\n\" overload)*\" } else { \" overloads)*\" })\n}\n",
+            "func RenderHover(others int32) {\n    sb\n        .Append(`\n\n*(+ `)\n        .Append(others)\n        .Append(\n            if others == 1 {\n                Log()\n                \" overload)*\"\n            } else {\n                \" overloads)*\"\n            }\n        )\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheyDoNotFit() {
+        AssertFormats(
+            "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n",
+            "func Run(kind string, construction string, expected string) {\n    Verify(`package GenericTreeConstruction\nKIND Box[T](Value T)`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", construction, StringComparison.Ordinal), \"ordinary\\n\" + expected + \"\\n\")\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsAShortChainOnAMultiLineStringOnItsLine() {
+        AssertFormats(
+            "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n",
+            "func Run(direct string, argument string) {\n    Verify(`package Direct\nDIRECT ARGUMENT`.Replace(\"DIRECT\", direct).Replace(\"ARGUMENT\", argument), \"ordinary-----------------------------------\")\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsAChainWhoseLastCallHoldsTheMultiLineStringOnItsLine() {
+        AssertFormats(
+            "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n",
+            "func Run(sb StringBuilder, suffix string) {\n    sb.Append(suffix).Append(`first\nsecond`, theFirstArgumentAfterTheStringOfTheLastCall, theSecondArgumentAfterTheStringOfTheLastCall, theThirdArgumentAfterTheString)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringThatIsAnOperandOnItsOwnLine() {
+        AssertFormats(
+            "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`.Replace(\"KIND\", kind, StringComparison.Ordinal).Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n",
+            "func Run(kind string, construction string) {\n    let source = Prelude + `package Tree\nKIND Box`\n        .Replace(\"KIND\", kind, StringComparison.Ordinal)\n        .Replace(\"CONSTRUCTION\", constructionOfTheBox, StringComparison.Ordinal)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstDoesNotFitBeforeABlock() {
+        AssertFormats(
+            "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`.Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal).Replace(\"KIND\", if others == 1 { Log()\n\"one\" } else { \"many\" })\n}\n",
+            "func Run(sb StringBuilder, others int32) {\n    let text = `first\nthe second line`\n        .Replace(\"CONSTRUCTION\", theConstructionOfTheGenericBoxInTheExpressionTree, StringComparison.Ordinal)\n        .Replace(\n            \"KIND\",\n            if others == 1 {\n                Log()\n                \"one\"\n            } else {\n                \"many\"\n            }\n        )\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_PutsEachCallOnAMultiLineStringOnItsOwnLineWhenTheFirstOfTwoCallsHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`.Replace(\"PARAMETER\", if parameter { Log()\n\"b BoneInfo\" } else { string.Empty }).Replace(\"LOCAL\", local)\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = `unsafe async func bad(PARAMETER) int32 {\n    LOCAL\n}`\n        .Replace(\n            \"PARAMETER\",\n            if parameter {\n                Log()\n                \"b BoneInfo\"\n            } else {\n                string.Empty\n            }\n        )\n        .Replace(\"LOCAL\", local)\n}\n"
+        )
+    }
+
+    @Fact
+    func Format_KeepsTheReceiverOfTwoCallsWhoseLastHoldsABlock() {
+        AssertFormats(
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n",
+            "func Bad(source string, parameter bool, local string) {\n    let text = source.Replace(\"LOCAL\", local).Replace(\n        \"PARAMETER\",\n        if parameter {\n            Log()\n            \"b BoneInfo\"\n        } else {\n            string.Empty\n        }\n    )\n}\n"
+        )
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

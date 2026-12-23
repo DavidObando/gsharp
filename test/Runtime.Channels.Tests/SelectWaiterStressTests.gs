@@ -125,13 +125,7 @@ open class SelectWaiterStressTests {
         let producer = Task.Run(
             async () -> {
                 for var i = 0; i < Rounds; i++ {
-                    await (
-                        if (i & 1) == 0 {
-                            a
-                        } else {
-                            b
-                        }
-                    ).SendAsync(i)
+                    await (if (i & 1) == 0 { a } else { b }).SendAsync(i)
                 }
                 a.Close()
                 b.Close()
@@ -157,19 +151,20 @@ open class SelectWaiterStressTests {
                 w.Return()
             }
         }
-        await Task.WhenAll(
-            producer,
-            Task.Run(
-                func() Task? {
-                    return Selector(a, b)
-                }
-            ),
-            Task.Run(
-                func() Task? {
-                    return Selector(b, a)
-                }
+        await Task
+            .WhenAll(
+                producer,
+                Task.Run(
+                    func() Task? {
+                        return Selector(a, b)
+                    }
+                ),
+                Task.Run(
+                    func() Task? {
+                        return Selector(b, a)
+                    }
+                )
             )
-        )
             .WaitAsync(SelectWaiterStressTests.Timeout)
     }
 
@@ -280,11 +275,7 @@ open class SelectWaiterStressTests {
             // Race a receiver against an alternative win.
             let receiver = Task.Run(
                 func() int32? {
-                    return if ch.TryReceive(out var v, out var ok) && ok {
-                        v
-                    } else {
-                        default(int32?)
-                    }
+                    return if ch.TryReceive(out var v, out var ok) && ok { v } else { default(int32?) }
                 }
             )
             alt.TrySend(0)

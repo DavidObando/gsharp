@@ -1169,13 +1169,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 let fileInfo = FileInfo(fullPath)
                 sb
                     .Append("; file(size=")
-                    .Append(
-                        if fileInfo.Exists {
-                            fileInfo.Length
-                        } else {
-                            int64(-1)
-                        }
-                    )
+                    .Append(if fileInfo.Exists { fileInfo.Length } else { int64(-1) })
                     .Append(", mvid=")
                     .Append(assembly.ManifestModule.ModuleVersionId)
                     .Append(')')

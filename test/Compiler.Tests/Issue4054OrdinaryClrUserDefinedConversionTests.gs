@@ -24,16 +24,8 @@ open class Issue4054OrdinaryClrUserDefinedConversionTests {
     @InlineData(false)
     @InlineData(true)
     func ObliviousExpandedParamsPreservesTheOrdinaryUserConversion(arrayElement bool) {
-        let parameterType = if arrayElement {
-            "double[][]"
-        } else {
-            "double[]"
-        }
-        let sum = if arrayElement {
-            "values[0][0] + values[1][0]"
-        } else {
-            "values[0] + values[1]"
-        }
+        let parameterType = if arrayElement { "double[][]" } else { "double[]" }
+        let sum = if arrayElement { "values[0][0] + values[1][0]" } else { "values[0] + values[1]" }
         using let fixture = CSharpFixture(
             "#nullable disable\nnamespace ParamsInterop {\n" +
                 "public static class Targets { public static double Sum(params " +
@@ -42,16 +34,8 @@ open class Issue4054OrdinaryClrUserDefinedConversionTests {
                 sum +
                 "; }\n}"
         )
-        let resultType = if arrayElement {
-            "[]float64"
-        } else {
-            "float64"
-        }
-        let result = if arrayElement {
-            "[]float64{value.Value}"
-        } else {
-            "value.Value"
-        }
+        let resultType = if arrayElement { "[]float64" } else { "float64" }
+        let result = if arrayElement { "[]float64{value.Value}" } else { "value.Value" }
         let source = "import System\nimport ParamsInterop\nstruct Amount { var Value float64 }\n" +
             "func operator implicit(value Amount) " +
             resultType +
@@ -673,7 +657,6 @@ Console.WriteLine(CallStaticAmbiguous[StaticConstrainedTarget](
                     process.Kill(entireProcessTree: true)
                 } catch (InvalidOperationException) {
                     // The process exited between the timeout and the kill.
-
                 }
                 return (-1, "timed out after ${RunTimeout / 1000}s.")
             }

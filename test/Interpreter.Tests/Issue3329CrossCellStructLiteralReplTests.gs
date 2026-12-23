@@ -49,13 +49,7 @@ firstTrace + "|" + secondTrace + "|" + Effects.Trace + ":" + copied.X.ToString()
         if crossCell {
             AssertOk(engine, declarations)
         }
-        let result = engine.Evaluate(
-            if crossCell {
-                use
-            } else {
-                declarations + use
-            }
-        )
+        let result = engine.Evaluate(if crossCell { use } else { declarations + use })
         Assert.False(result.HasError, string.Join("; ", result.Diagnostics))
         Assert.Equal(Encoding.UTF8.GetBytes("DE:9|ADE:3/0/9|C:8/0"), Encoding.UTF8.GetBytes(cast[string](result.Value)))
     }

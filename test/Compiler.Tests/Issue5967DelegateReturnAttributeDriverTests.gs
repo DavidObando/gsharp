@@ -85,17 +85,9 @@ namespace Attributes5967 {
         public int Code { get; } = code;
     }
 }`, "attributes5967")
-        var signature = if generic {
-            "[T any](value T) T"
-        } else {
-            "(value int32) int32"
-        }
+        var signature = if generic { "[T any](value T) T" } else { "(value int32) int32" }
         signature = signature.Replace("(value", `(@Description("input") value`)
-        let use = if generic {
-            "Reader[int32]"
-        } else {
-            "Reader"
-        }
+        let use = if generic { "Reader[int32]" } else { "Reader" }
         let source = `import System
 import System.ComponentModel
 import Attributes5967
@@ -107,24 +99,14 @@ func Main() {
     let read ` + use + ` = func(value int32) int32 { return value + 1 }
     Console.Write(read(6))
 }`
-        let name = if generic {
-            "generic5967"
-        } else {
-            "value5967"
-        }
+        let name = if generic { "generic5967" } else { "value5967" }
         let dll = fixture.Compile(source, name, true, "/reference:" + attributes, "/deterministic+", "/debug:none")
         let bytes = File.ReadAllBytes(dll)
         fixture.Compile(source, name, true, "/reference:" + attributes, "/deterministic+", "/debug:none")
         Assert.Equal(bytes, File.ReadAllBytes(dll))
         IlVerifier.Verify(dll)
         let assembly = EmittedFixture.Load(dll)
-        var reader = assembly.GetTypes().Single(
-            (t Type) -> t.Name == if generic {
-                "Reader`1"
-            } else {
-                "Reader"
-            }
-        )
+        var reader = assembly.GetTypes().Single((t Type) -> t.Name == if generic { "Reader`1" } else { "Reader" })
         if generic {
             Assert.Single(reader.GetGenericArguments())
             let definitionInvoke = reader.GetMethod("Invoke")!!

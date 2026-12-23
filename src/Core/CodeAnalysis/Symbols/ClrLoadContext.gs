@@ -128,7 +128,6 @@ shared class ClrLoadContext {
         } catch (Exception) {
             // Cross-context constructed Func<>/Action<> — fall back to the
             // generic-argument decomposition below.
-
         }
         let fullName string? = delegateType.FullName
         if fullName == nil || !delegateType.IsGenericType {
@@ -196,11 +195,7 @@ shared class ClrLoadContext {
     /// @returns The parameter's function-shape type.
     private func GetDelegateCompatibilityParameterType(parameter ParameterInfo) Type? {
         let parameterType = parameter.ParameterType
-        return if parameterType.IsByRef {
-            parameterType.GetElementType()
-        } else {
-            parameterType
-        }
+        return if parameterType.IsByRef { parameterType.GetElementType() } else { parameterType }
     }
 
     /// Issue #932: maps a (possibly generic-parameter) type drawn from a

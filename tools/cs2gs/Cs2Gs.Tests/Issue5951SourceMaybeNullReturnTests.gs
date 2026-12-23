@@ -124,29 +124,11 @@ using System.Threading.Tasks;
 public static class C
 {
     public static int Calls;
-    ` + (
-            if empty {
-                "[return: MaybeNull]"
-            } else {
-                ""
-            }
-        ) + `
-    public static Task<int> Empty() { Calls++; return ` + (
-            if empty {
-                "null"
-            } else {
-                "Task.FromResult(1)"
-            }
-        ) + `; }
+    ` + (if empty { "[return: MaybeNull]" } else { "" }) + `
+    public static Task<int> Empty() { Calls++; return ` + (if empty { "null" } else { "Task.FromResult(1)" }) + `; }
     public static Task<int> Read()
     {
-        ` + (
-            if throughInterface {
-                "CReaderContract"
-            } else {
-                "CReader"
-            }
-        ) + ` reader = new CReader();
+        ` + (if throughInterface { "CReaderContract" } else { "CReader" }) + ` reader = new CReader();
         return reader.Read();
     }
 }
@@ -201,11 +183,7 @@ public static class P
         Directory.CreateDirectory(directory)
         try {
             for empty in[]bool{false, true, false} {
-                let owner = if empty {
-                    replacement
-                } else {
-                    original
-                }
+                let owner = if empty { replacement } else { original }
                 let catalog = []CSharpCompilation{root, middle, owner}
                 let emitted = List[string]()
                 for compilation in[]CSharpCompilation{owner, middle, root} {
@@ -226,18 +204,7 @@ public static class P
                     )
                 }
                 let expected = Encoding.UTF8.GetBytes(
-                    string.Join(
-                        Environment.NewLine,
-                        []string{
-                            if empty {
-                                "True"
-                            } else {
-                                "False"
-                            },
-                            "1",
-                            ""
-                        }
-                    )
+                    string.Join(Environment.NewLine, []string{if empty { "True" } else { "False" }, "1", ""})
                 )
                 let names = []string{"C", "B", "A"}
                 let native = []CSharpCompilation{owner, middle, root}
@@ -255,11 +222,7 @@ public static class P
                     File.WriteAllText(source, emitted[index])
                     let arguments = List[string]{
                         LiteralConstructionRuntimeParity.FindCompiler(),
-                        if index == 2 {
-                            "/target:exe"
-                        } else {
-                            "/target:library"
-                        },
+                        if index == 2 { "/target:exe" } else { "/target:library" },
                         "/targetframework:net10.0",
                         "/assemblyname:" + names[index],
                         "/out:" + Path.Combine(directory, names[index] + ".dll"),
@@ -358,13 +321,7 @@ public static class Producer
     public static async Task<string> Present(string? value)
     {
         await Task.Yield();
-        return ` + (
-            if useCall {
-                "Identity(value)"
-            } else {
-                "value"
-            }
-        ) + `;
+        return ` + (if useCall { "Identity(value)" } else { "value" }) + `;
     }
     public static Task<string> Forward(Task<string> value) => value;
 }
@@ -431,13 +388,7 @@ public static class P
     @InlineData(true, true)
     func SpeculativeReturnContracts_UseEffectiveBodies(replacementNull bool, specialFirst bool) {
         let Body = (returnsNull bool) -> "{ calls++; return " +
-            (
-                if returnsNull {
-                    "Empty()"
-                } else {
-                    "Task.FromResult(1)"
-                }
-            ) +
+            (if returnsNull { "Empty()" } else { "Task.FromResult(1)" }) +
             "; }"
         let Source = (returnsNull bool) -> `
 #nullable disable
@@ -483,20 +434,8 @@ public static class P
         )
         let supplied = speculative ?? throw InvalidOperationException("Speculative model missing.")
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
-            let context = TranslationContext(
-                compilation,
-                if isSpecial {
-                    supplied
-                } else {
-                    normal
-                },
-                tree.FilePath
-            )
-            let returnsNull = if isSpecial {
-                replacementNull
-            } else {
-                !replacementNull
-            }
+            let context = TranslationContext(compilation, if isSpecial { supplied } else { normal }, tree.FilePath)
+            let returnsNull = if isSpecial { replacementNull } else { !replacementNull }
             using let analysis = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
             Assert.Equal(
                 returnsNull,
@@ -512,15 +451,7 @@ public static class P
                 nullableContextOptions: NullableContextOptions.Disable,
                 expectedOutput: string.Join(
                     Environment.NewLine,
-                    []string{
-                        if returnsNull {
-                            "-1"
-                        } else {
-                            "1"
-                        },
-                        "1",
-                        ""
-                    }
+                    []string{if returnsNull { "-1" } else { "1" }, "1", ""}
                 )
             )
         }
@@ -1063,11 +994,7 @@ public static class P
     @InlineData(false)
     @InlineData(true)
     func CrossProjectEnvelopeGroups_UseTheOwningContract(ownerAcceptsNull bool) {
-        let annotation = if ownerAcceptsNull {
-            "[return: MaybeNull]"
-        } else {
-            ""
-        }
+        let annotation = if ownerAcceptsNull { "[return: MaybeNull]" } else { "" }
         let libraryTree = CSharpSyntaxTree.ParseText(`
 #nullable disable
 using System.Diagnostics.CodeAnalysis;
@@ -1133,11 +1060,7 @@ public static class P
             compilations
         )
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, consumerContext))
-        let contract = if ownerAcceptsNull {
-            "Task[int32]?"
-        } else {
-            "Task[int32]"
-        }
+        let contract = if ownerAcceptsNull { "Task[int32]?" } else { "Task[int32]" }
         Assert.Contains("func Read() " + contract, libraryPrinted)
         if !ownerAcceptsNull {
             Assert.DoesNotContain("func Read() Task[int32]?", libraryPrinted)

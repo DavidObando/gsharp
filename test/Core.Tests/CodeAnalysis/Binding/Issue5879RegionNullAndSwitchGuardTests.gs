@@ -289,15 +289,10 @@ Read()
         }
 
         private func GenericDefault(inType bool, rejected bool = true) string {
-            let source = NullChars(
-                if rejected {
-                    "default(T)"
-                } else {
-                    "default(C)"
-                },
-                false,
-                rejected
-            ).Replace("class C {}", "class C {}\nclass T {}")
+            let source = NullChars(if rejected { "default(T)" } else { "default(C)" }, false, rejected).Replace(
+                "class C {}",
+                "class C {}\nclass T {}"
+            )
             return if inType {
                 source
                     .Replace("func Read(", "class Container[T] { shared { func Read(")
@@ -335,16 +330,7 @@ Read()
                 "const Chars []?char = nil\n        "
             }
             return Loop(
-                (
-                    if inLoop {
-                        declaration
-                    } else {
-                        ""
-                    }
-                ) +
-                    "let matches = target is (" +
-                    conversion +
-                    ")",
+                (if inLoop { declaration } else { "" }) + "let matches = target is (" + conversion + ")",
                 rejected
             )
                 .Replace(
@@ -354,13 +340,7 @@ Read()
                 .Replace(
                     "    if text == nil",
                     "    let target object = Matcher{Callback: clear}\n    " +
-                        (
-                            if inLoop {
-                                "const EntryChars []?char = nil\n        "
-                            } else {
-                                declaration
-                            }
-                        ) +
+                        (if inLoop { "const EntryChars []?char = nil\n        " } else { declaration }) +
                         "if text == nil"
                 )
         }
@@ -378,45 +358,13 @@ func Read(value object?PARAMETER) int32 {
     return 0
 }
 Read(nilARGUMENT)
-`.Replace(
-                "READ",
-                if rejected {
-                    "let length = text.Length"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "BODY",
-                body
-            ).Replace(
-                "PARAMETER",
-                if rejected {
-                    ", replacement C"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "ARGUMENT",
-                if rejected {
-                    ", C()"
-                } else {
-                    ""
-                }
-            ).Replace(
-                "COUNT",
-                if rejected {
-                    "2"
-                } else {
-                    "1"
-                }
-            ).Replace(
-                "RETURN",
-                if rejected {
-                    "if i == 1 { return length }"
-                } else {
-                    "return text.Length"
-                }
-            )
+`
+            .Replace("READ", if rejected { "let length = text.Length" } else { "" })
+            .Replace("BODY", body)
+            .Replace("PARAMETER", if rejected { ", replacement C" } else { "" })
+            .Replace("ARGUMENT", if rejected { ", C()" } else { "" })
+            .Replace("COUNT", if rejected { "2" } else { "1" })
+            .Replace("RETURN", if rejected { "if i == 1 { return length }" } else { "return text.Length" })
 
         private func Switch(arms string, inFinally bool, externalNoop bool = false) string {
             let useExternal = externalNoop || !inFinally
@@ -440,31 +388,11 @@ Read(nilARGUMENT)
     TAIL
 }
 Run(1ARGUMENT)
-`.Replace(
-                    "REGION",
-                    region
-                ).Replace(
-                    "TAIL",
-                    if arms.Contains("text.Length") {
-                        "return 2"
-                    } else {
-                        "return text.Length"
-                    }
-                ).Replace(
-                    "NOOP",
-                    if useExternal {
-                        ", noop () -> void"
-                    } else {
-                        ""
-                    }
-                ).Replace(
-                    "ARGUMENT",
-                    if useExternal {
-                        ", func() { }"
-                    } else {
-                        ""
-                    }
-                )
+`
+                .Replace("REGION", region)
+                .Replace("TAIL", if arms.Contains("text.Length") { "return 2" } else { "return text.Length" })
+                .Replace("NOOP", if useExternal { ", noop () -> void" } else { "" })
+                .Replace("ARGUMENT", if useExternal { ", func() { }" } else { "" })
         }
     }
 }

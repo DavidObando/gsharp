@@ -269,40 +269,24 @@ class Program {
         Reject(
             "interface Rejected : IInitValue {\n    func Fail() { this.Value " + op + " 4 }\n}\n",
             "GS0372",
-            if op == "=" {
-                "2,30,2,31"
-            } else {
-                "2,30,2,32"
-            }
+            if op == "=" { "2,30,2,31" } else { "2,30,2,32" }
         )
         Reject(
             "interface Rejected : IInitValue {\n    func Fail() { Value " + op + " 4 }\n}\n",
             "GS0372",
-            if op == "=" {
-                "2,25,2,26"
-            } else {
-                "2,25,2,27"
-            }
+            if op == "=" { "2,25,2,26" } else { "2,25,2,27" }
         )
         Reject(
             "interface View : IInitValue {}\nclass Rejected {\n    init(value View) { value.Value " + op + " 4 }\n}\n",
             "GS0372",
-            if op == "=" {
-                "3,36,3,37"
-            } else {
-                "3,36,3,38"
-            }
+            if op == "=" { "3,36,3,37" } else { "3,36,3,38" }
         )
         Reject(
             "interface View : IInitValue {\n    func Self() View { return this }\n    func Fail() { Self().Value " +
                 op +
                 " 4 }\n}\n",
             "GS0372",
-            if op == "=" {
-                "3,32,3,33"
-            } else {
-                "3,32,3,34"
-            }
+            if op == "=" { "3,32,3,33" } else { "3,32,3,34" }
         )
         Check(`interface IView : IInitValue {}
 class Factory {
@@ -554,11 +538,7 @@ namespace Admission5262 {
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
                 references.Select((path string) -> MetadataReference.CreateFromFile(path)),
                 CSharpCompilationOptions(
-                    if executable {
-                        OutputKind.ConsoleApplication
-                    } else {
-                        OutputKind.DynamicallyLinkedLibrary
-                    },
+                    if executable { OutputKind.ConsoleApplication } else { OutputKind.DynamicallyLinkedLibrary },
                     deterministic: true
                 )
             )

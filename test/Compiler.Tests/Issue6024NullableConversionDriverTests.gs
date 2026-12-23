@@ -38,20 +38,12 @@ public static class Control {
         Console.Write(string.IsNullOrEmpty(Source(none)));
     }
 }`, "Native6024")
-        let keyword = if explicitConversion {
-            "explicit"
-        } else {
-            "implicit"
-        }
+        let keyword = if explicitConversion { "explicit" } else { "implicit" }
         let op = "func operator " + keyword + `(value Node?) string {
     Console.Write(if value == nil { "n" } else { "v" })
     return "ok"
 }`
-        let declaration = if inBody {
-            "open class Node {\n" + op + "\n}"
-        } else {
-            "open class Node {}\n" + op
-        }
+        let declaration = if inBody { "open class Node {\n" + op + "\n}" } else { "open class Node {}\n" + op }
         let source = "import System\n" + declaration + `
 func Source(value Node?) Node? {
     Console.Write("s")
@@ -68,21 +60,9 @@ func Main() {
     let some Node? = Node{}
     Take(SECOND, After())
     Console.Write(string.IsNullOrEmpty(FIRST))
-}`.Replace(
-            "FIRST",
-            if explicitConversion {
-                "string(Source(none))"
-            } else {
-                "Source(none)"
-            }
-        ).Replace(
-            "SECOND",
-            if explicitConversion {
-                "string(Source(some))"
-            } else {
-                "Source(some)"
-            }
-        )
+}`
+            .Replace("FIRST", if explicitConversion { "string(Source(none))" } else { "Source(none)" })
+            .Replace("SECOND", if explicitConversion { "string(Source(some))" } else { "Source(some)" })
         let (code, log, dll) = Compile(fixture, source, executable: true)
         Assert.True(code == 0, log)
         IlVerifier.Verify(dll)
@@ -95,13 +75,7 @@ func Main() {
         let method = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "Node")
-            .GetMethod(
-                "op_" + if explicitConversion {
-                    "Explicit"
-                } else {
-                    "Implicit"
-                }
-            )!!
+            .GetMethod("op_" + if explicitConversion { "Explicit" } else { "Implicit" })!!
         Assert.Equal(NullabilityState.Nullable, NullabilityInfoContext().Create(method.GetParameters()[0]).ReadState)
     }
 
@@ -111,11 +85,7 @@ func Main() {
     func NullableGenericTarget_PreservesOwnerAndReturnContract(inBody bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let op = "func operator implicit(value string) Node[T]? -> nil"
-        let declaration = if inBody {
-            "open class Node[T] {\n" + op + "\n}"
-        } else {
-            "open class Node[T] {}\n" + op
-        }
+        let declaration = if inBody { "open class Node[T] {\n" + op + "\n}" } else { "open class Node[T] {}\n" + op }
         let (code, log, dll) = Compile(fixture, "import System\n" + declaration + `
 struct Count {
     func operator implicit(value Count) int32? -> nil
@@ -184,13 +154,7 @@ func Main() {
             )
             start.ArgumentList.Add(compiler)
             start.ArgumentList.Add("/targetframework:net10.0")
-            start.ArgumentList.Add(
-                if executable {
-                    "/target:exe"
-                } else {
-                    "/target:library"
-                }
-            )
+            start.ArgumentList.Add(if executable { "/target:exe" } else { "/target:library" })
             start.ArgumentList.Add("/out:" + dll)
             start.ArgumentList.Add(sourcePath)
             let (code, stdout, stderr) = IlVerifier.RunProcess(start, compiler, 300_000)

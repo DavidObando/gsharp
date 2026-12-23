@@ -229,13 +229,7 @@ public static class Repro
                         i +
                         1 < expected.Length &&
                         IsToken(expected[i + 1])
-                    pattern.Append(
-                        if boundedByTokens {
-                            "\\s+"
-                        } else {
-                            "\\s*"
-                        }
-                    )
+                    pattern.Append(if boundedByTokens { "\\s+" } else { "\\s*" })
                     continue
                 }
                 if c == ')' || c == ']' || c == '}' {

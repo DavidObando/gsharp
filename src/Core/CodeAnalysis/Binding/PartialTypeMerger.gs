@@ -387,11 +387,12 @@ internal shared class PartialTypeMerger {
             SharedModifier = parts
                 .Select((p StructDeclarationSyntax) -> p.SharedModifier)
                 .FirstOrDefault((t SyntaxToken?) -> t != nil),
-            SharedInitializers = parts.SelectMany(
-                func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
-                    return p.SharedInitializers
-                }
-            )
+            SharedInitializers = parts
+                .SelectMany(
+                    func(p StructDeclarationSyntax) IEnumerable[StaticInitializerBlockSyntax] {
+                        return p.SharedInitializers
+                    }
+                )
                 .ToImmutableArray(),
             UnsafeModifier = parts
                 .Select((p StructDeclarationSyntax) -> p.UnsafeModifier)
@@ -658,11 +659,7 @@ internal shared class PartialTypeMerger {
         )
         if openPart != nil && sealedPart != nil {
             // Report on the second-appearing offender in part order.
-            let offender = if parts.IndexOf(openPart) > parts.IndexOf(sealedPart) {
-                openPart
-            } else {
-                sealedPart
-            }
+            let offender = if parts.IndexOf(openPart) > parts.IndexOf(sealedPart) { openPart } else { sealedPart }
             diagnostics.ReportPartialOpenSealedConflict(offender.Identifier?.Location ?? default(TextLocation), name)
         }
     }
@@ -776,11 +773,7 @@ internal shared class PartialTypeMerger {
                 }
                 rebuilt?.Add(normalized)
             }
-            return if rebuilt == nil {
-                nested
-            } else {
-                rebuilt.MoveToImmutable()
-            }
+            return if rebuilt == nil { nested } else { rebuilt.MoveToImmutable() }
         }
         let emittedStruct = HashSet[(Name string, Arity int32)]()
         let emittedInterface = HashSet[(Name string, Arity int32)]()
@@ -794,7 +787,6 @@ internal shared class PartialTypeMerger {
                             result.Add(mergedStruct)
                         }
                         // Later parts of the same group are dropped (already merged).
-
                     } else {
                         result.Add(NormalizeNestedTypes(s, diagnostics, activeCode))
                     }

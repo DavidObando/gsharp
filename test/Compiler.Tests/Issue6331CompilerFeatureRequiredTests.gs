@@ -384,11 +384,7 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
     func RequiredMembers_ValueAndOverriddenMembers_Execute(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
-        let member = if expression.StartsWith("RequiredOverride") {
-            "BaseValue"
-        } else {
-            "Value"
-        }
+        let member = if expression.StartsWith("RequiredOverride") { "BaseValue" } else { "Value" }
         let program = fixture.Compile(
             "import System\nimport FeatureLib6331\nlet value = " +
                 expression +
@@ -468,24 +464,8 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
         )
         let construction = "let value = Wrapper{}"
         let unrelated = "let value = 1"
-        let beforeText = "package P\nfunc Use() { " +
-            (
-                if removeConstruction {
-                    construction
-                } else {
-                    unrelated
-                }
-            ) +
-            " }"
-        let afterText = "package P\nfunc Use() { " +
-            (
-                if removeConstruction {
-                    unrelated
-                } else {
-                    construction
-                }
-            ) +
-            " }"
+        let beforeText = "package P\nfunc Use() { " + (if removeConstruction { construction } else { unrelated }) + " }"
+        let afterText = "package P\nfunc Use() { " + (if removeConstruction { unrelated } else { construction }) + " }"
         let before = SyntaxTree.Parse(SourceText.From(beforeText, "body.gs"))
         let after = SyntaxTree.Parse(SourceText.From(afterText, "body.gs"))
         using let original = Compilation(references, declarations, before){IsLibrary = true}
@@ -600,17 +580,26 @@ Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
     }
 
     @Theory
-    @InlineData("func Main() { let _ = Factory.Create[Target]() }")
-    @InlineData("func Invoke(value Target) { let _ = Factory.Echo(value) }\nfunc Main() {}")
-    func RequiredMembers_ImportedGenericMethodRejectsUnmarkedConstructor(source string) {
+    @InlineData(MetadataModelMode.Mlc, "func Main() { let _ = Factory.Create[Target]() }", "(2,37,2,45)")
+    @InlineData(MetadataModelMode.Handles, "func Main() { let _ = Factory.Create[Target]() }", "(2,37,2,45)")
+    @InlineData(
+        MetadataModelMode.Mlc,
+        "func Invoke(value Target) { let _ = Factory.Echo(value) }\nfunc Main() {}",
+        "(2,45,2,49)"
+    )
+    @InlineData(
+        MetadataModelMode.Handles,
+        "func Invoke(value Target) { let _ = Factory.Echo(value) }\nfunc Main() {}",
+        "(2,45,2,49)"
+    )
+    func RequiredMembers_ImportedGenericMethodRejectsUnmarkedConstructor(
+        mode MetadataModelMode,
+        source string,
+        location string
+    ) {
+        using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let shim = fixture.CompileCSharp(`using System;
-namespace RequiredConstraintShim {
-    [AttributeUsage(AttributeTargets.All)]
-    public sealed class FeatureMarkerAttribute : Attribute {
-        public FeatureMarkerAttribute(string name) { }
-    }
-}`, "RequiredConstraintShim")
+        let shim = CompileMarkerShim(fixture)
         let library = fixture.CompileCSharp(`using System.Diagnostics.CodeAnalysis;
 using RequiredConstraintShim;
 namespace UnmarkedRequired {
@@ -642,7 +631,62 @@ namespace UnmarkedRequired {
             "/r:" + shim
         )
         Assert.NotEqual(0, code)
-        Assert.True(output.Contains("GS0159") || output.Contains("GS0152"), output)
+        Assert.Contains(
+            location +
+                ": error GS0152: Type argument 'UnmarkedRequired.Target' for type parameter 'T' does not satisfy the " +
+                "'new()' constraint.",
+            output
+        )
+        Assert.DoesNotContain("GS0159", output)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, "func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[{0}]() }")
+    @InlineData(MetadataModelMode.Handles, "func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[{0}]() }")
+    @InlineData(MetadataModelMode.Mlc, "func Main() { let _ = Holder[{0}]() }")
+    @InlineData(MetadataModelMode.Handles, "func Main() { let _ = Holder[{0}]() }")
+    @InlineData(MetadataModelMode.Mlc, "func Main() { let _ = Factory.Create[{0}]() }")
+    @InlineData(MetadataModelMode.Handles, "func Main() { let _ = Factory.Create[{0}]() }")
+    func RequiredMembers_InheritedRequiredMemberFailsNewConstraint(mode MetadataModelMode, template string) {
+        // #6674: `Derived` declares no required member and carries no RequiredMemberAttribute, so only a base-chain
+        // walk sees the inherited one once the constructor's feature marker no longer names RequiredMembers.
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let shim = CompileMarkerShim(fixture)
+        let library = fixture.CompileCSharp(`using System.Diagnostics.CodeAnalysis;
+using RequiredConstraintShim;
+namespace InheritedRequired {
+    public class Base { public required int Value { get; init; } }
+    public class Derived : Base { }
+    public class TrustedDerived : Base { [SetsRequiredMembers] public TrustedDerived() { Value = 7; } }
+    public class Holder<T> where T : new() { }
+    public static class Factory {
+        public static T Create<T>() where T : new() => new T();
+        public static FeatureMarkerAttribute Marker => null!;
+    }
+}`, "InheritedRequired", shim)
+        DemoteRequiredConstructorMarker(library)
+        let good = fixture.Compile(
+            "import InheritedRequired\n" + template.Replace("{0}", "TrustedDerived", StringComparison.Ordinal) + "\n",
+            "inherited-required-valid",
+            executable: true,
+            "/r:" + library,
+            "/r:" + shim
+        )
+        IlVerifier.Verify(good, []string{library, shim})
+        let (code, output) = fixture.TryCompile(
+            "import InheritedRequired\n" + template.Replace("{0}", "Derived", StringComparison.Ordinal) + "\n",
+            "inherited-required-invalid",
+            executable: true,
+            "/r:" + library,
+            "/r:" + shim
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains(
+            "error GS0152: Type argument 'InheritedRequired.Derived' for type parameter 'T' does not satisfy the " +
+                "'new()' constraint.",
+            output
+        )
     }
 
     @Fact
@@ -1470,6 +1514,14 @@ namespace FeatureLib6331 {
             bytes[offset] = cast[uint8]((cast[int32](bytes[offset]) & 0xF8) | 1)
             File.WriteAllBytes(path, bytes)
         }
+
+        private func CompileMarkerShim(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(`using System;
+namespace RequiredConstraintShim {
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class FeatureMarkerAttribute : Attribute {
+        public FeatureMarkerAttribute(string name) { }
+    }
+}`, "RequiredConstraintShim")
 
         private func DemoteRequiredConstructorMarker(path string) {
             let bytes = File.ReadAllBytes(path)

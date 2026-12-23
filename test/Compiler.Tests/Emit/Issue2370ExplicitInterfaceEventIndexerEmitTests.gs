@@ -805,11 +805,7 @@ public class InImpl : IInIndexer {
         private func CompileWithReference(source string, refPath string, outPath string, isExe bool) {
             let srcPath = Path.ChangeExtension(outPath, ".gs")
             File.WriteAllText(srcPath, source)
-            let targetArg = if isExe {
-                "/target:exe"
-            } else {
-                "/target:library"
-            }
+            let targetArg = if isExe { "/target:exe" } else { "/target:library" }
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

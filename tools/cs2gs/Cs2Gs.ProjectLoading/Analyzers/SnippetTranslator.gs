@@ -198,11 +198,7 @@ shared class SnippetTranslator {
         let unitCount = Math.Max(1, packages.Count)
         let printedUnits = List[string](unitCount)
         for var unitIndex = 0; unitIndex < unitCount; unitIndex++ {
-            let package_ string? = if packages.Count > 1 {
-                packages[unitIndex]
-            } else {
-                default(string?)
-            }
+            let package_ string? = if packages.Count > 1 { packages[unitIndex] } else { default(string?) }
             let translator = CSharpToGSharpTranslator(
                 packageFilter: package_,
                 includeFileAttributes: unitIndex == 0,
@@ -395,11 +391,7 @@ shared class SnippetTranslator {
             }
             ordinal++
         }
-        return if isDeclarationName {
-            ordinal
-        } else {
-            nil
-        }
+        return if isDeclarationName { ordinal } else { nil }
     }
 
     /// Whether [`token`](paramref) is the identifier that names its

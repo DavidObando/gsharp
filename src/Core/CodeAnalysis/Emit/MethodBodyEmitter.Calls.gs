@@ -188,28 +188,17 @@ internal partial class MethodBodyEmitter {
             methodHandle = this.outer.userTokens.BuildMethodSpecForGenericInstanceCall(methodHandle, call)
         }
         this.EmitInstanceReceiver(call.Receiver)
-        let calleeParameterOffset = if call.Method.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let calleeParameterOffset = if call.Method.ExplicitReceiverParameter == nil { 0 } else { 1 }
         for var i = 0; i < call.Arguments.Length; i++ {
             let arg = call.Arguments[i]
             this.EmitExpression(arg)
         }
         let receiverIsValueType = call.Method.ReceiverType is StructSymbol receiverStruct && !receiverStruct.IsClass
-        this.il.OpCode(
-            if receiverIsValueType {
-                ILOpCode.Call
-            } else {
-                ILOpCode.Callvirt
-            }
-        )
+        this.il.OpCode(if receiverIsValueType { ILOpCode.Call } else { ILOpCode.Callvirt })
         this.il.Token(methodHandle)
         // ADR-0087 §3 R3+R4: after R2, a user-instance call returns the
         // method's reified signature (substituted at the TypeSpec / MethodSpec
         // level). No erasure-widening is required at the call boundary.
-
     }
 
     private func EmitClrConstructorCall(ctorCall BoundClrConstructorCallExpression) {
@@ -297,11 +286,7 @@ internal partial class MethodBodyEmitter {
         refKinds ImmutableArray[RefKind]
     ) {
         for var i = 0; i < arguments.Length; i++ {
-            let rk = if refKinds.IsDefault || i >= refKinds.Length {
-                RefKind.None
-            } else {
-                refKinds[i]
-            }
+            let rk = if refKinds.IsDefault || i >= refKinds.Length { RefKind.None } else { refKinds[i] }
             let arg = arguments[i]
             if RefCapabilities.IsByRefKind(rk) {
                 // Argument must be BoundAddressOfExpression or (ADR-0061)
@@ -628,7 +613,6 @@ internal partial class MethodBodyEmitter {
                 (rt.TryGetStatedNullableUnderlying(out var rtUnderlying) && object.ReferenceEquals(rtUnderlying, tp)) {
                 // Bare-T return unwraps after the call; T? return already
                 // matches the lifted Nullable<X>.
-
             } else if TypeSymbol.AnyTypeParameter(
                 rt,
                 (cand TypeParameterSymbol) -> {

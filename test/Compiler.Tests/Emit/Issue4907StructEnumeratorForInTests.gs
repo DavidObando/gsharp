@@ -331,11 +331,7 @@ func SequenceLoop(items sequence[Node]) int32 {
             let method = GetMethod(program, name)
             return method.Invoke(
                 nil,
-                if method.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {argument}
-                }
+                if method.GetParameters().Length == 0 { default([]?object?) } else { []object? {argument} }
             )
         }
 

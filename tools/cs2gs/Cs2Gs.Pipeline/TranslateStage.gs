@@ -337,13 +337,7 @@ class TranslateStage : IMigrationStage {
                         currentProject.ProjectDirectory!!,
                         context.ProjectOutputDir
                     )
-                    var spec = (
-                        if File.Exists(copiedPath) {
-                            copiedPath
-                        } else {
-                            additionalFile
-                        }
-                    )
+                    var spec = (if File.Exists(copiedPath) { copiedPath } else { additionalFile })
                     let ext = Path.GetExtension(additionalFile)
                     if ext.Equals(".axaml", StringComparison.OrdinalIgnoreCase) ||
                         ext.Equals(".xaml", StringComparison.OrdinalIgnoreCase) ||
@@ -473,11 +467,7 @@ class TranslateStage : IMigrationStage {
                 let translatedDocument = TranslatedDocument(document, packages)
                 let unitCount = Math.Max(1, packages.Count)
                 for var unitIndex = 0; unitIndex < unitCount; unitIndex++ {
-                    let package_ string? = if packages.Count > 1 {
-                        packages[unitIndex]
-                    } else {
-                        default(string?)
-                    }
+                    let package_ string? = if packages.Count > 1 { packages[unitIndex] } else { default(string?) }
                     // One translator per unit, reused if the unit is
                     // re-translated (its anonymous-type registry must survive).
                     let unitTranslator = if package_ == nil {
@@ -503,11 +493,12 @@ class TranslateStage : IMigrationStage {
                 }
                 translatedDocuments.Add(translatedDocument)
             }
-            let allUnits = translatedDocuments.SelectMany(
-                func(d TranslatedDocument) IEnumerable[TranslatedUnit] {
-                    return d.Units
-                }
-            )
+            let allUnits = translatedDocuments
+                .SelectMany(
+                    func(d TranslatedDocument) IEnumerable[TranslatedUnit] {
+                        return d.Units
+                    }
+                )
                 .ToList()
             let stableUnits = PartialMethodPairReconciler.TranslateUntilStable(
                 allUnits.Count,
@@ -1060,11 +1051,7 @@ class TranslateStage : IMigrationStage {
             var rendered = "${diagnostic.ConstructKind}: ${diagnostic.Message}"
             if diagnostic.Location is {IsInSource: true} location {
                 let span = location.GetLineSpan()
-                let sourcePath = if string.IsNullOrEmpty(span.Path) {
-                    documentIdentifier
-                } else {
-                    span.Path
-                }
+                let sourcePath = if string.IsNullOrEmpty(span.Path) { documentIdentifier } else { span.Path }
                 rendered = "$sourcePath(${span.StartLinePosition.Line + 1},${span.StartLinePosition.Character + 1}): $rendered"
             } else {
                 rendered += " [$documentIdentifier]"
@@ -1251,7 +1238,6 @@ class TranslateStage : IMigrationStage {
                 File.AppendAllText(Path.Combine(context.ArtifactDir, "translate.log"), message + Environment.NewLine)
             } catch (IOException) {
                 // A best-effort diagnostic log; never fail the stage on a log write.
-
             }
         }
 
@@ -1449,16 +1435,7 @@ class TranslateStage : IMigrationStage {
             const Context = 2
             let window = StringBuilder()
             for var i = Math.Max(0, index - Context); i < Math.Min(lines.Length, index + Context + 1); i++ {
-                window
-                    .Append(
-                        if i == index {
-                            "  > "
-                        } else {
-                            "    "
-                        }
-                    )
-                    .Append(lines[i].TrimEnd())
-                    .Append('\n')
+                window.Append(if i == index { "  > " } else { "    " }).Append(lines[i].TrimEnd()).Append('\n')
             }
             if index >= lines.Length {
                 window.Append("  > <eof>\n")
@@ -1475,11 +1452,7 @@ class TranslateStage : IMigrationStage {
             var relativePath = RelativeSourcePath(sourcePath, project.ProjectDirectory!!)
             let directory string? = Path.GetDirectoryName(relativePath)
             let fileName = Path.GetFileNameWithoutExtension(relativePath) + ResxCodeGenerator.DesignerFileSuffix
-            relativePath = if string.IsNullOrEmpty(directory) {
-                fileName
-            } else {
-                Path.Combine(directory, fileName)
-            }
+            relativePath = if string.IsNullOrEmpty(directory) { fileName } else { Path.Combine(directory, fileName) }
             return UniqueOutputPath(
                 PrefixReferencedProject(relativePath, project, isReferencedProject),
                 usedOutputPaths
@@ -1503,11 +1476,7 @@ class TranslateStage : IMigrationStage {
 
         private func RelativeSourcePath(sourcePath string, projectDirectory string) string {
             let relativePath = Path.GetRelativePath(projectDirectory, sourcePath)
-            return if IsOutsideDirectory(relativePath) {
-                Path.GetFileName(sourcePath)
-            } else {
-                relativePath
-            }
+            return if IsOutsideDirectory(relativePath) { Path.GetFileName(sourcePath) } else { relativePath }
         }
 
         private func UniqueOutputPath(relativePath string, usedOutputPaths ISet[string]) string {

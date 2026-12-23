@@ -194,11 +194,7 @@ internal shared class MetadataTypeNameReader {
     /// @param typeName The metadata type name.
     /// @returns The escaped full name.
     func QualifyEscaped(namespaceName string, typeName string) string {
-        return if namespaceName.Length == 0 {
-            Escape(typeName)
-        } else {
-            Escape(namespaceName) + "." + Escape(typeName)
-        }
+        return if namespaceName.Length == 0 { Escape(typeName) } else { Escape(namespaceName) + "." + Escape(typeName) }
     }
 
     /// The depth at which a chain of enclosing type references is malformed.
@@ -317,11 +313,7 @@ internal shared class MetadataTypeNameReader {
                             lastNsHandle = nsHandle
                             lastNsSpelled = spelledNs
                         }
-                        name = if spelledNs.Length == 0 {
-                            typeName
-                        } else {
-                            spelledNs + "." + typeName
-                        }
+                        name = if spelledNs.Length == 0 { typeName } else { spelledNs + "." + typeName }
                     }
                     spelledByRow[row] = name
                 } else {
@@ -403,11 +395,7 @@ internal shared class MetadataTypeNameReader {
                     lastExportNsHandle = nsHandle
                     lastExportNsSpelled = spelledNs
                 }
-                fullName = if spelledNs.Length == 0 {
-                    typeName
-                } else {
-                    spelledNs + "." + typeName
-                }
+                fullName = if spelledNs.Length == 0 { typeName } else { spelledNs + "." + typeName }
             }
             forwarded.Add(KeyValuePair[string, string](fullName, target))
         }
@@ -482,22 +470,14 @@ internal shared class MetadataTypeNameReader {
         if spelledNamespace == nil {
             return nil
         }
-        return if spelledNamespace.Length == 0 {
-            typeName
-        } else {
-            spelledNamespace + "." + typeName
-        }
+        return if spelledNamespace.Length == 0 { typeName } else { spelledNamespace + "." + typeName }
     }
 
     private func Identifier(name string, spellEscaped bool) string? {
         if spellEscaped {
             return Escape(name)
         }
-        return if NeedsEscaping(name) {
-            nil
-        } else {
-            name
-        }
+        return if NeedsEscaping(name) { nil } else { name }
     }
 
     private func NeedsEscaping(name string) bool -> name.AsSpan().IndexOfAny(SpecialNameCharacters) >= 0

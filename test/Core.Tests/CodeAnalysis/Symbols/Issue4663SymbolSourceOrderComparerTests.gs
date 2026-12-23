@@ -62,23 +62,26 @@ open class Issue4663SymbolSourceOrderComparerTests {
         expectedDirection int32
     ) {
         for count in[]int32{1, 7, 23, 61, 157, 401} {
-            let constructors = []string{first, second}.Select(
-                (parameter string) -> {
-                    let compilation = Compilation(SyntaxTree.Parse(UnrelatedFunctions(count)), SyntaxTree.Parse(`package Foo
+            let constructors = []string{first, second}
+                .Select(
+                    (parameter string) -> {
+                        let compilation = Compilation(SyntaxTree.Parse(UnrelatedFunctions(count)), SyntaxTree.Parse(`package Foo
 class X { }
 class Box[T] { }`), SyntaxTree.Parse(`package Bar
 class X { }
 class Box[T] { }`), SyntaxTree.Parse((`package P
 import System.Collections.Generic
 class Host { init(` + "$parameter" + `) { ` + "${(if parameter == second { body } else { string.Empty })}" + ` } }`)))
-                    Assert.Empty(compilation.GlobalScope.Diagnostics.Where((d Diagnostic) -> d.IsError))
-                    let bound = compilation.BoundProgram
-                    Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
-                    return Assert
-                        .Single(Assert.Single(bound.Structs, (s StructSymbol) -> s.Name == "Host").ExplicitConstructors)
-                        .Function
-                }
-            )
+                        Assert.Empty(compilation.GlobalScope.Diagnostics.Where((d Diagnostic) -> d.IsError))
+                        let bound = compilation.BoundProgram
+                        Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
+                        return Assert
+                            .Single(
+                                Assert.Single(bound.Structs, (s StructSymbol) -> s.Name == "Host").ExplicitConstructors
+                            )
+                            .Function
+                    }
+                )
                 .ToArray()
             Assert.Equal(2, constructors.Length)
             Assert.All(constructors, (constructor FunctionSymbol) -> Assert.Null(constructor.Declaration))
@@ -264,11 +267,7 @@ class Holder {
             var outer StructSymbol? = nil
             for var i = 0; i < depth; i++ {
                 let type = StructSymbol(
-                    if i == 0 {
-                        outermost
-                    } else {
-                        "Inner"
-                    },
+                    if i == 0 { outermost } else { "Inner" },
                     ImmutableArray[FieldSymbol].Empty,
                     Accessibility.Public,
                     declaration: nil,
@@ -279,8 +278,7 @@ class Holder {
                 }
                 outer = type
             }
-            return outer!!// depth is positive, so the loop assigned it.
-
+            return outer!! // depth is positive, so the loop assigned it.
         }
 
         private func FunctionIn(container TypeSymbol) FunctionSymbol {

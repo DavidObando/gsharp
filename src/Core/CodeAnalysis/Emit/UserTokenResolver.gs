@@ -345,21 +345,9 @@ internal class UserTokenResolver {
             referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
             referenced.Sort(
                 (a TypeParameterSymbol, b TypeParameterSymbol) -> {
-                    let ak = if a.IsMethodTypeParameter {
-                        1
-                    } else {
-                        0
-                    }
-                    let bk = if b.IsMethodTypeParameter {
-                        1
-                    } else {
-                        0
-                    }
-                    return if ak != bk {
-                        ak - bk
-                    } else {
-                        a.Ordinal - b.Ordinal
-                    }
+                    let ak = if a.IsMethodTypeParameter { 1 } else { 0 }
+                    let bk = if b.IsMethodTypeParameter { 1 } else { 0 }
+                    return if ak != bk { ak - bk } else { a.Ordinal - b.Ordinal }
                 }
             )
             origTPs = referenced.ToImmutableArray()
@@ -377,11 +365,7 @@ internal class UserTokenResolver {
         // wholesale (not appended) since this recomputes the function's
         // complete extra set from scratch every pass, and no push has yet
         // observed the previous value.
-        fn.TypeParameters = if ownCount == 0 {
-            clones
-        } else {
-            ownTypeParameters.AddRange(clones)
-        }
+        fn.TypeParameters = if ownCount == 0 { clones } else { ownTypeParameters.AddRange(clones) }
         let remap = Dictionary[TypeParameterSymbol, int32](origTPs.Length, ReferenceEqualityComparer.Instance)
         for var i = 0; i < origTPs.Length; i++ {
             remap[origTPs[i]] = ownCount + i
@@ -453,11 +437,7 @@ internal class UserTokenResolver {
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
             var effectiveArgs = typeArgs
             if isCanonicalized {
-                let suppliedCount = if callSiteMethodTypeArgs.IsDefault {
-                    0
-                } else {
-                    callSiteMethodTypeArgs.Length
-                }
+                let suppliedCount = if callSiteMethodTypeArgs.IsDefault { 0 } else { callSiteMethodTypeArgs.Length }
                 if suppliedCount != typeArgs.Length {
                     throw InvalidOperationException(
                         "Canonical adapter '${fn.Name}' call-site type argument count ($suppliedCount) does not match promoted parameter count (${typeArgs.Length})."
@@ -592,11 +572,7 @@ internal class UserTokenResolver {
             return this.BuildMethodSpec(openMethod, call.MethodTypeArguments.ToArray())
         }
         let args = [tps.Length]TypeSymbol
-        let calleeParameterOffset = if call.Method.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let calleeParameterOffset = if call.Method.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let inferenceReturn = AsyncReturnTypeNormalizer.GetDeclaredResultType(call.Method, call.Type)
         // The user-instance call's Arguments excludes the receiver,
         // but Method.Parameters includes the explicit receiver (when
@@ -1233,27 +1209,22 @@ internal class UserTokenResolver {
         // the runtime resolves nothing and the call fails with a
         // MissingMethodException at the first generic instantiation.
         let emittedParameters = openMethod.EmittedParameters
-        let paramCount = emittedParameters.Length - (
-            if openMethod.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
-        )
+        let paramCount = emittedParameters.Length - (if openMethod.ExplicitReceiverParameter == nil { 0 } else { 1 })
         let importedSlot = importedSlotOverride ?? MethodInfoHelpers.TryFindImportedMethodSlot(openMethod)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()
         } else {
             Array.Empty[ParameterInfo]()
         }
-        BlobEncoder(sigBlob).MethodSignature(
-            isInstanceMethod: openMethod.IsInstanceMethod,
-            genericParameterCount: if openMethod.TypeParameters.IsDefaultOrEmpty {
-                0
-            } else {
-                openMethod.TypeParameters.Length
-            }
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(
+                isInstanceMethod: openMethod.IsInstanceMethod,
+                genericParameterCount: if openMethod.TypeParameters.IsDefaultOrEmpty {
+                    0
+                } else {
+                    openMethod.TypeParameters.Length
+                }
+            )
             .Parameters(
                 paramCount,
                 (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),
@@ -1557,26 +1528,14 @@ internal class UserTokenResolver {
         var defProp = property
         if !object.ReferenceEquals(defType, containingType) {
             defProp = MapToDefinitionProperty(
-                if property.IsStatic {
-                    containingType.StaticProperties
-                } else {
-                    containingType.Properties
-                },
-                if property.IsStatic {
-                    defType.StaticProperties
-                } else {
-                    defType.Properties
-                },
+                if property.IsStatic { containingType.StaticProperties } else { containingType.Properties },
+                if property.IsStatic { defType.StaticProperties } else { defType.Properties },
                 property
             )
         }
         if !this.cache.PropertyAccessorHandles.TryGetValue(defProp, out var handles) {
             if defProp.MetadataMember is MetadataPropertySymbol metaPositionalProp {
-                let accessorHandle = if wantSetter {
-                    metaPositionalProp.Setter
-                } else {
-                    metaPositionalProp.Getter
-                }
+                let accessorHandle = if wantSetter { metaPositionalProp.Setter } else { metaPositionalProp.Getter }
                 if !accessorHandle.IsNil {
                     var importedOwner TypeSymbol? = nil
                     for ancestor in containingType.GetHierarchy() {
@@ -1626,11 +1585,7 @@ internal class UserTokenResolver {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
                 let bindingFlags = (
-                    if property.IsStatic {
-                        BindingFlags.Static
-                    } else {
-                        BindingFlags.Instance
-                    }
+                    if property.IsStatic { BindingFlags.Static } else { BindingFlags.Instance }
                 ) | BindingFlags.Public | BindingFlags.NonPublic
                 // ADR-0187: an overloaded indexer shares its `Item` name with
                 // its siblings, so match the index-parameter list as well.
@@ -1655,11 +1610,7 @@ internal class UserTokenResolver {
             }
             throw InvalidOperationException("Property '${property.Name}' has no emitted accessor handles.")
         }
-        let accessor = if wantSetter {
-            handles.Setter
-        } else {
-            handles.Getter
-        }
+        let accessor = if wantSetter { handles.Setter } else { handles.Getter }
         if !(accessor != nil) {
             throw InvalidOperationException(
                 "Property '${property.Name}' has no emitted ${(if wantSetter { "setter" } else { "getter" })} MethodDef."
@@ -1668,14 +1619,7 @@ internal class UserTokenResolver {
         if !ReflectionMetadataEmitter.IsUserGenericTypeReference(containingType) {
             return accessor
         }
-        let accessorName = (
-            if wantSetter {
-                "set_"
-            } else {
-                "get_"
-            }
-        ) +
-            defProp.Name
+        let accessorName = (if wantSetter { "set_" } else { "get_" }) + defProp.Name
         var sigBlob BlobBuilder
         {
             using let _ = this.remaps.PushSmRemap(defType)
@@ -1709,11 +1653,7 @@ internal class UserTokenResolver {
         if !this.cache.PropertyAccessorHandles.TryGetValue(definitionProperty, out var handles) {
             throw InvalidOperationException("Interface property '${property.Name}' has no emitted accessor handles.")
         }
-        let accessor = if wantSetter {
-            handles.Setter
-        } else {
-            handles.Getter
-        }
+        let accessor = if wantSetter { handles.Setter } else { handles.Getter }
         if !(accessor != nil) {
             throw InvalidOperationException(
                 "Interface property '${property.Name}' has no emitted ${(if wantSetter { "setter" } else { "getter" })} MethodDef."
@@ -1722,14 +1662,7 @@ internal class UserTokenResolver {
         if !ReflectionMetadataEmitter.IsUserGenericInterfaceReference(containingInterface) {
             return accessor
         }
-        let accessorName = (
-            if wantSetter {
-                "set_"
-            } else {
-                "get_"
-            }
-        ) +
-            definitionProperty.Name
+        let accessorName = (if wantSetter { "set_" } else { "get_" }) + definitionProperty.Name
         var sigBlob BlobBuilder
         {
             using let _ = this.remaps.PushSmRemap(definition)
@@ -2479,11 +2412,7 @@ internal class UserTokenResolver {
             !typeArgSymbols.Any(ReflectionMetadataEmitter.ArgIsSymbolicUserDefined) {
             return false
         }
-        let openMethod = if method.IsGenericMethodDefinition {
-            method
-        } else {
-            method.GetGenericMethodDefinition()
-        }
+        let openMethod = if method.IsGenericMethodDefinition { method } else { method.GetGenericMethodDefinition() }
         let openReturn Type? = ClrNullability.GetSignatureType(openMethod.ReturnParameter)
         if openReturn == nil || openReturn.IsSameAs(typeof(Void)) {
             return false
@@ -3073,13 +3002,7 @@ internal class UserTokenResolver {
             return if enclosing.IsEmpty {
                 own
             } else {
-                enclosing.AddRange(
-                    if own.IsDefault {
-                        ImmutableArray[TypeParameterSymbol].Empty
-                    } else {
-                        own
-                    }
-                )
+                enclosing.AddRange(if own.IsDefault { ImmutableArray[TypeParameterSymbol].Empty } else { own })
             }
         }
 
@@ -3128,11 +3051,7 @@ internal class UserTokenResolver {
                     }
                     return clrParameterType.IsGenericParameter &&
                         clrParameterType.GenericParameterPosition == (
-                            if flattenedPosition >= 0 {
-                                flattenedPosition
-                            } else {
-                                typeParameter.Ordinal
-                            }
+                            if flattenedPosition >= 0 { flattenedPosition } else { typeParameter.Ordinal }
                         )
                 }
                 case array is ArrayTypeSymbol {
@@ -3190,16 +3109,8 @@ internal class UserTokenResolver {
             if clrType.IsGenericParameter || !DeclarationChainMatches(clrType, symbol, packageName) {
                 return false
             }
-            let clrArguments = if clrType.IsGenericType {
-                clrType.GetGenericArguments()
-            } else {
-                Type.EmptyTypes
-            }
-            let symbolArguments = if typeArguments.IsDefault {
-                ImmutableArray[TypeSymbol].Empty
-            } else {
-                typeArguments
-            }
+            let clrArguments = if clrType.IsGenericType { clrType.GetGenericArguments() } else { Type.EmptyTypes }
+            let symbolArguments = if typeArguments.IsDefault { ImmutableArray[TypeSymbol].Empty } else { typeArguments }
             if clrArguments.Length != symbolArguments.Length {
                 return false
             }
@@ -3230,11 +3141,7 @@ internal class UserTokenResolver {
             let clrName = clrType.Name
             let arityMarker = clrName.IndexOf('`', StringComparison.Ordinal)
             if !string.Equals(
-                if arityMarker < 0 {
-                    clrName
-                } else {
-                    clrName.Substring(0, arityMarker)
-                },
+                if arityMarker < 0 { clrName } else { clrName.Substring(0, arityMarker) },
                 symbol.Name,
                 StringComparison.Ordinal
             ) {
@@ -3269,11 +3176,7 @@ internal class UserTokenResolver {
             if definitionProperties.Contains(property) {
                 return property
             }
-            let position = if constructedProperties.IsDefault {
-                -1
-            } else {
-                constructedProperties.IndexOf(property)
-            }
+            let position = if constructedProperties.IsDefault { -1 } else { constructedProperties.IndexOf(property) }
             if position >= 0 && position < definitionProperties.Length {
                 return definitionProperties[position]
             }

@@ -756,11 +756,7 @@ open class Adr0227BodyLocalDeltaTests {
         let changes = Changes(trees[0], "return 1", "return G()")
         let service = CodeFixService(CodeFixRegistry())
         let set = ImmutableArray.Create[GSharpDiagnosticAnalyzer](ModelQueryReporter())
-        let budget = if budgeted {
-            AnalyzerOptions{TimeBudgetMilliseconds: 60000}
-        } else {
-            default(AnalyzerOptions?)
-        }
+        let budget = if budgeted { AnalyzerOptions{TimeBudgetMilliseconds: 60000} } else { default(AnalyzerOptions?) }
         let full = service.ComputeDelta(
             DeltaBaseline.Create(
                 compilation,
@@ -1178,11 +1174,7 @@ open class Adr0227BodyLocalDeltaTests {
 
     private func Analyzers(analyzers([]GSharpDiagnosticAnalyzer)?) ImmutableArray[
         GSharpDiagnosticAnalyzer
-    ] -> if analyzers == nil {
-        ImmutableArray[GSharpDiagnosticAnalyzer].Empty
-    } else {
-        analyzers.ToImmutableArray()
-    }
+    ] -> if analyzers == nil { ImmutableArray[GSharpDiagnosticAnalyzer].Empty } else { analyzers.ToImmutableArray() }
 
     private func Changes(tree SyntaxTree, oldText string, newText string) FixChanges {
         let text = tree.Text.ToString()

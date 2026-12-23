@@ -654,11 +654,7 @@ internal shared class DeclarationBinderHandleQueries {
             return elementClrType
         }
         try {
-            let lookupType = if elementClrType.IsEnum {
-                Enum.GetUnderlyingType(elementClrType)
-            } else {
-                elementClrType
-            }
+            let lookupType = if elementClrType.IsEnum { Enum.GetUnderlyingType(elementClrType) } else { elementClrType }
             return Type.GetType(lookupType.FullName ?? string.Empty) ?? typeof(object)
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
             return typeof(object)
@@ -881,11 +877,7 @@ internal shared class DeclarationBinderHandleQueries {
             } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var baseClr) {
                 var walkClr Type? = baseClr
                 while walkClr != nil {
-                    let walkDef = if walkClr.IsGenericType {
-                        walkClr.GetGenericTypeDefinition()
-                    } else {
-                        walkClr
-                    }
+                    let walkDef = if walkClr.IsGenericType { walkClr.GetGenericTypeDefinition() } else { walkClr }
                     if MetadataDefinitionMatchesReflection(declaringDef, walkDef) {
                         return true
                     }
@@ -1106,11 +1098,7 @@ internal shared class DeclarationBinderHandleQueries {
         if !hasDuplicateOrConflict && offendingParam is {} badParam {
             diagnostics.ReportAttributeConstructorParameterInvalidType(
                 attrLocation,
-                if string.IsNullOrEmpty(badParam.Name) {
-                    "?"
-                } else {
-                    badParam.Name
-                },
+                if string.IsNullOrEmpty(badParam.Name) { "?" } else { badParam.Name },
                 badParam.Type.Name
             )
             return false
@@ -1331,11 +1319,7 @@ internal shared class DeclarationBinderHandleQueries {
         if expanded && !hasParams {
             return false
         }
-        let fixedCount = if expanded && hasParams {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
+        let fixedCount = if expanded && hasParams { parameters.Length - 1 } else { parameters.Length }
         if !expanded && arguments.Length > parameters.Length {
             return false
         }
@@ -1458,11 +1442,7 @@ internal shared class DeclarationBinderHandleQueries {
         }
         for var i = 0; i < arguments.Length; i++ {
             let idx = slotIndices[i]
-            argConversions[i] = if idx >= 0 {
-                slotConversions[idx]
-            } else {
-                tailConversions[-1 - idx]
-            }
+            argConversions[i] = if idx >= 0 { slotConversions[idx] } else { tailConversions[-1 - idx] }
         }
         conversions = argConversions
         return true
@@ -1700,11 +1680,7 @@ internal shared class DeclarationBinderHandleQueries {
         }
 
         if paramSpecial == SpecialType.String {
-            return if value is string {
-                AttrArgConvKind.Exact
-            } else {
-                AttrArgConvKind.NotApplicable
-            }
+            return if value is string { AttrArgConvKind.Exact } else { AttrArgConvKind.NotApplicable }
         }
 
         if paramSpecial != SpecialType.None && ValueMatchesPrimitiveSpecialType(paramSpecial, value) {
@@ -2644,7 +2620,6 @@ internal shared class DeclarationBinderHandleQueries {
                 }
             } catch (Exception) {
                 // Skip tokenless synthetic members.
-
             }
         }
         return false
@@ -2676,7 +2651,6 @@ internal shared class DeclarationBinderHandleQueries {
                 }
             } catch (Exception) {
                 // Skip tokenless synthetic members.
-
             }
         }
         return false
@@ -2821,11 +2795,7 @@ internal shared class DeclarationBinderHandleQueries {
 
     private func TryReadModuleMvid(module MetadataModule) Guid {
         let mvidHandle = module.Reader.GetModuleDefinition().Mvid
-        return if mvidHandle.IsNil {
-            Guid.Empty
-        } else {
-            module.Reader.GetGuid(mvidHandle)
-        }
+        return if mvidHandle.IsNil { Guid.Empty } else { module.Reader.GetGuid(mvidHandle) }
     }
 
     private func TryReadAssemblyMvid(assembly Assembly) Guid {

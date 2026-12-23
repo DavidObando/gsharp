@@ -275,16 +275,8 @@ internal partial class ExpressionBinder {
         }
         if argumentCount is {} count {
             let isParams = parameters[parameters.Length - 1].IsDefined(typeof(ParamArrayAttribute), false)
-            let maxUserArgs = if isParams {
-                int32.MaxValue
-            } else {
-                parameters.Length - 1
-            }
-            let fixedUpper = if isParams {
-                parameters.Length - 1
-            } else {
-                parameters.Length
-            }
+            let maxUserArgs = if isParams { int32.MaxValue } else { parameters.Length - 1 }
+            let fixedUpper = if isParams { parameters.Length - 1 } else { parameters.Length }
             var minUserArgs = 0
             for var i = 1; i < fixedUpper; i++ {
                 if !parameters[i].IsOptional {
@@ -316,11 +308,7 @@ internal partial class ExpressionBinder {
             parameterType = parameterType.GetElementType() ?? parameterType
         }
         if parameterType.IsGenericParameter {
-            let erasedCarrier = if type is EnumSymbol {
-                typeof(int32)
-            } else {
-                typeof(object)
-            }
+            let erasedCarrier = if type is EnumSymbol { typeof(int32) } else { typeof(object) }
             return ClrOverloadResolution.AllExtensionTypeParametersMayBeInferred(
                 candidate,
                 parameterType,
@@ -389,11 +377,7 @@ internal partial class ExpressionBinder {
         var receiver = receiver
         var result = BindAccessorStepAfterPlatformReceiverCheck(
             CheckPlatformReceiver(receiver, receiverSyntax?.Location ?? rightPart.Location),
-            if classSymbol == nil {
-                default(ImportedClassSymbol?)
-            } else {
-                WithFamilyAccess(classSymbol)
-            },
+            if classSymbol == nil { default(ImportedClassSymbol?) } else { WithFamilyAccess(classSymbol) },
             rightPart,
             receiverSyntax,
             receiverStart
@@ -462,11 +446,7 @@ internal partial class ExpressionBinder {
             let diagnosticCount = Diagnostics.Count
             let declaredResult = BindAccessorStepAfterPlatformReceiverCheck(
                 declaredMemberReceiver,
-                if classSymbol == nil {
-                    default(ImportedClassSymbol?)
-                } else {
-                    WithFamilyAccess(classSymbol)
-                },
+                if classSymbol == nil { default(ImportedClassSymbol?) } else { WithFamilyAccess(classSymbol) },
                 rightPart,
                 receiverSyntax,
                 receiverStart
@@ -1946,11 +1926,7 @@ internal partial class ExpressionBinder {
             op.IsStatic {
             return false
         }
-        let parameterOffset = if op.ExplicitReceiverParameter == nil {
-            0
-        } else {
-            1
-        }
+        let parameterOffset = if op.ExplicitReceiverParameter == nil { 0 } else { 1 }
         if op.Parameters.Length != parameterOffset + 1 {
             return false
         }
@@ -2004,11 +1980,7 @@ internal partial class ExpressionBinder {
                 let setter = GetVisibleSetter(clrProp, fromDerivedType: familyAllowed)
                 let canWrite = setter != nil &&
                     (!ImportedTypeSymbol.IsInitOnlySetter(setter) || IsInitOnlyAssignmentContext(receiver))
-                return if kind == NilableMemberAccessKind.Write {
-                    canWrite
-                } else {
-                    canRead && canWrite
-                }
+                return if kind == NilableMemberAccessKind.Write { canWrite } else { canRead && canWrite }
             }
             case clrFld is FieldInfo {
                 let familyAllowed = fromDerivedType && IsFamilyAccessibleClrMember(clrFld.DeclaringType, receiver)
@@ -2161,11 +2133,7 @@ internal partial class ExpressionBinder {
                         CanAccessInternalsOf,
                         (dt Type?) -> IsFamilyAccessibleClrMember(dt, narrowedReceiver)
                     ) is {} inhEvt {
-                    let accessor = if isEventAdd {
-                        inhEvt.AddMethod
-                    } else {
-                        inhEvt.RemoveMethod
-                    }
+                    let accessor = if isEventAdd { inhEvt.AddMethod } else { inhEvt.RemoveMethod }
                     return IsCallableClrEventAccessor(accessor, inhEvt.DeclaringType, narrowedReceiver)
                 }
                 var inhMember MemberInfo? = ClrTypeUtilities.SafeGetInheritedInstanceProperty(
@@ -2197,11 +2165,7 @@ internal partial class ExpressionBinder {
             }
             if allowEvents &&
                 MemberLookup.GetInterfaceImportedBaseInstanceEvent(ifaceSym, memberName, out _) is {} ifaceClrEvt {
-                let accessor = if isEventAdd {
-                    ifaceClrEvt.AddMethod
-                } else {
-                    ifaceClrEvt.RemoveMethod
-                }
+                let accessor = if isEventAdd { ifaceClrEvt.AddMethod } else { ifaceClrEvt.RemoveMethod }
                 return IsCallableClrEventAccessor(accessor, ifaceClrEvt.DeclaringType, narrowedReceiver)
             }
             if MemberLookup.GetInterfaceImportedBaseInstanceProperty(
@@ -2237,11 +2201,7 @@ internal partial class ExpressionBinder {
                         memberName,
                         BindingFlags.Public | BindingFlags.Instance
                     ) is {} tpEvt {
-                    let accessor = if isEventAdd {
-                        tpEvt.AddMethod
-                    } else {
-                        tpEvt.RemoveMethod
-                    }
+                    let accessor = if isEventAdd { tpEvt.AddMethod } else { tpEvt.RemoveMethod }
                     return IsCallableClrEventAccessor(accessor, tpEvt.DeclaringType, narrowedReceiver)
                 }
                 if ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
@@ -2269,11 +2229,7 @@ internal partial class ExpressionBinder {
                     CanAccessInternalsOf,
                     (dt Type?) -> IsFamilyAccessibleClrMember(dt, narrowedReceiver)
                 ) is {} clrEvt {
-                let accessor = if isEventAdd {
-                    clrEvt.AddMethod
-                } else {
-                    clrEvt.RemoveMethod
-                }
+                let accessor = if isEventAdd { clrEvt.AddMethod } else { clrEvt.RemoveMethod }
                 return IsCallableClrEventAccessor(accessor, clrEvt.DeclaringType, narrowedReceiver)
             }
             var clrMember MemberInfo? = SafeGetVisibleInstanceProperty(lookupClr, memberName)
@@ -3392,11 +3348,7 @@ internal partial class ExpressionBinder {
             )
             .Take(2)
             .ToArray()
-        return if interfaceMatches.Length == 1 {
-            interfaceMatches[0]
-        } else {
-            nil
-        }
+        return if interfaceMatches.Length == 1 { interfaceMatches[0] } else { nil }
     }
 
     private func HasSameIndexerSignature(
@@ -6362,11 +6314,7 @@ internal partial class ExpressionBinder {
                     } else {
                         ByRefTypeSymbol.Get(valueType)
                     }
-                    let pointeeType = if valueType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        valueType
-                    }
+                    let pointeeType = if valueType is ByRefTypeSymbol byRef { byRef.PointeeType } else { valueType }
                     let capturedTarget = CaptureUserIndexerWriteReceiver(
                         liveWriteTarget,
                         statements,
@@ -6909,11 +6857,7 @@ internal partial class ExpressionBinder {
                 deferNoApplicableDiagnostic: true,
                 out var readNoApplicable
             ) {
-                let resolvedReadArguments = if readArguments.IsDefault {
-                    idxArgs
-                } else {
-                    readArguments
-                }
+                let resolvedReadArguments = if readArguments.IsDefault { idxArgs } else { readArguments }
                 // Issue #6388: `TryResolveUserIndexer`'s single-candidate fast path returns a sole arity-matching
                 // indexer (such as `this[string]`) without checking argument applicability; if `Index`/`Range`
                 // cannot convert to it, allow an applicable imported extension indexer to bind instead.
@@ -7228,11 +7172,7 @@ internal partial class ExpressionBinder {
                 deferNoApplicableDiagnostic: true,
                 out var writeNoApplicable
             ) {
-                let resolvedWriteArguments = if writeArguments.IsDefault {
-                    idxArgs
-                } else {
-                    writeArguments
-                }
+                let resolvedWriteArguments = if writeArguments.IsDefault { idxArgs } else { writeArguments }
                 // Issue #6388: `TryResolveUserIndexer`'s single-candidate fast path returns a sole arity-matching
                 // indexer (such as `this[string]`) without checking argument applicability; if `Index`/`Range`
                 // cannot convert to it, allow an applicable imported extension indexer to bind instead.
@@ -7747,11 +7687,7 @@ internal partial class ExpressionBinder {
                     MergeSubstitutions(receiverSub, LevelSubstitution(baseIface, receiverSub))
                 }
                 for baseClr in baseIface.BaseClrInterfaces {
-                    let effective = if biSub != nil {
-                        SubstituteIndexerType(baseClr, biSub)
-                    } else {
-                        baseClr
-                    }
+                    let effective = if biSub != nil { SubstituteIndexerType(baseClr, biSub) } else { baseClr }
                     if MemberLookupHandleQueries.GetReflectionTypeOrNull(
                         effective,
                         $scope.References,
@@ -7963,11 +7899,7 @@ internal partial class ExpressionBinder {
                     MergeSubstitutions(receiverSub, LevelSubstitution(bi, receiverSub))
                 }
                 for baseClr in bi.BaseClrInterfaces {
-                    let effectiveBaseClr = if biSub != nil {
-                        SubstituteIndexerType(baseClr, biSub)
-                    } else {
-                        baseClr
-                    }
+                    let effectiveBaseClr = if biSub != nil { SubstituteIndexerType(baseClr, biSub) } else { baseClr }
                     if MatchesClrTarget(effectiveBaseClr) {
                         return true
                     }
@@ -7993,11 +7925,7 @@ internal partial class ExpressionBinder {
                     MergeSubstitutions(receiverSub, LevelSubstitution(bi, receiverSub))
                 }
                 for baseClr in bi.BaseClrInterfaces {
-                    let effective = if biSub != nil {
-                        SubstituteIndexerType(baseClr, biSub)
-                    } else {
-                        baseClr
-                    }
+                    let effective = if biSub != nil { SubstituteIndexerType(baseClr, biSub) } else { baseClr }
                     if MemberLookupHandleQueries.GetReflectionTypeOrNull(
                         effective,
                         $scope.References,
@@ -8027,26 +7955,14 @@ internal partial class ExpressionBinder {
     private func SingleArgUserIndexerArityRank(indexer PropertySymbol) int32 {
         let len = indexer.Parameters.Length
         let usesExpandedParams = len > 1 && indexer.Parameters[len - 1].IsVariadic
-        return if !usesExpandedParams {
-            len
-        } else if len == 2 {
-            100000
-        } else {
-            100002
-        }
+        return if !usesExpandedParams { len } else if len == 2 { 100000 } else { 100002 }
     }
 
     private func SingleArgClrIndexerArityRank(property PropertyInfo) int32 {
         let indexParams = property.GetIndexParameters()
         let len = indexParams.Length
         let usesExpandedParams = len > 1 && ClrOverloadResolution.IsParamsArrayParameter(indexParams[len - 1])
-        return if !usesExpandedParams {
-            len
-        } else if len == 2 {
-            100000
-        } else {
-            100002
-        }
+        return if !usesExpandedParams { len } else if len == 2 { 100000 } else { 100002 }
     }
 
     private func UserIndexerSignatureMatchesClrIndexer(
@@ -10317,21 +10233,9 @@ internal partial class ExpressionBinder {
                                     ClrSymbolicTypeInheritsOrEquals(bClrOwner, aClrOwner)
                             )
                     }
-                    let uOwner = if a.IsUser {
-                        a.Owner
-                    } else {
-                        b.Owner
-                    }
-                    let cDecl = if a.IsUser {
-                        b.ClrDecl
-                    } else {
-                        a.ClrDecl
-                    }
-                    let cOwner = if a.IsUser {
-                        b.ClrOwner
-                    } else {
-                        a.ClrOwner
-                    }
+                    let uOwner = if a.IsUser { a.Owner } else { b.Owner }
+                    let cDecl = if a.IsUser { b.ClrDecl } else { a.ClrDecl }
+                    let cOwner = if a.IsUser { b.ClrOwner } else { a.ClrOwner }
                     return uOwner is {} userOwner &&
                         cDecl is {} clrDecl &&
                         UserConstraintHidesClrMember(userOwner, clrDecl, cOwner)
@@ -10353,11 +10257,7 @@ internal partial class ExpressionBinder {
                     let normParams = ImmutableArray.CreateBuilder[ParameterSymbol](otherSynth.Parameters.Length)
                     for var pi = 0; pi < otherSynth.Parameters.Length; pi++ {
                         let op = otherSynth.Parameters[pi]
-                        let np = if pi == 0 {
-                            ParameterSymbol(op.Name, op.Type, refKind: RefKind.None)
-                        } else {
-                            op
-                        }
+                        let np = if pi == 0 { ParameterSymbol(op.Name, op.Type, refKind: RefKind.None) } else { op }
                         if pi == 0 && op.HasExplicitDefaultValue {
                             np.SetExplicitDefaultValue(op.ExplicitDefaultValue)
                         }
@@ -12736,11 +12636,7 @@ internal partial class ExpressionBinder {
             receiver,
             nil,
             property,
-            if object.ReferenceEquals(propertyType, property.Type) {
-                default(TypeSymbol?)
-            } else {
-                propertyType
-            },
+            if object.ReferenceEquals(propertyType, property.Type) { default(TypeSymbol?) } else { propertyType },
             narrowedType: nil,
             interfaceType: interfaceOwner
         )
@@ -12791,13 +12687,7 @@ internal partial class ExpressionBinder {
                 if rightPart is CallExpressionSyntax ce0 {
                     ce0.Identifier.ValueText
                 } else {
-                    (
-                        if rightPart is NameExpressionSyntax ne0 {
-                            ne0.IdentifierToken.ValueText
-                        } else {
-                            "?"
-                        }
-                    )
+                    (if rightPart is NameExpressionSyntax ne0 { ne0.IdentifierToken.ValueText } else { "?" })
                 }
             )
             return BoundErrorExpression(nil)
@@ -13149,7 +13039,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 nativeConversions: conversions,
                 receiverType: constraintType
-            )
+            ),
+            anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments)
         )
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -13274,11 +13165,7 @@ internal partial class ExpressionBinder {
                 method: method,
                 receiverType: constraintType,
                 symbolicMethodTypeArgs: symbolicMethodTypeArgs,
-                expandedParamsIndex: if resolution.IsExpanded {
-                    parameters.Length - 1
-                } else {
-                    -1
-                },
+                expandedParamsIndex: if resolution.IsExpanded { parameters.Length - 1 } else { -1 },
                 parameterArgumentLocations: expandedArgumentLocations
             )
         } else {
@@ -13341,11 +13228,7 @@ internal partial class ExpressionBinder {
             receiver,
             declaringType,
             field,
-            if requiresFixed {
-                syntax
-            } else {
-                default(SyntaxNode?)
-            },
+            if requiresFixed { syntax } else { default(SyntaxNode?) },
             syntax
         )
         if requiresFixed &&
@@ -13904,11 +13787,7 @@ internal partial class ExpressionBinder {
             declaredOwner InterfaceSymbol? = nil
         ) bool {
             let HasRequiredAccessor = func(property PropertySymbol, operation MemberOperation) bool {
-                return if operation == MemberOperation.Read {
-                    property.HasGetter
-                } else {
-                    property.HasSetter
-                }
+                return if operation == MemberOperation.Read { property.HasGetter } else { property.HasSetter }
             }
             if !HasRequiredAccessor(selected, operation) || !HasRequiredAccessor(declared, operation) {
                 return false
@@ -14148,11 +14027,7 @@ internal partial class ExpressionBinder {
                 )
                 .Take(2)
                 .ToArray()
-            return if interfaceMatches.Length == 1 {
-                interfaceMatches[0]
-            } else {
-                default(FunctionSymbol?)
-            }
+            return if interfaceMatches.Length == 1 { interfaceMatches[0] } else { default(FunctionSymbol?) }
         }
 
         private func CanRecoverInterfaceMethodSlot(
@@ -14832,11 +14707,7 @@ internal partial class ExpressionBinder {
                         // ADR-0056 §1/§2: a ref-returning indexer (e.g. `Span[T]`)
                         // surfaces its element as `T&`; map it through a
                         // `ByRefTypeSymbol` so §1 auto-dereference applies.
-                        let openCore = if openElement.IsByRef {
-                            openElement.GetElementType()!!
-                        } else {
-                            openElement
-                        }
+                        let openCore = if openElement.IsByRef { openElement.GetElementType()!! } else { openElement }
                         if openCore.IsGenericParameter {
                             let position = openCore.GenericParameterPosition
                             if position >= 0 && position < target.TypeArguments.Length {
@@ -14885,7 +14756,6 @@ internal partial class ExpressionBinder {
                     }
                 } catch (AmbiguousMatchException) {
                     // Fall back to the erased element type below.
-
                 }
             }
             // Symbolic receivers were projected above. Preserve the remaining closed signature's array surface and modifiers.

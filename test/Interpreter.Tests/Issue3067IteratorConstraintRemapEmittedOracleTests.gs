@@ -16,11 +16,7 @@ open class Issue3067IteratorConstraintRemapEmittedOracleTests {
     @InlineData(false, "66")
     @InlineData(true, "77")
     func ConstraintRepro_TopLevelAndInFunction_Runs(inFunction bool, expected string) {
-        let source = if inFunction {
-            InFunctionSource
-        } else {
-            TopLevelSource
-        }
+        let source = if inFunction { InFunctionSource } else { TopLevelSource }
         let result = EmittedOracle.Evaluate(source)
         Assert.False(
             result.Diagnostics.Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError),

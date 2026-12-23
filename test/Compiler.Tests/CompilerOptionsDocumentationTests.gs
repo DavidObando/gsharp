@@ -142,11 +142,7 @@ open class CompilerOptionsDocumentationTests {
     private func Name(form string) string {
         let body = form.TrimStart('/', '-')
         let end = body.IndexOfAny([]char{':', '=', '['})
-        let name = if end < 0 {
-            body
-        } else {
-            body.Substring(0, end)
-        }
+        let name = if end < 0 { body } else { body.Substring(0, end) }
         return name.ToLowerInvariant()
     }
 

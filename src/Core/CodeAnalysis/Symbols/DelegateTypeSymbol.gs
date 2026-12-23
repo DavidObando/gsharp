@@ -77,11 +77,7 @@ class DelegateTypeSymbol : TypeSymbol {
     ) : base(name) {
         PackageName = packageName
         Accessibility = accessibility
-        this.parameters = if parameters.IsDefault {
-            ImmutableArray[ParameterSymbol].Empty
-        } else {
-            parameters
-        }
+        this.parameters = if parameters.IsDefault { ImmutableArray[ParameterSymbol].Empty } else { parameters }
         this.returnType = returnType ?? TypeSymbol.Void
         declarationSyntax = declaration
     }
@@ -252,11 +248,7 @@ class DelegateTypeSymbol : TypeSymbol {
         // trailing variadic parameter materialises a variadic
         // FunctionTypeSymbol so callers that take a `(T, ...U) -> R`
         // typed value and a named delegate value share identity.
-        let variadicFlags = if anyVariadic {
-            variadicBuilder.MoveToImmutable()
-        } else {
-            default(ImmutableArray[bool])
-        }
+        let variadicFlags = if anyVariadic { variadicBuilder.MoveToImmutable() } else { default(ImmutableArray[bool]) }
         return FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), variadicFlags, sigReturnType)
     }
 
@@ -277,11 +269,7 @@ class DelegateTypeSymbol : TypeSymbol {
     /// @param parameters The delegate parameters.
     /// @param returnType The delegate return type.
     func SetSignature(parameters ImmutableArray[ParameterSymbol], returnType TypeSymbol) {
-        this.parameters = if parameters.IsDefault {
-            ImmutableArray[ParameterSymbol].Empty
-        } else {
-            parameters
-        }
+        this.parameters = if parameters.IsDefault { ImmutableArray[ParameterSymbol].Empty } else { parameters }
         this.returnType = returnType ?? TypeSymbol.Void
         Interlocked.Increment(&signatureVersion)
         Volatile.Write(&equivalentFunctionType, default(FunctionTypeSymbol?))

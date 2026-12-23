@@ -248,11 +248,7 @@ async sequence[T]
         // object-initializer property name (e.g. Point() { X = 1 }): the member of the
         // receiver's type (ADR-0212 slice S4).
         if MemberTokenResolver.TryResolveMember(tree, compilation, token, out var resolved, out _) && resolved != nil {
-            return if BoundSemantics.IsImportedMember(resolved) {
-                default(Symbol?)
-            } else {
-                resolved
-            }
+            return if BoundSemantics.IsImportedMember(resolved) { default(Symbol?) } else { resolved }
         }
         // Case 2: field assignment expression (e.g. person.Age = 30)
         let fieldAssignment FieldAssignmentExpressionSyntax? = FindFieldAssignmentWithHoveredField(tree.Root, token)
@@ -386,15 +382,7 @@ async sequence[T]
             let others = model.OverloadCount - 1
             sb.Append(`
 
-*(+ `).Append(
-                    others
-                ).Append(
-                    if others == 1 {
-                        " overload)*"
-                    } else {
-                        " overloads)*"
-                    }
-                )
+*(+ `).Append(others).Append(if others == 1 { " overload)*" } else { " overloads)*" })
         }
         for section in model.Documentation {
             sb.Append(`
@@ -647,11 +635,7 @@ shared class DefinitionComputer {
         ct CancellationToken = default(CancellationToken)
     ) Location? {
         let all = ComputeDefinitions(uri, content, position, ct)
-        return if all.Count > 0 {
-            all[0]
-        } else {
-            default(Location?)
-        }
+        return if all.Count > 0 { all[0] } else { default(Location?) }
     }
 
     /// Like (cref:ComputeDefinition) but returns <em>every</em> declaration
@@ -999,11 +983,7 @@ shared class DocumentSymbolComputer {
     // emitted DocumentSymbol always satisfies the LSP protocol contract.
     private func SymbolName(identifier SyntaxToken, fallback string) string {
         let name = identifier?.Text
-        return if string.IsNullOrWhiteSpace(name) {
-            fallback
-        } else {
-            name
-        }
+        return if string.IsNullOrWhiteSpace(name) { fallback } else { name }
     }
 }
 
@@ -1081,21 +1061,22 @@ shared class SignatureHelpComputer {
         if active < 0 && ImportedSymbolQueries.IsImportedMethod(resolved) {
             active = candidates.FindIndex((c Symbol) -> ImportedSymbolQueries.SameImportedMethod(c, resolved))
         }
-        let signatures = candidates.Select(
-            (c Symbol, i int32) -> {
-                let displayCandidate = if i == active &&
-                    resolved is ImportedFunctionSymbol imported &&
-                    SymbolDisplay.RequiresSymbolicSignature(imported) {
-                    cast[Symbol](imported)
-                } else {
-                    c
+        let signatures = candidates
+            .Select(
+                (c Symbol, i int32) -> {
+                    let displayCandidate = if i == active &&
+                        resolved is ImportedFunctionSymbol imported &&
+                        SymbolDisplay.RequiresSymbolicSignature(imported) {
+                        cast[Symbol](imported)
+                    } else {
+                        c
+                    }
+                    return BuildSignature(
+                        displayCandidate,
+                        IsExtensionReceiverCall(compilation, content.SyntaxTree, funcToken, displayCandidate)
+                    )
                 }
-                return BuildSignature(
-                    displayCandidate,
-                    IsExtensionReceiverCall(compilation, content.SyntaxTree, funcToken, displayCandidate)
-                )
-            }
-        )
+            )
             .ToList()
         if activeParameter > 0 &&
             (active < 0 || (boundSymbol == nil && signatures[active].Parameters.Count() <= activeParameter)) {
@@ -1147,11 +1128,7 @@ shared class SignatureHelpComputer {
     }
 
     private func BuildSignature(candidate Symbol, isReceiverExtension bool) SignatureInformation {
-        let skip = if isReceiverExtension {
-            1
-        } else {
-            0
-        }
+        let skip = if isReceiverExtension { 1 } else { 0 }
         let parameters = switch candidate {
             case function is FunctionSymbol: function
                 .Parameters
@@ -1605,11 +1582,7 @@ shared class CompletionComputer {
                     items,
                     seen,
                     field.Name,
-                    if field.IsConst {
-                        CompletionItemKind.Constant
-                    } else {
-                        CompletionItemKind.Field
-                    },
+                    if field.IsConst { CompletionItemKind.Constant } else { CompletionItemKind.Field },
                     if BoundSemantics.IsImportedMember(field) {
                         "${field.Name}: ${SymbolDisplay.ToTypeDisplayString(field.Type)}"
                     } else {

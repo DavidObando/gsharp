@@ -49,14 +49,7 @@ func Main() {
         let assemblies = EmittedFixture.LoadTogether(dll, consumer)
         let method = assemblies[0].GetType("ConditionalReturn5858.Source")!!.GetMethod("Borrow")!!
         let code = method.GetMethodBody()!!.GetILAsByteArray()!!
-        Assert.Equal(
-            if viaAlias {
-                21
-            } else {
-                19
-            },
-            code.Length
-        )
+        Assert.Equal(if viaAlias { 21 } else { 19 }, code.Length)
         Assert.Equal("Item1", method.Module.ResolveField(BitConverter.ToInt32(code, 14))!!.Name)
         Array.Clear(code, 14, 4)
         let expected = List[uint8](
@@ -76,11 +69,7 @@ func Main() {
     @InlineData(true)
     func ConditionalBoxedTupleReceiver_AddressesOnlyTheSelectedPayload(flag bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let choice = if flag {
-            "true"
-        } else {
-            "false"
-        }
+        let choice = if flag { "true" } else { "false" }
         let dll = fixture.Compile(`package ConditionalBox5858
 import System
 class Holder {
@@ -206,16 +195,8 @@ func Main() {
     @InlineData(true, true)
     func NarrowedObjectField_TupleReferenceAddressesTheBoxedValue(nullable bool, wrapped bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let fieldType = if nullable {
-            "object?"
-        } else {
-            "object"
-        }
-        let selected = if wrapped {
-            "({ let marker = 0\nh.Value }).Item1"
-        } else {
-            "h.Value.Item1"
-        }
+        let fieldType = if nullable { "object?" } else { "object" }
+        let selected = if wrapped { "({ let marker = 0\nh.Value }).Item1" } else { "h.Value.Item1" }
         let dll = fixture.Compile(`package BoxedTuple5858
 import System
 class Holder {
@@ -243,11 +224,7 @@ func Main() {
         let assemblies = EmittedFixture.LoadTogether(dll, consumer)
         let method = assemblies[0].GetType("BoxedTuple5858.Reader")!!.GetMethod("Read")!!
         let code = method.GetMethodBody()!!.GetILAsByteArray()!!
-        let prefixSize = if wrapped {
-            2
-        } else {
-            0
-        }
+        let prefixSize = if wrapped { 2 } else { 0 }
         Assert.Equal(45 + prefixSize, code.Length)
         for offset in[]int32{2, 21 + prefixSize} {
             let field = method.Module.ResolveField(BitConverter.ToInt32(code, offset))!!
@@ -330,21 +307,13 @@ func Main() {
     @InlineData(true)
     func StaticReadOnlyTuple_RefReturnDoesNotAddressADefensiveCopy(nested bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let state = if nested {
-            "struct Snapshot { var Row (Text string, Code int32) }\n"
-        } else {
-            ""
-        }
+        let state = if nested { "struct Snapshot { var Row (Text string, Code int32) }\n" } else { "" }
         let field = if nested {
             "let State Snapshot = Snapshot{Row: (\"keep\", 1)}"
         } else {
             "let Row (Text string, Code int32) = (\"keep\", 1)"
         }
-        let selected = if nested {
-            "State.Row"
-        } else {
-            "Row"
-        }
+        let selected = if nested { "State.Row" } else { "Row" }
         let emitted = fixture.Compile("package TupleReadOnly5858\n" + state + `
 class Source {
     shared {
@@ -366,21 +335,10 @@ public static class Consumer {
         let method = assemblies[0].GetType("TupleReadOnly5858.Source")!!.GetMethod("Borrow")!!
         let body = method.GetMethodBody()!!
         let code = body.GetILAsByteArray()!!
-        let fields = if nested {
-            []string{"State", "Row", "Item1"}
-        } else {
-            []string{"Row", "Item1"}
-        }
+        let fields = if nested { []string{"State", "Row", "Item1"} } else { []string{"Row", "Item1"} }
         Assert.Equal(5 * fields.Length + 1, code.Length)
         for var i = 0; i < fields.Length; i++ {
-            Assert.Equal(
-                if i == 0 {
-                    0x7f
-                } else {
-                    0x7c
-                },
-                int32(code[5 * i])
-            )
+            Assert.Equal(if i == 0 { 0x7f } else { 0x7c }, int32(code[5 * i]))
             Assert.Equal(fields[i], method.Module.ResolveField(BitConverter.ToInt32(code, 5 * i + 1))!!.Name)
         }
         Assert.Equal(0x2a, int32(code[code.Length - 1]))
@@ -404,7 +362,6 @@ func Borrow[T any](ref value (Value T, Code int32)) ref (Value T, Code int32) {
         Assert.Equal([]uint8{2, 42}, control.GetMethodBody()!!.GetILAsByteArray())
         Assert.Equal(control.GetMethodBody()!!.GetILAsByteArray(), method.GetMethodBody()!!.GetILAsByteArray())
         // ILVerify 10.0.8 rejects this byte-identical Roslyn forwarder too (#5862).
-
     }
 
     @Theory
@@ -516,32 +473,14 @@ func Main() {
     @InlineData("struct", true)
     func OpenGenericTuple_RefParameterAndLocalForwardTheirManagedReference(owner string, alias bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let body = if alias {
-            "var ref alias = value\nreturn ref alias"
-        } else {
-            "return ref value"
-        }
+        let body = if alias { "var ref alias = value\nreturn ref alias" } else { "return ref value" }
         let method = "func Borrow" +
-            (
-                if owner == "function" {
-                    "[T any]"
-                } else {
-                    ""
-                }
-            ) +
+            (if owner == "function" { "[T any]" } else { "" }) +
             "(ref value (Value T, Code int32)) ref (Value T, Code int32) {\n" +
             body +
             "\n}"
-        let declaration = if owner == "function" {
-            method
-        } else {
-            owner + " Owner[T any] {\n" + method + "\n}"
-        }
-        let call = if owner == "function" {
-            "Borrow[string]"
-        } else {
-            "owner.Borrow"
-        }
+        let declaration = if owner == "function" { method } else { owner + " Owner[T any] {\n" + method + "\n}" }
+        let call = if owner == "function" { "Borrow[string]" } else { "owner.Borrow" }
         let instance = if owner == "function" {
             ""
         } else {
@@ -557,24 +496,14 @@ func Main() {
     Console.WriteLine(row.Value)
     Console.WriteLine(row.Code)
 }`, "Tuple5862", executable: true)
-        let borrowed = EmittedFixture.Load(dll).GetType(
-            if owner == "function" {
-                "Tuple5862.<Program>"
-            } else {
-                "Tuple5862.Owner`1"
-            }
-        )!!.GetMethod("Borrow")!!
-        let argument = if owner == "function" {
-            uint8(2)
-        } else {
-            uint8(3)
-        }
+        let borrowed = EmittedFixture
+            .Load(dll)
+            .GetType(if owner == "function" { "Tuple5862.<Program>" } else { "Tuple5862.Owner`1" })!!.GetMethod(
+                "Borrow"
+            )!!
+        let argument = if owner == "function" { uint8(2) } else { uint8(3) }
         Assert.Equal(
-            if alias {
-                []uint8{argument, 0x0a, 0x06, 0x2a}
-            } else {
-                []uint8{argument, 0x2a}
-            },
+            if alias { []uint8{argument, 0x0a, 0x06, 0x2a} } else { []uint8{argument, 0x2a} },
             borrowed.GetMethodBody()!!.GetILAsByteArray()
         )
         Assert.Equal("keep\n42\n", ProgramOutput.Text(fixture.RunBytes(dll)))
@@ -608,16 +537,7 @@ func Main() {
         let method = EmittedFixture.Load(dll).GetType("TupleElement5862.<Program>")!!.GetMethod(
             "Borrow"
         )!!.MakeGenericMethod(typeof(string))
-        AssertTupleElementForwarder(
-            method,
-            if member == "Item15" {
-                2
-            } else if member == "Item8" {
-                1
-            } else {
-                0
-            }
-        )
+        AssertTupleElementForwarder(method, if member == "Item15" { 2 } else if member == "Item8" { 1 } else { 0 })
         Assert.Equal("keep\n", ProgramOutput.Text(fixture.RunBytes(dll)))
     }
 
@@ -884,14 +804,7 @@ func Main() {
                     method.GetGenericArguments()
                 )!!
                 Assert.Equal(receiver, field.DeclaringType)
-                Assert.Equal(
-                    if i == restCount {
-                        "Item1"
-                    } else {
-                        "Rest"
-                    },
-                    field.Name
-                )
+                Assert.Equal(if i == restCount { "Item1" } else { "Rest" }, field.Name)
                 receiver = field.FieldType
             }
             Assert.Equal(method.ReturnType.GetElementType(), receiver)

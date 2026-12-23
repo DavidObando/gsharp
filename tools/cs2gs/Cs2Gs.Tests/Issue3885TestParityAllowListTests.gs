@@ -605,11 +605,7 @@ Failed!  - Failed:     1, Passed:     3, Skipped:     0, Total:     4, Duration:
 
         internal func ReadLog() string {
             let log = Path.Combine(this.directory, "test-parity.log")
-            return if File.Exists(log) {
-                File.ReadAllText(log)
-            } else {
-                string.Empty
-            }
+            return if File.Exists(log) { File.ReadAllText(log) } else { string.Empty }
         }
 
         shared {

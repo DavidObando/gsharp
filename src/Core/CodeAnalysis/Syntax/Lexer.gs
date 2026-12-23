@@ -819,16 +819,8 @@ class Lexer {
                     )
                 }
                 case 'x', 'u', 'U' {
-                    let maximum = if escape == 'U' {
-                        8
-                    } else {
-                        4
-                    }
-                    let minimum = if escape == 'x' {
-                        1
-                    } else {
-                        maximum
-                    }
+                    let maximum = if escape == 'U' { 8 } else { 4 }
+                    let minimum = if escape == 'x' { 1 } else { maximum }
                     var scalar int64 = 0
                     var digits = 0
                     while digits < maximum && IsHexDigit(Current) {
@@ -939,13 +931,7 @@ class Lexer {
                         continue
                     }
                     case 'x', 'u', 'U' {
-                        let count = if escape == 'x' {
-                            2
-                        } else if escape == 'u' {
-                            4
-                        } else {
-                            8
-                        }
+                        let count = if escape == 'x' { 2 } else if escape == 'u' { 4 } else { 8 }
                         scalar = 0
                         var consumed = 0
                         while consumed < count && IsHexDigit(Current) {
@@ -1297,11 +1283,7 @@ class Lexer {
                 return false
             }
             if (c == 'b' && Lookahead == '"') || (c == 'u' && Lookahead == '8' && Peek(2) == '"') {
-                position += if c == 'b' {
-                    1
-                } else {
-                    2
-                }
+                position += if c == 'b' { 1 } else { 2 }
                 if !SkipInterpolationNestedLiteral('"', interpolate: false) {
                     return false
                 }
@@ -1336,7 +1318,6 @@ class Lexer {
                 }
                 if Current != '\u0000' {
                     position += 2 // consume '*/'
-
                 }
                 continue
             }
@@ -1347,23 +1328,19 @@ class Lexer {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched ')' — ignore, nothing open to close.
-
             } else if c == ']' {
                 if openDelimiters.Count > 0 && openDelimiters.Peek() == '[' {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched ']' — ignore, nothing open to close.
-
             } else if c == '}' {
                 if openDelimiters.Count == 0 {
                     return true // matches the hole's own '{'; leave it for the caller
-
                 }
                 if openDelimiters.Peek() == '{' {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched '}' closing a '(' or '[' — ignore.
-
             }
             position++
         }
@@ -1405,7 +1382,6 @@ class Lexer {
                 position++
             }
             return true // unterminated; the outer scanner reports at EOF/newline
-
         }
         // Single-quoted character literal: backslash escapes a single char.
         while Current != '\u0000' && Current != '\r' && Current != '\n' {
@@ -1820,13 +1796,7 @@ class Lexer {
                     if suffixType == TypeSymbol.UInt64 {
                         object(0UL)
                     } else {
-                        (
-                            if suffixType == TypeSymbol.UInt32 {
-                                object(0U)
-                            } else {
-                                object(0)
-                            }
-                        )
+                        (if suffixType == TypeSymbol.UInt32 { object(0U) } else { object(0) })
                     }
                 )
             }

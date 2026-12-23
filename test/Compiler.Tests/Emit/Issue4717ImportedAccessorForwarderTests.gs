@@ -70,14 +70,7 @@ class Issue4717ImportedAccessorForwarderTests {
         let iface = Assert.Single(leaf.GetInterfaces())
         let instance object? = Activator.CreateInstance(leaf)
         let map_ = leaf.GetInterfaceMap(iface)
-        Assert.Equal(
-            if shape == "computed" {
-                1
-            } else {
-                2
-            },
-            map_.TargetMethods.Length
-        )
+        Assert.Equal(if shape == "computed" { 1 } else { 2 }, map_.TargetMethods.Length)
         Assert.All(
             map_.TargetMethods,
             (method MethodInfo) -> {
@@ -133,11 +126,7 @@ class Issue4717ImportedAccessorForwarderTests {
                     }
                 )
             }
-            let indices []?object? = if shape == "generic-indexer" {
-                []object? {"key"}
-            } else {
-                default([]?object?)
-            }
+            let indices []?object? = if shape == "generic-indexer" { []object? {"key"} } else { default([]?object?) }
             property.SetValue(instance, value, indices)
             Assert.Equal(value, property.GetValue(instance, indices))
             if shape == "nullable-generic" {
@@ -227,11 +216,7 @@ class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: 
         }
         let property = Assert.Single(iface.GetProperties())
         let instance object? = Activator.CreateInstance(leaf)
-        let indices []?object? = if shape == "overloaded-indexer" {
-            []object? {3}
-        } else {
-            default([]?object?)
-        }
+        let indices []?object? = if shape == "overloaded-indexer" { []object? {3} } else { default([]?object?) }
         Assert.Equal(expected, property.GetValue(instance, indices))
         if shape == "nullable" {
             property.SetValue(instance, "selected")
@@ -246,11 +231,7 @@ class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: 
     @InlineData(true)
     func UnsupportedRefInterfaceProperty_StillFailsLoudly(readOnly bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let modifier = if readOnly {
-            "ref readonly"
-        } else {
-            "ref"
-        }
+        let modifier = if readOnly { "ref readonly" } else { "ref" }
         let baseAssembly = fixture.CompileCSharp((`namespace ExternalBase {
     public class RefBase {
         private int value = 31;
@@ -395,13 +376,14 @@ import ExternalBase
             if requireImplementations {
                 Assert.NotEmpty(implementations)
             }
-            return implementations.Select(
-                (implementation MethodImplementation) -> {
-                    let body = reader.GetMethodDefinition(MethodDefinitionHandle(implementation.MethodBody))
-                    return "${reader.GetString(body.Name)}:${body.Attributes}:${Convert.ToHexString(reader.GetBlobBytes(body.Signature))}" +
-                        ":${implementation.MethodDeclaration.Kind}"
-                }
-            )
+            return implementations
+                .Select(
+                    (implementation MethodImplementation) -> {
+                        let body = reader.GetMethodDefinition(MethodDefinitionHandle(implementation.MethodBody))
+                        return "${reader.GetString(body.Name)}:${body.Attributes}:${Convert.ToHexString(reader.GetBlobBytes(body.Signature))}" +
+                            ":${implementation.MethodDeclaration.Kind}"
+                    }
+                )
                 .ToArray()
         }
     }

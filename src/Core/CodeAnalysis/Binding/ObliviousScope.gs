@@ -98,13 +98,7 @@ internal shared class ObliviousScope {
                 while open_.Count > 0 && scopes[open_.Peek()].Span.End <= scopes[i].Span.Start {
                     open_.Pop()
                 }
-                parents.Add(
-                    if open_.Count > 0 {
-                        open_.Peek()
-                    } else {
-                        -1
-                    }
-                )
+                parents.Add(if open_.Count > 0 { open_.Peek() } else { -1 })
                 open_.Push(i)
             }
             this.enclosing = parents.MoveToImmutable()
@@ -221,11 +215,7 @@ internal shared class ObliviousScope {
         siblings ImmutableArray[AnnotationSyntax],
         diagnostics DiagnosticBag
     ) {
-        let name = if IsOblivious(annotation) {
-            "@Oblivious"
-        } else {
-            "@NullabilityEnabled"
-        }
+        let name = if IsOblivious(annotation) { "@Oblivious" } else { "@NullabilityEnabled" }
         if annotation.Target != nil {
             diagnostics.ReportNullabilityScopeAnnotationInvalid(
                 annotation.Target.Location,

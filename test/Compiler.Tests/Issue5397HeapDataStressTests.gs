@@ -853,11 +853,7 @@ func Main() {
             minWriterIterations: Iterations,
             readerIterations: Iterations,
             (worker int32, iter int32) -> {
-                let candidate = if ((iter + worker) & 1) == 0 {
-                    largeBytes
-                } else {
-                    smallBytes
-                }
+                let candidate = if ((iter + worker) & 1) == 0 { largeBytes } else { smallBytes }
                 box.Shared = candidate
                 box.SharedArray[0] = candidate
             },
@@ -1686,11 +1682,7 @@ func Main() {
         private func MakeFilledBytes(count int32, even uint8, odd uint8) []uint8 {
             let data = [count]uint8
             for var i = 0; i < count; i++ {
-                data[i] = if (i % 2) == 0 {
-                    even
-                } else {
-                    odd
-                }
+                data[i] = if (i % 2) == 0 { even } else { odd }
             }
             return data
         }

@@ -186,14 +186,7 @@ open class Issue5144ReferenceImageSetTests {
             Assert.True(answer.IsResolved, name)
             // The facade never appears in an answer.
             Assert.Equal("Target5144", answer.Module!!.Identity.Name)
-            Assert.Equal(
-                if name == "Outer" {
-                    "N5144.Outer"
-                } else {
-                    "N5144.Outer+Inner"
-                },
-                answer.FullName
-            )
+            Assert.Equal(if name == "Outer" { "N5144.Outer" } else { "N5144.Outer+Inner" }, answer.FullName)
             checkedReferences++
         }
         Assert.Equal(2, checkedReferences)
@@ -696,16 +689,8 @@ open class Issue5144ReferenceImageSetTests {
             let metadata = NewMetadata(name)
             for var i = 0; i < count; i++ {
                 metadata.AddTypeDefinition(
-                    if i == 0 {
-                        TypeAttributes.Public
-                    } else {
-                        TypeAttributes.NestedPublic
-                    },
-                    if i == 0 {
-                        metadata.GetOrAddString("N")
-                    } else {
-                        StringHandle()
-                    },
+                    if i == 0 { TypeAttributes.Public } else { TypeAttributes.NestedPublic },
+                    if i == 0 { metadata.GetOrAddString("N") } else { StringHandle() },
                     metadata.GetOrAddString("T" + i.ToString()),
                     EntityHandle(),
                     MetadataTokens.FieldDefinitionHandle(1),
@@ -729,11 +714,7 @@ open class Issue5144ReferenceImageSetTests {
             for var i = 0; i < count; i++ {
                 enclosing = metadata.AddTypeReference(
                     enclosing,
-                    if i == 0 {
-                        metadata.GetOrAddString("N")
-                    } else {
-                        StringHandle()
-                    },
+                    if i == 0 { metadata.GetOrAddString("N") } else { StringHandle() },
                     metadata.GetOrAddString("T" + i.ToString())
                 )
             }

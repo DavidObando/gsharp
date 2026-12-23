@@ -1786,11 +1786,7 @@ internal shared class MetadataOverrideSlots {
             }
         }
         if candidates.Count == 0 {
-            return if (ifaceMethod.Flags & MethodAttributes.Abstract) == 0 {
-                ifaceMethod
-            } else {
-                nil
-            }
+            return if (ifaceMethod.Flags & MethodAttributes.Abstract) == 0 { ifaceMethod } else { nil }
         }
         // Keep only maximal (most-specific) overrides by interface ancestry: A dominates B when A extends B.
         let mostSpecific = List[(Owner TypeSymbol, Body MetadataMethodSymbol, IsAbstract bool)]()
@@ -2556,11 +2552,7 @@ internal shared class MetadataOverrideSlots {
             let depOrdinal = depTp.Ordinal
             let baseParams = baseMethod.GenericParameters
             if depOrdinal >= 0 && depOrdinal < baseParams.Parameters.Length {
-                let seen = if visitedBaseParams != nil {
-                    HashSet[int32](visitedBaseParams)
-                } else {
-                    HashSet[int32]()
-                }
+                let seen = if visitedBaseParams != nil { HashSet[int32](visitedBaseParams) } else { HashSet[int32]() }
                 if !seen.Add(depOrdinal) {
                     return false
                 }
@@ -2689,11 +2681,7 @@ internal shared class MetadataOverrideSlots {
         }
         let gpList = definition.GenericParameters
         for var k = 0; k < baseArgs.Length; k++ {
-            let posVariance = if k < gpList.Length {
-                gpList[k].Variance
-            } else {
-                GenericParameterAttributes.None
-            }
+            let posVariance = if k < gpList.Length { gpList[k].Variance } else { GenericParameterAttributes.None }
             let effectiveVariance = CombineVariance(variance, posVariance)
             if !AnnotatedConstraintSatisfies(
                 set,
@@ -3201,11 +3189,7 @@ internal shared class MetadataOverrideSlots {
         if stripped is not ByRefTypeSymbol {
             return RefKind.None
         }
-        return if HasInModifier(set, returnType) {
-            RefKind.RefReadOnly
-        } else {
-            RefKind.Ref
-        }
+        return if HasInModifier(set, returnType) { RefKind.RefReadOnly } else { RefKind.Ref }
     }
 
     private func HasInModifier(set ReferenceImageSet, type TypeSymbol) bool {
@@ -3231,11 +3215,7 @@ internal shared class MetadataOverrideSlots {
         }
         let key = MetadataTypeKeys.Of(stripped)
         let sep = key.IndexOf('!')
-        let fullName = if sep >= 0 {
-            key.Substring(sep + 1)
-        } else {
-            key
-        }
+        let fullName = if sep >= 0 { key.Substring(sep + 1) } else { key }
         return string.Equals(fullName, expectedFullName, StringComparison.Ordinal)
     }
 

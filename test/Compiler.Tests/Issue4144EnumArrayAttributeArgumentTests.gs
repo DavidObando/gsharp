@@ -129,21 +129,11 @@ Log:
     func NestedEnumArrayInObjectArray_PreservesMetadataIdentity(imported bool, empty bool) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4214_nested_enum_").FullName
         try {
-            let elementType = if imported {
-                "DayOfWeek"
-            } else {
-                "Status"
-            }
+            let elementType = if imported { "DayOfWeek" } else { "Status" }
             let elements = if empty {
                 string.Empty
             } else {
-                (
-                    if imported {
-                        "DayOfWeek.Monday, DayOfWeek.Friday"
-                    } else {
-                        "Status.Active, Status.Retired"
-                    }
-                )
+                (if imported { "DayOfWeek.Monday, DayOfWeek.Friday" } else { "Status.Active, Status.Retired" })
             }
             let source = (`package P
 import System
@@ -158,26 +148,9 @@ Console.WriteLine("ok")`)
             Assert.True(File.Exists(appPath), log)
             IlVerifier.Verify(appPath)
             let (argumentType, values) = ReadEnumArrayArgument(appPath, "Target", nested: true)
+            Assert.Equal(if imported { "System.DayOfWeek[]" } else { "P.Status[]" }, argumentType)
             Assert.Equal(
-                if imported {
-                    "System.DayOfWeek[]"
-                } else {
-                    "P.Status[]"
-                },
-                argumentType
-            )
-            Assert.Equal(
-                if empty {
-                    Array.Empty[object]()
-                } else {
-                    (
-                        if imported {
-                            []object{1, 5}
-                        } else {
-                            []object{0, 1}
-                        }
-                    )
-                },
+                if empty { Array.Empty[object]() } else { (if imported { []object{1, 5} } else { []object{0, 1} }) },
                 values
             )
         } finally {

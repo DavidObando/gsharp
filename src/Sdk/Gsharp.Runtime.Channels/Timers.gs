@@ -162,19 +162,10 @@ class AfterTimer : ISelectable[DateTime], ISelectableCore[DateTime], IDisposable
                 consumed = true
                 deliver = node
             } else if !fired {
-                (
-                    (
-                        if waiters == nil {
-                            (waiters = List[SelectNode[DateTime]]())
-                        } else {
-                            waiters
-                        }
-                    )!!
-                ).Add(node)
+                ((if waiters == nil { (waiters = List[SelectNode[DateTime]]()) } else { waiters })!!).Add(node)
             }
             // fired && consumed: the single value is gone; like a drained
             // time.After channel this arm can never fire again.
-
         }
         if deliver != nil {
             Deliver(deliver)

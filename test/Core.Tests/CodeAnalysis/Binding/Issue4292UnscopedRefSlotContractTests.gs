@@ -373,11 +373,7 @@ interface IRefSlot[T any] {
             ImmutableArray.Create(
                 ParameterSymbol(
                     "value",
-                    if parameterIsByRefLike {
-                        TypeSymbol.FromClrType(typeof(Span[int32]))
-                    } else {
-                        TypeSymbol.Int32
-                    },
+                    if parameterIsByRefLike { TypeSymbol.FromClrType(typeof(Span[int32])) } else { TypeSymbol.Int32 },
                     refKind: refKind
                 )
             )
@@ -1432,11 +1428,9 @@ interface IContract {
 open class Base : IContract {
     IMPLEMENTATION
 }
-class Derived : Base, IContract { }`.Replace(
-                "INTERFACE_MEMBER",
-                interfaceMember,
-                StringComparison.Ordinal
-            ).Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
+class Derived : Base, IContract { }`
+            .Replace("INTERFACE_MEMBER", interfaceMember, StringComparison.Ordinal)
+            .Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
         Assert.Empty(Bind(source))
     }
 

@@ -46,23 +46,12 @@ internal shared class ReplOptions {
             return nil
         }
         let separator = body.IndexOfAny([]char{':', '='})
-        let name = if separator < 0 {
-            body
-        } else {
-            body.Substring(0, separator)
-        }
+        let name = if separator < 0 { body } else { body.Substring(0, separator) }
         let entry = Table.Find(name.ToLowerInvariant())
         if entry == nil || (entry.ValueKind == OptionValueKind.None && separator >= 0) {
             return nil
         }
-        return ReplSwitch(
-            entry,
-            if separator < 0 {
-                default(string?)
-            } else {
-                body.Substring(separator + 1)
-            }
-        )
+        return ReplSwitch(entry, if separator < 0 { default(string?) } else { body.Substring(separator + 1) })
     }
 
     /// The `--help` text: the usage lines, then one line per user entry.

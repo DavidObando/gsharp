@@ -72,11 +72,7 @@ class AccessPath : IEquatable[AccessPath] {
     /// @param member The immutable source member read after this path.
     /// @returns The extended path.
     func Append(member Symbol) AccessPath {
-        let members = if Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            Members
-        }
+        let members = if Members.IsDefault { ImmutableArray[PathMember].Empty } else { Members }
         return AccessPath(Root, members.Add(PathMember(member)))
     }
 
@@ -84,11 +80,7 @@ class AccessPath : IEquatable[AccessPath] {
     /// @param member The immutable imported CLR member read after this path.
     /// @returns The extended path.
     func Append(member MemberInfo) AccessPath {
-        let members = if Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            Members
-        }
+        let members = if Members.IsDefault { ImmutableArray[PathMember].Empty } else { Members }
         return AccessPath(Root, members.Add(PathMember(member)))
     }
 
@@ -101,16 +93,8 @@ class AccessPath : IEquatable[AccessPath] {
         if other == nil || !object.ReferenceEquals(Root, other.Root) {
             return false
         }
-        let thisMembers = if Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            Members
-        }
-        let otherMembers = if other.Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            other.Members
-        }
+        let thisMembers = if Members.IsDefault { ImmutableArray[PathMember].Empty } else { Members }
+        let otherMembers = if other.Members.IsDefault { ImmutableArray[PathMember].Empty } else { other.Members }
         if otherMembers.Length > thisMembers.Length {
             return false
         }
@@ -129,16 +113,8 @@ class AccessPath : IEquatable[AccessPath] {
         if other == nil || !object.ReferenceEquals(Root, other.Root) {
             return false
         }
-        let a = if Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            Members
-        }
-        let b = if other.Members.IsDefault {
-            ImmutableArray[PathMember].Empty
-        } else {
-            other.Members
-        }
+        let a = if Members.IsDefault { ImmutableArray[PathMember].Empty } else { Members }
+        let b = if other.Members.IsDefault { ImmutableArray[PathMember].Empty } else { other.Members }
         if a.Length != b.Length {
             return false
         }

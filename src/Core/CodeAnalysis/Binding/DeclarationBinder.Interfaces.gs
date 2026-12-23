@@ -324,13 +324,7 @@ internal partial class DeclarationBinder {
                         asyncOrIteratorKind: if methodSyntax.IsAsync {
                             "async"
                         } else {
-                            (
-                                if methodSyntax.IsSuspend {
-                                    "suspend"
-                                } else {
-                                    default(string?)
-                                }
-                            )
+                            (if methodSyntax.IsSuspend { "suspend" } else { default(string?) })
                         }
                     )
                     // Issue #1262: `_` is the discard identifier — repeated `_` parameters are
@@ -480,11 +474,7 @@ internal partial class DeclarationBinder {
                         privateMethodsBuilder
                     }
                 } else {
-                    targetBuilder = if isStaticInterfaceMethod {
-                        staticMethodsBuilder
-                    } else {
-                        methodsBuilder
-                    }
+                    targetBuilder = if isStaticInterfaceMethod { staticMethodsBuilder } else { methodsBuilder }
                 }
                 var hasDupSig = false
                 for existingMethod in targetBuilder {
@@ -544,11 +534,7 @@ internal partial class DeclarationBinder {
                     }
                     indexerParameters = BindIndexerParameters(propSyntax, interfaceSymbol, $package)
                 }
-                let propName = if isIndexer {
-                    "Item"
-                } else {
-                    propSyntax.Identifier.ValueText
-                }
+                let propName = if isIndexer { "Item" } else { propSyntax.Identifier.ValueText }
                 let isIndexerOverload = isIndexer &&
                     declaredIndexerSignatures.Count > 0 &&
                     !declaredIndexerSignatures.Any(
@@ -662,11 +648,7 @@ internal partial class DeclarationBinder {
                     if hasGetter {
                         let getterSymbol = FunctionSymbol(
                             "get_$propName",
-                            if isIndexer {
-                                indexerParameters
-                            } else {
-                                ImmutableArray[ParameterSymbol].Empty
-                            },
+                            if isIndexer { indexerParameters } else { ImmutableArray[ParameterSymbol].Empty },
                             propType,
                             declaration: nil,
                             $package,

@@ -171,13 +171,7 @@ shared class SpillSequenceSpiller {
             this.spillTempDomain = if includeControlFlowInBlockExpressions {
                 "c"
             } else {
-                (
-                    if includeYieldInBlockExpressions {
-                        "y"
-                    } else {
-                        string.Empty
-                    }
-                )
+                (if includeYieldInBlockExpressions { "y" } else { string.Empty })
             }
             this.propertyReceiverSpiller = SideEffectSpiller("<>storage" + this.spillTempDomain)
         }
@@ -260,7 +254,6 @@ shared class SpillSequenceSpiller {
                         "SpillSequenceSpiller: unhandled BoundStatement kind '${statement.Kind}'."
                     )
                     return false // unreachable
-
                 }
             }
         }
@@ -754,13 +747,7 @@ shared class SpillSequenceSpiller {
             for clause in tryStmt.CatchClauses {
                 let body = RewriteNestedBody(clause.Body, out var clauseChanged)
                 catchesChanged |= clauseChanged
-                catchBuilder.Add(
-                    if clauseChanged {
-                        clause.WithBody(body!!)
-                    } else {
-                        clause
-                    }
-                )
+                catchBuilder.Add(if clauseChanged { clause.WithBody(body!!) } else { clause })
             }
             let finallyBlock = RewriteNestedBody(tryStmt.FinallyBlock, out var finallyChanged)
             if !tryChanged && !catchesChanged && !finallyChanged {
@@ -771,11 +758,7 @@ shared class SpillSequenceSpiller {
                 BoundTryStatement(
                     tryStmt.Syntax,
                     tryBlock!!,
-                    if catchesChanged {
-                        catchBuilder.ToImmutable()
-                    } else {
-                        tryStmt.CatchClauses
-                    },
+                    if catchesChanged { catchBuilder.ToImmutable() } else { tryStmt.CatchClauses },
                     finallyBlock
                 ){FailedCatchFilters = tryStmt.FailedCatchFilters}
             )
@@ -2842,11 +2825,7 @@ shared class SpillSequenceSpiller {
             sideEffects ImmutableArray[BoundStatement].Builder,
             failLabel BoundLabel
         ) {
-            let receiver = if lp.IndexerProperty != nil {
-                StoreOperand(input, locals, sideEffects)
-            } else {
-                input
-            }
+            let receiver = if lp.IndexerProperty != nil { StoreOperand(input, locals, sideEffects) } else { input }
             var sliceIndex = -1
             for var i = 0; i < lp.Elements.Length; i++ {
                 if lp.Elements[i] is BoundSlicePattern {
@@ -3656,16 +3635,8 @@ shared class SpillSequenceSpiller {
                             for var trailing = dimension + 1; trailing < rectangular.Rank; trailing++ {
                                 stride *= arrayCreation.RectangularLengths[trailing]
                             }
-                            let index = if stride == 0 {
-                                0
-                            } else {
-                                remainder / stride
-                            }
-                            remainder = if stride == 0 {
-                                0
-                            } else {
-                                remainder % stride
-                            }
+                            let index = if stride == 0 { 0 } else { remainder / stride }
+                            remainder = if stride == 0 { 0 } else { remainder % stride }
                             indices.Add(BoundLiteralExpression(nil, index, TypeSymbol.Int32))
                         }
                         initializerSideEffects.Add(
@@ -3886,11 +3857,7 @@ shared class SpillSequenceSpiller {
                 nil,
                 structLiteral.StructType,
                 initializers.ToImmutable(),
-                if structLiteral.CopySource == nil {
-                    default(BoundExpression?)
-                } else {
-                    spilledValues[0]
-                },
+                if structLiteral.CopySource == nil { default(BoundExpression?) } else { spilledValues[0] },
                 structLiteral.IsZeroInitialization,
                 structLiteral.ResultType
             )
@@ -3964,11 +3931,7 @@ shared class SpillSequenceSpiller {
                 sideEffects.AddRange(spilledA.SideEffects)
                 left = spilledA.Value
             }
-            var right = if preserveReceiverStorage {
-                SideEffectSpiller.SubstituteReceiver(b, a, left)
-            } else {
-                b
-            }
+            var right = if preserveReceiverStorage { SideEffectSpiller.SubstituteReceiver(b, a, left) } else { b }
             let rightHasAwait = if preserveReceiverStorage && !object.ReferenceEquals(right, b) {
                 HasAwait(right)
             } else {
@@ -4313,13 +4276,7 @@ shared class SpillSequenceSpiller {
                 if field.Property is {} property {
                     let structOwner = (field.DeclaringType as StructSymbol) ?? (receiverType as StructSymbol)
                     let interfaceOwner = (field.DeclaringType as InterfaceSymbol) ??
-                        (
-                            if structOwner == nil {
-                                receiverType as InterfaceSymbol
-                            } else {
-                                default(InterfaceSymbol?)
-                            }
-                        )
+                        (if structOwner == nil { receiverType as InterfaceSymbol } else { default(InterfaceSymbol?) })
                     return BoundPropertyAccessExpression(
                         field.Syntax,
                         receiver,

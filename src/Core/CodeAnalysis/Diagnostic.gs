@@ -281,11 +281,7 @@ class Diagnostic {
                 location,
                 descriptor.DefaultSeverity,
                 message,
-                if additionalLocations.IsDefault {
-                    ImmutableArray[TextLocation].Empty
-                } else {
-                    additionalLocations
-                },
+                if additionalLocations.IsDefault { ImmutableArray[TextLocation].Empty } else { additionalLocations },
                 properties ?? ImmutableDictionary[string, string?].Empty,
                 FormatArguments(messageArguments),
                 ImmutableArray[DiagnosticSuggestion].Empty
@@ -309,11 +305,7 @@ class Diagnostic {
             ImmutableArray[TextLocation].Empty,
             properties ?? ImmutableDictionary[string, string?].Empty,
             FormatArguments(messageArguments),
-            if suggestions.IsDefault {
-                ImmutableArray[DiagnosticSuggestion].Empty
-            } else {
-                suggestions
-            }
+            if suggestions.IsDefault { ImmutableArray[DiagnosticSuggestion].Empty } else { suggestions }
         )
 
         // Each argument formatted as string.Format formats it in the message.

@@ -57,11 +57,7 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
     /// An unreachable state has no facts.
     func NarrowedType(path AccessPath) TypeSymbol? {
         let index = IndexOf(path)
-        return if index < 0 {
-            default(TypeSymbol?)
-        } else {
-            types[index]
-        }
+        return if index < 0 { default(TypeSymbol?) } else { types[index] }
     }
 
     func IsExternalCallable(variable VariableSymbol) bool {
@@ -223,11 +219,7 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
 
     override func GetHashCode() int32 {
         // Order-insensitive so that it agrees with Equals.
-        var hash = if unreachable {
-            1
-        } else {
-            0
-        }
+        var hash = if unreachable { 1 } else { 0 }
         for var i = 0; i < paths.Length; i++ {
             hash += HashCode.Combine(paths[i], types[i])
         }
@@ -257,11 +249,7 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             return -1
         }
         CompilationMeasurements.Count("narrowing.path-lookup-work")
-        return if pathIndices.TryGetValue(path, out var index) {
-            index
-        } else {
-            -1
-        }
+        return if pathIndices.TryGetValue(path, out var index) { index } else { -1 }
     }
 
     private func Without(dropPath(AccessPath) -> bool, dropCallable(VariableSymbol) -> bool) NarrowingState {
@@ -299,27 +287,11 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             return this
         }
         return NarrowingState(
-            if keptPaths == nil {
-                paths
-            } else {
-                keptPaths.ToImmutable()
-            },
-            if keptTypes == nil {
-                types
-            } else {
-                keptTypes.ToImmutable()
-            },
-            if keptCallables == nil {
-                callables
-            } else {
-                keptCallables.ToImmutable()
-            },
+            if keptPaths == nil { paths } else { keptPaths.ToImmutable() },
+            if keptTypes == nil { types } else { keptTypes.ToImmutable() },
+            if keptCallables == nil { callables } else { keptCallables.ToImmutable() },
             false,
-            if keptPaths == nil {
-                pathIndices
-            } else {
-                default(ImmutableDictionary[AccessPath, int32]?)
-            }
+            if keptPaths == nil { pathIndices } else { default(ImmutableDictionary[AccessPath, int32]?) }
         )
     }
 
