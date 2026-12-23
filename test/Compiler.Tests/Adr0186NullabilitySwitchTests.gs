@@ -401,6 +401,8 @@ public static class Ob
         /// Collects, a bounded number of times, until every tracked load context is unloaded.
         /// @param loadContexts The tracked load contexts.
         private func WaitForUnload(loadContexts List[WeakReference]) {
+            // Without a tracked context the unload check below would pass vacuously.
+            Assert.NotEmpty(loadContexts)
             for var i = 0; loadContexts.Any((context WeakReference) -> context.IsAlive) && i < 10; i++ {
                 GC.Collect()
                 GC.WaitForPendingFinalizers()
