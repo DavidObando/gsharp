@@ -143,6 +143,24 @@ internal partial class ExpressionBinder {
         // (shared or instance) of the enclosing type.
         if variable is ImplicitStaticPropertyVariableSymbol implicitStaticProp {
             if !implicitStaticProp.Property.HasSetter {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if TryBindRefGetterWriteThrough(
+                    implicitStaticProp.Property,
+                    receiver: nil,
+                    implicitStaticProp.StructType,
+                    implicitStaticProp.StructType,
+                    syntax.IdentifierToken.Location,
+                    syntax.EqualsToken.Location,
+                    conversions.BindConversion(
+                        syntax.Expression.Location,
+                        boundExpression,
+                        implicitStaticProp.Property.Type
+                    ),
+                    out var staticRefWriteThrough
+                ) {
+                    return staticRefWriteThrough
+                }
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
             }
             reportObsoleteUseIfApplicable(
@@ -563,7 +581,7 @@ internal partial class ExpressionBinder {
     /// its own "not assignable" diagnostic instead.
     private func TryBindRefGetterWriteThrough(
         prop PropertySymbol,
-        receiver BoundExpression,
+        receiver BoundExpression?,
         receiverStructType StructSymbol,
         declaringType StructSymbol,
         memberLocation TextLocation,
@@ -578,7 +596,8 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350: a non-@UnscopedRef getter cannot return into
         // its (possibly copied) receiver, so the write lands in the storage the
         // reference names regardless of the receiver's writability — C#'s rule.
-        if !receiverStructType.IsClass &&
+        if receiver != nil &&
+            !receiverStructType.IsClass &&
             !IsWritableStructFieldReceiver(receiver) &&
             (prop.GetterSymbol?.HasUnscopedRef ?? true) {
             Diagnostics.ReportFieldAssignmentThroughStructTemporary(equalsLocation, prop.Name, receiverStructType)
@@ -1072,6 +1091,25 @@ internal partial class ExpressionBinder {
                 out var prop,
                 out var propertyOwner
             ) {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if !prop.HasSetter &&
+                    TryBindRefGetterWriteThrough(
+                        prop,
+                        receiver: nil,
+                        propertyOwner,
+                        propertyOwner,
+                        syntax.FieldIdentifier.Location,
+                        syntax.EqualsToken.Location,
+                        conversions.BindConversion(
+                            syntax.Value.Location,
+                            BindAssignmentRhs(syntax.Value, prop.Type),
+                            prop.Type
+                        ),
+                        out var staticRefWriteThrough
+                    ) {
+                    return staticRefWriteThrough
+                }
                 if !AccessibilityChecker.IsAccessible(prop.SetterAccessibility, propertyOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         syntax.FieldIdentifier.Location,
@@ -5879,6 +5917,21 @@ internal partial class ExpressionBinder {
                 out var prop,
                 out var propertyOwner
             ) {
+                // Issue #6762: a writable-ref-returning static getter stores
+                // through the getter, like the instance forms (#4224).
+                if !prop.HasSetter &&
+                    TryBindRefGetterWriteThrough(
+                        prop,
+                        receiver: nil,
+                        propertyOwner,
+                        propertyOwner,
+                        syntax.FieldIdentifier.Location,
+                        syntax.EqualsToken.Location,
+                        conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type),
+                        out var staticRefWriteThrough
+                    ) {
+                    return staticRefWriteThrough
+                }
                 if !AccessibilityChecker.IsAccessible(prop.SetterAccessibility, propertyOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         syntax.FieldIdentifier.Location,

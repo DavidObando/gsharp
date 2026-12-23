@@ -1,0 +1,149 @@
+// <copyright file="Issue6762PropertyRefAndAccessorAttributeTranslationTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.CodeModel.RoundTrip
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import System
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Text
+import Xunit
+
+/// Issue #6762: a write through a static ref-returning property (`P = x`)
+/// must store through the returned reference. Issue #6763: an accessor
+/// attribute that every accessor carries is kept as `@method:` so trim and
+/// AOT feedback survives; a one-sided accessor attribute is still reported.
+open class Issue6762PropertyRefAndAccessorAttributeTranslationTests {
+    @Fact
+    func StaticRefProperty_WriteThroughProperty_CompilesAndStores() {
+        let printed = TranslateUnit(`
+public class C {
+    private static int s_value;
+    public static ref int P { get => ref s_value; }
+    public static int Use(int x) { P = x; C.P += 1; return s_value; }
+}
+`, out _)
+        Assert.Contains("return ref s_value", printed, StringComparison.Ordinal)
+        Assert.Equal("6", CompileAndRun(printed, "Console.WriteLine(C.Use(5))").Trim())
+    }
+
+    @Fact
+    func AccessorAttributeOnEveryAccessor_IsKeptOnTheAccessors() {
+        let printed = TranslateUnit(`
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static int R { [RequiresUnreferencedCode("r")] get => 1; }
+    public int this[int i] { [RequiresDynamicCode("d")] get => i; [RequiresDynamicCode("d")] set {} }
+}
+`, out var context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+        )
+        let output = CompileAndRun(printed, `
+import System.Reflection
+for m in typeof(C).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly).OrderBy((m MethodInfo) -> m.Name) {
+    for a in m.GetCustomAttributesData() {
+        Console.WriteLine("${m.Name}:${a.AttributeType.Name}")
+    }
+}
+`)
+        Assert.Equal(
+            "get_Item:RequiresDynamicCodeAttribute\nget_R:RequiresUnreferencedCodeAttribute\nset_Item:RequiresDynamicCodeAttribute",
+            output.Trim().ReplaceLineEndings("\n")
+        )
+    }
+
+    @Fact
+    func AccessorAttributeOnOneOfTwoAccessors_IsReported() {
+        let printed = TranslateUnit(`
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static int P { get => 0; [RequiresUnreferencedCode("p")] set {} }
+}
+`, out var context)
+        Assert.DoesNotContain("@method", printed, StringComparison.Ordinal)
+        Assert.Single(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+        )
+    }
+
+    private func TranslateUnit(source string, out context TranslationContext) string {
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Snippet.cs", source)})
+        Assert.True(
+            project.BoundWithoutErrors,
+            "Snippet should bind with no C# errors: " + string.Join(Environment.NewLine, project.ErrorDiagnostics)
+        )
+        let document = Assert.Single(project.Documents)
+        context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
+        Assert.True(
+            result!!.Success,
+            "Translated G# must bind. Errors:\n" + string.Join("\n", result!!.Errors) + "\n\n" + printed
+        )
+        return printed
+    }
+
+    private func CompileAndRun(printed string, trailer string) string {
+        let compiler string? = FindCompiler()
+        Assert.True(compiler != nil, "gsc.dll must be built before running this test.")
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6762-e2e", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Snippet.gs")
+            let mainPath = Path.Combine(workDir, "Main.gs")
+            let dllPath = Path.Combine(workDir, "Snippet.dll")
+            File.WriteAllText(gsPath, printed)
+            File.WriteAllText(mainPath, "import System\nimport System.Linq\n" + trailer)
+            let (compileExit, compileOutput) = RunDotnet(compiler, "/target:exe", "/out:$dllPath", gsPath, mainPath)
+            Assert.True(
+                compileExit == 0 && !compileOutput.Contains("error", StringComparison.OrdinalIgnoreCase),
+                "gsc must compile the translated snippet. Output:\n" + compileOutput + "\n\n" + printed
+            )
+            let (runExit, runOutput) = RunDotnet(dllPath)
+            Assert.True(runExit == 0, "Translated snippet must run. Output:\n" + runOutput)
+            return runOutput
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    private func RunDotnet(arguments ...string?)(Exit int32, Output string) {
+        let startInfo = ProcessStartInfo("dotnet"){
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        }
+        for argument in arguments {
+            startInfo.ArgumentList.Add(argument)
+        }
+        using let process Process? = Process.Start(startInfo)
+        let output = StringBuilder()
+        output.Append(process!!.StandardOutput.ReadToEnd())
+        output.Append(process!!.StandardError.ReadToEnd())
+        process!!.WaitForExit()
+        return (process!!.ExitCode, output.ToString())
+    }
+
+    private func FindCompiler() string? {
+        var directory DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory)
+        while directory != nil {
+            for configuration in[]string{"Release", "Debug"} {
+                let candidate = Path.Combine(directory.FullName, "out", "bin", configuration, "Compiler", "gsc.dll")
+                if File.Exists(candidate) {
+                    return candidate
+                }
+            }
+            directory = directory.Parent
+        }
+        return nil
+    }
+}

@@ -515,4 +515,52 @@ var answer = Run()`)
         Assert.Empty(result.Diagnostics)
         Assert.Equal(99007, result.ReadGlobals()["answer"])
     }
+
+    // Issue #6762: a shared (static) writable-ref getter with no setter stores
+    // through the getter in its bare, type-qualified and generic forms.
+    @Fact
+    func SharedRefGetter_Assignment_WritesThroughTheGetter() {
+        let result = EmittedOracle.Evaluate(`class Holder {
+    shared {
+        var slot int32
+        prop Value ref int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+class Cell[T class] {
+    shared {
+        var slot T? = nil
+        prop Value ref T? -> slot
+    }
+}
+func Run() string {
+    Holder.SetBare(4)
+    let bare = Holder.slot
+    Holder.Value = 2
+    Cell[string].Value = "ok"
+    return "${bare}${Holder.slot}${Cell[string].slot}"
+}
+var answer = Run()`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("42ok", result.ReadGlobals()["answer"])
+    }
+
+    @Fact
+    func SharedReadOnlyRefGetter_StaysProtectedFromWrites() {
+        let result = EmittedOracle.Evaluate(`class Holder {
+    shared {
+        var slot int32
+        prop Value ref readonly int32 -> slot
+        func SetBare(v int32) {
+            Value = v
+        }
+    }
+}
+func Run() {
+    Holder.Value = 2
+}`)
+        Assert.Equal(2, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0127"))
+    }
 }
