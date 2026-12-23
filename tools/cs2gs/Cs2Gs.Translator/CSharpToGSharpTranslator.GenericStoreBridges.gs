@@ -166,8 +166,7 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?,
             justification InsertedNullAssertionJustification
         ) {
-            if !this.InsertedNullAssertionIsReportable(justification) ||
-                this.IsWithinExpressionTreeLambda(value) {
+            if !this.InsertedNullAssertionIsReportable(justification) || this.IsWithinExpressionTreeLambda(value) {
                 return
             }
             let target = targetSymbol?.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) ?? "storage"

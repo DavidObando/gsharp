@@ -356,20 +356,20 @@ public static class P {
     public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
 }
 `, (
-                directory string,
-                printed string,
-                compiled ProcessRunResult
-            ) -> {
-                Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
-                AssertSuccessfulTarget(
-                    directory,
-                    compiled,
-                    "1|0"
-                )
-            }, "1|0")
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|0"
+            )
+        }, "1|0")
     }
 
     @Fact
