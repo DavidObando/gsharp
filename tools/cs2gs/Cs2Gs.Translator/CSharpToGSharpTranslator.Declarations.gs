@@ -798,13 +798,23 @@ partial class CSharpToGSharpTranslator {
                 )
                 // Issue #6665: the initializer's suppressions go with it into the
                 // constructors, not onto the property it no longer belongs to.
-                let suppressions = this.MoveIntoConstructors(prop.Initializer!!.Value, symbol?.ContainingType)
+                let suppressions = this.MoveIntoConstructors(
+                    prop.Initializer!!.Value,
+                    symbol?.ContainingType,
+                    out var activeDirectives
+                )
                 result.Add(
                     if suppressions.Count == 0 {
                         cast[GStatement](assignment)
                     } else {
                         BlockStatement(List[GStatement]{assignment}){SuppressedDiagnostics = suppressions}
                     }
+                )
+                this.RecordConsumedGsaPragmas(
+                    prop.Initializer!!.Value.SyntaxTree,
+                    activeDirectives,
+                    prop.Initializer!!.Value.Span,
+                    suppressions
                 )
             }
             return result

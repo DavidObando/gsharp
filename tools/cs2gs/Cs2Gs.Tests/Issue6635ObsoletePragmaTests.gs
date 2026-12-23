@@ -1557,6 +1557,153 @@ public class C {
         Assert.True(diagnostics.Count == 0, output)
     }
 
+    // Issue #6641: a type annotation on a part that does not emit the
+    // constructor does not reach the implicit base call, so a rejected
+    // constructor placement leaves the use uncovered.
+    @Fact
+    func ImplicitBaseConstructor_RejectedPlacementInOtherPartIsDropped() {
+        let first = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public partial class Derived : Base {
+    public int A() => 1;
+}
+#pragma warning restore CS0618
+`
+        let second = `
+using System;
+public partial class Derived {
+    [Obsolete("old")] public static int Old() => 1;
+    public int P { get; } = Old();
+}
+`
+        let (output, translation, _) = TranslateAndEmitParts(
+            [](string, string){("First.cs", first), ("Second.cs", second)},
+            []string{},
+            true
+        )
+        Assert.True(translation.Contains("CS2GS-PRAGMA-DROPPED", StringComparison.Ordinal), output + translation)
+    }
+
+    // Issue #6665: an event assignment calls the add or remove accessor.
+    @Theory
+    @InlineData("+=")
+    @InlineData("-=")
+    func EventAssignment_CallsTheSelectedAccessor(op string) {
+        let source = `
+using System;
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    public static event Action E {
+        [RequiresUnreferencedCode("a")] add {}
+        [RequiresUnreferencedCode("r")] remove {}
+    }
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static void Use(Action h) {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        E ` + op + ` h;
+    }
+}
+`
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
+    // Issue #6665: a list pattern reads Length and, for each element that is
+    // not a discard, the indexer; a slice with a subpattern calls Slice.
+    @Theory
+    @InlineData("[1]", "Length")
+    @InlineData("[1]", "Item")
+    @InlineData("[1, .. var rest]", "Slice")
+    func ListPatternMembers_CarryTheirCustomId(pattern string, member string) {
+        let length = if member == "Length" { "[Obsolete(\"x\", DiagnosticId = \"CS0618\")] " } else { "" }
+        let item = if member == "Item" { "[Obsolete(\"x\", DiagnosticId = \"CS0618\")] " } else { "" }
+        let slice = if member == "Slice" { "[Obsolete(\"x\", DiagnosticId = \"CS0618\")] " } else { "" }
+        let source = `
+using System;
+public class Box {
+    public int Length { ` + length + `get => 1; }
+    public int this[int i] { ` + item + `get => i; }
+    ` + slice + `public Box Slice(int start, int count) => this;
+}
+public class C {
+    public static bool Use(Box box) {
+#pragma warning disable CS0618
+        return box is ` + pattern + `;
+#pragma warning restore CS0618
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.True(output.Contains("@SuppressDiagnostic(\"CS0618\"", StringComparison.Ordinal), output + translation)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: a discard element reads no element, so the indexer's
+    // attributes do not block a safe widening.
+    @Fact
+    func ListPatternDiscard_DoesNotReadTheIndexer() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class Box {
+    public int Length => 1;
+    public int this[int i] { [RequiresUnreferencedCode("i")] get => i; }
+}
+public class C {
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static bool Use(Box box) {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        return box is [_] && x > 0;
+    }
+}
+`
+        let (output, translation, diagnostics) = TranslateAndEmit(
+            [](string, string){("Program.cs", source)},
+            []string{}
+        )
+        Assert.Contains("CS2GS-PRAGMA-WIDENED", translation)
+        Assert.DoesNotContain("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.True(diagnostics.Count == 0, output)
+    }
+
+    // Issue #6665: an operation kind whose member targets the inventory does
+    // not model (here tuple equality, whose element operators the operation
+    // API does not expose) fails closed instead of allowing a widening.
+    @Fact
+    func UnmodeledOperationKind_FailsClosed() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C {
+    [RequiresUnreferencedCode("m")] public static int Marked() => 2;
+    public static bool Use(int y) {
+        var x =
+#pragma warning disable IL2026
+            Marked()
+#pragma warning restore IL2026
+            + 1;
+        return (x, 1) == (y, 1);
+    }
+}
+`
+        let (output, translation, _) = TranslateAndEmit([](string, string){("Program.cs", source)}, []string{})
+        Assert.Contains("CS2GS-PRAGMA-DROPPED", translation)
+        Assert.DoesNotContain("@SuppressDiagnostic", output, StringComparison.Ordinal)
+    }
+
     private func TranslateAndEmit(sources [](string, string), packages []string)(
         string,
         string,

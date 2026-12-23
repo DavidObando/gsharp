@@ -146,7 +146,7 @@ partial class CSharpToGSharpTranslator {
             if attributes == nil {
                 return
             }
-            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, ids)
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, EmptyStringList)
             if !typeScope {
                 this.AddMemberFallbackSuppressions(source, ids)
             }
@@ -159,6 +159,11 @@ partial class CSharpToGSharpTranslator {
                     ids.Select((id string) -> AttributeArgument(LiteralExpression.String(id))).ToList()
                 )
             )
+            // Issue #6665: a use is covered only once the annotation that
+            // contains it is on the emitted node.
+            for id in ids {
+                this.RecordCoveredPragmaSpan(source.SyntaxTree, id, source.Span)
+            }
         }
 
         private let coveredPragmaUses Dictionary[
@@ -230,20 +235,7 @@ partial class CSharpToGSharpTranslator {
             // emits.
             var ownerNode TypeDeclarationSyntax = node
             if !mergedParts {
-                let parts = symbol.DeclaringSyntaxReferences
-                var owner = parts.FirstOrDefault(
-                    (reference SyntaxReference) -> reference.GetSyntax() is TypeDeclarationSyntax part &&
-                        part
-                            .Members
-                            .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                            .Any(
-                                (
-                                    property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
-                                ) -> this.IsConstructorMovedPropertyInitializer(property)
-                            )
-                )
-                owner ??= parts.FirstOrDefault()
-                if owner?.GetSyntax() is not TypeDeclarationSyntax ownerPart {
+                if this.ImplicitBaseOwnerPart(symbol) is not TypeDeclarationSyntax ownerPart {
                     return
                 }
                 ownerNode = ownerPart
@@ -310,12 +302,10 @@ partial class CSharpToGSharpTranslator {
             if ids.Count == 0 {
                 return
             }
-            for (tree, use) in calls {
-                if ids.Contains(use.EmittedId) {
-                    this.RecordCoveredPragmaSpan(tree, use.EmittedId, TextSpan(use.Start, 1))
-                }
-            }
             if !isOwner {
+                // The owner unit places exactly these IDs from the same
+                // deterministic decision; the use lies in this unit's tree.
+                this.RecordImplicitBaseCoverage(calls, ids)
                 return
             }
             var constructor = members
@@ -336,6 +326,42 @@ partial class CSharpToGSharpTranslator {
                     ids.Select((id string) -> AttributeArgument(LiteralExpression.String(id))).ToList()
                 )
             )
+            this.RecordImplicitBaseCoverage(calls, ids)
+        }
+
+        private func RecordImplicitBaseCoverage(
+            calls List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Use PragmaUse)],
+            ids List[string]
+        ) {
+            for (tree, use) in calls {
+                if ids.Contains(use.EmittedId) {
+                    this.RecordCoveredPragmaSpan(tree, use.EmittedId, TextSpan(use.Start, 1))
+                }
+            }
+        }
+
+        // Issue #6641: the part that emits the parameterless constructor: the
+        // first part whose property initializers synthesize `init()`, or else
+        // the first part. Every unit decides the same way.
+        private func ImplicitBaseOwnerPart(symbol INamedTypeSymbol?) TypeDeclarationSyntax? {
+            if symbol == nil {
+                return nil
+            }
+            let parts = symbol.DeclaringSyntaxReferences
+            var owner = parts.FirstOrDefault(
+                (reference SyntaxReference) -> this.preservePartialParts &&
+                    reference.GetSyntax() is TypeDeclarationSyntax part &&
+                    part
+                        .Members
+                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
+                        .Any(
+                            (
+                                property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
+                            ) -> this.IsConstructorMovedPropertyInitializer(property)
+                        )
+            )
+            owner ??= parts.FirstOrDefault()
+            return owner?.GetSyntax() as TypeDeclarationSyntax
         }
 
         private func IsWholeSpanPragmaDisabled(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
@@ -355,19 +381,32 @@ partial class CSharpToGSharpTranslator {
         /// Issue #6665: records that the code at [`source`](paramref) is emitted
         /// in the constructors of [`owner`](paramref), and returns the
         /// suppressions that its emitted statement must carry.
-        internal func MoveIntoConstructors(source ExpressionSyntax, owner ISymbol?) IReadOnlyList[string] {
+        internal func MoveIntoConstructors(
+            source ExpressionSyntax,
+            owner ISymbol?,
+            out activeDirectives Dictionary[string, int32]
+        ) IReadOnlyList[string] {
             this.movedPragmaSpans.Add((source.SyntaxTree, source.Span, owner))
-            let ids = this.ScopedAttributeSuppressions(source, out var activeDirectives)
-            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span, ids)
-            return ids
+            return this.ScopedAttributeSuppressions(source, out activeDirectives)
         }
 
         // Issue #6665: a use is covered when a suppression was recorded at its
         // emitted site; a suppression on the C# declaration that a moved span
         // came from does not reach the code moved out of it.
-        private func IsPragmaUseCovered(tree Microsoft.CodeAnalysis.SyntaxTree, id string, position int32) bool {
-            if !this.coveredPragmaUses.TryGetValue((tree, id.ToUpperInvariant()), out var spans) {
+        private func IsPragmaUseCovered(tree Microsoft.CodeAnalysis.SyntaxTree, use PragmaUse) bool {
+            if use.Unknown || !this.coveredPragmaUses.TryGetValue((tree, use.EmittedId.ToUpperInvariant()), out var spans) {
                 return false
+            }
+            let position = use.Start
+            // Issue #6641: an implicit base-constructor call is emitted in the
+            // owner part's parameterless constructor; only an annotation on that
+            // constructor, or on the owner part itself, reaches it.
+            if use.ImplicitBase {
+                let owner = this.ImplicitBaseOwnerPart(use.Owner as INamedTypeSymbol)
+                return spans.Any(
+                    (span TextSpan) -> span == TextSpan(position, 1) ||
+                        (owner != nil && owner.SyntaxTree == tree && owner.Span == span)
+                )
             }
             for span in spans {
                 if span.Contains(position) &&
@@ -646,11 +685,10 @@ partial class CSharpToGSharpTranslator {
         ) bool -> this
             .GetPragmaUses(tree)
             .Any(
-                (use PragmaUse) -> use.SourceId == id &&
-                    use.Disabled &&
+                (use PragmaUse) -> (use.Unknown || (use.SourceId == id && use.Disabled)) &&
                     span.Contains(use.Start) &&
                     this.IsOwnedPragmaUse(tree, use.Start, ownedSpans) &&
-                    !this.IsPragmaUseCovered(tree, use.EmittedId, use.Start)
+                    !this.IsPragmaUseCovered(tree, use)
             )
 
         // Emitted G# suppressions match IDs without regard to case; C# pragma state remains source-specific.
@@ -709,7 +747,6 @@ partial class CSharpToGSharpTranslator {
                         if !fallback.Contains(target) {
                             fallback.Add(target)
                         }
-                        this.RecordCoveredPragmaSpan(tree, target, source.Span)
                     }
                     this.consumedGsaPragmas.Add((tree, directive.SpanStart, id))
                     widened = true
@@ -890,6 +927,14 @@ partial class CSharpToGSharpTranslator {
                 get;
                 set;
             }
+
+            /// An operation whose member targets the inventory does not model.
+            /// It matches every pragma over it and is never covered, so such a
+            /// pragma is reported as dropped rather than trusted.
+            prop Unknown bool {
+                get;
+                set;
+            }
         }
 
         /// Issue #6665: the one inventory of the diagnostic uses in
@@ -1001,51 +1046,251 @@ partial class CSharpToGSharpTranslator {
                 return
             }
             let span = DiagnosticAnchor(operation.Syntax)
-            if operation is IPropertyReferenceOperation reference {
-                this.AddPropertyUses(tree, reference, reference.Property, span, uses)
-            }
-            // `value[^1]` and `value[1..]` call Length/Count and an indexer or
-            // Slice that the operation names only as symbols.
-            if operation is IImplicitIndexerReferenceOperation implicitIndexer {
-                if implicitIndexer.LengthSymbol is IPropertySymbol length {
-                    this.AddAttributeUses(tree, length, span, false, uses)
-                    if length.GetMethod is IMethodSymbol lengthGetter {
-                        this.AddAttributeUses(tree, lengthGetter, span, false, uses)
-                    }
-                }
-                switch implicitIndexer.IndexerSymbol {
-                    case indexer is IPropertySymbol {
-                        this.AddPropertyUses(tree, implicitIndexer, indexer, span, uses)
-                    }
-                    case slice is IMethodSymbol {
-                        this.AddAttributeUses(tree, slice, span, false, uses)
-                    }
-                    default { }
-                }
-            }
-            this.AddPatternMemberUses(tree, operation, uses)
-            let called ISymbol? = switch operation {
-                case invocation is IInvocationOperation: invocation.TargetMethod
-                case creation is IObjectCreationOperation: creation.Constructor
-                case fieldReference is IFieldReferenceOperation: fieldReference.Field
-                case eventReference is IEventReferenceOperation: eventReference.Event
-                case methodReference is IMethodReferenceOperation: methodReference.Method
-                case clone is IWithOperation: clone.CloneMethod
-                case binary is IBinaryOperation: binary.OperatorMethod
-                case unary is IUnaryOperation: unary.OperatorMethod
-                case conversion is IConversionOperation: conversion.OperatorMethod
-                case compound is ICompoundAssignmentOperation: compound.OperatorMethod
-                case step is IIncrementOrDecrementOperation: step.OperatorMethod
-                case recursive is IRecursivePatternOperation: recursive.DeconstructSymbol
-                case collection is ICollectionExpressionOperation: collection.ConstructMethod
-                default: default(ISymbol?)
-            }
-            if called != nil {
-                this.AddAttributeUses(tree, called, span, false, uses)
+            if !this.AddMemberUses(tree, operation, span, uses) {
+                uses.Add(PragmaUse(span.Start, span, "", "", false, false, false){Unknown = true})
             }
             for child in operation.ChildOperations {
                 this.AddOperationUses(tree, child, uses, walked)
             }
+        }
+
+        // Issue #6665: the members that one operation calls, by operation kind.
+        // Returns false for a kind that may call a member this inventory does
+        // not model, so that the inventory fails closed.
+        private func AddMemberUses(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            operation IOperation,
+            span TextSpan,
+            uses List[PragmaUse]
+        ) bool {
+            if operation is IForEachLoopOperation ||
+                operation is IAwaitOperation ||
+                operation is IDeconstructionAssignmentOperation {
+                this.AddPatternMemberUses(tree, operation, uses)
+                return true
+            }
+            switch operation {
+                case reference is IPropertyReferenceOperation {
+                    this.AddPropertyUses(tree, reference, reference.Property, span, uses)
+                }
+                // `value[^1]` and `value[1..]` call Length/Count and an indexer
+                // or Slice that the operation names only as symbols.
+                case implicitIndexer is IImplicitIndexerReferenceOperation {
+                    this.AddReadUses(tree, implicitIndexer.LengthSymbol, span, uses)
+                    if implicitIndexer.IndexerSymbol is IPropertySymbol indexer {
+                        this.AddPropertyUses(tree, implicitIndexer, indexer, span, uses)
+                    } else {
+                        this.AddReadUses(tree, implicitIndexer.IndexerSymbol, span, uses)
+                    }
+                }
+                // The list-pattern lowering reads Length, and the indexer only
+                // for an element that is not a discard.
+                case list is IListPatternOperation {
+                    this.AddReadUses(tree, list.LengthSymbol, span, uses)
+                    if list.Patterns.Any(
+                        (element IPatternOperation) -> element is not ISlicePatternOperation &&
+                            !this.IsDiscardPattern(element.Syntax as PatternSyntax)
+                    ) {
+                        this.AddReadUses(tree, list.IndexerSymbol, span, uses)
+                    }
+                }
+                case slice is ISlicePatternOperation {
+                    if slice.Pattern != nil && !this.IsDiscardPattern(slice.Pattern!!.Syntax as PatternSyntax) {
+                        this.AddReadUses(tree, slice.SliceSymbol, span, uses)
+                    }
+                }
+                case eventAssignment is IEventAssignmentOperation {
+                    if eventAssignment.EventReference is IEventReferenceOperation eventReference {
+                        let accessor = if eventAssignment.Adds {
+                            eventReference.Event.AddMethod
+                        } else {
+                            eventReference.Event.RemoveMethod
+                        }
+                        this.AddReadUses(tree, accessor, DiagnosticAnchor(eventReference.Syntax), uses)
+                    }
+                }
+                case invocation is IInvocationOperation {
+                    this.AddReadUses(tree, invocation.TargetMethod, span, uses)
+                }
+                case creation is IObjectCreationOperation {
+                    this.AddReadUses(tree, creation.Constructor, span, uses)
+                }
+                case fieldReference is IFieldReferenceOperation {
+                    this.AddReadUses(tree, fieldReference.Field, span, uses)
+                }
+                case eventReference is IEventReferenceOperation {
+                    this.AddReadUses(tree, eventReference.Event, span, uses)
+                }
+                case methodReference is IMethodReferenceOperation {
+                    this.AddReadUses(tree, methodReference.Method, span, uses)
+                }
+                case clone is IWithOperation {
+                    this.AddReadUses(tree, clone.CloneMethod, span, uses)
+                }
+                case binary is IBinaryOperation {
+                    this.AddReadUses(tree, binary.OperatorMethod, span, uses)
+                }
+                case unary is IUnaryOperation {
+                    this.AddReadUses(tree, unary.OperatorMethod, span, uses)
+                }
+                case conversion is IConversionOperation {
+                    this.AddReadUses(tree, conversion.OperatorMethod, span, uses)
+                }
+                case step is IIncrementOrDecrementOperation {
+                    this.AddReadUses(tree, step.OperatorMethod, span, uses)
+                }
+                case compound is ICompoundAssignmentOperation {
+                    this.AddReadUses(tree, compound.OperatorMethod, span, uses)
+                    this.AddReadUses(tree, compound.InConversion.MethodSymbol, span, uses)
+                    this.AddReadUses(tree, compound.OutConversion.MethodSymbol, span, uses)
+                }
+                case coalesce is ICoalesceOperation {
+                    this.AddReadUses(tree, coalesce.ValueConversion.MethodSymbol, span, uses)
+                }
+                case rangeOperation is IRangeOperation {
+                    this.AddReadUses(tree, rangeOperation.Method, span, uses)
+                }
+                case spread is ISpreadOperation {
+                    this.AddReadUses(tree, spread.ElementConversion.MethodSymbol, span, uses)
+                }
+                case recursive is IRecursivePatternOperation {
+                    this.AddReadUses(tree, recursive.DeconstructSymbol, span, uses)
+                }
+                case collection is ICollectionExpressionOperation {
+                    this.AddReadUses(tree, collection.ConstructMethod, span, uses)
+                    // A collection-initializer target calls an `Add` per
+                    // element that the operation does not name.
+                    if collection.ConstructMethod?.MethodKind == MethodKind.Constructor &&
+                        collection.Elements.Length > 0 &&
+                        this.HasPragmaAttributedMember(
+                            this.context.GetRawCSharpOperationType(collection, RawRoslynTypeReason.CoverageInventory),
+                            "Add"
+                        ) {
+                        return false
+                    }
+                }
+                case usingStatement is IUsingOperation {
+                    return !this.HasPragmaAttributedDispose(usingStatement.Resources, usingStatement.IsAsynchronous)
+                }
+                case usingDeclaration is IUsingDeclarationOperation {
+                    return !this.HasPragmaAttributedDispose(
+                        usingDeclaration.DeclarationGroup,
+                        usingDeclaration.IsAsynchronous
+                    )
+                }
+                default {
+                    if operation.Kind == OperationKind.None {
+                        return this.AddUnmodeledOperationUses(tree, operation.Syntax, uses)
+                    }
+                    return MemberFreeOperationKinds.Contains(operation.Kind)
+                }
+            }
+            return true
+        }
+
+        // Roslyn gives some C# constructs no operation kind. A `fixed`
+        // statement calls GetPinnableReference on each pinned value; pointer
+        // indirection and pointer element access call nothing.
+        private func AddUnmodeledOperationUses(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            syntax SyntaxNode,
+            uses List[PragmaUse]
+        ) bool {
+            switch syntax {
+                case fixedStatement is FixedStatementSyntax {
+                    for declarator in fixedStatement.Declaration.Variables {
+                        if declarator.Initializer?.Value is ExpressionSyntax value {
+                            let type = this.context.GetRawCSharpExpressionType(
+                                value,
+                                RawRoslynTypeReason.CoverageInventory
+                            )
+                            if type != nil {
+                                for member in type.GetMembers("GetPinnableReference") {
+                                    if member is IMethodSymbol method && !method.IsStatic && method.Parameters.Length == 0 {
+                                        this.AddAttributeUses(tree, method, value.Span, false, uses)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return true
+                }
+                case value is ExpressionSyntax when value.Parent is EqualsValueClauseSyntax{
+                    Parent: VariableDeclaratorSyntax{Parent: VariableDeclarationSyntax{Parent: FixedStatementSyntax}}
+                } {
+                    // The pinned value's conversion; its fixed statement
+                    // inventories GetPinnableReference.
+                    return true
+                }
+                case unary is PrefixUnaryExpressionSyntax {
+                    return unary.IsKind(SyntaxKind.PointerIndirectionExpression)
+                }
+                case access is ElementAccessExpressionSyntax {
+                    return this.context.GetRawCSharpExpressionType(
+                        access.Expression,
+                        RawRoslynTypeReason.CoverageInventory
+                    ) is IPointerTypeSymbol
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        // A symbol read as a value: a property or indexer through its getter.
+        private func AddReadUses(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            symbol ISymbol?,
+            span TextSpan,
+            uses List[PragmaUse]
+        ) {
+            if symbol == nil {
+                return
+            }
+            this.AddAttributeUses(tree, symbol, span, false, uses)
+            if symbol is IPropertySymbol property && property.GetMethod is IMethodSymbol getter {
+                this.AddAttributeUses(tree, getter, span, false, uses)
+            }
+        }
+
+        // Whether a member that a lowering calls by name, and that the
+        // operation does not expose, carries an attribute that gives a use.
+        private func HasPragmaAttributedMember(type ITypeSymbol?, name string) bool {
+            if type == nil {
+                return false
+            }
+            let attributed Func[ISymbol, bool] = (member ISymbol) -> member
+                .GetAttributes()
+                .Any((attribute AttributeData) -> this.GetAttributePragmaIds(attribute).Source != nil)
+            var current ITypeSymbol? = type
+            while current != nil {
+                if current.GetMembers(name).Any(attributed) {
+                    return true
+                }
+                current = current.BaseType
+            }
+            return type.AllInterfaces.Any((face INamedTypeSymbol) -> face.GetMembers(name).Any(attributed))
+        }
+
+        private func HasPragmaAttributedDispose(resources IOperation?, isAsynchronous bool) bool {
+            let name = if isAsynchronous { "DisposeAsync" } else { "Dispose" }
+            if resources is IVariableDeclarationGroupOperation group {
+                return group.Declarations.Any(
+                    (declaration IVariableDeclarationOperation) -> declaration.Declarators.Any(
+                        (declarator IVariableDeclaratorOperation) -> this.HasPragmaAttributedMember(
+                            this.context.GetRawCSharpDeclarationType(
+                                declarator.Symbol,
+                                RawRoslynTypeReason.CoverageInventory
+                            ),
+                            name
+                        )
+                    )
+                )
+            }
+            return this.HasPragmaAttributedMember(
+                this.context.GetRawCSharpOperationType(resources, RawRoslynTypeReason.CoverageInventory),
+                name
+            )
         }
 
         private func AddPropertyUses(
@@ -1243,7 +1488,8 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             for (tree, span) in spans {
                 for use in this.GetPragmaUses(tree) {
-                    if !use.Disabled && span.Contains(use.Start) && GSharpDiagnosticIdsEqual(use.EmittedId, emittedId) {
+                    if span.Contains(use.Start) &&
+                        (use.Unknown || (!use.Disabled && GSharpDiagnosticIdsEqual(use.EmittedId, emittedId))) {
                         return false
                     }
                 }
@@ -1319,6 +1565,104 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
+            // Issue #6665: the operation kinds that call no member themselves;
+            // their operands are walked separately. Any other kind that
+            // AddMemberUses does not handle (OperationKind.None, tuple
+            // equality, ...) fails closed.
+            private let MemberFreeOperationKinds HashSet[OperationKind] = HashSet[OperationKind]{
+                OperationKind.Invalid,
+                OperationKind.Block,
+                OperationKind.VariableDeclarationGroup,
+                OperationKind.Switch,
+                OperationKind.Loop,
+                OperationKind.Labeled,
+                OperationKind.Branch,
+                OperationKind.Empty,
+                OperationKind.Return,
+                OperationKind.YieldBreak,
+                OperationKind.YieldReturn,
+                OperationKind.Lock,
+                OperationKind.Try,
+                OperationKind.ExpressionStatement,
+                OperationKind.LocalFunction,
+                OperationKind.Stop,
+                OperationKind.End,
+                OperationKind.Literal,
+                OperationKind.ArrayElementReference,
+                OperationKind.LocalReference,
+                OperationKind.ParameterReference,
+                OperationKind.Conditional,
+                OperationKind.AnonymousFunction,
+                OperationKind.TypeParameterObjectCreation,
+                OperationKind.ArrayCreation,
+                OperationKind.InstanceReference,
+                OperationKind.IsType,
+                OperationKind.SimpleAssignment,
+                OperationKind.Parenthesized,
+                OperationKind.ConditionalAccess,
+                OperationKind.ConditionalAccessInstance,
+                OperationKind.InterpolatedString,
+                OperationKind.AnonymousObjectCreation,
+                OperationKind.ObjectOrCollectionInitializer,
+                OperationKind.MemberInitializer,
+                OperationKind.Tuple,
+                OperationKind.DynamicObjectCreation,
+                OperationKind.DynamicMemberReference,
+                OperationKind.DynamicInvocation,
+                OperationKind.DynamicIndexerAccess,
+                OperationKind.TranslatedQuery,
+                OperationKind.DelegateCreation,
+                OperationKind.DefaultValue,
+                OperationKind.AddressOf,
+                OperationKind.IsPattern,
+                OperationKind.Throw,
+                OperationKind.DeclarationExpression,
+                OperationKind.OmittedArgument,
+                OperationKind.FieldInitializer,
+                OperationKind.VariableInitializer,
+                OperationKind.PropertyInitializer,
+                OperationKind.ParameterInitializer,
+                OperationKind.ArrayInitializer,
+                OperationKind.VariableDeclarator,
+                OperationKind.VariableDeclaration,
+                OperationKind.Argument,
+                OperationKind.CatchClause,
+                OperationKind.SwitchCase,
+                OperationKind.CaseClause,
+                OperationKind.InterpolatedStringText,
+                OperationKind.Interpolation,
+                OperationKind.ConstantPattern,
+                OperationKind.DeclarationPattern,
+                OperationKind.MethodBody,
+                OperationKind.ConstructorBody,
+                OperationKind.Discard,
+                OperationKind.FlowCapture,
+                OperationKind.FlowCaptureReference,
+                OperationKind.IsNull,
+                OperationKind.CaughtException,
+                OperationKind.StaticLocalInitializationSemaphore,
+                OperationKind.FlowAnonymousFunction,
+                OperationKind.CoalesceAssignment,
+                OperationKind.DiscardPattern,
+                OperationKind.SwitchExpression,
+                OperationKind.SwitchExpressionArm,
+                OperationKind.PropertySubpattern,
+                OperationKind.NegatedPattern,
+                OperationKind.BinaryPattern,
+                OperationKind.TypePattern,
+                OperationKind.RelationalPattern,
+                OperationKind.InterpolatedStringHandlerCreation,
+                OperationKind.InterpolatedStringAddition,
+                OperationKind.InterpolatedStringAppendLiteral,
+                OperationKind.InterpolatedStringAppendFormatted,
+                OperationKind.InterpolatedStringAppendInvalid,
+                OperationKind.InterpolatedStringHandlerArgumentPlaceholder,
+                OperationKind.FunctionPointerInvocation,
+                OperationKind.Utf8String,
+                OperationKind.Attribute,
+                OperationKind.InlineArrayAccess,
+                OperationKind.CollectionExpressionElementsPlaceholder
+            }
             private let EmptyCachedPragmaDirectives List[CachedPragmaDirective] = List[CachedPragmaDirective]()
             private let EmptyStringList List[string] = List[string]()
             private let EmptyDirectiveMap Dictionary[string, int32] = Dictionary[string, int32](StringComparer.Ordinal)
