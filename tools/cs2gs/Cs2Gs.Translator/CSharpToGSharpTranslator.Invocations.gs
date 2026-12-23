@@ -633,9 +633,7 @@ partial class CSharpToGSharpTranslator {
         // Issue #6750: the type arguments a call emits, authored or inferred. A coordinated
         // interpolated-string handler spells its method type parameters through this same
         // decision, so the handler and the call agree.
-        private func EmittedCallTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[
-            GTypeReference
-        ]? {
+        private func EmittedCallTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[GTypeReference]? {
             var name = invocation.Expression
             if name is MemberAccessExpressionSyntax member {
                 name = member.Name
@@ -3131,17 +3129,19 @@ partial class CSharpToGSharpTranslator {
             var projectedMethod IMethodSymbol? = method
             if method!!.ContainingType is {} containingType {
                 let containingTypes = NamedTypeAndContainingTypes(containingType).ToImmutableArray()
-                let containingArguments = containingTypes.SelectMany(
-                    func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
-                        return type.TypeArguments
-                    }
-                )
+                let containingArguments = containingTypes
+                    .SelectMany(
+                        func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
+                            return type.TypeArguments
+                        }
+                    )
                     .ToImmutableArray()
-                let containingParameters = containingTypes.SelectMany(
-                    func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
-                        return type.OriginalDefinition.TypeParameters
-                    }
-                )
+                let containingParameters = containingTypes
+                    .SelectMany(
+                        func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
+                            return type.OriginalDefinition.TypeParameters
+                        }
+                    )
                     .ToImmutableArray()
                 let replacements = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
                 for var typeIndex = 0; typeIndex < containingParameters.Length; typeIndex++ {
@@ -5662,17 +5662,19 @@ partial class CSharpToGSharpTranslator {
             } else {
                 NamedTypeAndContainingTypes(effectiveContainingType).ToImmutableArray()
             }
-            let containingTypeArguments = containingTypes.SelectMany(
-                func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
-                    return type.TypeArguments
-                }
-            )
+            let containingTypeArguments = containingTypes
+                .SelectMany(
+                    func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
+                        return type.TypeArguments
+                    }
+                )
                 .ToImmutableArray()
-            let containingTypeParameters = containingTypes.SelectMany(
-                func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
-                    return type.OriginalDefinition.TypeParameters
-                }
-            )
+            let containingTypeParameters = containingTypes
+                .SelectMany(
+                    func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
+                        return type.OriginalDefinition.TypeParameters
+                    }
+                )
                 .ToImmutableArray()
             let projectedContainingArguments = NullableTypeSymbolSlots(containingTypeArguments.Length)
             let observedContainingArguments = NullableTypeSymbolSlots(containingTypeArguments.Length)
@@ -8049,17 +8051,19 @@ partial class CSharpToGSharpTranslator {
                     return nil
                 }
                 let containingTypes = NamedTypeAndContainingTypes(definitionBase).ToImmutableArray()
-                let containingTypeArguments = containingTypes.SelectMany(
-                    func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
-                        return type.TypeArguments
-                    }
-                )
+                let containingTypeArguments = containingTypes
+                    .SelectMany(
+                        func(type INamedTypeSymbol) IEnumerable[ITypeSymbol] {
+                            return type.TypeArguments
+                        }
+                    )
                     .ToImmutableArray()
-                let containingTypeParameters = containingTypes.SelectMany(
-                    func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
-                        return type.OriginalDefinition.TypeParameters
-                    }
-                )
+                let containingTypeParameters = containingTypes
+                    .SelectMany(
+                        func(type INamedTypeSymbol) IEnumerable[ITypeParameterSymbol] {
+                            return type.OriginalDefinition.TypeParameters
+                        }
+                    )
                     .ToImmutableArray()
                 if containingTypeArguments.IsEmpty {
                     index.ReplacementsByType[definition] = nil
@@ -14258,7 +14262,9 @@ partial class CSharpToGSharpTranslator {
                 emitted.Count == method.TypeParameters.Length {
                 let arguments = List[GTypeReference](named.TypeArguments)
                 for var i = 0; i < arguments.Count; i++ {
-                    if declared.TypeArguments[i] is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} typeParameter &&
+                    if declared.TypeArguments[i] is ITypeParameterSymbol{
+                        TypeParameterKind: TypeParameterKind.Method
+                    } typeParameter &&
                         typeParameter.Ordinal < emitted.Count {
                         arguments[i] = emitted[typeParameter.Ordinal]
                     }

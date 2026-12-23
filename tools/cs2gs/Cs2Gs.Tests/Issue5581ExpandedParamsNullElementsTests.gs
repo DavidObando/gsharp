@@ -392,10 +392,23 @@ public static class P {
             printed string,
             compiled ProcessRunResult
         ) -> {
-            Assert.DoesNotContain("List[string?]", printed)
-            Assert.Contains("List[string]{default(string)}", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|1")
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "List[string]{default(string)}",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1"
+            )
         }, "1|1")
     }
 
