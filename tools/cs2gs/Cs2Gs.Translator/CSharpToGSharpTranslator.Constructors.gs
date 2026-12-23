@@ -3525,11 +3525,12 @@ partial class CSharpToGSharpTranslator {
                 // #1731): it has no OUTER statement of its own, so it opens its
                 // own seam via <see cref="WithSpillSeam"/>.
                 return BlockStatement(
-                    this.WithSpillSeam(
-                        func() IReadOnlyList[GStatement] {
-                            return this.TranslateExpressionStatements(expression)!!.ToList()
-                        }
-                    )
+                    this
+                        .WithSpillSeam(
+                            func() IReadOnlyList[GStatement] {
+                                return this.TranslateExpressionStatements(expression)!!.ToList()
+                            }
+                        )
                         .ToList()
                 )
             }
@@ -3548,25 +3549,26 @@ partial class CSharpToGSharpTranslator {
             // which gsc rejects with GS0252.
             let isRefReturn = expression is RefExpressionSyntax
             return BlockStatement(
-                this.WithSpillSeam(
-                    func() IReadOnlyList[GStatement] {
-                        return this
-                            .WithHoistedPostfix(
-                                expression,
-                                () -> this.WithHoistedAssignments(
+                this
+                    .WithSpillSeam(
+                        func() IReadOnlyList[GStatement] {
+                            return this
+                                .WithHoistedPostfix(
                                     expression,
-                                    includeSelf: true,
-                                    () -> List[GStatement]{
-                                        ReturnStatement(
-                                            this.TranslateValueWithNullForgiveness(expression),
-                                            isRef: isRefReturn
-                                        )
-                                    }
+                                    () -> this.WithHoistedAssignments(
+                                        expression,
+                                        includeSelf: true,
+                                        () -> List[GStatement]{
+                                            ReturnStatement(
+                                                this.TranslateValueWithNullForgiveness(expression),
+                                                isRef: isRefReturn
+                                            )
+                                        }
+                                    )
                                 )
-                            )
-                            .ToList()
-                    }
-                )
+                                .ToList()
+                        }
+                    )
                     .ToList()
             )
         }
@@ -5879,13 +5881,14 @@ partial class CSharpToGSharpTranslator {
                 // comment downgrades to a regular comment.
                 if node is StaticInitializerBlock &&
                     lines.Any((l string) -> l.StartsWith("///", StringComparison.Ordinal)) {
-                    lines = lines.Select(
-                        (l string) -> if l.StartsWith("///", StringComparison.Ordinal) {
-                            "//" + l.Substring(3)
-                        } else {
-                            l
-                        }
-                    )
+                    lines = lines
+                        .Select(
+                            (l string) -> if l.StartsWith("///", StringComparison.Ordinal) {
+                                "//" + l.Substring(3)
+                            } else {
+                                l
+                            }
+                        )
                         .ToList()
                 }
                 // Issue #3501 (GS0227): C# tolerates an ordinary comment BETWEEN

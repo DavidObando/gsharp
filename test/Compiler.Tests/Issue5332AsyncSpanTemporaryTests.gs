@@ -442,7 +442,8 @@ func Main() {
     gate.SetResult(1)
     Console.WriteLine(pending.GetAwaiter().GetResult())
     Console.WriteLine(read(Task.FromResult(1)).GetAwaiter().GetResult())
-}`.Replace(
+}`
+            .Replace(
                 "DECLARATION",
                 declaration.Replace(
                     "LAMBDA",
@@ -450,6 +451,7 @@ func Main() {
                         body.Replace("Make()", "Helpers.Make()").Replace("Consume(", "Helpers.Consume(") +
                         "\n}"
                 )
-            ).Replace("ACCESS", access)
+            )
+            .Replace("ACCESS", access)
     }
 }
