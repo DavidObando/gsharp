@@ -103,6 +103,14 @@ PACK_DEPENDENCIES = (
     Path("src/Sdk/Gsharp.Extensions/Gsharp.Extensions.csproj"),
     Path("tools/gsgen/Gsgen.Cli/Gsgen.Cli.gsproj"),
 )
+# Projects whose build output the SDK packs under a tools/ prefix; pack_stage1
+# replaces those payload entries with the stage-1 outputs.
+PACKAGE_PAYLOAD_PROJECTS = (
+    ("src/Sdk/Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj", "tools/hotreload/"),
+    ("src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj", "tools/channels/"),
+    ("src/Sdk/Gsharp.Runtime.Values/Gsharp.Runtime.Values.gsproj", "tools/values/"),
+    ("src/Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj", "tools/analyzers/"),
+)
 INPUT_ITEMS = (
     "Compile", "Reference", "Analyzer", "GsharpCodeAnalyzer",
     "AdditionalFiles", "EmbeddedResource", "Content", "None",
@@ -3700,12 +3708,7 @@ class Controller:
             if path.is_file():
                 owned_file(path, "package payload")
                 replacements["tools/task/" + path.name] = path.read_bytes()
-        for project, prefix in (
-            ("src/Sdk/Gsharp.HotReload.Runtime/Gsharp.HotReload.Runtime.gsproj", "tools/hotreload/"),
-            ("src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj", "tools/channels/"),
-            ("src/Sdk/Gsharp.Runtime.Values/Gsharp.Runtime.Values.gsproj", "tools/values/"),
-            ("src/Analyzers/GSharp.Analyzers.Xunit/GSharp.Analyzers.Xunit.gsproj", "tools/analyzers/"),
-        ):
+        for project, prefix in PACKAGE_PAYLOAD_PROJECTS:
             if project not in plan["isolated"]:
                 continue
             target = self.project_target(plan, project)
