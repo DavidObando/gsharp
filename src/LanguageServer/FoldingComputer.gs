@@ -46,11 +46,7 @@ shared class FoldingComputer {
         ranges.Sort(
             (left FoldingRange, right FoldingRange) -> {
                 let byStart = left.StartLine.CompareTo(right.StartLine)
-                return if byStart != 0 {
-                    byStart
-                } else {
-                    left.EndLine.CompareTo(right.EndLine)
-                }
+                return if byStart != 0 { byStart } else { left.EndLine.CompareTo(right.EndLine) }
             }
         )
         return ranges

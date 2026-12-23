@@ -321,11 +321,7 @@ public static class Consumer {
                 RedirectStandardError = true
             }
             let siblingGsc = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Compiler", "gsc.dll"))
-            let gscPath = if File.Exists(siblingGsc) {
-                siblingGsc
-            } else {
-                typeof(Program).Assembly.Location
-            }
+            let gscPath = if File.Exists(siblingGsc) { siblingGsc } else { typeof(Program).Assembly.Location }
             let gscRuntimeConfig = Path.ChangeExtension(gscPath, ".runtimeconfig.json")
             let testRuntimeConfig = Path.ChangeExtension(
                 typeof(Issue4757RecursiveDelegateDriverTests).Assembly.Location,

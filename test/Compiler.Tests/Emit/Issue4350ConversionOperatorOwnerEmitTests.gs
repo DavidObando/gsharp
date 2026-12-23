@@ -24,11 +24,7 @@ open class Issue4350ConversionOperatorOwnerEmitTests {
     @InlineData(false)
     @InlineData(true)
     func InBodyConversionOperator_IsDeclaredOnEnclosingType(sourceFileFirst bool) {
-        let output = if sourceFileFirst {
-            CompileAndRun(Inner, View)
-        } else {
-            CompileAndRun(View, Inner)
-        }
+        let output = if sourceFileFirst { CompileAndRun(Inner, View) } else { CompileAndRun(View, Inner) }
         Assert.Equal(Lines("x", "True", "True"), output)
     }
 

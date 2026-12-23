@@ -456,41 +456,19 @@ internal class MemberDefEmitter {
                 if !isStatic {
                     il.LoadArgument(0)
                 }
-                il.OpCode(
-                    if isStatic {
-                        ILOpCode.Ldsfld
-                    } else {
-                        ILOpCode.Ldfld
-                    }
-                )
+                il.OpCode(if isStatic { ILOpCode.Ldsfld } else { ILOpCode.Ldfld })
             } else {
                 if !isStatic {
                     il.LoadArgument(0)
                 }
-                il.LoadArgument(
-                    if isStatic {
-                        0
-                    } else {
-                        1
-                    }
-                )
-                il.OpCode(
-                    if isStatic {
-                        ILOpCode.Stsfld
-                    } else {
-                        ILOpCode.Stfld
-                    }
-                )
+                il.LoadArgument(if isStatic { 0 } else { 1 })
+                il.OpCode(if isStatic { ILOpCode.Stsfld } else { ILOpCode.Stfld })
             }
             il.Token(backingToken)
             il.OpCode(ILOpCode.Ret)
             return (nil, this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il)))
         }
-        let accessorSymbol FunctionSymbol? = if isGetter {
-            prop.GetterSymbol
-        } else {
-            prop.SetterSymbol
-        }
+        let accessorSymbol FunctionSymbol? = if isGetter { prop.GetterSymbol } else { prop.SetterSymbol }
         if accessorSymbol != nil && this.emitCtx.Program.Functions.TryGetValue(accessorSymbol, out var body) {
             // Computed property with bound body: emit using EmitFunction infrastructure.
             return (this.emitFunction(accessorSymbol, body, false), -1)
@@ -526,11 +504,7 @@ internal class MemberDefEmitter {
         }
         let sigBlob = BlobBuilder()
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            if prop.Parameters.IsDefaultOrEmpty {
-                0
-            } else {
-                prop.Parameters.Length
-            },
+            if prop.Parameters.IsDefaultOrEmpty { 0 } else { prop.Parameters.Length },
             (r ReturnTypeEncoder) -> this.EncodePropertyType(r, prop),
             (ps ParametersEncoder) -> {
                 // Issue #2832: an indexer's getter takes the index
@@ -549,11 +523,7 @@ internal class MemberDefEmitter {
                         prop.Parameters[i],
                         this.encodeTypeSymbol,
                         this.wellKnown,
-                        if i < importedGetterParams.Length {
-                            importedGetterParams[i]
-                        } else {
-                            default(ParameterInfo?)
-                        }
+                        if i < importedGetterParams.Length { importedGetterParams[i] } else { default(ParameterInfo?) }
                     )
                 }
             }
@@ -657,11 +627,7 @@ internal class MemberDefEmitter {
             Array.Empty[ParameterInfo]()
         }
         let sigBlob = BlobBuilder()
-        let indexParameterCount = if prop.Parameters.IsDefaultOrEmpty {
-            0
-        } else {
-            prop.Parameters.Length
-        }
+        let indexParameterCount = if prop.Parameters.IsDefaultOrEmpty { 0 } else { prop.Parameters.Length }
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
             indexParameterCount + 1,
             (r ReturnTypeEncoder) -> {
@@ -767,11 +733,7 @@ internal class MemberDefEmitter {
         isGetter bool
     ) MethodDefinitionHandle {
         let (importedGetter, importedSetter) = MethodInfoHelpers.TryFindImportedPropertySlots(structSym, prop)
-        let importedAccessor = if isGetter {
-            importedGetter
-        } else {
-            importedSetter
-        }
+        let importedAccessor = if isGetter { importedGetter } else { importedSetter }
         let importedParams = if importedAccessor != nil {
             importedAccessor.GetParameters()
         } else {
@@ -779,14 +741,7 @@ internal class MemberDefEmitter {
         }
         let sigBlob = BlobBuilder()
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            prop.Parameters.Length +
-                (
-                    if isGetter {
-                        0
-                    } else {
-                        1
-                    }
-                ),
+            prop.Parameters.Length + (if isGetter { 0 } else { 1 }),
             (r ReturnTypeEncoder) -> {
                 if isGetter {
                     this.EncodePropertyType(r, prop)
@@ -807,11 +762,7 @@ internal class MemberDefEmitter {
                         prop.Parameters[i],
                         this.encodeTypeSymbol,
                         this.wellKnown,
-                        if i < importedParams.Length {
-                            importedParams[i]
-                        } else {
-                            default(ParameterInfo?)
-                        }
+                        if i < importedParams.Length { importedParams[i] } else { default(ParameterInfo?) }
                     )
                 }
                 if !isGetter {
@@ -819,11 +770,7 @@ internal class MemberDefEmitter {
                 }
             }
         )
-        let accessibility = if isGetter {
-            prop.GetterAccessibility
-        } else {
-            prop.SetterAccessibility
-        }
+        let accessibility = if isGetter { prop.GetterAccessibility } else { prop.SetterAccessibility }
         var methodAttrs = AccessibilityMap.ToMethodVisibility(
             accessibility
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract
@@ -846,15 +793,7 @@ internal class MemberDefEmitter {
                 bodyOffset: -1,
                 parameterList: accessorRows.First
             )
-        this.StampAccessor(
-            accessor,
-            accessorRows,
-            if isGetter {
-                prop.GetterSymbol
-            } else {
-                prop.SetterSymbol
-            }
-        )
+        this.StampAccessor(accessor, accessorRows, if isGetter { prop.GetterSymbol } else { prop.SetterSymbol })
         return accessor
     }
 
@@ -1161,11 +1100,7 @@ internal class MemberDefEmitter {
                 (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
             )
         let methodAttrs = (
-            if ev.HasExplicitInterfaceClause {
-                MethodAttributes.Private
-            } else {
-                MethodAttributes.Public
-            }
+            if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let addName = if ev.HasExplicitInterfaceClause {
             "add_" +
@@ -1230,11 +1165,7 @@ internal class MemberDefEmitter {
                 (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
             )
         let methodAttrs = (
-            if ev.HasExplicitInterfaceClause {
-                MethodAttributes.Private
-            } else {
-                MethodAttributes.Public
-            }
+            if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
         let removeName = if ev.HasExplicitInterfaceClause {
             "remove_" +
@@ -1441,22 +1372,12 @@ internal class MemberDefEmitter {
         let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
         let eventTypeHandle = this.GetEventTypeHandle(ev.Type)
         // Static accessors have no `this`; the value parameter is argument 0 instead of 1.
-        let valueArgIndex = if isStatic {
-            0
-        } else {
-            1
-        }
+        let valueArgIndex = if isStatic { 0 } else { 1 }
         // load backingField; stloc.0
         if !isStatic {
             il.LoadArgument(0)
         }
-        il.OpCode(
-            if isStatic {
-                ILOpCode.Ldsfld
-            } else {
-                ILOpCode.Ldfld
-            }
-        )
+        il.OpCode(if isStatic { ILOpCode.Ldsfld } else { ILOpCode.Ldfld })
         il.Token(backingToken)
         il.OpCode(ILOpCode.Stloc_0)
         // loop_start:
@@ -1469,13 +1390,7 @@ internal class MemberDefEmitter {
         il.OpCode(ILOpCode.Ldloc_1)
         il.LoadArgument(valueArgIndex)
         il.OpCode(ILOpCode.Call)
-        il.Token(
-            if isAdd {
-                this.wellKnown.GetDelegateCombineRef()
-            } else {
-                this.wellKnown.GetDelegateRemoveRef()
-            }
-        )
+        il.Token(if isAdd { this.wellKnown.GetDelegateCombineRef() } else { this.wellKnown.GetDelegateRemoveRef() })
         il.OpCode(ILOpCode.Castclass)
         il.Token(eventTypeHandle)
         il.OpCode(ILOpCode.Stloc_2)
@@ -1483,13 +1398,7 @@ internal class MemberDefEmitter {
         if !isStatic {
             il.LoadArgument(0)
         }
-        il.OpCode(
-            if isStatic {
-                ILOpCode.Ldsflda
-            } else {
-                ILOpCode.Ldflda
-            }
-        )
+        il.OpCode(if isStatic { ILOpCode.Ldsflda } else { ILOpCode.Ldflda })
         il.Token(backingToken)
         il.OpCode(ILOpCode.Ldloc_2)
         il.OpCode(ILOpCode.Ldloc_1)
@@ -1559,11 +1468,7 @@ internal class MemberDefEmitter {
         // EmitFunction, whose own effectiveAccessibility already enforces
         // this, so this fallback only needs to cover the field-like case.
         var methodAttrs = (
-            if ev.HasExplicitInterfaceClause {
-                MethodAttributes.Private
-            } else {
-                MethodAttributes.Public
-            }
+            if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
         if ev.IsOverride {
             methodAttrs |= MethodAttributes.Virtual
@@ -1645,11 +1550,7 @@ internal class MemberDefEmitter {
             )
         // ADR-0149: see the matching visibility comment in EmitEventAddAccessor.
         var methodAttrs = (
-            if ev.HasExplicitInterfaceClause {
-                MethodAttributes.Private
-            } else {
-                MethodAttributes.Public
-            }
+            if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
         if ev.IsOverride {
             methodAttrs |= MethodAttributes.Virtual
@@ -1743,11 +1644,7 @@ internal class MemberDefEmitter {
         // EmitFunction path above, or when there is genuinely no raise
         // accessor body — a raise accessor is always user-provided).
         var methodAttrs = (
-            if ev.HasExplicitInterfaceClause {
-                MethodAttributes.Private
-            } else {
-                MethodAttributes.Public
-            }
+            if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
         ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
         if isStatic {
             methodAttrs |= MethodAttributes.Static

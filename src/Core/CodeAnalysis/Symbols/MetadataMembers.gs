@@ -499,11 +499,7 @@ internal class MetadataPropertySymbol : Symbol {
         let hasAccessor = TryResolveIndexerAccessor(out var accessor, out _)
         let paramHolders = MetadataNullability.ContextHolders(
             module,
-            if hasAccessor {
-                accessor
-            } else {
-                default(EntityHandle)
-            },
+            if hasAccessor { accessor } else { default(EntityHandle) },
             Owner.Handle
         )
         let parameters = ImmutableArray.CreateBuilder[MetadataNullablePosition](signature.Parameters.Length)
@@ -664,11 +660,7 @@ internal shared class MetadataMembers {
         rowLimit int32 = -1
     ) ImmutableArray[MetadataParameter] {
         let reader = module.Reader
-        let limit = if rowLimit < 0 || rowLimit > types.Length {
-            types.Length
-        } else {
-            rowLimit
-        }
+        let limit = if rowLimit < 0 || rowLimit > types.Length { types.Length } else { rowLimit }
         let names = [types.Length]string
         let attributes = [types.Length]ParameterAttributes
         let handles = [types.Length]ParameterHandle

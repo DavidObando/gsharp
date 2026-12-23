@@ -19,11 +19,7 @@ internal class TypeArgsKey : IEquatable[TypeArgsKey] {
     private let args ImmutableArray[TypeSymbol]
 
     init(args ImmutableArray[TypeSymbol]) {
-        this.args = if args.IsDefault {
-            ImmutableArray[TypeSymbol].Empty
-        } else {
-            args
-        }
+        this.args = if args.IsDefault { ImmutableArray[TypeSymbol].Empty } else { args }
     }
 
     func Equals(other TypeArgsKey?) bool {

@@ -561,11 +561,7 @@ Console.Write(ValueOwner[int32]().Missing[string]() == nil)
             }
             for argument in[]string{
                 typeof(Program).Assembly.Location,
-                if isLibrary {
-                    "/target:library"
-                } else {
-                    "/target:exe"
-                },
+                if isLibrary { "/target:library" } else { "/target:exe" },
                 "/targetframework:net10.0",
                 "--nullability=platform-types",
                 "/out:" + image,

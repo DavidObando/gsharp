@@ -244,11 +244,7 @@ internal partial class ExpressionBinder {
             syntax.Target,
             syntax,
             boundRead,
-            if rhsLocal == nil {
-                boundRhs
-            } else {
-                BoundVariableExpression(syntax.Value, rhsLocal)
-            },
+            if rhsLocal == nil { boundRhs } else { BoundVariableExpression(syntax.Value, rhsLocal) },
             preStatements,
             snapshotReceivers: false,
             rhsHasAwait: rhsHasAwait,
@@ -1163,11 +1159,7 @@ internal partial class ExpressionBinder {
         for var level Type? = ExpressionBinder.GetInheritedClrBaseType(enclosing);
             level != nil;
             level = level!!.BaseType {
-            let levelDefinition = if level.IsGenericType {
-                level.GetGenericTypeDefinition()
-            } else {
-                level
-            }
+            let levelDefinition = if level.IsGenericType { level.GetGenericTypeDefinition() } else { level }
             if level.IsSameAs(declaringType) || levelDefinition.IsSameAs(declaringDefinition) {
                 return true
             }
@@ -1493,11 +1485,7 @@ internal partial class ExpressionBinder {
                 builder.Add(stmt)
             }
         }
-        rewritten = if changed {
-            builder.MoveToImmutable()
-        } else {
-            statements
-        }
+        rewritten = if changed { builder.MoveToImmutable() } else { statements }
         return changed
     }
 

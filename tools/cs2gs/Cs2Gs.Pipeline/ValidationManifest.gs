@@ -154,11 +154,7 @@ class ValidationManifest {
             if !string.Equals(
                 projectPath,
                 CanonicalRootPath.Resolve(context.App.ProjectPath),
-                if OperatingSystem.IsWindows() {
-                    StringComparison.OrdinalIgnoreCase
-                } else {
-                    StringComparison.Ordinal
-                }
+                if OperatingSystem.IsWindows() { StringComparison.OrdinalIgnoreCase } else { StringComparison.Ordinal }
             ) {
                 throw InvalidOperationException(
                     "Validation manifest source project '${this.SourceProjectPath}' does not own app '${context.App.Id}'."
@@ -276,11 +272,7 @@ class ValidationManifest {
         let ownsCorpusRoot = string.Equals(
             Path.GetDirectoryName(projectPath),
             sourceRoot,
-            if OperatingSystem.IsWindows() {
-                StringComparison.OrdinalIgnoreCase
-            } else {
-                StringComparison.Ordinal
-            }
+            if OperatingSystem.IsWindows() { StringComparison.OrdinalIgnoreCase } else { StringComparison.Ordinal }
         )
         var hasOwnedAnchor = false
         for file in this.EmittedFiles {

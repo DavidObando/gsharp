@@ -2002,11 +2002,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 this.AllocateSynthesizedLocalName("handler", invocation)
             }
-            let callable GExpression = if capturedName != nil {
-                IdentifierExpression(capturedName)
-            } else {
-                handler
-            }
+            let callable GExpression = if capturedName != nil { IdentifierExpression(capturedName) } else { handler }
             let handlerCall GExpression = InvocationExpression(callable, List[GExpression]{context})
             let guardedBody = BlockStatement(
                 List[GStatement]{
@@ -2394,11 +2390,7 @@ partial class CSharpToGSharpTranslator {
                             )
                         }
                     ),
-                    if isEquals {
-                        "=="
-                    } else {
-                        "!="
-                    },
+                    if isEquals { "==" } else { "!=" },
                     LiteralExpression.String("global::" + specialName.Replace('_', '.'))
                 )
                 return true
@@ -2421,11 +2413,7 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let constructorKind = kindAccess.Name.Identifier.Text == "Constructor"
-                let op = if constructorKind == isEquals {
-                    "=="
-                } else {
-                    "!="
-                }
+                let op = if constructorKind == isEquals { "==" } else { "!=" }
                 result = BinaryExpression(
                     MemberAccessExpression(
                         this.TranslateReceiverWithNullForgiveness(methodKindAccess.Expression),
@@ -2752,11 +2740,7 @@ partial class CSharpToGSharpTranslator {
                     return method.Parameters[index]
                 }
                 let last IParameterSymbol? = method.Parameters.LastOrDefault()
-                return if last != nil && last.IsParams == true {
-                    last
-                } else {
-                    default(IParameterSymbol?)
-                }
+                return if last != nil && last.IsParams == true { last } else { default(IParameterSymbol?) }
             }
 
             /// Whether an argument binds to the `operationKinds` parameter of

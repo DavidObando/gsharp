@@ -2186,11 +2186,7 @@ namespace FunctionControl {
             "if n > 1 {\n    let t (string, int32) = (@s, 1)\n" +
                 "    Console.Write(t.Item1.Length)\n    return\n}\ns = nil\ngoto L\n"
         }
-        let marked = if readInFirstFile {
-            first
-        } else {
-            second
-        }
+        let marked = if readInFirstFile { first } else { second }
         let index = marked.IndexOf("@s", StringComparison.Ordinal)
         Assert.True(index >= 0)
         let prefix = marked.Substring(0, index)
@@ -2206,14 +2202,7 @@ namespace FunctionControl {
         Assert.Equal(line.ToString(), diagnostic.Groups[3].Value)
         Assert.Equal((column + 1).ToString(), diagnostic.Groups[4].Value)
         Assert.Contains(
-            Path.Combine(
-                fixture.DirectoryPath,
-                if readInFirstFile {
-                    "Consumer.gs"
-                } else {
-                    "Consumer2.gs"
-                }
-            ) +
+            Path.Combine(fixture.DirectoryPath, if readInFirstFile { "Consumer.gs" } else { "Consumer2.gs" }) +
                 "(" +
                 line.ToString() +
                 ",",
@@ -2293,11 +2282,7 @@ namespace FunctionControl {
     }
 }
 `, assemblyName: "FunctionContract", deterministic: true)
-        let cleanup = if useUsing {
-            "using let cleanup = OnDispose(after)"
-        } else {
-            "defer after()"
-        }
+        let cleanup = if useUsing { "using let cleanup = OnDispose(after)" } else { "defer after()" }
         let source = `import System
 import FunctionControl
 func Main() {
@@ -3760,11 +3745,7 @@ class Program {
         return literal
     }
 
-    private func StatementEnd(bodyStart string) string -> if bodyStart.Contains("=>") {
-        "; "
-    } else {
-        "\n"
-    }
+    private func StatementEnd(bodyStart string) string -> if bodyStart.Contains("=>") { "; " } else { "\n" }
 
     private func OracleShape(shape string) string -> if shape.StartsWith("Calls.", StringComparison.Ordinal) {
         shape

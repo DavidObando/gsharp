@@ -11,13 +11,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 class BoundEventSubscriptionExpression : BoundExpression {
     internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
         recorder.Member(Event)
-        recorder.Member(
-            if IsAdd {
-                Event.AddMethodSymbol
-            } else {
-                Event.RemoveMethodSymbol
-            }
-        )
+        recorder.Member(if IsAdd { Event.AddMethodSymbol } else { Event.RemoveMethodSymbol })
     }
 
     init(

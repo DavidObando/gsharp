@@ -115,11 +115,7 @@ public class API {
                 methods +
                 "\n} }"
         }, "OptionalNative", executable: false, "/refout:" + reference)
-        let receiver = if instance {
-            "API()"
-        } else {
-            "API"
-        }
+        let receiver = if instance { "API()" } else { "API" }
         for image in[]string{implementation, reference} {
             let caller = fixture.Compile(`import System
 import OptionalNative
@@ -664,13 +660,7 @@ Console.WriteLine(holder != nil)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let property = "public prop Value P? { get; set; }"
         let source = "public protocol P {}\npublic class Holder { " +
-            (
-                if staticStorage {
-                    "shared { " + property + " }"
-                } else {
-                    property
-                }
-            ) +
+            (if staticStorage { "shared { " + property + " }" } else { property }) +
             " }"
         let (code, output) = fixture.TryCompile(source, "AutoStorage", executable: false)
         Assert.NotEqual(0, code)
@@ -1310,22 +1300,8 @@ func Main() {
                 callerSource,
                 "BclCaller" + reference.ToString(),
                 executable: true,
-                "/r:" +
-                    (
-                        if reference {
-                            contractRef
-                        } else {
-                            contract
-                        }
-                    ),
-                "/r:" +
-                    (
-                        if reference {
-                            producerRef
-                        } else {
-                            producer
-                        }
-                    )
+                "/r:" + (if reference { contractRef } else { contract }),
+                "/r:" + (if reference { producerRef } else { producer })
             )
             IlVerifier.Verify(caller, []string{contract, producer})
             Assert.Equal("17\nFalse\nABC\nabc\n", fixture.Run(caller))

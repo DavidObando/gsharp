@@ -16,16 +16,8 @@ class Issue5805ConstantBindingTests {
     @InlineData("cast[object](float32.NaN)")
     @InlineData("cast[object?](float32.NaN)")
     func ExplicitBoxedNaN_UsesObjectEquality(value string) {
-        let floatType = if value.Contains("float32") {
-            "float32"
-        } else {
-            "float64"
-        }
-        let inputType = if value.Contains("object?") {
-            "object?"
-        } else {
-            "object"
-        }
+        let floatType = if value.Contains("float32") { "float32" } else { "float64" }
+        let inputType = if value.Contains("object?") { "object?" } else { "object" }
         let result = EmittedOracle.Evaluate("let v $inputType = $floatType.NaN\nv is ($value)")
         Assert.Empty(result.Diagnostics)
         Assert.Equal("True", result.ValueText)

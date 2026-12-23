@@ -202,11 +202,7 @@ internal shared class MemberTokenResolver {
             )
             .ToList()
         let preferred = usable.Where((c Symbol) -> IsStatic(c, receiver) == staticMembers).ToList()
-        let pool = if preferred.Count > 0 {
-            preferred
-        } else {
-            usable
-        }
+        let pool = if preferred.Count > 0 { preferred } else { usable }
         return pool.FirstOrDefault((c Symbol) -> c is PropertySymbol) ??
             pool.FirstOrDefault((c Symbol) -> c is FieldSymbol) ??
             pool.FirstOrDefault((c Symbol) -> c is EventSymbol) ??
@@ -317,11 +313,7 @@ internal shared class MemberTokenResolver {
         StaticMembers bool
     ) ResolvedReceiver? {
         let imported TypeSymbol? = SemanticLookup.ResolveImportedType(tree, compilation, token)
-        return if imported == nil {
-            default(ResolvedReceiver?)
-        } else {
-            ResolvedReceiver(imported, StaticMembers)
-        }
+        return if imported == nil { default(ResolvedReceiver?) } else { ResolvedReceiver(imported, StaticMembers) }
     }
 
     // The type that reading a variable, property, field or event, or calling a function, gives.

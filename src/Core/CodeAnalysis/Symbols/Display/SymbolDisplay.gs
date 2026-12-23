@@ -291,11 +291,7 @@ shared class SymbolDisplay {
                     format,
                     importedFunction.Method,
                     importedFunction.Type,
-                    if symbolicSignature {
-                        importedFunction
-                    } else {
-                        default(ImportedFunctionSymbol?)
-                    }
+                    if symbolicSignature { importedFunction } else { default(ImportedFunctionSymbol?) }
                 )
             }
             case importedClass is ImportedClassSymbol {
@@ -397,13 +393,7 @@ shared class SymbolDisplay {
         }
         // ADR-0078: the aggregate kind keyword comes first.
         if clrType.IsInterface {
-            builder.Keyword(
-                if NativeProtocolMetadata.HasFeatureMarker(clrType) {
-                    "protocol"
-                } else {
-                    "interface"
-                }
-            )
+            builder.Keyword(if NativeProtocolMetadata.HasFeatureMarker(clrType) { "protocol" } else { "interface" })
         } else if clrType.IsEnum {
             builder.Keyword("enum")
         } else if clrType.IsValueType {
@@ -540,13 +530,7 @@ shared class SymbolDisplay {
             builder.Keyword("inline")
             builder.Space()
         }
-        builder.Keyword(
-            if aggregate.IsClass {
-                "class"
-            } else {
-                "struct"
-            }
-        )
+        builder.Keyword(if aggregate.IsClass { "class" } else { "struct" })
         builder.Space()
         builder.Type(QualifiedName(format, aggregate.PackageName, FormatType(aggregate)))
         if !aggregate.Fields.IsEmpty {
@@ -558,13 +542,7 @@ shared class SymbolDisplay {
                     builder.Punctuation(";")
                     builder.Space()
                 }
-                builder.Keyword(
-                    if aggregate.Fields[i].IsReadOnly {
-                        "let"
-                    } else {
-                        "var"
-                    }
-                )
+                builder.Keyword(if aggregate.Fields[i].IsReadOnly { "let" } else { "var" })
                 builder.Space()
                 builder.Add(SymbolDisplayPartKind.FieldName, aggregate.Fields[i].Name)
                 builder.Space()
@@ -731,11 +709,7 @@ shared class SymbolDisplay {
 
     private func MatchImportContext(compilation Compilation?, set ReferenceImageSet) CompilationImportContext? {
         let context = compilation?.GetImportContext()
-        return if context != nil && object.ReferenceEquals(context.ImageSet, set) {
-            context
-        } else {
-            nil
-        }
+        return if context != nil && object.ReferenceEquals(context.ImageSet, set) { context } else { nil }
     }
 
     private func AppendMetadataType(
@@ -746,13 +720,7 @@ shared class SymbolDisplay {
     ) {
         let kinds = definition.Kinds
         if kinds.IsInterface {
-            builder.Keyword(
-                if NativeProtocolMetadata.HasFeatureMarker(definition) {
-                    "protocol"
-                } else {
-                    "interface"
-                }
-            )
+            builder.Keyword(if NativeProtocolMetadata.HasFeatureMarker(definition) { "protocol" } else { "interface" })
         } else if kinds.IsEnum {
             builder.Keyword("enum")
         } else if kinds.IsValueType {
@@ -891,11 +859,7 @@ shared class SymbolDisplay {
         }
         builder.Punctuation(")")
         let rawReturn = MetadataMemberLookup.StripModifiers(returnType)
-        let displayReturn = if isAsync {
-            UnwrapMetadataTaskReturnType(rawReturn)
-        } else {
-            rawReturn
-        }
+        let displayReturn = if isAsync { UnwrapMetadataTaskReturnType(rawReturn) } else { rawReturn }
         if !IsVoid(displayReturn) {
             builder.Space()
             builder.Type(FormatMetadataSignatureType(displayReturn, format.QualifyNames))
@@ -927,11 +891,7 @@ shared class SymbolDisplay {
         declaringType TypeSymbol,
         name string,
         format SymbolDisplayFormat
-    ) string -> if format.QualifyNames {
-        "${FormatType(declaringType, qualifyNames: true)}.$name"
-    } else {
-        name
-    }
+    ) string -> if format.QualifyNames { "${FormatType(declaringType, qualifyNames: true)}.$name" } else { name }
 
     private func FormatMetadataTypeName(
         definition MetadataTypeSymbol,
@@ -973,11 +933,7 @@ shared class SymbolDisplay {
             ImmutableArray[TypeSymbol].Empty
         }
         if allArgs.IsEmpty {
-            return if qualifyNames {
-                definition.FullName.Replace('+', '.')
-            } else {
-                definition.Name
-            }
+            return if qualifyNames { definition.FullName.Replace('+', '.') } else { definition.Name }
         }
         return FormatMetadataGenericTypeName(definition, allArgs, qualifyNames, includeAnnotatedNullability)
     }
@@ -1111,11 +1067,7 @@ shared class SymbolDisplay {
             }
             return
         }
-        let returnType = if isAsync {
-            UnwrapTaskReturnType(method.ReturnType)
-        } else {
-            method.ReturnType
-        }
+        let returnType = if isAsync { UnwrapTaskReturnType(method.ReturnType) } else { method.ReturnType }
         if returnType is {} nonVoidReturnType && !nonVoidReturnType.IsSameAs(typeof(Void)) {
             builder.Space()
             builder.Type(FormatClrTypeName(nonVoidReturnType, format.QualifyNames))
@@ -1152,11 +1104,7 @@ shared class SymbolDisplay {
             // Symbolic type arguments without a CLR type are erased to System.Int32 for
             // struct-constrained parameters and System.Object otherwise
             // (MetadataTypeSymbolQueries.TryResolvePlaceholderReflectionType).
-            let expectedPlaceholderName = if isStructConstrained {
-                "System.Int32"
-            } else {
-                "System.Object"
-            }
+            let expectedPlaceholderName = if isStructConstrained { "System.Int32" } else { "System.Object" }
             if reflectionType.FullName == expectedPlaceholderName &&
                 MetadataTypeKeys.IsCoreLibrary(reflectionType.Assembly) &&
                 TypeSymbol.RequiresSymbolicProjection(current) {
@@ -1586,11 +1534,7 @@ shared class SymbolDisplay {
                 return FormatType(metadataModified.Unmodified, qualifyNames, includeAnnotatedNullability)
             }
             case metadataArray is MetadataArrayTypeSymbol {
-                let prefix = if metadataArray.IsVector {
-                    "[]"
-                } else {
-                    "[*]"
-                }
+                let prefix = if metadataArray.IsVector { "[]" } else { "[*]" }
                 return "$prefix${FormatType(metadataArray.ElementType, qualifyNames, includeAnnotatedNullability)}"
             }
             case metadataType is MetadataTypeSymbol {
@@ -1740,21 +1684,13 @@ shared class SymbolDisplay {
             type.TryGetAnnotatedElementPositions(out var annotatedPositions) &&
             annotatedPositions.Length == 1 {
             element = annotatedPositions[0]
-            prefix = if annotatedMetaArray.IsVector {
-                "[]"
-            } else {
-                "[*]"
-            }
+            prefix = if annotatedMetaArray.IsVector { "[]" } else { "[*]" }
             return true
         }
         let stripped = MetadataMemberLookup.StripModifiers(type)
         if stripped is MetadataArrayTypeSymbol metadataArray {
             element = metadataArray.ElementType
-            prefix = if metadataArray.IsVector {
-                "[]"
-            } else {
-                "[*]"
-            }
+            prefix = if metadataArray.IsVector { "[]" } else { "[*]" }
             return true
         }
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var arrayClr) ||
@@ -2025,11 +1961,7 @@ shared class SymbolDisplay {
         if cc != SignatureCallingConvention.Default || !unmanagedConvs.IsEmpty {
             if cc == SignatureCallingConvention.Unmanaged || !unmanagedConvs.IsEmpty {
                 let convNames = unmanagedConvs.Select(FormatCallConvModifierShortName).ToArray()
-                let slot = if convNames.Length == 0 {
-                    string.Empty
-                } else {
-                    "[${string.Join(", ", convNames)}]"
-                }
+                let slot = if convNames.Length == 0 { string.Empty } else { "[${string.Join(", ", convNames)}]" }
                 return "unmanaged$slot ($parameters) -> $returnType"
             }
             let fixedName = switch cc {
@@ -2041,22 +1973,14 @@ shared class SymbolDisplay {
             }
             return "unmanaged[$fixedName] ($parameters) -> $returnType"
         }
-        return if IsVoid(strippedReturn) {
-            "*func($parameters)"
-        } else {
-            "*func($parameters) $returnType"
-        }
+        return if IsVoid(strippedReturn) { "*func($parameters)" } else { "*func($parameters) $returnType" }
     }
 
     private func FormatCallConvModifierShortName(modifierType TypeSymbol) string {
         const prefix = "System.Runtime.CompilerServices.CallConv"
         let key = MetadataTypeKeys.Of(modifierType)
         let separator = key.IndexOf('!')
-        let fullName = if separator >= 0 {
-            key.Substring(separator + 1)
-        } else {
-            key
-        }
+        let fullName = if separator >= 0 { key.Substring(separator + 1) } else { key }
         return if fullName.StartsWith(prefix, StringComparison.Ordinal) {
             fullName.Substring(prefix.Length)
         } else {
@@ -2163,11 +2087,7 @@ shared class SymbolDisplay {
             return clrType.Name
         }
         if !clrType.IsGenericType {
-            return if qualifyNames {
-                (clrType.FullName ?? clrType.Name).Replace('+', '.')
-            } else {
-                clrType.Name
-            }
+            return if qualifyNames { (clrType.FullName ?? clrType.Name).Replace('+', '.') } else { clrType.Name }
         }
         return FormatClrGenericTypeName(clrType.GetGenericTypeDefinition(), clrType.GetGenericArguments(), qualifyNames)
     }
@@ -2214,11 +2134,7 @@ shared class SymbolDisplay {
         }
     }
 
-    private func FormatGenericTypeArgument(type TypeSymbol?) string -> if type == nil {
-        "?"
-    } else {
-        FormatType(type)
-    }
+    private func FormatGenericTypeArgument(type TypeSymbol?) string -> if type == nil { "?" } else { FormatType(type) }
 
     private func FormatClrTypeArguments(arguments []Type, qualifyNames bool) string {
         let formatted = [arguments.Length]string
@@ -2345,11 +2261,7 @@ shared class SymbolDisplay {
                 }
             }
         }
-        return if variable.IsReadOnly {
-            "let"
-        } else {
-            "var"
-        }
+        return if variable.IsReadOnly { "let" } else { "var" }
     }
 
     private func FindVariableDeclarations(node SyntaxNode) sequence[VariableDeclarationSyntax] {

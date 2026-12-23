@@ -79,13 +79,7 @@ public static class Consumer {
     }
 }`
             let nativePath = fixture.CompileCSharp(nativeSource, "NativeNarrowingConsumer6100", library)
-            let expected = Encoding.UTF8.GetBytes(
-                if enabled {
-                    enabledOutput
-                } else {
-                    absentOutput
-                }
-            )
+            let expected = Encoding.UTF8.GetBytes(if enabled { enabledOutput } else { absentOutput })
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = `import System
 import ConditionalNarrowing6100
@@ -133,13 +127,7 @@ shared class Consumer {
         for symbol in[]string{"", "ACTIVE_6100", "OTHER_6100"} {
             // C# rejects elided calls in expression-tree syntax; keep its native deferred-call oracle.
             let nativePath = fixture.CompileCSharp(
-                (
-                    if symbol.Length == 0 {
-                        ""
-                    } else {
-                        "#define " + symbol + "\n"
-                    }
-                ) +
+                (if symbol.Length == 0 { "" } else { "#define " + symbol + "\n" }) +
                     NativeConsumer +
                     "System.Action callback = () => " +
                     csharpCall +
@@ -152,16 +140,7 @@ Recorder.Trace += "O"; return Recorder.Trace; } }`,
                 "NativeExpressionConsumer6100",
                 library
             )
-            let expected = Encoding.UTF8.GetBytes(
-                ":" +
-                    (
-                        if symbol.Length == 0 {
-                            "O"
-                        } else {
-                            enabledOutput
-                        }
-                    )
-            )
+            let expected = Encoding.UTF8.GetBytes(":" + (if symbol.Length == 0 { "O" } else { enabledOutput }))
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = "import System.Linq.Expressions\n" +
                 GSharpConsumer +
@@ -252,30 +231,10 @@ Consumer.Run()`
             let assemblies = EmittedFixture.LoadTogether(runtimeDirectory, frozenBytes, image.ToArray())
             let consumer = assemblies[1].GetTypes().Single((t Type) -> t.Name == "Consumer")
             let entry = assemblies[1].EntryPoint!!
-            entry.Invoke(
-                nil,
-                if entry.GetParameters().Length == 0 {
-                    nil
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
-            )
+            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object? {Array.Empty[string]()} })
+            Assert.Equal(if enabled { 7 } else { 0 }, cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil)))
             Assert.Equal(
-                if enabled {
-                    7
-                } else {
-                    0
-                },
-                cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil))
-            )
-            Assert.Equal(
-                if asyncCaller {
-                    typeof(Task)
-                } else if enabled {
-                    typeof(ValueTask)
-                } else {
-                    typeof(void)
-                },
+                if asyncCaller { typeof(Task) } else if enabled { typeof(ValueTask) } else { typeof(void) },
                 consumer.GetMethod("Run")!!.ReturnType
             )
             let method = assemblies[0].GetType("ConditionalSuspension6100.Probe")!!.GetMethod("SharedKeep")!!
@@ -398,16 +357,7 @@ Recorder.Trace += "O"; Probe.Always(); new NativeHider().Keep(7); return Recorde
                 "NativeConsumer6100",
                 library
             )
-            let expected = Encoding.UTF8.GetBytes(
-                (
-                    if symbol.Length == 0 {
-                        "O"
-                    } else {
-                        enabledOutput
-                    }
-                ) +
-                    "NH7"
-            )
+            let expected = Encoding.UTF8.GetBytes((if symbol.Length == 0 { "O" } else { enabledOutput }) + "NH7")
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = GSharpConsumer + gsharpCall + `
 } catch (InvalidOperationException) { Recorder.Trace += "X" }

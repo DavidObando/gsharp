@@ -368,13 +368,7 @@ public static class K {
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
             Assert.True(
                 result!!.Success,
-                (
-                    if annotationsOnly {
-                        "annotations"
-                    } else {
-                        "enabled"
-                    }
-                ) +
+                (if annotationsOnly { "annotations" } else { "enabled" }) +
                     ": translated G# must bind. Errors:\n" +
                     string.Join("\n", result!!.Errors) +
                     `

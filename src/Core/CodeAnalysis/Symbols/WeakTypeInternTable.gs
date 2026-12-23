@@ -184,11 +184,7 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         factory() -> TValue
     ) TValue {
         let s = Volatile.Read(&state)
-        var node = if root is TypeSymbol rootType {
-            StepType(s, nil, rootType)
-        } else {
-            StepKey(s, nil, root)
-        }
+        var node = if root is TypeSymbol rootType { StepType(s, nil, rootType) } else { StepKey(s, nil, root) }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
                 node = StepType(s, node, key)
@@ -206,11 +202,7 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         factory() -> TValue
     ) TValue {
         let s = Volatile.Read(&state)
-        var node = if root is TypeSymbol rootType {
-            StepType(s, nil, rootType)
-        } else {
-            StepKey(s, nil, root)
-        }
+        var node = if root is TypeSymbol rootType { StepType(s, nil, rootType) } else { StepKey(s, nil, root) }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
                 node = StepType(s, node, key)
@@ -274,19 +266,11 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
     }
 
     private func ResolveLeaf(s TableState, node Node, suffix string?, factory() -> TValue) TValue {
-        return if suffix == nil {
-            GetOrAddDirect(s, node, factory)
-        } else {
-            GetOrAddNamed(s, node, suffix, factory)
-        }
+        return if suffix == nil { GetOrAddDirect(s, node, factory) } else { GetOrAddNamed(s, node, suffix, factory) }
     }
 
     private func StepKey(s TableState, current Node?, key object) Node {
-        let table = if current == nil {
-            s.Roots
-        } else {
-            current.GetOrCreateChildren()
-        }
+        let table = if current == nil { s.Roots } else { current.GetOrCreateChildren() }
         let slot = table.GetValue(key, CreateChildSlotCallback)
         let currentRef = Volatile.Read(&slot.Ref)
         if currentRef != nil && currentRef.TryGetTarget(out var existing) {
@@ -358,19 +342,11 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 return StepType(s, next, asyncSequence.ElementType)
             }
             case channel is ChannelTypeSymbol {
-                let next = if channel.ProjectionScope is {} scopeKey {
-                    StepKey(s, current, scopeKey)
-                } else {
-                    current
-                }
+                let next = if channel.ProjectionScope is {} scopeKey { StepKey(s, current, scopeKey) } else { current }
                 return StepType(s, next, channel.ElementType)
             }
             case map_ is MapTypeSymbol {
-                let next = if map_.ProjectionScope is {} scopeKey {
-                    StepKey(s, current, scopeKey)
-                } else {
-                    current
-                }
+                let next = if map_.ProjectionScope is {} scopeKey { StepKey(s, current, scopeKey) } else { current }
                 return StepType(s, StepType(s, next, map_.KeyType), map_.ValueType)
             }
             case tuple is TupleTypeSymbol {
@@ -482,11 +458,7 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                     intMap.Remove(key)
                 }
                 node.IntWrites = 0
-                node.IntNextPrune = if intMap.Count > 64 {
-                    intMap.Count
-                } else {
-                    64
-                }
+                node.IntNextPrune = if intMap.Count > 64 { intMap.Count } else { 64 }
             }
             let created = factory()
             s.Anchors.AddOrUpdate(created, node)
@@ -517,11 +489,7 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                     namedMap.Remove(key)
                 }
                 node.NamedWrites = 0
-                node.NamedNextPrune = if namedMap.Count > 64 {
-                    namedMap.Count
-                } else {
-                    64
-                }
+                node.NamedNextPrune = if namedMap.Count > 64 { namedMap.Count } else { 64 }
             }
             let created = factory()
             s.Anchors.AddOrUpdate(created, node)

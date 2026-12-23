@@ -217,13 +217,7 @@ internal shared class ProtectedReceiverDiagnostics {
 
         protected override func VisitMethodGroupExpression(node BoundMethodGroupExpression) {
             let method FunctionSymbol? = node.Function ??
-                (
-                    if node.Candidates.Length == 1 {
-                        node.Candidates[0]
-                    } else {
-                        default(FunctionSymbol?)
-                    }
-                )
+                (if node.Candidates.Length == 1 { node.Candidates[0] } else { default(FunctionSymbol?) })
             if node.Receiver != nil &&
                 method != nil &&
                 !method.IsStatic &&

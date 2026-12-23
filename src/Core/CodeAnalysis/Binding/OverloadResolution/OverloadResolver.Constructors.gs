@@ -37,11 +37,7 @@ internal partial class OverloadResolver {
             out _,
             out _
         )
-        return if selected != nil {
-            constructorByFunction[selected]
-        } else {
-            nil
-        }
+        return if selected != nil { constructorByFunction[selected] } else { nil }
     }
 
     func BindConstructorCallExpression(syntax CallExpressionSyntax, classType StructSymbol) BoundExpression {
@@ -157,11 +153,7 @@ internal partial class OverloadResolver {
                 // are not legal at a variadic call site (the call layout has
                 // no slot name).
                 let defIsVariadic = defParams.Length > 0 && defParams[defParams.Length - 1].IsVariadic
-                let defFixedCount = if defIsVariadic {
-                    defParams.Length - 1
-                } else {
-                    defParams.Length
-                }
+                let defFixedCount = if defIsVariadic { defParams.Length - 1 } else { defParams.Length }
                 for var i = 0; i < syntax.Arguments.Count; i++ {
                     var argSyntax = syntax.Arguments[i]
                     var paramIdx int32
@@ -605,11 +597,7 @@ internal partial class OverloadResolver {
             boundArguments[i] = (
                 argument = FinalizeBranchyArgument(
                     argument,
-                    if i < parameterSyntax.Length {
-                        parameterSyntax[i]
-                    } else {
-                        default(ExpressionSyntax?)
-                    },
+                    if i < parameterSyntax.Length { parameterSyntax[i] } else { default(ExpressionSyntax?) },
                     parameter.Type
                 )
             )
@@ -1052,11 +1040,7 @@ internal partial class OverloadResolver {
         }
         var selectedCtor ConstructorSymbol?
         if ctorOverloads.Length <= 1 {
-            selectedCtor = if ctorOverloads.Length == 1 {
-                ctorOverloads[0]
-            } else {
-                classType.ExplicitConstructor
-            }
+            selectedCtor = if ctorOverloads.Length == 1 { ctorOverloads[0] } else { classType.ExplicitConstructor }
         } else {
             let ctorFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](ctorOverloads.Length)
             let constructorByFunction = Dictionary[FunctionSymbol, ConstructorSymbol]()
@@ -1152,11 +1136,7 @@ internal partial class OverloadResolver {
         // (non-variadic) parameter count; pack / pass-through happens just
         // below before the per-position conversion loop.
         let ctorIsVariadic = parameters.Length > 0 && parameters[parameters.Length - 1].IsVariadic
-        let fixedCtorParamCount = if ctorIsVariadic {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
+        let fixedCtorParamCount = if ctorIsVariadic { parameters.Length - 1 } else { parameters.Length }
         if ctorIsVariadic && !argumentNames.IsDefault {
             Diagnostics.ReportNamedArgumentParameterNotFound(
                 syntax.Identifier.Location,
@@ -1298,11 +1278,7 @@ internal partial class OverloadResolver {
             boundArguments[i] = (
                 argument = FinalizeBranchyArgument(
                     argument,
-                    if i < parameterSyntax.Length {
-                        parameterSyntax[i]
-                    } else {
-                        default(ExpressionSyntax?)
-                    },
+                    if i < parameterSyntax.Length { parameterSyntax[i] } else { default(ExpressionSyntax?) },
                     effectiveParamTypes[i]
                 )
             )
@@ -1665,11 +1641,7 @@ internal partial class OverloadResolver {
                 inlineOut.DeclaredType != nil {
                 continue
             }
-            let name string? = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[argumentIndex]
-            }
+            let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[argumentIndex] }
             let parameterIndex = if name == nil {
                 argumentIndex
             } else {
@@ -2001,21 +1973,11 @@ internal partial class OverloadResolver {
     ) {
         let parameters = constructor.Parameters
         let isVariadic = parameters.Length > 0 && parameters[parameters.Length - 1].IsVariadic
-        let fixedParameterCount = if isVariadic {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
+        let fixedParameterCount = if isVariadic { parameters.Length - 1 } else { parameters.Length }
         var variadicArgumentIndices List[int32]? = nil
         for var i = 0; i < syntax.Arguments.Count; i++ {
             let parameterIndex = if argumentNames.IsDefault || argumentNames[i] == nil {
-                (
-                    if isVariadic && i >= fixedParameterCount {
-                        parameters.Length - 1
-                    } else {
-                        i
-                    }
-                )
+                (if isVariadic && i >= fixedParameterCount { parameters.Length - 1 } else { i })
             } else {
                 FindParameterIndex(parameters, argumentNames[i])
             }
@@ -2096,11 +2058,7 @@ internal partial class OverloadResolver {
                 )
             )
             .ToImmutableArray()
-        return if accessibleConstructors.IsDefaultOrEmpty {
-            constructors
-        } else {
-            accessibleConstructors
-        }
+        return if accessibleConstructors.IsDefaultOrEmpty { constructors } else { accessibleConstructors }
     }
 
     private func IsPartiallyApplicableExplicitConstructor(
@@ -2115,16 +2073,8 @@ internal partial class OverloadResolver {
         }
         let parameters = constructor.Parameters
         let isVariadic = parameters.Length > 0 && parameters[parameters.Length - 1].IsVariadic
-        let fixedParameterCount = if isVariadic {
-            parameters.Length - 1
-        } else {
-            parameters.Length
-        }
-        let variadicArgumentCount = if isVariadic {
-            syntax.Arguments.Count - fixedParameterCount
-        } else {
-            0
-        }
+        let fixedParameterCount = if isVariadic { parameters.Length - 1 } else { parameters.Length }
+        let variadicArgumentCount = if isVariadic { syntax.Arguments.Count - fixedParameterCount } else { 0 }
         for var argumentIndex = 0; argumentIndex < syntax.Arguments.Count; argumentIndex++ {
             let parameterIndex = if argumentNames.IsDefault || argumentNames[argumentIndex] == nil {
                 (
@@ -2379,11 +2329,7 @@ internal partial class OverloadResolver {
             boundArgs[i] = (
                 argument = FinalizeBranchyArgument(
                     argument,
-                    if i < parameterSyntax.Length {
-                        parameterSyntax[i]
-                    } else {
-                        default(ExpressionSyntax?)
-                    },
+                    if i < parameterSyntax.Length { parameterSyntax[i] } else { default(ExpressionSyntax?) },
                     parameter.Type
                 )
             )
@@ -2843,16 +2789,8 @@ internal partial class OverloadResolver {
             argumentIndex int32
         ) bool {
             let parameters = constructor.Parameters
-            let name string? = if argumentNames.IsDefault {
-                default(string?)
-            } else {
-                argumentNames[argumentIndex]
-            }
-            let parameterIndex = if name == nil {
-                argumentIndex
-            } else {
-                FindParameterIndex(parameters, name)
-            }
+            let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[argumentIndex] }
+            let parameterIndex = if name == nil { argumentIndex } else { FindParameterIndex(parameters, name) }
             return parameterIndex >= 0 &&
                 parameterIndex < parameters.Length &&
                 parameters[parameterIndex].RefKind == RefKind.Out
@@ -2880,11 +2818,7 @@ internal partial class OverloadResolver {
                     argumentType == TypeSymbol.Error {
                     continue
                 }
-                let name string? = if argumentNames.IsDefault {
-                    default(string?)
-                } else {
-                    argumentNames[argumentIndex]
-                }
+                let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[argumentIndex] }
                 let parameterIndex = if name == nil {
                     argumentIndex
                 } else {
@@ -2948,11 +2882,7 @@ internal partial class OverloadResolver {
                 if inlineOut.IsDiscard || inlineOut.DeclaredType == nil {
                     continue
                 }
-                let name string? = if argumentNames.IsDefault {
-                    default(string?)
-                } else {
-                    argumentNames[argumentIndex]
-                }
+                let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[argumentIndex] }
                 let parameterIndex = if name == nil {
                     argumentIndex
                 } else {

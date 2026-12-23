@@ -444,11 +444,7 @@ func Main() {
         } else {
             "func Add(cb Predicate[T]) string { return \"pred\" }\nfunc Add(cb Func[T, bool]) string { return \"func\" }"
         }
-        let argument = if methodGroup {
-            "Always"
-        } else {
-            "(value int32) -> true"
-        }
+        let argument = if methodGroup { "Always" } else { "(value int32) -> true" }
         let source = (`package Issue3874StructuralAmbiguity
 import System
 

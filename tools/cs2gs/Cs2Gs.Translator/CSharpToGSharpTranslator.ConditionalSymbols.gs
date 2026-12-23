@@ -113,15 +113,7 @@ partial class CSharpToGSharpTranslator {
                 .ToArray()
             if arguments.Length > 0 {
                 result.Add(
-                    AttributeUse(
-                        if defined {
-                            "DefineSymbol"
-                        } else {
-                            "UndefineSymbol"
-                        },
-                        arguments,
-                        target: "file"
-                    )
+                    AttributeUse(if defined { "DefineSymbol" } else { "UndefineSymbol" }, arguments, target: "file")
                 )
             }
         }

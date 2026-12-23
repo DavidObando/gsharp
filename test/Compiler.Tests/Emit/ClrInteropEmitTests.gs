@@ -225,11 +225,7 @@ public class Int32 { }`)
         File.WriteAllText(second, `package Second5267
 public class String { func Label() string -> "second" }
 public class Int32 { }`)
-        let sources = if reverseSources {
-            []string{second, first}
-        } else {
-            []string{first, second}
-        }
+        let sources = if reverseSources { []string{second, first} } else { []string{first, second} }
         let imports = if reverseSources {
             "import Second5267\nimport First5267\n"
         } else {

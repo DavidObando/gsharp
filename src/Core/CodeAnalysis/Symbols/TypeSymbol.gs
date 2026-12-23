@@ -275,11 +275,7 @@ open partial class TypeSymbol : Symbol {
                     }
                 }
             }
-            return if singleSetEligible && owner != nil {
-                (owner, false)
-            } else {
-                (nil, allBuiltInOnly)
-            }
+            return if singleSetEligible && owner != nil { (owner, false) } else { (nil, allBuiltInOnly) }
         }
 
         /// Maps a CLR (cref:Type) to the corresponding built-in (cref:TypeSymbol),
@@ -405,11 +401,7 @@ open partial class TypeSymbol : Symbol {
             }
             // Delegated declarations retain their metadata providers; CLR modified signatures require their underlying identity.
             return ImportedTypeSymbol.Get(
-                if clrType is System.Reflection.TypeDelegator {
-                    clrType
-                } else {
-                    currentClrType
-                }
+                if clrType is System.Reflection.TypeDelegator { clrType } else { currentClrType }
             )
         }
 
@@ -1598,16 +1590,8 @@ open partial class TypeSymbol : Symbol {
             if left is ImportedTypeSymbol leftMixed &&
                 right is ImportedTypeSymbol rightMixed &&
                 leftMixed.TypeArguments.IsDefaultOrEmpty != rightMixed.TypeArguments.IsDefaultOrEmpty {
-                let closed = if leftMixed.TypeArguments.IsDefaultOrEmpty {
-                    leftMixed
-                } else {
-                    rightMixed
-                }
-                let symbolic = if leftMixed.TypeArguments.IsDefaultOrEmpty {
-                    rightMixed
-                } else {
-                    leftMixed
-                }
+                let closed = if leftMixed.TypeArguments.IsDefaultOrEmpty { leftMixed } else { rightMixed }
+                let symbolic = if leftMixed.TypeArguments.IsDefaultOrEmpty { rightMixed } else { leftMixed }
                 return closed.ClrType is {} closedClr &&
                     closedClr.IsConstructedGenericType &&
                     !closedClr.ContainsGenericParameters &&
@@ -2484,11 +2468,7 @@ open partial class TypeSymbol : Symbol {
             if (arguments.Length is < 2 or > 8) {
                 return false
             }
-            let directCount = if arguments.Length == 8 {
-                7
-            } else {
-                arguments.Length
-            }
+            let directCount = if arguments.Length == 8 { 7 } else { arguments.Length }
             for var i = 0; i < directCount; i++ {
                 elementTypes.Add(FromClrTypeWithoutNullability(arguments[i], NullabilityFreeReason.TypeStructure))
             }

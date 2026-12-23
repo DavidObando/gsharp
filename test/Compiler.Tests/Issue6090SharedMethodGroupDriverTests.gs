@@ -22,11 +22,7 @@ class Issue6090SharedMethodGroupDriverTests : IClassFixture[Issue6090MethodGroup
     @InlineData("GridHooks.Configure", "(input Input, root Root)", "void")
     @InlineData("callback", "(input, root)", "void")
     func ForwardingLambda_DoesNotChangeMethodGroupIdentity(group string, parameters string, result string) {
-        let local = if group == "callback" {
-            "let callback Action[Input, Root]? = Configure\n"
-        } else {
-            ""
-        }
+        let local = if group == "callback" { "let callback Action[Input, Root]? = Configure\n" } else { "" }
         fixture.Check(`import Fixture
 import System
 internal class GridHooks {

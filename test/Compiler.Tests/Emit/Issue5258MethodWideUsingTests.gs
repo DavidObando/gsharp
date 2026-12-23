@@ -80,13 +80,7 @@ async func Work(gate Task, fail bool) {
 
 func Main() {
     let gate = TaskCompletionSource[bool]()
-    let work = Work(gate.Task, ` + (
-            if fail {
-                "true"
-            } else {
-                "false"
-            }
-        ) + `)
+    let work = Work(gate.Task, ` + (if fail { "true" } else { "false" }) + `)
     Console.WriteLine("completed:" + work.IsCompleted.ToString())
     Console.WriteLine("release")
     gate.SetResult(true)

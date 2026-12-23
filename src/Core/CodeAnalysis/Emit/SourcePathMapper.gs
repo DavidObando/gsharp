@@ -156,11 +156,7 @@ internal shared class SourcePathMapper {
             }
             end--
         }
-        return if end == normalized.Length {
-            normalized
-        } else {
-            normalized.Substring(0, end)
-        }
+        return if end == normalized.Length { normalized } else { normalized.Substring(0, end) }
     }
 
     private func MatchesPrefix(

@@ -230,16 +230,8 @@ func Main() {
         let references = ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path).ToArray()
         let concrete = container.Replace("T", "Base", StringComparison.Ordinal)
         let callback = "predicate (" + container + ") -> bool"
-        let parameters = if callbackFirst {
-            callback + ", value T"
-        } else {
-            "value T, " + callback
-        }
-        let arguments = if callbackFirst {
-            "predicate, Derived()"
-        } else {
-            "Derived(), predicate"
-        }
+        let parameters = if callbackFirst { callback + ", value T" } else { "value T, " + callback }
+        let arguments = if callbackFirst { "predicate, Derived()" } else { "Derived(), predicate" }
         let source = (`package InvariantCallback5273
 import System
 open class Base { }

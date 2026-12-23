@@ -213,11 +213,7 @@ internal class IlVerifyFilterInFinallyRule {
                                         region.TryLength,
                                         region.HandlerOffset,
                                         region.HandlerLength,
-                                        if region.Kind == ExceptionRegionKind.Filter {
-                                            region.FilterOffset
-                                        } else {
-                                            -1
-                                        }
+                                        if region.Kind == ExceptionRegionKind.Filter { region.FilterOffset } else { -1 }
                                     )
                                 )
                             }
@@ -321,11 +317,7 @@ internal class IlVerifyFilterInFinallyRule {
                             region.TryLength,
                             region.HandlerOffset,
                             region.HandlerLength,
-                            if region.Kind == ExceptionRegionKind.Filter {
-                                region.FilterOffset
-                            } else {
-                                -1
-                            }
+                            if region.Kind == ExceptionRegionKind.Filter { region.FilterOffset } else { -1 }
                         )
                     )
                 }
@@ -395,17 +387,9 @@ internal class IlVerifyFilterInFinallyRule {
                     if !isTiny && headerOffset + 1 >= bytes.Length {
                         return -1
                     }
-                    let headerSize = if isTiny {
-                        1
-                    } else {
-                        (int32(bytes[headerOffset + 1]) >> 4) * 4
-                    }
+                    let headerSize = if isTiny { 1 } else { (int32(bytes[headerOffset + 1]) >> 4) * 4 }
                     let codeStart = headerOffset + headerSize
-                    return if codeStart >= 0 && codeStart <= bytes.Length {
-                        codeStart
-                    } else {
-                        -1
-                    }
+                    return if codeStart >= 0 && codeStart <= bytes.Length { codeStart } else { -1 }
                 }
             }
             return -1
@@ -528,11 +512,7 @@ internal class IlVerifyFilterInFinallyRule {
                     }
                 }
             }
-            return if reachedEndfilter {
-                patchLength
-            } else {
-                0
-            }
+            return if reachedEndfilter { patchLength } else { 0 }
         }
 
         private func MatchFilterEntryPrelude(
@@ -821,14 +801,7 @@ internal class IlVerifyFilterInFinallyRule {
                 let paramCount = blob.ReadCompressedInteger()
                 let isNewobj = opcode == OpCodes.Newobj
                 let popThis = !isNewobj && header.IsInstance && !header.HasExplicitThis
-                pops = paramCount +
-                    (
-                        if popThis {
-                            1
-                        } else {
-                            0
-                        }
-                    )
+                pops = paramCount + (if popThis { 1 } else { 0 })
                 // Skip custom modifiers on return type (`ELEMENT_TYPE_CMOD_REQD` 0x1F, `ELEMENT_TYPE_CMOD_OPT` 0x20).
                 while blob.RemainingBytes > 0 {
                     let b = blob.ReadByte()
@@ -837,11 +810,7 @@ internal class IlVerifyFilterInFinallyRule {
                         continue
                     }
                     let isVoid = b == uint8(0x01)
-                    pushes = if isNewobj || !isVoid {
-                        1
-                    } else {
-                        0
-                    }
+                    pushes = if isNewobj || !isVoid { 1 } else { 0 }
                     return true
                 }
                 return false
@@ -947,11 +916,7 @@ internal class IlVerifyFilterInFinallyRule {
             // after the last " : " so a Windows drive colon does not split it.
             let location = match.Groups["location"].Value
             let sep = location.LastIndexOf(" : ", StringComparison.Ordinal)
-            let member = if sep >= 0 {
-                location.Substring(sep + 3).Trim()
-            } else {
-                location.Trim()
-            }
+            let member = if sep >= 0 { location.Substring(sep + 3).Trim() } else { location.Trim() }
             let colons = member.IndexOf("::", StringComparison.Ordinal)
             if colons <= 0 || !member.EndsWith(")", StringComparison.Ordinal) {
                 return false
@@ -1041,11 +1006,7 @@ internal class IlVerifyFilterInFinallyRule {
                 return GetTypeName(reader, declaring) + "+" + name
             }
             let ns = reader.GetString(type.Namespace)
-            return if ns.Length == 0 {
-                name
-            } else {
-                ns + "." + name
-            }
+            return if ns.Length == 0 { name } else { ns + "." + name }
         }
     }
 }

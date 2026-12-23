@@ -472,11 +472,7 @@ internal class ReaderAgreementHarness {
 
     private func MapSymbolic(context ClosingContext, openType Type) TypeSymbol -> MemberLookup.MapOpenClrTypeToSymbolic(
         openType,
-        if context.DeclaringDefinition.IsGenericTypeDefinition {
-            context.DeclaringDefinition
-        } else {
-            default(Type?)
-        },
+        if context.DeclaringDefinition.IsGenericTypeDefinition { context.DeclaringDefinition } else { default(Type?) },
         context.TypeArguments,
         context.OpenMethod,
         context.MethodArguments
@@ -967,11 +963,7 @@ internal class ReaderAgreementHarness {
             }
         }
 
-        private func StripByRef(type Type) Type -> if type.IsByRef {
-            type.GetElementType() ?? type
-        } else {
-            type
-        }
+        private func StripByRef(type Type) Type -> if type.IsByRef { type.GetElementType() ?? type } else { type }
 
         private func Describe(type TypeSymbol) string {
             try {
@@ -1034,11 +1026,7 @@ internal class ReaderAgreementHarness {
         }
 
         private func GenericDefinitionName(type Type) string -> (
-            if type.IsGenericTypeDefinition {
-                type
-            } else {
-                type.GetGenericTypeDefinition()
-            }
+            if type.IsGenericTypeDefinition { type } else { type.GetGenericTypeDefinition() }
         ).FullName ??
             string.Empty
 

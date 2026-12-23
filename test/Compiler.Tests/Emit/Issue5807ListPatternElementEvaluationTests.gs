@@ -20,31 +20,11 @@ public sealed class Items<T> {
     public T this[int index] { get { Events += "i"; return Value; } }
 }
 }`, "ElementEvaluation", reference)
-        let modifier = if suspending {
-            "async "
-        } else {
-            ""
-        }
-        let result = if suspending {
-            "Task[bool]"
-        } else {
-            "bool"
-        }
-        let one = if suspending {
-            "await Value(1)"
-        } else {
-            "1"
-        }
-        let two = if suspending {
-            "await Value(2)"
-        } else {
-            "2"
-        }
-        let call = if suspending {
-            ".Result"
-        } else {
-            ""
-        }
+        let modifier = if suspending { "async " } else { "" }
+        let result = if suspending { "Task[bool]" } else { "bool" }
+        let one = if suspending { "await Value(1)" } else { "1" }
+        let two = if suspending { "await Value(2)" } else { "2" }
+        let call = if suspending { ".Result" } else { "" }
         let patterns = []string{
             "== " + one + " or == " + two,
             "> 0 and < " + two,
@@ -129,31 +109,11 @@ public sealed class PairBox {
     public int Y;
 }
 }`, "NestedElements", reference)
-        let modifier = if suspending {
-            "async "
-        } else {
-            ""
-        }
-        let result = if suspending {
-            "Task[bool]"
-        } else {
-            "bool"
-        }
-        let one = if suspending {
-            "await Value(1)"
-        } else {
-            "1"
-        }
-        let two = if suspending {
-            "await Value(2)"
-        } else {
-            "2"
-        }
-        let call = if suspending {
-            ".Result"
-        } else {
-            ""
-        }
+        let modifier = if suspending { "async " } else { "" }
+        let result = if suspending { "Task[bool]" } else { "bool" }
+        let one = if suspending { "await Value(1)" } else { "1" }
+        let two = if suspending { "await Value(2)" } else { "2" }
+        let call = if suspending { ".Result" } else { "" }
         let source = `import NestedElements
 import System
 import System.Threading.Tasks

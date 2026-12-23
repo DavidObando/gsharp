@@ -173,11 +173,7 @@ Run().Wait()`
                 Assert.True(exitCode == 0, "gsc failed:${Environment.NewLine}$standardOut$standardError")
                 IlVerifier.Verify(
                     outputPath,
-                    if contractPath == nil {
-                        default([]?string)
-                    } else {
-                        []string{contractPath}
-                    }
+                    if contractPath == nil { default([]?string) } else { []string{contractPath} }
                 )
                 using let process Process? = Process.Start(
                     ProcessStartInfo("dotnet"){

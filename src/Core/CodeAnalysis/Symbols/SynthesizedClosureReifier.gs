@@ -47,13 +47,7 @@ internal shared class SynthesizedClosureReifier {
         // parameters (MVar), each by their original ordinal, preserving
         // encounter order on ties (e.g. nested generic local functions).
         return referenced
-            .OrderBy(
-                (tp TypeParameterSymbol) -> if tp.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-            )
+            .OrderBy((tp TypeParameterSymbol) -> if tp.IsMethodTypeParameter { 1 } else { 0 })
             .ThenBy((tp TypeParameterSymbol) -> tp.Ordinal)
             .ToImmutableArray()
     }
@@ -119,11 +113,7 @@ internal shared class SynthesizedClosureReifier {
                 src.Name,
                 ordinalOffset + i,
                 src.Constraint,
-                if preserveVariance {
-                    src.Variance
-                } else {
-                    TypeParameterVariance.None
-                }
+                if preserveVariance { src.Variance } else { TypeParameterVariance.None }
             ){
                 HasReferenceTypeConstraint = src.HasReferenceTypeConstraint,
                 HasNullableReferenceTypeConstraint = src.HasNullableReferenceTypeConstraint,

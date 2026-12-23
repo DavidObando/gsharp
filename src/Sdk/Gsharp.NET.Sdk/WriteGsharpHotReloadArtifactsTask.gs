@@ -187,11 +187,7 @@ class __GsharpHotReloadBootstrap {
         }
 
         private func GetFullPath(path string, projectDirectory string) string -> Path.GetFullPath(
-            if Path.IsPathRooted(path) {
-                path
-            } else {
-                Path.Combine(projectDirectory, path)
-            }
+            if Path.IsPathRooted(path) { path } else { Path.Combine(projectDirectory, path) }
         )
 
         private func IsUnderDirectory(path string, directory string) bool {

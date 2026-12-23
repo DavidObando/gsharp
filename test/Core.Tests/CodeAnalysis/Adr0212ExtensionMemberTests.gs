@@ -219,17 +219,9 @@ func Use(xs []int32) {
             return Compiled.GetSemanticModel(Trees[0])
         }
 
-        private func SourceOf(marker string) string -> if marker == "PNoLinq" {
-            FileC
-        } else {
-            FileA
-        }
+        private func SourceOf(marker string) string -> if marker == "PNoLinq" { FileC } else { FileA }
 
-        private func TreeOf(marker string) SyntaxTree -> if marker == "PNoLinq" {
-            Trees[2]
-        } else {
-            Trees[0]
-        }
+        private func TreeOf(marker string) SyntaxTree -> if marker == "PNoLinq" { Trees[2] } else { Trees[0] }
 
         private func Position(marker string) int32 {
             let at = SourceOf(marker).IndexOf("// " + marker + "\n", StringComparison.Ordinal)

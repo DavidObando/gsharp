@@ -33,7 +33,7 @@ Console.WriteLine(view.Length)
 `
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("5\n", result.Output)
+        Assert.Equal("5\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{source})
         Assert.DoesNotContain("view", fields)
     }
@@ -50,7 +50,7 @@ Console.WriteLine(a[0])
 `
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("99\n", result.Output)
+        Assert.Equal("99\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{source})
         Assert.Contains("a", fields)
         Assert.DoesNotContain("s", fields)
@@ -75,7 +75,7 @@ Console.WriteLine(c.Value)
 `
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("42\n", result.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{source})
         Assert.DoesNotContain("c", fields)
     }
@@ -94,7 +94,7 @@ Console.WriteLine(view.Length)
 `
         let result = EmittedOracle.Evaluate([]string{fileA, fileB})
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("5\n", result.Output)
+        Assert.Equal("5\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{fileA, fileB})
         Assert.DoesNotContain("view", fields)
     }
@@ -113,7 +113,7 @@ Console.WriteLine(after.Length)
 `
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("2\n5\n", result.Output)
+        Assert.Equal("2\n5\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{source})
         Assert.DoesNotContain("before", fields)
         Assert.DoesNotContain("after", fields)
@@ -248,7 +248,7 @@ Console.WriteLine(*p)
 await Task.Delay(1)
 `)
         Assert.Empty(safeBeforeAwait.Diagnostics)
-        Assert.Equal("42\n", safeBeforeAwait.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(safeBeforeAwait.Output))
 
         let branchedUnsafeFunc = EmittedOracle.Evaluate(`
 import System
@@ -289,7 +289,7 @@ p = &x
 Console.WriteLine(*p)
 `)
         Assert.Empty(safeReseatedAfterAwait.Diagnostics)
-        Assert.Equal("42\n1\n", safeReseatedAfterAwait.Output)
+        Assert.Equal("42\n1\n", ProgramOutput.Text(safeReseatedAfterAwait.Output))
 
         let conditionalArmUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -388,7 +388,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(arrayIndexByRefStructSafe.Diagnostics)
-        Assert.Equal("20\n", arrayIndexByRefStructSafe.Output)
+        Assert.Equal("20\n", ProgramOutput.Text(arrayIndexByRefStructSafe.Output))
 
         let switchStmtGuardUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -528,7 +528,7 @@ async func run(flag bool) Task {
 run(false).GetAwaiter().GetResult()
 `)
         Assert.Empty(switchReturningArmSafe.Diagnostics)
-        Assert.Equal("1\n", switchReturningArmSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(switchReturningArmSafe.Output))
 
         let blockExprFalseBranchUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -629,7 +629,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(tryReseatFinallySafe.Diagnostics)
-        Assert.Equal("1\n", tryReseatFinallySafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(tryReseatFinallySafe.Output))
 
         let heapArrayElementSafe = EmittedOracle.Evaluate(`
 import System
@@ -649,7 +649,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(heapArrayElementSafe.Diagnostics)
-        Assert.Equal("11\n", heapArrayElementSafe.Output)
+        Assert.Equal("11\n", ProgramOutput.Text(heapArrayElementSafe.Output))
 
         let heapSourceClassFieldSafe = EmittedOracle.Evaluate(`
 import System
@@ -673,7 +673,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(heapSourceClassFieldSafe.Diagnostics)
-        Assert.Equal("33\n", heapSourceClassFieldSafe.Output)
+        Assert.Equal("33\n", ProgramOutput.Text(heapSourceClassFieldSafe.Output))
 
         let heapImportedClassFieldSafe = EmittedOracle.Evaluate(`
 import System
@@ -694,7 +694,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(heapImportedClassFieldSafe.Diagnostics)
-        Assert.Equal("44\n", heapImportedClassFieldSafe.Output)
+        Assert.Equal("44\n", ProgramOutput.Text(heapImportedClassFieldSafe.Output))
 
         let defaultBeforeGuardedCaseStmtUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -938,7 +938,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(nestedReseatBeforeReadSafe.Diagnostics)
-        Assert.Equal("1\n", nestedReseatBeforeReadSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(nestedReseatBeforeReadSafe.Output))
 
         let blockExprBackwardGotoUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1011,7 +1011,7 @@ let r = switch n {
 Console.WriteLine(r)
 `)
         Assert.Empty(switchGuardOverwriteSafe.Diagnostics)
-        Assert.Equal("42\n", switchGuardOverwriteSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(switchGuardOverwriteSafe.Output))
 
         let switchGuardOverwriteInnerAwaitUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1081,7 +1081,7 @@ let ignored = {
 }
 `)
         Assert.Empty(catchFilterOverwriteSafe.Diagnostics)
-        Assert.Equal("42\n", catchFilterOverwriteSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(catchFilterOverwriteSafe.Output))
 
         let tryGotoFinallyOverwriteSafe = EmittedOracle.Evaluate(`
 import System
@@ -1105,7 +1105,7 @@ useCounter:
 }
 `)
         Assert.Empty(tryGotoFinallyOverwriteSafe.Diagnostics)
-        Assert.Equal("42\n", tryGotoFinallyOverwriteSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(tryGotoFinallyOverwriteSafe.Output))
 
         let failedGuardAlwaysMatchExprSafe = EmittedOracle.Evaluate(`
 import System
@@ -1128,7 +1128,7 @@ let r = switch n {
 Console.WriteLine(r)
 `)
         Assert.Empty(failedGuardAlwaysMatchExprSafe.Diagnostics)
-        Assert.Equal("42\n", failedGuardAlwaysMatchExprSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(failedGuardAlwaysMatchExprSafe.Output))
 
         let failedGuardAlwaysMatchBlockStmtSafe = EmittedOracle.Evaluate(`
 import System
@@ -1155,7 +1155,7 @@ let ignored = {
 }
 `)
         Assert.Empty(failedGuardAlwaysMatchBlockStmtSafe.Diagnostics)
-        Assert.Equal("42\n", failedGuardAlwaysMatchBlockStmtSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(failedGuardAlwaysMatchBlockStmtSafe.Output))
 
         let switchGuardOverwriteReadBeforeAwaitResultSafe = EmittedOracle.Evaluate(`
 import System
@@ -1181,7 +1181,7 @@ let r = switch n {
 Console.WriteLine(r)
 `)
         Assert.Empty(switchGuardOverwriteReadBeforeAwaitResultSafe.Diagnostics)
-        Assert.Equal("42\n", switchGuardOverwriteReadBeforeAwaitResultSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(switchGuardOverwriteReadBeforeAwaitResultSafe.Output))
 
         let switchPatternOverwriteReadBeforeAwaitGuardSafe = EmittedOracle.Evaluate(`
 import System
@@ -1207,7 +1207,7 @@ let r = switch n {
 Console.WriteLine(r)
 `)
         Assert.Empty(switchPatternOverwriteReadBeforeAwaitGuardSafe.Diagnostics)
-        Assert.Equal("1\n", switchPatternOverwriteReadBeforeAwaitGuardSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(switchPatternOverwriteReadBeforeAwaitGuardSafe.Output))
 
         let negatedDiscardGuardSkippedUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1253,7 +1253,7 @@ let r = switch n {
 Console.WriteLine(r)
 `)
         Assert.Empty(doubleNegatedDiscardGuardSafe.Diagnostics)
-        Assert.Equal("42\n", doubleNegatedDiscardGuardSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(doubleNegatedDiscardGuardSafe.Output))
 
         let isPatternFailedTypeTestUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1326,7 +1326,7 @@ async func run(flag bool) Task {
 run(false).GetAwaiter().GetResult()
 `)
         Assert.Empty(terminatingConditionalBranchSafe.Diagnostics)
-        Assert.Equal("42\n", terminatingConditionalBranchSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(terminatingConditionalBranchSafe.Output))
 
         let terminatingSwitchExprArmSafe = EmittedOracle.Evaluate(`
 import System
@@ -1354,7 +1354,7 @@ async func run(flag bool) Task {
 run(false).GetAwaiter().GetResult()
 `)
         Assert.Empty(terminatingSwitchExprArmSafe.Diagnostics)
-        Assert.Equal("42\n", terminatingSwitchExprArmSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(terminatingSwitchExprArmSafe.Output))
 
         let standaloneSwitchFailedGuardSafe = EmittedOracle.Evaluate(`
 import System
@@ -1378,7 +1378,7 @@ switch n {
 }
 `)
         Assert.Empty(standaloneSwitchFailedGuardSafe.Diagnostics)
-        Assert.Equal("42\n", standaloneSwitchFailedGuardSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(standaloneSwitchFailedGuardSafe.Output))
 
         let initializerEscapingGotoUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1417,7 +1417,7 @@ useC:
 Console.WriteLine(c.Value)
 `)
         Assert.Empty(initializerEscapingGotoOverwrittenSafe.Diagnostics)
-        Assert.Equal("42\n", initializerEscapingGotoOverwrittenSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(initializerEscapingGotoOverwrittenSafe.Output))
 
         let declinedCatchFilterStandaloneSafe = EmittedOracle.Evaluate(`
 import System
@@ -1439,7 +1439,7 @@ try {
 }
 `)
         Assert.Empty(declinedCatchFilterStandaloneSafe.Diagnostics)
-        Assert.Equal("42\n", declinedCatchFilterStandaloneSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(declinedCatchFilterStandaloneSafe.Output))
 
         let declinedCatchFilterBlockExprSafe = EmittedOracle.Evaluate(`
 import System
@@ -1464,7 +1464,7 @@ let ignored = {
 }
 `)
         Assert.Empty(declinedCatchFilterBlockExprSafe.Diagnostics)
-        Assert.Equal("42\n", declinedCatchFilterBlockExprSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(declinedCatchFilterBlockExprSafe.Output))
 
         let typedFilterSkippedUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1698,7 +1698,7 @@ useC:
 }
 `)
         Assert.Empty(nestedInitializerEscapingGotoOverwrittenSafe.Diagnostics)
-        Assert.Equal("42\n", nestedInitializerEscapingGotoOverwrittenSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(nestedInitializerEscapingGotoOverwrittenSafe.Output))
 
         let sourceDefinedExceptionNamedExceptionSkippedUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -1756,7 +1756,7 @@ async func run(flag bool) Task {
 run(true).GetAwaiter().GetResult()
 `)
         Assert.Empty(conditionalResultBranchPointeeSafe.Diagnostics)
-        Assert.Equal("1\n", conditionalResultBranchPointeeSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(conditionalResultBranchPointeeSafe.Output))
 
         let conditionalExprBranchPointeeComp = Compilation(SyntaxTree.Parse(SourceText.From(`
 import System
@@ -1809,7 +1809,7 @@ async func run(flag bool) Task {
 run(false).GetAwaiter().GetResult()
 `)
         Assert.Empty(throwingTernaryAliasSafe.Diagnostics)
-        Assert.Equal("1\n", throwingTernaryAliasSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(throwingTernaryAliasSafe.Output))
 
         let throwingNullCoalesceAliasSafe = EmittedOracle.Evaluate(`
 import System
@@ -1889,7 +1889,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(declinedCatchAllFilterAddressReseatSafe.Diagnostics)
-        Assert.Equal("1\n", declinedCatchAllFilterAddressReseatSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(declinedCatchAllFilterAddressReseatSafe.Output))
 
         let receiverBeforeIndexAddressOrderComp = Compilation(SyntaxTree.Parse(SourceText.From(`
 import System
@@ -1946,7 +1946,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(receiverBeforeIndexAddressOrderSafe.Diagnostics)
-        Assert.Equal("1,7\n", receiverBeforeIndexAddressOrderSafe.Output)
+        Assert.Equal("1,7\n", ProgramOutput.Text(receiverBeforeIndexAddressOrderSafe.Output))
 
         let throwingFilterAliasesPropagateUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2141,7 +2141,7 @@ async func run(flag bool) Task {
 run(true).GetAwaiter().GetResult()
 `)
         Assert.Empty(earlyReturnAfterOverwriteTryFinallySafe.Diagnostics)
-        Assert.Equal("10\n", earlyReturnAfterOverwriteTryFinallySafe.Output)
+        Assert.Equal("10\n", ProgramOutput.Text(earlyReturnAfterOverwriteTryFinallySafe.Output))
 
         let escapingGotoBeforeOverwriteTryFinallyUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2302,7 +2302,7 @@ useC:
 }
 `)
         Assert.Empty(isPatternEscapingGotoOverwrittenSafe.Diagnostics)
-        Assert.Equal("42\n", isPatternEscapingGotoOverwrittenSafe.Output)
+        Assert.Equal("42\n", ProgramOutput.Text(isPatternEscapingGotoOverwrittenSafe.Output))
 
         let switchGuardToArmInteriorLabelAliasUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2454,7 +2454,7 @@ async func run(n int32) Task {
 run(0).GetAwaiter().GetResult()
 `)
         Assert.Empty(switchGuardToArmInteriorLabelOverwrittenSafe.Diagnostics)
-        Assert.Equal("1\n", switchGuardToArmInteriorLabelOverwrittenSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(switchGuardToArmInteriorLabelOverwrittenSafe.Output))
 
         let faultedAwaitBeforeOverwriteCatchReadsUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2604,7 +2604,7 @@ try {
 Console.WriteLine(c.Value)
 `)
         Assert.Empty(tryAwaitAfterNonThrowingOverwriteCatchReturnsSafe.Diagnostics)
-        Assert.Equal("20\n", tryAwaitAfterNonThrowingOverwriteCatchReturnsSafe.Output)
+        Assert.Equal("20\n", ProgramOutput.Text(tryAwaitAfterNonThrowingOverwriteCatchReturnsSafe.Output))
 
         let tryNonThrowingOverwriteBeforeTryAwaitSafe = EmittedOracle.Evaluate(`
 import System
@@ -2624,7 +2624,7 @@ try {
 }
 `)
         Assert.Empty(tryNonThrowingOverwriteBeforeTryAwaitSafe.Diagnostics)
-        Assert.Equal("20\n", tryNonThrowingOverwriteBeforeTryAwaitSafe.Output)
+        Assert.Equal("20\n", ProgramOutput.Text(tryNonThrowingOverwriteBeforeTryAwaitSafe.Output))
 
         let ctorBackedStructLiteralInitializerThrowsUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2678,7 +2678,7 @@ let ignored = {
 }
 `)
         Assert.Empty(blockExprTryOverwriteBeforeThrowCatchSafe.Diagnostics)
-        Assert.Equal("20\n", blockExprTryOverwriteBeforeThrowCatchSafe.Output)
+        Assert.Equal("20\n", ProgramOutput.Text(blockExprTryOverwriteBeforeThrowCatchSafe.Output))
 
         let tryReseatAliasBeforeThrowCatchSafe = EmittedOracle.Evaluate(`
 import System
@@ -2703,7 +2703,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(tryReseatAliasBeforeThrowCatchSafe.Diagnostics)
-        Assert.Equal("1\n", tryReseatAliasBeforeThrowCatchSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(tryReseatAliasBeforeThrowCatchSafe.Output))
 
         let conversionUnboxingThrowsRetainsAliasUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2794,7 +2794,7 @@ async func run(n int32) Task {
 run(5).GetAwaiter().GetResult()
 `)
         Assert.Empty(wideningNumericConversionNonThrowingSafe.Diagnostics)
-        Assert.Equal("1\n", wideningNumericConversionNonThrowingSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(wideningNumericConversionNonThrowingSafe.Output))
 
         let propertyPatternGetterThrowsInIsExprUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -2919,7 +2919,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(handledCatchAllReseatBeforeFinallyAwaitSafe.Diagnostics)
-        Assert.Equal("1\n", handledCatchAllReseatBeforeFinallyAwaitSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(handledCatchAllReseatBeforeFinallyAwaitSafe.Output))
 
         let typedCatchNotMatchedFinallyAwaitUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -3154,7 +3154,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(innerFinallyRemovesRefAliasClearedForOuterCatchSafe.Diagnostics)
-        Assert.Equal("1\n", innerFinallyRemovesRefAliasClearedForOuterCatchSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(innerFinallyRemovesRefAliasClearedForOuterCatchSafe.Output))
 
         let throwingFilterHandledByLaterCatchAllBeforeFinallySafe = EmittedOracle.Evaluate(`
 import System
@@ -3187,7 +3187,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(throwingFilterHandledByLaterCatchAllBeforeFinallySafe.Diagnostics)
-        Assert.Equal("1\n", throwingFilterHandledByLaterCatchAllBeforeFinallySafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(throwingFilterHandledByLaterCatchAllBeforeFinallySafe.Output))
 
         let throwingFilterOverwriteHandledByLaterCatchAllBeforeFinallySafe = EmittedOracle.Evaluate(`
 import System
@@ -3218,7 +3218,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(throwingFilterOverwriteHandledByLaterCatchAllBeforeFinallySafe.Diagnostics)
-        Assert.Equal("30\n", throwingFilterOverwriteHandledByLaterCatchAllBeforeFinallySafe.Output)
+        Assert.Equal("30\n", ProgramOutput.Text(throwingFilterOverwriteHandledByLaterCatchAllBeforeFinallySafe.Output))
 
         let trySwitchNormalPatternAndGuardReseatSafe = EmittedOracle.Evaluate(`
 import System
@@ -3249,7 +3249,7 @@ async func run(n int32) Task {
 run(0).GetAwaiter().GetResult()
 `)
         Assert.Empty(trySwitchNormalPatternAndGuardReseatSafe.Diagnostics)
-        Assert.Equal("1\n", trySwitchNormalPatternAndGuardReseatSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(trySwitchNormalPatternAndGuardReseatSafe.Output))
 
         let dataStructEqualityThrowsRetainsAliasUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -3486,7 +3486,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(nonThrowingTrySkipsCatchAliasSafe.Diagnostics)
-        Assert.Equal("2\n", nonThrowingTrySkipsCatchAliasSafe.Output)
+        Assert.Equal("2\n", ProgramOutput.Text(nonThrowingTrySkipsCatchAliasSafe.Output))
 
         let switchExternalAndHeaderGotoMergeIntersectsOverwritesUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -3687,7 +3687,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(deepNestedTryFinallyCompletesLinearlySafe.Diagnostics)
-        Assert.EndsWith("\n1\n", deepNestedTryFinallyCompletesLinearlySafe.Output)
+        Assert.EndsWith("\n1\n", ProgramOutput.Text(deepNestedTryFinallyCompletesLinearlySafe.Output))
 
         let deepNestedInitializerTryFinallyCompletesLinearlySafe = EmittedOracle.Evaluate(`
 import System
@@ -3745,7 +3745,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(deepNestedInitializerTryFinallyCompletesLinearlySafe.Diagnostics)
-        Assert.EndsWith("\n1\n1\n", deepNestedInitializerTryFinallyCompletesLinearlySafe.Output)
+        Assert.EndsWith("\n1\n1\n", ProgramOutput.Text(deepNestedInitializerTryFinallyCompletesLinearlySafe.Output))
 
         let throwingSwitchGuardSkipsUnreachableArmAwaitSafe = EmittedOracle.Evaluate(`
 import System
@@ -3777,7 +3777,10 @@ try {
 }
 `)
         Assert.Empty(throwingSwitchGuardSkipsUnreachableArmAwaitSafe.Diagnostics)
-        Assert.Equal("caught-expr\ncaught-stmt\n", throwingSwitchGuardSkipsUnreachableArmAwaitSafe.Output)
+        Assert.Equal(
+            "caught-expr\ncaught-stmt\n",
+            ProgramOutput.Text(throwingSwitchGuardSkipsUnreachableArmAwaitSafe.Output)
+        )
 
         let unreachableCatchWithAwaitSkipsSpanSafe = EmittedOracle.Evaluate(`
 import System
@@ -3793,7 +3796,7 @@ try {
 Console.WriteLine(1)
 `)
         Assert.Empty(unreachableCatchWithAwaitSkipsSpanSafe.Diagnostics)
-        Assert.Equal("1\n", unreachableCatchWithAwaitSkipsSpanSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(unreachableCatchWithAwaitSkipsSpanSafe.Output))
 
         let nativeRefAliasReadThrowsCatchReadsUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -3936,7 +3939,7 @@ async func run() Task {
 run().GetAwaiter().GetResult()
 `)
         Assert.Empty(outerCatchBodyAfterInnerFinallyOverwriteSafe.Diagnostics)
-        Assert.Equal("99\n", outerCatchBodyAfterInnerFinallyOverwriteSafe.Output)
+        Assert.Equal("99\n", ProgramOutput.Text(outerCatchBodyAfterInnerFinallyOverwriteSafe.Output))
 
         let outerCatchLivenessPropagatesThroughNonThrowingInnerFinallyUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -4038,7 +4041,7 @@ async func run(readPtr bool) Task {
 run(false).GetAwaiter().GetResult()
 `)
         Assert.Empty(throwingGuardSwitchExprSkipsPointerMutationSafe.Diagnostics)
-        Assert.Equal("1\n", throwingGuardSwitchExprSkipsPointerMutationSafe.Output)
+        Assert.Equal("1\n", ProgramOutput.Text(throwingGuardSwitchExprSkipsPointerMutationSafe.Output))
 
         let nativeRefAliasStructFieldWriteThrowsCatchReadsUnsafe = EmittedOracle.Evaluate(`
 import System
@@ -4170,7 +4173,7 @@ Console.WriteLine(head[0] + len)
 `
         let result = EmittedOracle.Evaluate(source)
         Assert.Empty(result.Diagnostics)
-        Assert.Equal("80\n", result.Output)
+        Assert.Equal("80\n", ProgramOutput.Text(result.Output))
         let fields = EmitAndReadFieldNames([]string{source})
         Assert.DoesNotContain("head", fields)
         Assert.Contains("len", fields)

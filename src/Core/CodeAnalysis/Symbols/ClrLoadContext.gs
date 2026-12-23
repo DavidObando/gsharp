@@ -196,11 +196,7 @@ shared class ClrLoadContext {
     /// @returns The parameter's function-shape type.
     private func GetDelegateCompatibilityParameterType(parameter ParameterInfo) Type? {
         let parameterType = parameter.ParameterType
-        return if parameterType.IsByRef {
-            parameterType.GetElementType()
-        } else {
-            parameterType
-        }
+        return if parameterType.IsByRef { parameterType.GetElementType() } else { parameterType }
     }
 
     /// Issue #932: maps a (possibly generic-parameter) type drawn from a

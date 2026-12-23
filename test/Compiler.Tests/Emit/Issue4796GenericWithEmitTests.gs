@@ -180,21 +180,9 @@ namespace Native {
         public static int Update(int value) { Events += value + ";"; return value; }
     }
 }`)
-        let parameter = if generic {
-            "[T any]"
-        } else {
-            ""
-        }
-        let argument = if generic {
-            "[T]"
-        } else {
-            ""
-        }
-        let memberType = if generic {
-            "T"
-        } else {
-            gsharpType
-        }
+        let parameter = if generic { "[T any]" } else { "" }
+        let argument = if generic { "[T]" } else { "" }
+        let memberType = if generic { "T" } else { gsharpType }
         let source = (`package WithRecords
 import Native
 import System.Threading.Tasks
@@ -230,11 +218,7 @@ public data class Leaf` + "$parameter" + `(Extra int32, Other int32) : Middle` +
         let library = Compile(native.DirectoryPath, source, native.AssemblyPath)
         IlVerifier.Verify(native.AssemblyPath)
         IlVerifier.Verify(library, []string{native.AssemblyPath})
-        let constructed = if generic {
-            "<" + csharpType + ">"
-        } else {
-            ""
-        }
+        let constructed = if generic { "<" + csharpType + ">" } else { "" }
         using let caller = CSharpFixture((`#nullable enable
 using Native;
 using WithRecords;
@@ -330,16 +314,8 @@ public class Caller[A any, B any] {
         let library = Compile(native.DirectoryPath, source, native.AssemblyPath)
         IlVerifier.Verify(native.AssemblyPath)
         IlVerifier.Verify(library, []string{native.AssemblyPath})
-        let rowNamespace = if imported {
-            "Native"
-        } else {
-            "WithRecords"
-        }
-        let construction = if imported {
-            "Caller"
-        } else {
-            "Caller<int, string>"
-        }
+        let rowNamespace = if imported { "Native" } else { "WithRecords" }
+        let construction = if imported { "Caller" } else { "Caller<int, string>" }
         using let caller = CSharpFixture((`#nullable enable
 public static class Probe {
     public static string Run() {

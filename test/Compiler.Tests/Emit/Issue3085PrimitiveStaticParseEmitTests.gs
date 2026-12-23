@@ -75,11 +75,7 @@ class Host {
                 exitCode = Program.Main(
                     []string{
                         "/out:" + assemblyPath,
-                        if executable {
-                            "/target:exe"
-                        } else {
-                            "/target:library"
-                        },
+                        if executable { "/target:exe" } else { "/target:library" },
                         "/targetframework:net10.0",
                         sourcePath
                     }

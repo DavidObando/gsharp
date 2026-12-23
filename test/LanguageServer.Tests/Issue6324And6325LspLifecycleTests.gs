@@ -433,11 +433,7 @@ func Use() int32 {
                         if holder != nil {
                             observedHolders.TryAdd(holder, 0)
                         }
-                        project.References = if (i % 2) == 0 {
-                            refsB
-                        } else {
-                            refsA
-                        }
+                        project.References = if (i % 2) == 0 { refsB } else { refsA }
                         using let lease = project.AcquireCompilation()
                         let nextHolder = project.CurrentResolverHolder
                         if nextHolder != nil {

@@ -245,11 +245,7 @@ internal shared class AccessibilityChecker {
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var importedBaseClr) {
             var current Type? = importedBaseClr
             while current != nil {
-                let currentDef = if current.IsGenericType {
-                    current.GetGenericTypeDefinition()
-                } else {
-                    current
-                }
+                let currentDef = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
                 if MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(targetDef, currentDef) {
                     return true
                 }
@@ -271,11 +267,7 @@ internal shared class AccessibilityChecker {
             default: default(MetadataTypeSymbol?)
         }
         if startDef != nil {
-            let targetDef = if target.IsGenericType {
-                target.GetGenericTypeDefinition()
-            } else {
-                target
-            }
+            let targetDef = if target.IsGenericType { target.GetGenericTypeDefinition() } else { target }
             var visited HashSet[MetadataTypeSymbol]? = nil
             var current MetadataTypeSymbol? = startDef
             var steps = 0
@@ -305,18 +297,10 @@ internal shared class AccessibilityChecker {
     }
 
     private func IsClrTypeInHierarchy(start Type, target Type) bool {
-        let targetDefinition = if target.IsGenericType {
-            target.GetGenericTypeDefinition()
-        } else {
-            target
-        }
+        let targetDefinition = if target.IsGenericType { target.GetGenericTypeDefinition() } else { target }
         var current Type? = start
         while current != nil {
-            let currentDefinition = if current.IsGenericType {
-                current.GetGenericTypeDefinition()
-            } else {
-                current
-            }
+            let currentDefinition = if current.IsGenericType { current.GetGenericTypeDefinition() } else { current }
             if ClrTypeUtilities.AreSame(current, target) ||
                 ClrTypeUtilities.AreSame(currentDefinition, targetDefinition) {
                 return true

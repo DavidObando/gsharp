@@ -296,11 +296,7 @@ internal partial class DeclarationBinder {
         if !$scope.TryDeclareTypeAlias(
             name,
             aliasedType,
-            if $package == nil {
-                default(string?)
-            } else {
-                $package.Name
-            }
+            if $package == nil { default(string?) } else { $package.Name }
         ) {
             Diagnostics.ReportSymbolAlreadyDeclared(syntax.Identifier.Location, name)
             return nil

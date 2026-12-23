@@ -16,11 +16,7 @@ internal partial class MethodBodyEmitter {
         if !this.outer.emitCtx.Program.NativeProtocolOperations.TryGetValue(protocol, out var operations) {
             throw InvalidOperationException("Native protocol read has no typed validation plan")
         }
-        let method = if type.IsStatedNullable {
-            operations.Validate
-        } else {
-            operations.Present
-        }
+        let method = if type.IsStatedNullable { operations.Validate } else { operations.Present }
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(this.outer.cache.MethodHandles[method])
     }

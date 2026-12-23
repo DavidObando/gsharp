@@ -168,23 +168,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             ConversionMetadataHelpers.IsSzArrayType(bareSource)
         let isTargetSlice = bareTarget is SliceTypeSymbol ||
             (!(bareTarget is ArrayTypeSymbol) && ConversionMetadataHelpers.IsSzArrayType(bareTarget))
-        let srcDefName = if isSourceArray {
-            nil
-        } else {
-            GetGenericDefinitionFullName(bareSource)
-        }
-        let dstDefName = if isTargetSlice {
-            nil
-        } else {
-            GetGenericDefinitionFullName(bareTarget)
-        }
+        let srcDefName = if isSourceArray { nil } else { GetGenericDefinitionFullName(bareSource) }
+        let dstDefName = if isTargetSlice { nil } else { GetGenericDefinitionFullName(bareTarget) }
 
         let directElementWidening = IsDirectElementWidening(srcElem, dstElem)
-        let receiver = if exprNode != nil {
-            MemberReceiverOperand(exprText, exprNode)
-        } else {
-            exprText
-        }
+        let receiver = if exprNode != nil { MemberReceiverOperand(exprText, exprNode) } else { exprText }
 
         // Target is `[]T`: only accept 1D array/slice sources (`[]S` or `[N]S`).
         if isTargetSlice {
@@ -510,11 +498,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return true
         }
         let isNullable = type.IsStatedNullable && !type.IsValueTypeNullable
-        let nullSuffix = if isNullable {
-            "?"
-        } else {
-            ""
-        }
+        let nullSuffix = if isNullable { "?" } else { "" }
         let stripped = type.StripTopLevelReferenceNullability()
         let bare = stripped.StripToBareShape()
         let positions = stripped.GetElementPositions()
@@ -528,36 +512,20 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return true
         }
         if NativeSliceTypes.TryGetElement(bare, out var nativeSliceElem, out var readOnlySlice) {
-            let elem = if !positions.IsDefaultOrEmpty {
-                positions[0]
-            } else {
-                nativeSliceElem
-            }
+            let elem = if !positions.IsDefaultOrEmpty { positions[0] } else { nativeSliceElem }
             if !TryFormatSourceType(elem, currentPackage, shadowedNames, out var elemText) {
                 return false
             }
-            let prefix = if readOnlySlice {
-                "readonly slice"
-            } else {
-                "slice"
-            }
+            let prefix = if readOnlySlice { "readonly slice" } else { "slice" }
             formatted = "${prefix}[${elemText}]${nullSuffix}"
             return true
         }
         if ManagedReferenceTypes.TryGetElement(bare, out var managedElem, out var readOnlyManaged) {
-            let elem = if !positions.IsDefaultOrEmpty {
-                positions[0]
-            } else {
-                managedElem
-            }
+            let elem = if !positions.IsDefaultOrEmpty { positions[0] } else { managedElem }
             if !TryFormatSourceType(elem, currentPackage, shadowedNames, out var elemText) {
                 return false
             }
-            let prefix = if readOnlyManaged {
-                "readonly managed"
-            } else {
-                "managed"
-            }
+            let prefix = if readOnlyManaged { "readonly managed" } else { "managed" }
             formatted = "${prefix}[${elemText}]${nullSuffix}"
             return true
         }
@@ -679,11 +647,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 retText = formattedRet
             }
             let arrow = "(${string.Join(", ", paramParts)}) -> ${retText}"
-            formatted = if isNullable {
-                "(${arrow})?"
-            } else {
-                arrow
-            }
+            formatted = if isNullable { "(${arrow})?" } else { arrow }
             return true
         }
         if bare is TypeParameterSymbol tp {
@@ -745,11 +709,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return true
         }
         if bare is EnumSymbol enumSym {
-            let enclosingArgs = if !positions.IsDefaultOrEmpty {
-                positions
-            } else {
-                enumSym.EnclosingTypeArguments
-            }
+            let enclosingArgs = if !positions.IsDefaultOrEmpty { positions } else { enumSym.EnclosingTypeArguments }
             if !TryFormatSourceAggregate(
                 enumSym.Definition?.Name ?? enumSym.Name,
                 enumSym.ContainingNamespace,
@@ -1001,11 +961,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             parsedSegments.Add((escaped, arity))
             totalArity += arity
         }
-        let actualArgCount = if typeArguments.IsDefaultOrEmpty {
-            0
-        } else {
-            typeArguments.Length
-        }
+        let actualArgCount = if typeArguments.IsDefaultOrEmpty { 0 } else { typeArguments.Length }
         if totalArity != actualArgCount {
             return false
         }
@@ -1130,20 +1086,12 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
         }
-        escaped = if SyntaxFacts.IsReservedIdentifier(name) {
-            `$` + name
-        } else {
-            name
-        }
+        escaped = if SyntaxFacts.IsReservedIdentifier(name) { `$` + name } else { name }
         return true
     }
 
     private func GetGenericDefinitionFullName(bareType TypeSymbol) string? ->
-    if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareType, out var fullName) {
-        fullName
-    } else {
-        nil
-    }
+    if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareType, out var fullName) { fullName } else { nil }
 
     private func IsSpecialUnusableType(type TypeSymbol) bool -> object.ReferenceEquals(type, TypeSymbol.Error) ||
         object.ReferenceEquals(type, TypeSymbol.Null) ||
@@ -1160,11 +1108,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         }
         switch current.Parent {
             case fieldDecl is FieldDeclarationSyntax when object.ReferenceEquals(fieldDecl.Initializer, current) {
-                return if model.GetDeclaredSymbol(fieldDecl, ct) is FieldSymbol field {
-                    field.Type
-                } else {
-                    nil
-                }
+                return if model.GetDeclaredSymbol(fieldDecl, ct) is FieldSymbol field { field.Type } else { nil }
             }
             case memberAssign is MemberFieldAssignmentExpressionSyntax when object.ReferenceEquals(
                 memberAssign.Value,
@@ -1336,11 +1280,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     }
 
     private func InsertLinqImport(editor SyntaxEditor, tree SyntaxTree) {
-        let newline = if tree.Text.ToString().Contains("\r\n", StringComparison.Ordinal) {
-            "\r\n"
-        } else {
-            "\n"
-        }
+        let newline = if tree.Text.ToString().Contains("\r\n", StringComparison.Ordinal) { "\r\n" } else { "\n" }
         var lastImport ImportSyntax? = nil
         var packageDecl PackageSyntax? = nil
         for member in tree.Root.Members {

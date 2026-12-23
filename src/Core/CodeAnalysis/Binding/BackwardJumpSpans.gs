@@ -437,11 +437,7 @@ internal sealed class BackwardJumpSpans {
         }
         var nextLabels = innerLoopLabels
         if node is LabeledStatementSyntax labeled && StatementBinder.IsLabelableLoop(labeled.Statement) {
-            let copy = if innerLoopLabels == nil {
-                List[string]()
-            } else {
-                List[string](innerLoopLabels)
-            }
+            let copy = if innerLoopLabels == nil { List[string]() } else { List[string](innerLoopLabels) }
             copy.Add(labeled.LabelIdentifier.ValueText)
             nextLabels = copy
         }
@@ -471,11 +467,7 @@ internal sealed class BackwardJumpSpans {
         }
         var nextLabels = innerLoopLabels
         if node is LabeledStatementSyntax labeled && StatementBinder.IsLabelableLoop(labeled.Statement) {
-            let copy = if innerLoopLabels == nil {
-                List[string]()
-            } else {
-                List[string](innerLoopLabels)
-            }
+            let copy = if innerLoopLabels == nil { List[string]() } else { List[string](innerLoopLabels) }
             copy.Add(labeled.LabelIdentifier.ValueText)
             nextLabels = copy
         }

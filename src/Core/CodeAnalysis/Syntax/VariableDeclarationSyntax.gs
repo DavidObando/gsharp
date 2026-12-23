@@ -184,11 +184,7 @@ partial class VariableDeclarationSyntax : StatementSyntax {
     /// @param annotations The annotation list to attach (may be empty).
     /// @returns This same (cref:VariableDeclarationSyntax), with (cref:Annotations) updated.
     internal func WithAnnotations(annotations ImmutableArray[AnnotationSyntax]) VariableDeclarationSyntax {
-        Annotations = if annotations.IsDefault {
-            ImmutableArray[AnnotationSyntax].Empty
-        } else {
-            annotations
-        }
+        Annotations = if annotations.IsDefault { ImmutableArray[AnnotationSyntax].Empty } else { annotations }
         InvalidateCachedSpan()
         return this
     }

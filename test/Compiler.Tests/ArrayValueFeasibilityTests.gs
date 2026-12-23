@@ -47,11 +47,7 @@ open class ArrayValueFeasibilityTests {
         )
         let scenarios = fixture.CompileCSharp(Read("Scenarios"), "ArrayValueScenarios", runtime)
         let generator = EmittedFixture.LoadTogether(runtime, scenarios)[1]
-        let contract = if referenceAssemblies {
-            runtimeReference
-        } else {
-            runtime
-        }
+        let contract = if referenceAssemblies { runtimeReference } else { runtime }
         let producerReference = Path.Combine(fixture.Directory, "Producer.ref.dll")
         let producer = fixture.CompileCSharpWithReference(
             cast[string](Invoke(generator, "Scenarios", "Library", []object? {"Producer"})),
@@ -70,16 +66,8 @@ open class ArrayValueFeasibilityTests {
             cast[string](Invoke(generator, "Scenarios", "Client")),
             "Client",
             contract,
-            if referenceAssemblies {
-                producerReference
-            } else {
-                producer
-            },
-            if referenceAssemblies {
-                consumerReference
-            } else {
-                consumer
-            }
+            if referenceAssemblies { producerReference } else { producer },
+            if referenceAssemblies { consumerReference } else { consumer }
         )
         this.LogProducts(runtime, runtimeReference, producer, producerReference, consumer, consumerReference, client)
         VerifyRuntime(runtime)

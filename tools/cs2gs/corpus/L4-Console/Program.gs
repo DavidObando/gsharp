@@ -115,11 +115,7 @@ internal class Warehouse {
 
     func Remove(sku string, quantity int32) {
         var qty int32
-        let available = if _stock.TryGetValue(sku, out qty) {
-            qty
-        } else {
-            0
-        }
+        let available = if _stock.TryGetValue(sku, out qty) { qty } else { 0 }
         if quantity > available {
             throw InsufficientStockException(sku, "cannot remove $quantity of '$sku': only $available in stock")
         }
@@ -129,11 +125,7 @@ internal class Warehouse {
     func CountOf(sku string) int32 {
         var qty int32
         let found = _stock.TryGetValue(sku, out qty)
-        return if found {
-            qty
-        } else {
-            0
-        }
+        return if found { qty } else { 0 }
     }
 
     func HasCategory(category string) bool {

@@ -129,11 +129,7 @@ internal shared class Program {
         if !reportGenerated {
             return 2
         }
-        return if runSucceeded {
-            0
-        } else {
-            1
-        }
+        return if runSucceeded { 0 } else { 1 }
     }
 
     /// Regenerates `report.html` + `summary.json` for the just-completed
@@ -209,13 +205,7 @@ internal shared class Program {
         let verdict = if !result.Succeeded {
             "FAILED"
         } else {
-            (
-                if unverified > 0 {
-                    "PASSED ($unverified unverified)"
-                } else {
-                    "PASSED"
-                }
-            )
+            (if unverified > 0 { "PASSED ($unverified unverified)" } else { "PASSED" })
         }
         Console.WriteLine("$passed/${result.Apps.Count} apps green; run $verdict.")
     }
@@ -223,11 +213,7 @@ internal shared class Program {
     private async func RunMigrateAsync(args []string) int32 {
         let parsed = ParseMigrateArgs(args, out var helpRequested)
         if parsed == nil {
-            return if helpRequested {
-                0
-            } else {
-                1
-            }
+            return if helpRequested { 0 } else { 1 }
         }
         var (corpus, appIds, options, baselinePath, baselineStrict, translateOnly, allowListPath, stopAfter) = parsed
         // Issue #3732: canonicalize, not merely absolutize. A root reached
@@ -329,11 +315,7 @@ internal shared class Program {
         // including <stage>, so a cut-over rehearsal can stop after compile
         // (which carries the redundant-!! polish) without paying for test
         // parity. --translate-only is --stop-after translate.
-        let lastStage = if translateOnly {
-            MigrationStageKind.Translate
-        } else {
-            stopAfter
-        }
+        let lastStage = if translateOnly { MigrationStageKind.Translate } else { stopAfter }
         // --translate-only keeps its documented contract (validate shards run the
         // rest); an explicit --stop-after before test-parity is a partial run.
         options.PartialRun = !translateOnly &&
@@ -454,11 +436,7 @@ internal shared class Program {
             )
         }
         for entry in classification.Stale {
-            let verdict = if strict {
-                "FAIL (strict)"
-            } else {
-                "warn"
-            }
+            let verdict = if strict { "FAIL (strict)" } else { "warn" }
             Console.WriteLine(
                 "  STALE     ${entry.Fingerprint} #${entry.Issue} — open in the ledger but " +
                     "not reproduced ($verdict); resolve or prune via `cs2gs triage sync`."
@@ -555,11 +533,7 @@ internal shared class Program {
         let targetDir string? = Path.GetDirectoryName(fullPath)
         let fileName = Path.GetFileName(fullPath)
         let isJson = string.Equals(Path.GetExtension(fileName), ".json", StringComparison.OrdinalIgnoreCase)
-        return if isJson {
-            (targetDir, nil, fileName)
-        } else {
-            (targetDir, fileName, nil)
-        }
+        return if isJson { (targetDir, nil, fileName) } else { (targetDir, fileName, nil) }
     }
 
     private func IsRecognizedReportExtension(path string) bool {

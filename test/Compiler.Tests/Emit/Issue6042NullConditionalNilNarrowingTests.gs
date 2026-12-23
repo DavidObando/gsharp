@@ -407,11 +407,7 @@ shared class P {
 }`
         let program = fixture.Compile(source, "PreserveRefinement6042_" + caseName, executable: true)
         IlVerifier.Verify(program)
-        let first = if caseName == "short_circuit_and" {
-            "derived"
-        } else {
-            "derived:only"
-        }
+        let first = if caseName == "short_circuit_and" { "derived" } else { "derived:only" }
         Assert.Equal(
             Encoding.UTF8.GetBytes(
                 first +

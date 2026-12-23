@@ -112,16 +112,7 @@ shared class ReplValueFormatter {
             }
             parts.Add(Format(element, path, depth + 1))
         }
-        return "[" +
-            string.Join(", ", parts) +
-            (
-                if truncated {
-                    ", " + Elision
-                } else {
-                    string.Empty
-                }
-            ) +
-            "]"
+        return "[" + string.Join(", ", parts) + (if truncated { ", " + Elision } else { string.Empty }) + "]"
     }
 
     private func HasToStringOverride(type Type) bool {

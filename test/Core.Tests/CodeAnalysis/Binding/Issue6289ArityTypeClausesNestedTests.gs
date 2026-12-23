@@ -1695,11 +1695,7 @@ func F() {
         let errors = ErrorsOf(source)
         Assert.Single(errors, (d Diagnostic) -> d.Id == expectedId)
         Assert.Equal(2, errors.Count((d Diagnostic) -> d.Id == "GS0113"))
-        let expectedMissing = if statement.Contains("missingSpread", StringComparison.Ordinal) {
-            2
-        } else {
-            1
-        }
+        let expectedMissing = if statement.Contains("missingSpread", StringComparison.Ordinal) { 2 } else { 1 }
         Assert.Equal(expectedMissing, errors.Count((d Diagnostic) -> d.Id == "GS0125"))
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0157")
     }

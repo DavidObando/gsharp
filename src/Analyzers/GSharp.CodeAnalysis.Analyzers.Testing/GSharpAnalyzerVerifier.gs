@@ -124,13 +124,7 @@ shared class GSharpAnalyzerVerifier {
         if !produced.Select((d Diagnostic) -> d.Id).SequenceEqual(diagnosticIds) {
             throw GSharpAnalyzerVerificationException(
                 (`Expected diagnostics [` + "${string.Join(", ", diagnosticIds)}" + `] but the analyzer produced:
-`) + (
-                    if produced.Length == 0 {
-                        "(none)"
-                    } else {
-                        string.Join("\n", produced.Select(Format))
-                    }
-                )
+`) + (if produced.Length == 0 { "(none)" } else { string.Join("\n", produced.Select(Format)) })
             )
         }
         for var i = 0; i < expectedLocations.Count; i++ {
@@ -171,11 +165,7 @@ shared class GSharpAnalyzerVerifier {
     /// The file name of the [`unit`](paramref)-th compilation unit.
     /// @param unit The zero-based unit index.
     /// @returns The synthetic file name.
-    private func UnitFileName(unit int32) string -> if unit == 0 {
-        "test.gs"
-    } else {
-        "test$unit.gs"
-    }
+    private func UnitFileName(unit int32) string -> if unit == 0 { "test.gs" } else { "test$unit.gs" }
 
     /// Which compilation unit [`diagnostic`](paramref) was reported in.
     /// A diagnostic with no location sorts last so the marker loop can name it

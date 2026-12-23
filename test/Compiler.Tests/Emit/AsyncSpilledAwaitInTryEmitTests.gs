@@ -64,11 +64,7 @@ result = Compute().Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(10, int32(resultField!!.GetValue(nil)!!))
     }
@@ -109,11 +105,7 @@ result = Compute().Result`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 {
-                default([]?object?)
-            } else {
-                []object? {Array.Empty[string]()}
-            }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }

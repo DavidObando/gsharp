@@ -37,11 +37,7 @@ open class Issue4214ClrRuntimeParityTests {
     @InlineData(true)
     func AssemblyIdentity_UsesDeclaredAssemblyVersionInsteadOfProductVersion(declaredVersion bool) {
         let source = (
-            if declaredVersion {
-                "@assembly: System.Reflection.AssemblyVersion(\"2.3.0.0\")\n"
-            } else {
-                string.Empty
-            }
+            if declaredVersion { "@assembly: System.Reflection.AssemblyVersion(\"2.3.0.0\")\n" } else { string.Empty }
         ) +
             "class Identity {}"
         using let stream = MemoryStream()
@@ -57,11 +53,7 @@ open class Issue4214ClrRuntimeParityTests {
         stream.Position = 0
         using let pe = PEReader(stream)
         Assert.Equal(
-            if declaredVersion {
-                "2.3.0.0"
-            } else {
-                "2.3.57.0"
-            },
+            if declaredVersion { "2.3.0.0" } else { "2.3.57.0" },
             pe.GetMetadataReader().GetAssemblyDefinition().Version.ToString()
         )
     }

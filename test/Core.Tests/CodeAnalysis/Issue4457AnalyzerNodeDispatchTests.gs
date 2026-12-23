@@ -114,14 +114,7 @@ func Read(value int32) {
             .Select((node NameExpressionSyntax) -> node.Span.Start)
             .OrderBy((start int32) -> start)
             .ToArray()
-        Assert.Equal(
-            if call.StartsWith("Debug.", StringComparison.Ordinal) {
-                1
-            } else {
-                2
-            },
-            expectedValues.Length
-        )
+        Assert.Equal(if call.StartsWith("Debug.", StringComparison.Ordinal) { 1 } else { 2 }, expectedValues.Length)
         Assert.Equal(
             expectedValues,
             probe

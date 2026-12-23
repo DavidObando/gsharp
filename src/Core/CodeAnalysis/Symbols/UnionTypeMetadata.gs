@@ -331,11 +331,7 @@ internal shared class UnionTypeMetadata {
 
     private func ReflectionImplementsInterfaceDefinition(unionDef Type, ifaceDef Type) bool {
         try {
-            let unionArity = if unionDef.IsGenericTypeDefinition {
-                unionDef.GetGenericArguments().Length
-            } else {
-                0
-            }
+            let unionArity = if unionDef.IsGenericTypeDefinition { unionDef.GetGenericArguments().Length } else { 0 }
             for implemented in unionDef.GetInterfaces() {
                 let implDef = if implemented.IsGenericType && !implemented.IsGenericTypeDefinition {
                     implemented.GetGenericTypeDefinition()
@@ -510,15 +506,7 @@ internal shared class UnionTypeMetadata {
                 continue
             }
             let key = MetadataTypeKeys.Of(pointeeType)
-            let dedupKey = key +
-                "|" +
-                (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+            let dedupKey = key + "|" + (if isIn { "in" } else { "val" })
             if seen.Add(dedupKey) {
                 collected.Add(ReflectionUnionCreationMember(ctor, definition, param, isIn, key))
             }
@@ -533,11 +521,7 @@ internal shared class UnionTypeMetadata {
         let collected = List[ReflectionUnionCreationMember]()
         let seen = HashSet[string](StringComparer.Ordinal)
         let flags = BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
-        let unionArity = if unionDef.IsGenericTypeDefinition {
-            unionDef.GetGenericArguments().Length
-        } else {
-            0
-        }
+        let unionArity = if unionDef.IsGenericTypeDefinition { unionDef.GetGenericArguments().Length } else { 0 }
         let queue = Queue[Type]()
         let visited = HashSet[string](StringComparer.Ordinal)
         queue.Enqueue(providerDef)
@@ -577,15 +561,7 @@ internal shared class UnionTypeMetadata {
                 }
                 let substPointee = SubstituteReflectionTypeInUnionContext(pointeeType, currentArgs)
                 let key = MetadataTypeKeys.Of(substPointee)
-                let dedupKey = key +
-                    "|" +
-                    (
-                        if isIn {
-                            "in"
-                        } else {
-                            "val"
-                        }
-                    )
+                let dedupKey = key + "|" + (if isIn { "in" } else { "val" })
                 if seen.Add(dedupKey) {
                     collected.Add(ReflectionUnionCreationMember(method, current, param, isIn, key))
                 }
@@ -716,11 +692,7 @@ internal shared class UnionTypeMetadata {
         }
         if type.IsGenericParameter && type.DeclaringMethod == nil {
             let pos = type.GenericParameterPosition
-            return if pos >= 0 && pos < ownerArgs.Length {
-                ownerArgs[pos]
-            } else {
-                type
-            }
+            return if pos >= 0 && pos < ownerArgs.Length { ownerArgs[pos] } else { type }
         }
         if type.IsByRef {
             return SubstituteReflectionTypeInUnionContext(type.GetElementType()!!, ownerArgs).MakeByRefType()
@@ -730,18 +702,10 @@ internal shared class UnionTypeMetadata {
         }
         if type.IsArray {
             let elem = SubstituteReflectionTypeInUnionContext(type.GetElementType()!!, ownerArgs)
-            return if type.IsSZArray {
-                elem.MakeArrayType()
-            } else {
-                elem.MakeArrayType(type.GetArrayRank())
-            }
+            return if type.IsSZArray { elem.MakeArrayType() } else { elem.MakeArrayType(type.GetArrayRank()) }
         }
         if type.IsGenericType {
-            let def = if type.IsGenericTypeDefinition {
-                type
-            } else {
-                type.GetGenericTypeDefinition()
-            }
+            let def = if type.IsGenericTypeDefinition { type } else { type.GetGenericTypeDefinition() }
             let rawArgs = type.GetGenericArguments()
             let mapped = [rawArgs.Length]Type
             var changed = false
@@ -857,16 +821,8 @@ internal shared class UnionTypeMetadata {
                 if cmp != 0 {
                     return cmp
                 }
-                let leftIn = if left.IsInParameter {
-                    1
-                } else {
-                    0
-                }
-                let rightIn = if right.IsInParameter {
-                    1
-                } else {
-                    0
-                }
+                let leftIn = if left.IsInParameter { 1 } else { 0 }
+                let rightIn = if right.IsInParameter { 1 } else { 0 }
                 return leftIn.CompareTo(rightIn)
             }
         )
@@ -1069,11 +1025,7 @@ internal shared class UnionTypeMetadata {
             }
             let substReturn = SubstituteMetadataType(getter.Signature.ReturnType, ownerArgs)
             let returnKey = MetadataTypeKeys.Of(substReturn)
-            let matches = if expectBool {
-                returnKey == "System.Boolean"
-            } else {
-                returnKey == "System.Object"
-            }
+            let matches = if expectBool { returnKey == "System.Boolean" } else { returnKey == "System.Object" }
             if matches {
                 return true
             }
@@ -1096,15 +1048,7 @@ internal shared class UnionTypeMetadata {
                 continue
             }
             let key = MetadataTypeKeys.Of(pointeeType)
-            let dedupKey = key +
-                "|" +
-                (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+            let dedupKey = key + "|" + (if isIn { "in" } else { "val" })
             if seen.Add(dedupKey) {
                 collected.Add(MetadataUnionCreationMember(method, isIn, key))
             }
@@ -1151,15 +1095,7 @@ internal shared class UnionTypeMetadata {
                 }
                 let substPointee = SubstituteMetadataType(pointeeType, currentArgs)
                 let key = MetadataTypeKeys.Of(substPointee)
-                let dedupKey = key +
-                    "|" +
-                    (
-                        if isIn {
-                            "in"
-                        } else {
-                            "val"
-                        }
-                    )
+                let dedupKey = key + "|" + (if isIn { "in" } else { "val" })
                 if seen.Add(dedupKey) {
                     collected.Add(MetadataUnionCreationMember(method, isIn, key))
                 }
@@ -1321,11 +1257,7 @@ internal shared class UnionTypeMetadata {
             return unwrapped
         }
         if unwrapped is TypeParameterSymbol tp && !tp.IsMethodTypeParameter {
-            return if tp.Ordinal >= 0 && tp.Ordinal < ownerArgs.Length {
-                ownerArgs[tp.Ordinal]
-            } else {
-                unwrapped
-            }
+            return if tp.Ordinal >= 0 && tp.Ordinal < ownerArgs.Length { ownerArgs[tp.Ordinal] } else { unwrapped }
         }
         if unwrapped.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let inner = SubstituteMetadataType(nullableUnderlying, ownerArgs)
@@ -1601,16 +1533,8 @@ internal shared class UnionTypeMetadata {
                 if cmp != 0 {
                     return cmp
                 }
-                let leftIn = if left.IsInParameter {
-                    1
-                } else {
-                    0
-                }
-                let rightIn = if right.IsInParameter {
-                    1
-                } else {
-                    0
-                }
+                let leftIn = if left.IsInParameter { 1 } else { 0 }
+                let rightIn = if right.IsInParameter { 1 } else { 0 }
                 return leftIn.CompareTo(rightIn)
             }
         )
