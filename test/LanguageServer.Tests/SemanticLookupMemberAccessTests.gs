@@ -41,7 +41,6 @@ func Main() {
         let property Symbol? = SemanticLookup.ResolveSymbol(compilation, declaration)
         let refs = SemanticLookup.FindReferences(compilation, property!!).ToList()
         Assert.Equal(3, refs.Count) // decl + write + read
-
     }
 
     @Fact
@@ -119,7 +118,6 @@ func Main() {
         let property Symbol? = SemanticLookup.ResolveSymbol(compilation, declaration)
         let refs = SemanticLookup.FindReferences(compilation, property!!).ToList()
         Assert.Equal(3, refs.Count) // decl + r.Name + x.Name
-
     }
 
     @Fact

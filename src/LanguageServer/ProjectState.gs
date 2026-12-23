@@ -1212,7 +1212,6 @@ open class ProjectState {
         } catch (Exception) {
             // Defence in depth: the cache is a performance optimization only. On
             // any unexpected error leave the resolver on its eager cold path.
-
         }
     }
 

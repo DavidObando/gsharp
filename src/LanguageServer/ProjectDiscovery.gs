@@ -147,7 +147,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the default below.
-
         }
         return defaultName
     }
@@ -173,7 +172,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the empty default below.
-
         }
         return string.Empty
     }
@@ -199,7 +197,6 @@ shared class ProjectDiscovery {
             }
         } catch (Exception) {
             // Fall through to the AssemblyName-derived default below.
-
         }
         return (assemblyName ?? Path.GetFileNameWithoutExtension(projectFilePath))
     }

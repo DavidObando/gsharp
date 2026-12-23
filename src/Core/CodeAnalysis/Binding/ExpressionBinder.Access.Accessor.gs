@@ -2818,7 +2818,6 @@ internal partial class ExpressionBinder {
         } catch (Exception) {
             // Defensive: some metadata-load-context types throw on event lookup;
             // treat as "no event" so the binder falls back to instance semantics.
-
         }
         return false
     }

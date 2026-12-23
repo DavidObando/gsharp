@@ -3249,7 +3249,6 @@ namespace Demo
             } catch (exception Exception) when exception is IOException || exception is UnauthorizedAccessException {
                 // Best effort: a locked or protected file must not fail the test.
                 // DirectoryNotFoundException and PathTooLongException are IOExceptions.
-
             }
         }
 

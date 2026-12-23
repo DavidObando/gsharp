@@ -6461,7 +6461,6 @@ internal partial class ExpressionBinder {
                 }
             } catch (Exception) {
                 // Cross-context (MLC) types may throw on GetInterfaces(); ignore.
-
             }
             return false
         }

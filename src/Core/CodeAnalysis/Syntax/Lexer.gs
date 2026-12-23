@@ -1318,7 +1318,6 @@ class Lexer {
                 }
                 if Current != '\u0000' {
                     position += 2 // consume '*/'
-
                 }
                 continue
             }
@@ -1329,23 +1328,19 @@ class Lexer {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched ')' — ignore, nothing open to close.
-
             } else if c == ']' {
                 if openDelimiters.Count > 0 && openDelimiters.Peek() == '[' {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched ']' — ignore, nothing open to close.
-
             } else if c == '}' {
                 if openDelimiters.Count == 0 {
                     return true // matches the hole's own '{'; leave it for the caller
-
                 }
                 if openDelimiters.Peek() == '{' {
                     openDelimiters.Pop()
                 }
                 // else: stray/mismatched '}' closing a '(' or '[' — ignore.
-
             }
             position++
         }
@@ -1387,7 +1382,6 @@ class Lexer {
                 position++
             }
             return true // unterminated; the outer scanner reports at EOF/newline
-
         }
         // Single-quoted character literal: backslash escapes a single char.
         while Current != '\u0000' && Current != '\r' && Current != '\n' {
