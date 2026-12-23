@@ -120,7 +120,7 @@ internal abstract class Doc {
         }
     }
 
-    // Records the column at which it is rendered, under Key.
+    // Records the column and the output offset at which it is rendered, under Key.
     private class ProbeDoc : Doc {
         init(key int32) {
             Key = key
@@ -223,12 +223,18 @@ internal abstract class Doc {
         // enclosing indentation when that is deeper or when no Mark(key) was rendered before it.
         func Align(key int32, document Doc) Doc -> AlignDoc(key, document)
 
-        // Probe records the column at which it is rendered, under key, for Render's probes.
+        // Probe records the column and the output offset at which it is rendered, under key, for
+        // Render's columns and offsets.
         func Probe(key int32) Doc -> ProbeDoc(key)
 
-        func Render(document Doc, width int32) string -> Render(document, width, nil)
+        func Render(document Doc, width int32) string -> Render(document, width, nil, nil)
 
-        func Render(document Doc, width int32, probes Dictionary[int32, int32]?) string {
+        func Render(
+            document Doc,
+            width int32,
+            columns Dictionary[int32, int32]?,
+            offsets Dictionary[int32, int32]?
+        ) string {
             let builder = StringBuilder()
             let pending = Stack[RenderItem]()
             pending.Push(RenderItem(0, RenderMode.Break, document))
@@ -284,8 +290,11 @@ internal abstract class Doc {
                         marks[mark.Key] = lineIndentation
                     }
                     case probe is ProbeDoc {
-                        if probes != nil {
-                            probes[probe.Key] = column
+                        if columns != nil {
+                            columns[probe.Key] = column
+                        }
+                        if offsets != nil {
+                            offsets[probe.Key] = builder.Length
                         }
                     }
                     case align is AlignDoc {

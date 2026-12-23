@@ -49,6 +49,13 @@ shared class GSharpFormatter {
         // The if-expressions laid out on one line, by the position of their `if`, and their block braces.
         private let flatIfs Dictionary[int32, string] = Dictionary[int32, string]()
         private let flattenedBraces HashSet[int32] = HashSet[int32]()
+        // The if-expressions tried on one line, whether or not they fit, while the first pass probes them.
+        private let triedIfs HashSet[int32] = HashSet[int32]()
+        private var probing bool = false
+        private var trialDepth int32 = 0
+        private var ifExpressionTrials int32 = 0
+        // The position of each tried if-expression that fits on one line, by the index of its last token.
+        private let ifEnds Dictionary[int32, int32] = Dictionary[int32, int32]()
 
         init(tree SyntaxTree) {
             this.tree = tree
@@ -76,11 +83,7 @@ shared class GSharpFormatter {
         private func AnchorOf(node SyntaxNode?) int32 -> AnchorOwner(node)?.Span.Start ?? -1
 
         private func AnchorOwner(node SyntaxNode?) SyntaxNode? {
-            var owner = if IsBlock(node) && !IsBlock(node?.Parent) {
-                node?.Parent
-            } else {
-                node
-            }
+            var owner = if IsBlock(node) && !IsBlock(node?.Parent) { node?.Parent } else { node }
             while owner != nil {
                 if (owner is ElseClauseSyntax) {
                     owner = owner.Parent
@@ -123,32 +126,72 @@ shared class GSharpFormatter {
             return anchor
         }
 
-        // Lays the tree out in two passes. The first is the broken layout, and records the column of each
-        // if-expression; the second keeps on one line each if-expression whose one-line text fits from
-        // that column. The first pass ignores how the source laid out its if-expressions, so the result
-        // is idempotent.
+        // Lays the tree out in passes. The first is the broken layout, and records the column of each
+        // if-expression; the next keep on one line each if-expression whose one-line text fits from that
+        // column, and break again each one whose whole rendered line then exceeds width, until none does.
+        // The first pass ignores how the source laid out its if-expressions, so the result is idempotent.
         func Layout(width int32) string {
-            let probes = Dictionary[int32, int32]()
-            let broken = Doc.Render(Build(), width, probes)
+            let columns = Dictionary[int32, int32]()
+            let ends = Dictionary[int32, int32]()
+            probing = true
+            let broken = Doc.Render(Build(), width, columns, ends)
+            probing = false
             for candidate in flatIfCandidates {
-                if probes.TryGetValue(candidate.Key, out var column) && column + candidate.Value.Length <= width {
+                // The text that follows the if-expression on its last line, such as `.Length` or `)`, stays
+                // after its one-line text.
+                if columns.TryGetValue(candidate.Key, out var column) &&
+                    ends.TryGetValue(EndProbe(candidate.Key), out var endOffset) &&
+                    column + candidate.Value.Length + LineEnd(broken, endOffset) - endOffset <= width {
                     flatIfs[candidate.Key] = candidate.Value
                 }
             }
-            if flatIfs.Count == 0 {
-                return broken
-            }
-            for var index = 0; index < tokens.Count; index++ {
-                if flatIfs.ContainsKey(tokens[index].Token.Position) && IfExpressionEnd(index, tokens.Count) is {} last {
-                    for var inner = index; inner <= last; inner++ {
-                        if tokens[inner].Token.Kind == SyntaxKind.OpenBraceToken {
-                            flattenedBraces.Add(tokens[inner].Token.Position)
+            while flatIfs.Count > 0 {
+                flattenedBraces.Clear()
+                for var index = 0; index < tokens.Count; index++ {
+                    if flatIfs.ContainsKey(tokens[index].Token.Position) &&
+                        IfExpressionEnd(index, tokens.Count) is {} last {
+                        for var inner = index; inner <= last; inner++ {
+                            if tokens[inner].Token.Kind == SyntaxKind.OpenBraceToken {
+                                flattenedBraces.Add(tokens[inner].Token.Position)
+                            }
                         }
                     }
                 }
+                let offsets = Dictionary[int32, int32]()
+                let laidOut = Doc.Render(Build(), width, nil, offsets)
+                let overflowing = List[int32]()
+                for probe in offsets {
+                    if flatIfs.ContainsKey(probe.Key) && LineLength(laidOut, probe.Value) > width {
+                        overflowing.Add(probe.Key)
+                    }
+                }
+                if overflowing.Count == 0 {
+                    return laidOut
+                }
+                for position in overflowing {
+                    flatIfs.Remove(position)
+                }
             }
-            return Doc.Render(Build(), width)
+            return broken
         }
+
+        // The number of if-expressions tried on one line, for the tests.
+        prop IfExpressionTrials int32 {
+            get -> ifExpressionTrials
+        }
+
+        private func LineLength(text string, offset int32) int32 {
+            let start = if offset == 0 { 0 } else { text.LastIndexOf('\n', offset - 1) + 1 }
+            return LineEnd(text, offset) - start
+        }
+
+        private func LineEnd(text string, offset int32) int32 {
+            let end = text.IndexOf('\n', offset)
+            return if end < 0 { text.Length } else { end }
+        }
+
+        // The key of the probe after the last token of the if-expression at position.
+        private func EndProbe(position int32) int32 -> -position - 1
 
         func Build() Doc -> if tokens.Count == 0 {
             Doc.HardLine
@@ -200,11 +243,7 @@ shared class GSharpFormatter {
                     if children[i - 1].Span.End > children[i].Span.Start {
                         continue
                     }
-                    let breakCount = if IsMemberBlankLine(children[i - 1], children[i]) {
-                        2
-                    } else {
-                        1
-                    }
+                    let breakCount = if IsMemberBlankLine(children[i - 1], children[i]) { 2 } else { 1 }
                     breaksBefore[LeadingTriviaPosition(children[i].Span.Start)] = breakCount
                 }
             }
@@ -255,6 +294,9 @@ shared class GSharpFormatter {
             var index = start
             while index < end {
                 let current = tokens[index]
+                if probing && index > start && ifEnds.TryGetValue(index - 1, out var ended) {
+                    segment.Add(Doc.Probe(EndProbe(ended)))
+                }
                 let breakCount = if separatorAlreadyEmitted {
                     0
                 } else {
@@ -277,26 +319,39 @@ shared class GSharpFormatter {
                 if anchorStarts.Contains(current.Token.Position) {
                     segment.Add(Doc.Mark(current.Token.Position))
                 }
-                // An if-expression stays on one line when it fits: `if c { a } else { b }` (#6584).
-                if !flatIfBlocks && IfExpressionEnd(index, end) is {} last {
+                // An if-expression stays on one line when it fits: `if c { a } else { b }` (#6584). Each is
+                // tried once; a trial lays out its nested if-expressions from their own trials.
+                if !(flatIfBlocks && index == start) && IfExpressionEnd(index, end) is {} last {
                     let position = current.Token.Position
-                    if flatIfs.TryGetValue(position, out var flat) {
+                    if probing && triedIfs.Add(position) {
+                        ifExpressionTrials++
+                        trialDepth++
+                        let text = Doc.Render(
+                            BuildRange(
+                                index,
+                                last + 1,
+                                suppressLeadingBreak: true,
+                                groupSegments: true,
+                                flatIfBlocks: true
+                            ),
+                            int32.MaxValue
+                        )
+                        trialDepth--
+                        if !text.Contains('\n') {
+                            flatIfCandidates[position] = text
+                        }
+                    }
+                    if flatIfs.TryGetValue(position, out var flat) ||
+                        trialDepth > 0 && flatIfCandidates.TryGetValue(position, out flat) {
+                        segment.Add(Doc.Probe(position))
                         segment.Add(Doc.Text(flat))
                         previous = tokens[last]
                         index = last + 1
                         continue
                     }
-                    if flatIfs.Count == 0 && !flatIfCandidates.ContainsKey(position) {
-                        let text = Doc.Render(
-                            BuildRange(index, last + 1, suppressLeadingBreak: true, groupSegments: true, flatIfBlocks: true),
-                            int32.MaxValue
-                        )
-                        if !text.Contains('\n') {
-                            flatIfCandidates[position] = text
-                        }
-                    }
-                    if flatIfCandidates.ContainsKey(position) {
+                    if probing && flatIfCandidates.ContainsKey(position) {
                         segment.Add(Doc.Probe(position))
+                        ifEnds[last] = position
                     }
                 }
                 // One group per list element, with the comma's own break OUTSIDE
@@ -364,21 +419,11 @@ shared class GSharpFormatter {
                         // A with-expression's update list is padded inside its braces:
                         // `with { X = 10 }`, and `with { }` when empty (ADR-0115 §B.15).
                         let padded = current.Parent is WithExpressionSyntax
-                        let edge = if padded {
-                            Doc.Line
-                        } else {
-                            Doc.SoftLine
-                        }
+                        let edge = if padded { Doc.Line } else { Doc.SoftLine }
                         // The content nests only when the break after the opening delimiter is used: a list
                         // that stays on its line can still hold a multi-line string, and the lines after
                         // it keep the statement's indentation (#6731).
-                        let openBreak = Doc.OwnLine(
-                            if padded {
-                                " "
-                            } else {
-                                ""
-                            }
-                        )
+                        let openBreak = Doc.OwnLine(if padded { " " } else { "" })
                         let content = if MustKeepFirstCollectionElementOnBraceLine(current) {
                             Doc.Nest(4, inner)
                         } else {
@@ -389,11 +434,7 @@ shared class GSharpFormatter {
                             if close == index + 1 {
                                 Doc.Concat(
                                     Doc.Text(current.Text),
-                                    if padded {
-                                        Doc.Text(" ")
-                                    } else {
-                                        Doc.Empty
-                                    },
+                                    if padded { Doc.Text(" ") } else { Doc.Empty },
                                     Doc.Text(tokens[close].Text)
                                 )
                             } else {
@@ -452,6 +493,9 @@ shared class GSharpFormatter {
                     previous = current
                 }
                 index++
+            }
+            if probing && end > start && ifEnds.TryGetValue(end - 1, out var lastEnded) {
+                segment.Add(Doc.Probe(EndProbe(lastEnded)))
             }
             FlushSegment(
                 output,
@@ -644,11 +688,7 @@ shared class GSharpFormatter {
                 !(accessor.Parent is AccessorExpressionSyntax) {
                 return nil
             }
-            return if memberChains.TryGetValue(accessor.DotToken.Position, out var chain) {
-                chain
-            } else {
-                nil
-            }
+            return if memberChains.TryGetValue(accessor.DotToken.Position, out var chain) { chain } else { nil }
         }
 
         private func Breaks(chain MemberChainInfo) bool {
@@ -671,11 +711,7 @@ shared class GSharpFormatter {
             while last + 1 < end && tokens[last + 1].Token.Position < ifExpression.Span.End {
                 last++
             }
-            return if tokens[last].Token.Span.End == ifExpression.Span.End {
-                last
-            } else {
-                nil
-            }
+            return if tokens[last].Token.Span.End == ifExpression.Span.End { last } else { nil }
         }
 
         private func HasForcedBreak(start int32, end int32) bool {
@@ -808,11 +844,7 @@ shared class GSharpFormatter {
                 return Doc.Text(" ")
             }
             if right == SyntaxKind.ColonToken {
-                return if NeedsSpaceBeforeColon(current.Parent) {
-                    Doc.Text(" ")
-                } else {
-                    Doc.Empty
-                }
+                return if NeedsSpaceBeforeColon(current.Parent) { Doc.Text(" ") } else { Doc.Empty }
             }
             if left == SyntaxKind.ColonToken {
                 return Doc.Text(" ")
@@ -1198,13 +1230,7 @@ shared class GSharpFormatter {
                     }
                     document = Doc.Concat(operands)
                 }
-                completed.Add(
-                    if group {
-                        Doc.Group(document)
-                    } else {
-                        document
-                    }
-                )
+                completed.Add(if group { Doc.Group(document) } else { document })
                 segment.Clear()
                 operandSeparators.Clear()
                 separatorAnchors.Clear()
@@ -1282,6 +1308,13 @@ shared class GSharpFormatter {
         return FormatCore(text, span)
     }
 
+    // The number of if-expressions that formatting text tries on one line, for the tests.
+    internal func CountIfExpressionTrials(text SourceText) int32 {
+        let builder = LayoutBuilder(SyntaxTree.Parse(text))
+        builder.Layout(MaxLineWidth)
+        return builder.IfExpressionTrials
+    }
+
     private func FormatCore(original SourceText, span TextSpan?) FormatResult {
         let working = SortImports(original)
         let tree = SyntaxTree.Parse(working)
@@ -1302,11 +1335,7 @@ shared class GSharpFormatter {
             StringComparison.Ordinal
         ) {
             return FormatResult(
-                if span == nil {
-                    formattedText
-                } else {
-                    original
-                },
+                if span == nil { formattedText } else { original },
                 ImmutableArray[TextEdit].Empty,
                 ImmutableArray[Diagnostic].Empty,
                 Changed: false
@@ -1342,16 +1371,11 @@ shared class GSharpFormatter {
         if imports.Length < 2 {
             return original
         }
-        let localNames = imports.Select(
-            ($import ImportSyntax) -> $import.AliasIdentifier?.ValueText ??
-                (
-                    if $import.Identifiers.Length == 0 {
-                        string.Empty
-                    } else {
-                        $import.Identifiers[^1].ValueText
-                    }
-                )
-        )
+        let localNames = imports
+            .Select(
+                ($import ImportSyntax) -> $import.AliasIdentifier?.ValueText ??
+                    (if $import.Identifiers.Length == 0 { string.Empty } else { $import.Identifiers[^1].ValueText })
+            )
             .ToArray()
         if localNames
             .GroupBy((name string) -> name, StringComparer.Ordinal)
@@ -1567,20 +1591,12 @@ shared class GSharpFormatter {
                     originalIndex++
                 }
                 case DiffKind.Delete {
-                    hunkStart = if hunkStart < 0 {
-                        originalIndex
-                    } else {
-                        hunkStart
-                    }
+                    hunkStart = if hunkStart < 0 { originalIndex } else { hunkStart }
                     deletedLines++
                     originalIndex++
                 }
                 case DiffKind.Insert {
-                    hunkStart = if hunkStart < 0 {
-                        originalIndex
-                    } else {
-                        hunkStart
-                    }
+                    hunkStart = if hunkStart < 0 { originalIndex } else { hunkStart }
                     replacement.Append(operation.Text)
                 }
             }
@@ -1717,16 +1733,8 @@ shared class GSharpFormatter {
     }
 
     private func LinesEqual(left string, right string, compareContentOnly bool) bool -> string.Equals(
-        if compareContentOnly {
-            left.TrimEnd('\r', '\n')
-        } else {
-            left
-        },
-        if compareContentOnly {
-            right.TrimEnd('\r', '\n')
-        } else {
-            right
-        },
+        if compareContentOnly { left.TrimEnd('\r', '\n') } else { left },
+        if compareContentOnly { right.TrimEnd('\r', '\n') } else { right },
         StringComparison.Ordinal
     )
 
